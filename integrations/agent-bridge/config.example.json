@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "smdaf": {
+      "command": "python",
+      "args": [
+        "C:\\absolute\\path\\to\\SMDAF\\integrations\\agent-bridge\\smdaf_mcp_stdio.py"
+      ],
+      "env": {
+        "SMDAF_TOKEN": "replace-with-token-from-app-settings",
+        "SMDAF_URL": "http://127.0.0.1:8747/mcp"
+      }
+    }
+  }
+}
+

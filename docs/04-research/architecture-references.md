@@ -1,0 +1,106 @@
+# Android 架构参考与 SMDAF 适配
+
+访问日期：2026-10-28。
+
+本文只记录可核验的一手资料，以及它们对 SMDAF 结构推进的直接启发。当前工程事实以仓库代码和现有架构文档为准；建议项属于后续承载方案。
+
+## 参考项目
+
+### Now in Android
+
+- 架构学习文档：<https://github.com/android/nowinandroid/blob/main/docs/ArchitectureLearningJourney.md>
+- `core` 与 `feature` 目录：<https://github.com/android/nowinandroid/tree/main/core>、<https://github.com/android/nowinandroid/tree/main/feature>
+
+官方文档把应用组织为 data、domain、UI 三层，采用单向数据流：事件向下传递，数据向上流动，Kotlin `Flow` 连接仓库、用例和 ViewModel。仓库是数据层对外的访问面，每个仓库拥有自己的模型；UI 层将流转换为稳定的 `StateFlow`。项目的目标同时覆盖多人协作、测试能力和构建时间，因此模块化围绕稳定的功能边界展开。
+
+对 SMDAF 的直接启发：
+
+1. 将 `FollowingRepository`、搜索、播放、讨论与 Agent 工具视为业务能力入口，页面只订阅状态并发送用户意图。
+2. 把 B 站 DTO、Cookie、播放源等实现模型留在 `data` 区域，用领域模型作为跨层契约。
+3. 先在现有 `:app` 内保持 `core`、`domain`、`data`、`feature` 包边界；当边界拥有独立测试和复用场景，再映射为 Gradle 模块。
+4. 将网络同步、缓存与本地存储作为仓库内部策略，逐步为关注流引入离线优先能力。
+
+### Android Architecture Samples
+
+- 项目说明：<https://github.com/android/architecture-samples/blob/main/README.md>
+- Compose 分支源码：<https://github.com/android/architecture-samples/tree/main/app/src/main/java/com/example/android/architecture/blueprints/todoapp>
+
+官方样例以 Compose、单 Activity、Navigation Compose、每个屏幕或功能一个 ViewModel、Flow/coroutines、Repository 与数据源组合出清晰的可测试基线；仓库同时提供单元、集成和端到端测试，并用 product flavor 支持本地与生产数据。
+
+对 SMDAF 的直接启发：
+
+1. 维持 `screen + ViewModel` 的功能纵切片，推动 `Home`、`Search`、`Video`、`Settings` 各自拥有完整状态与验收路径。
+2. 为 B 站接口准备 fake data source 或 fixture，让评论筛选、播放源选择和关注流映射在 JVM 中稳定回归。
+3. 把 Navigation 作为应用组合入口，页面之间传递稳定 ID 与事件，数据读取仍回到仓库。
+4. 在构建变体成为实际需求时引入 `demo`/`prod` 或 `mock`/`prod`，让设备验证与接口变动拥有可重复的本地路径。
+
+## 对照当前工程
+
+当前 `settings.gradle.kts` 只包含 `:app`；`app/src/main/java/com/smdaf/app` 已经按 `core`、`domain`、`data.*`、`feature.*`、`agent`、`navigation`、`ui` 划分。`app/build.gradle.kts` 集中声明 Compose、Media3、OkHttp、DataStore、WebKit 与测试依赖。现有 `docs/03-architecture/module-map.md` 已定义依赖方向和拆分条件，这与两个参考项目的增量演进方式一致。
+
+结合当前包名迁移，建议的承载关系保持如下形状：
+
+```text
+app（组合根、Android 入口）
+├── com.smdaf.app    SmdafApplication、SmdafApp、MainActivity
+├── di               AppContainer、ViewModelFactory
+├── core
+│   ├── settings      SettingsStore
+│   └── security      SecretVault
+├── domain            领域模型与跨功能用例
+├── data
+│   ├── bilibili      接口、DTO、Cookie、播放解析
+│   ├── feed          关注流仓库与缓存
+│   ├── comments      讨论服务与本地筛选
+│   └── ai            OpenAI 兼容客户端
+├── feature
+│   ├── home          FollowingScreen、HomeViewModel
+│   ├── search        SearchScreen、SearchViewModel
+│   ├── video         VideoScreen、VideoViewModel、player
+│   ├── settings      SettingsScreen、SettingsViewModel
+│   └── login         LoginScreen
+├── navigation        顶层路由与返回栈
+├── agent
+│   ├── gateway       Gateway、协议和鉴权
+│   └── tools         工具注册和审计
+└── ui                共享 Compose 组件、主题、格式化
+```
+
+`agent` 复用仓库与服务的语义入口；`ui` 复用 `feature` 状态；`domain` 保存跨页面稳定的业务语言。这个形状承载当前单模块交付，也为未来的 Gradle 拆分保留清晰切口。
+
+## 分阶段结构推进
+
+| 阶段 | 结构动作 | 可验证产物 |
+| --- | --- | --- |
+| S0 基线 | 固定包依赖方向，补齐架构边界图和组件责任表 | 编译、现有单测、模块地图同步 |
+| S1 纵切片 | 以 `Home`、`Search`、`Video`、`Settings` 为功能单元整理状态、事件和测试夹具 | 每个功能拥有 UI state、ViewModel 测试入口 |
+| S2 数据承载 | 为关注流与播放增加本地模型/缓存接口，保留 B 站适配器作为远端数据源 | 仓库读写契约、离线关注列表验收项 |
+| S3 Agent 边界 | 将 Gateway、工具描述、鉴权和审计聚合为独立 `agent` 组件，继续调用既有仓库 | 工具契约测试、协议冒烟记录 |
+| S4 模块评估 | 完成包名迁移后，以构建时间、测试隔离和复用需求评估 `:core:model`、`:data:comments` 等提取面 | Gradle 依赖图、迁移评估记录 |
+| S5 多变体 | 需要稳定设备演示和生产接口时加入 mock/prod 数据源变体 | 可重复的本地演示与真实接口验证 |
+
+每一阶段沿着一个用户任务完成闭环，结构变化由可观测的测试、构建或复用收益驱动。
+
+## 待决 ADR 与 issue
+
+### ADR 候选
+
+| 编号建议 | 决策主题 | 触发时机 |
+| --- | --- | --- |
+| ADR-0005 | 关注流缓存的 source-of-truth 与刷新策略 | S2 设计本地模型时 |
+| ADR-0006 | `:core:model` 与纯 Kotlin 数据模块的拆分面 | S4 首次 Gradle 拆分前 |
+| ADR-0007 | Agent Gateway 作为 app 内组件或独立库的发布边界 | 出现桌面/多宿主复用需求时 |
+| ADR-0008 | mock/prod 数据源与构建变体命名 | S5 引入第二套运行数据源时 |
+
+### Issue 候选
+
+- 为 `HomeViewModel`、`SearchViewModel`、`VideoViewModel`、`SettingsViewModel` 建立状态转移与事件测试夹具。
+- 为 B 站 DTO 到领域模型的映射补充固定 JSON fixture，记录字段变更时的兼容决策。
+- 为播放解析器建立 DASH、渐进流、备用 URL 的纯 JVM 选择矩阵。
+- 为 Agent 工具登记表建立协议级契约测试，覆盖工具描述、鉴权和错误语义。
+- 评估关注流分页、缓存失效和退出登录清理所需的本地存储接口。
+- 在首次多模块迁移前采集 Gradle 构建时间、测试耗时和依赖图基线。
+
+## 结论
+
+SMDAF 当前的包结构已经承载了参考项目的核心思想：单 Activity/Compose UI、ViewModel 状态、仓库数据入口和纯领域模型。推进重点放在纵向功能闭环、可重复测试夹具和数据承载接口；Gradle 模块化沿稳定边界逐段提取，确保每次结构变化都带来明确的构建、复用或验证收益。

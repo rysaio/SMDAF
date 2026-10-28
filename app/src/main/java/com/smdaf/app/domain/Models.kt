@@ -1,0 +1,91 @@
+package com.smdaf.app.domain
+
+data class SubscriptionVideo(
+    val bvid: String,
+    val title: String,
+    val creatorName: String,
+    val creatorId: Long,
+    val coverUrl: String,
+    val publishedAtEpochSeconds: Long,
+    val durationText: String,
+)
+
+data class SearchVideo(
+    val bvid: String,
+    val title: String,
+    val creatorName: String,
+    val creatorId: Long,
+    val coverUrl: String,
+    val durationText: String,
+    val publishedAtEpochSeconds: Long,
+    val viewCount: Long,
+)
+
+data class VideoDetail(
+    val bvid: String,
+    val aid: Long,
+    val cid: Long,
+    val title: String,
+    val description: String,
+    val creatorName: String,
+    val creatorId: Long,
+    val creatorAvatar: String,
+    val publishedAtEpochSeconds: Long,
+    val durationSeconds: Long,
+    val coverUrl: String,
+)
+
+data class DiscussionComment(
+    val id: Long,
+    val author: String,
+    val text: String,
+    val likeCount: Long,
+    val createdAtEpochSeconds: Long,
+)
+
+enum class FilterReason {
+    EMPTY,
+    LOW_INFORMATION,
+    PROMOTION,
+    HOSTILE,
+    REPETITION,
+    DUPLICATE,
+}
+
+data class DroppedComment(
+    val commentId: Long,
+    val reason: FilterReason,
+)
+
+data class CommentFilterResult(
+    val kept: List<DiscussionComment>,
+    val dropped: List<DroppedComment>,
+) {
+    val rawCount: Int get() = kept.size + dropped.size
+}
+
+data class CommentSummary(
+    val text: String,
+    val sourceCount: Int,
+    val providerLabel: String,
+)
+
+data class SmdafSettings(
+    val aiEndpoint: String = "",
+    val aiModel: String = "",
+    val agentEnabled: Boolean = false,
+    val agentPort: Int = 8747,
+)
+
+data class FeedPage(
+    val videos: List<SubscriptionVideo>,
+    val hasMore: Boolean,
+    val nextOffset: String,
+)
+
+data class AppFailure(
+    val title: String,
+    val detail: String,
+    val recoverable: Boolean = true,
+)
+

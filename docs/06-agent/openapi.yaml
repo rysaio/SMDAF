@@ -1,0 +1,219 @@
+openapi: 3.1.0
+info:
+  title: SMDAF Local Agent API
+  version: 0.1.0
+  description: >
+    Loopback-only semantic tools for the SMDAF Android app. Start the Agent
+    Gateway in the app and forward port 8747 with adb before using this API.
+servers:
+  - url: http://127.0.0.1:8747
+security:
+  - bearerAuth: []
+paths:
+  /health:
+    get:
+      operationId: health
+      summary: Check whether the gateway is running
+      responses:
+        "200":
+          description: Gateway status
+  /v1/context:
+    get:
+      operationId: getAppContext
+      summary: Read current screen, login state and feed count
+      responses:
+        "200":
+          description: Application context
+  /v1/tools:
+    get:
+      operationId: listTools
+      summary: List the canonical semantic tool definitions
+      responses:
+        "200":
+          description: Tool definitions
+  /v1/tools/call:
+    post:
+      operationId: callTool
+      summary: Invoke a semantic tool by name
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name:
+                  type: string
+                  enum:
+                    - get_app_context
+                    - refresh_following
+                    - search_videos
+                    - get_video
+                    - open_video
+                    - get_filtered_comments
+                    - summarize_comments
+                    - navigate
+                arguments:
+                  type: object
+                  additionalProperties: true
+              additionalProperties: false
+      responses:
+        "200":
+          description: Tool result
+        "400":
+          description: Invalid arguments or unknown tool
+  /v1/search:
+    post:
+      operationId: searchVideos
+      summary: Search videos only after an explicit request
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [query]
+              properties:
+                query:
+                  type: string
+                  minLength: 1
+                page:
+                  type: integer
+                  minimum: 1
+                  maximum: 50
+                  default: 1
+              additionalProperties: false
+      responses:
+        "200":
+          description: Organic video search results
+  /v1/following/refresh:
+    post:
+      operationId: refreshFollowing
+      summary: Refresh videos from followed accounts
+      responses:
+        "200":
+          description: Refreshed subscription feed
+        "400":
+          description: Login required or upstream feed failure
+  /v1/video/open:
+    post:
+      operationId: openVideo
+      summary: Open a video in the app without loading comments
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BvidRequest"
+      responses:
+        "200":
+          description: Video opened
+  /v1/comments/filtered:
+    post:
+      operationId: readFilteredComments
+      summary: Explicitly read comments after local quality filtering
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bvid]
+              properties:
+                bvid:
+                  type: string
+                  pattern: "^BV[0-9A-Za-z]{8,}$"
+                pages:
+                  type: integer
+                  minimum: 1
+                  maximum: 3
+                  default: 1
+              additionalProperties: false
+      responses:
+        "200":
+          description: Filtered comments and filter counts
+  /v1/comments/summarize:
+    post:
+      operationId: summarizeComments
+      summary: Explicitly filter comments and call the configured AI service
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [bvid]
+              properties:
+                bvid:
+                  type: string
+                  pattern: "^BV[0-9A-Za-z]{8,}$"
+                focus:
+                  type: string
+                  maxLength: 200
+              additionalProperties: false
+      responses:
+        "200":
+          description: Comment information summary
+        "400":
+          description: AI is not configured or the request failed
+  /v1/navigate:
+    post:
+      operationId: navigate
+      summary: Switch to an allowed top-level screen
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [screen]
+              properties:
+                screen:
+                  type: string
+                  enum: [following, search, settings]
+              additionalProperties: false
+      responses:
+        "200":
+          description: Navigation accepted
+  /mcp:
+    post:
+      operationId: mcpJsonRpc
+      summary: MCP JSON-RPC endpoint
+      description: >
+        Handles initialize, ping, tools/list and tools/call for protocol
+        2025-06-18. The server is stateless and returns JSON responses.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        "200":
+          description: JSON-RPC response
+        "202":
+          description: Notification accepted
+    get:
+      operationId: mcpUnsupportedStream
+      summary: Server push is not supported
+      responses:
+        "405":
+          description: POST only
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: Token shown in SMDAF Agent Gateway settings.
+  schemas:
+    BvidRequest:
+      type: object
+      required: [bvid]
+      properties:
+        bvid:
+          type: string
+          pattern: "^BV[0-9A-Za-z]{8,}$"
+      additionalProperties: false
+

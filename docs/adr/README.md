@@ -1,0 +1,11 @@
+# 架构决策记录
+
+| ADR | 决策 | 状态 |
+| --- | --- | --- |
+| [0001](0001-subscription-feed-as-home.md) | 关注动态作为首页唯一内容来源 | accepted |
+| [0002](0002-native-media3-playback.md) | 使用原生 Media3，不使用网页播放器 | accepted |
+| [0003](0003-explicit-filtered-comments.md) | 评论显式读取并统一筛选 | accepted |
+| [0004](0004-loopback-agent-gateway.md) | 本机回环 Agent Gateway 与语义工具白名单 | accepted |
+
+ADR 只记录难以逆转、需要解释且存在真实取舍的决定。普通 UI 调整、依赖小版本变化和容易回滚的实现细节不单独建 ADR。
+
