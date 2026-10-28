@@ -18,7 +18,7 @@
 1. 将 `FollowingRepository`、搜索、播放、讨论与 Agent 工具视为业务能力入口，页面只订阅状态并发送用户意图。
 2. 把 B 站 DTO、Cookie、播放源等实现模型留在 `data` 区域，用领域模型作为跨层契约。
 3. 先在现有 `:app` 内保持 `core`、`domain`、`data`、`feature` 包边界；当边界拥有独立测试和复用场景，再映射为 Gradle 模块。
-4. 将网络同步、缓存与本地存储作为仓库内部策略，逐步为关注流引入离线优先能力。
+4. 将网络同步、缓存与本地存储作为仓库内部策略；v0.1 先使用进程内首屏状态，持久化缓存和离线能力进入独立范围。
 
 ### Android Architecture Samples
 
@@ -36,7 +36,7 @@
 
 ## 对照当前工程
 
-当前 `settings.gradle.kts` 只包含 `:app`；`app/src/main/java/com/smdaf/app` 已经按 `core`、`domain`、`data.*`、`feature.*`、`agent`、`navigation`、`ui` 划分。`app/build.gradle.kts` 集中声明 Compose、Media3、OkHttp、DataStore、WebKit 与测试依赖。现有 `docs/03-architecture/module-map.md` 已定义依赖方向和拆分条件，这与两个参考项目的增量演进方式一致。
+当前 `settings.gradle.kts` 只包含 `:app`；`app/src/main/java/com/smdaf/app` 已经按 `core`、`domain`、`data.*`、`feature.*`、`agent`、`navigation`、`ui` 划分。`app/build.gradle.kts` 集中声明 Compose、Media3、OkHttp、DataStore、WebKit 与测试依赖。现有 `docs/architecture/module-map.md` 已定义依赖方向和拆分条件，这与两个参考项目的增量演进方式一致。
 
 结合当前包名迁移，建议的承载关系保持如下形状：
 
@@ -47,10 +47,10 @@ app（组合根、Android 入口）
 ├── core
 │   ├── settings      SettingsStore
 │   └── security      SecretVault
-├── domain            领域模型与跨功能用例
+├── domain            跨功能领域模型
 ├── data
 │   ├── bilibili      接口、DTO、Cookie、播放解析
-│   ├── feed          关注流仓库与缓存
+│   ├── feed          关注流仓库与进程内状态
 │   ├── comments      讨论服务与本地筛选
 │   └── ai            OpenAI 兼容客户端
 ├── feature
@@ -66,7 +66,7 @@ app（组合根、Android 入口）
 └── ui                共享 Compose 组件、主题、格式化
 ```
 
-`agent` 复用仓库与服务的语义入口；`ui` 复用 `feature` 状态；`domain` 保存跨页面稳定的业务语言。这个形状承载当前单模块交付，也为未来的 Gradle 拆分保留清晰切口。
+`agent` 复用仓库与服务的语义入口；`feature` 复用 `ui` 的呈现组件；`ui` 只依赖 Compose 和领域显示模型；`domain` 保存跨页面稳定的业务语言。这个形状承载当前单模块交付，也为未来的 Gradle 拆分保留清晰切口。取舍见 [ADR-0005](../adr/0005-single-gradle-module-with-package-boundaries.md)。
 
 ## 分阶段结构推进
 
@@ -74,10 +74,11 @@ app（组合根、Android 入口）
 | --- | --- | --- |
 | S0 基线 | 固定包依赖方向，补齐架构边界图和组件责任表 | 编译、现有单测、模块地图同步 |
 | S1 纵切片 | 以 `Home`、`Search`、`Video`、`Settings` 为功能单元整理状态、事件和测试夹具 | 每个功能拥有 UI state、ViewModel 测试入口 |
-| S2 数据承载 | 为关注流与播放增加本地模型/缓存接口，保留 B 站适配器作为远端数据源 | 仓库读写契约、离线关注列表验收项 |
-| S3 Agent 边界 | 将 Gateway、工具描述、鉴权和审计聚合为独立 `agent` 组件，继续调用既有仓库 | 工具契约测试、协议冒烟记录 |
-| S4 模块评估 | 完成包名迁移后，以构建时间、测试隔离和复用需求评估 `:core:model`、`:data:comments` 等提取面 | Gradle 依赖图、迁移评估记录 |
-| S5 多变体 | 需要稳定设备演示和生产接口时加入 mock/prod 数据源变体 | 可重复的本地演示与真实接口验证 |
+| S2 数据契约 | 固定 B 站 DTO fixture，冻结首屏、内存状态、退出清理和分页延期语义 | 映射回归集、范围决策 |
+| S3 观看与讨论 | 抽出播放源选择契约，沉淀评论筛选语料 | 播放矩阵、筛选回归集 |
+| S4 Agent 边界 | 将 Gateway、工具描述、鉴权和审计聚合为独立 `agent` 组件，继续调用既有仓库 | 工具契约测试、协议冒烟记录 |
+| S5 模块评估 | 完成包名迁移后，以构建时间、测试隔离和复用需求评估 `:core:model`、`:data:comments` 等提取面 | Gradle 依赖图、迁移评估记录 |
+| S6 设备发布 | 连接真机完成登录、播放、后台与 Release 验证；按需引入运行数据源变体 | 设备证据、发布候选、可重复演示 |
 
 每一阶段沿着一个用户任务完成闭环，结构变化由可观测的测试、构建或复用收益驱动。
 
@@ -87,10 +88,10 @@ app（组合根、Android 入口）
 
 | 编号建议 | 决策主题 | 触发时机 |
 | --- | --- | --- |
-| ADR-0005 | 关注流缓存的 source-of-truth 与刷新策略 | S2 设计本地模型时 |
-| ADR-0006 | `:core:model` 与纯 Kotlin 数据模块的拆分面 | S4 首次 Gradle 拆分前 |
-| ADR-0007 | Agent Gateway 作为 app 内组件或独立库的发布边界 | 出现桌面/多宿主复用需求时 |
-| ADR-0008 | mock/prod 数据源与构建变体命名 | S5 引入第二套运行数据源时 |
+| ADR-0007 | 关注流缓存的 source of truth 与刷新策略 | 持久化缓存或离线能力进入范围时 |
+| ADR-0008 | `:core:model` 与纯 Kotlin 数据模块的拆分面 | S5 首次 Gradle 拆分前 |
+| ADR-0009 | Agent Gateway 作为 app 内组件或独立库的发布边界 | 出现桌面/多宿主复用需求时 |
+| ADR-0010 | mock/prod 数据源与构建变体命名 | S6 引入第二套运行数据源时 |
 
 ### Issue 候选
 
@@ -103,4 +104,4 @@ app（组合根、Android 入口）
 
 ## 结论
 
-SMDAF 当前的包结构已经承载了参考项目的核心思想：单 Activity/Compose UI、ViewModel 状态、仓库数据入口和纯领域模型。推进重点放在纵向功能闭环、可重复测试夹具和数据承载接口；Gradle 模块化沿稳定边界逐段提取，确保每次结构变化都带来明确的构建、复用或验证收益。
+SMDAF 当前的包结构已经承载了参考项目的核心思想：单 Activity/Compose UI、ViewModel 状态、仓库数据入口、共享 UI 和纯领域模型。推进重点放在纵向功能闭环、可重复测试夹具和数据契约；v0.1 继续使用内存首屏，Gradle 模块化沿稳定边界逐段提取，确保每次结构变化都带来明确的构建、复用或验证收益。

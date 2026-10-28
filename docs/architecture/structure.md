@@ -3,6 +3,7 @@
 ## 当前目录
 
 `app` 保持单 Gradle 模块，源码按运行职责和用户任务组织。目录承担稳定边界，Gradle 拆分跟随边界成熟度推进。
+这一阶段的模块策略见 [ADR-0005](../adr/0005-single-gradle-module-with-package-boundaries.md)。
 
 ```text
 app/src/main/java/com/smdaf/app/

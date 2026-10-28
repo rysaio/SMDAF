@@ -32,7 +32,7 @@
 | AI 服务 | 未验证 | 需要用户端点、模型与密钥 |
 | 外部 MCP 客户端 | 未验证 | 需要设备运行和 ADB 转发 |
 
-构建与测试证据见 `05-delivery/verification.md`。
+构建与测试证据见 `delivery/verification.md`。
 
 ## 尚未完成
 

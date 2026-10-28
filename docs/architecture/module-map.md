@@ -22,7 +22,7 @@
 | `navigation` | 顶层路由与返回栈 | 无 Android UI |
 | `agent.gateway` | HTTP/MCP 协议与鉴权 | agent.tools |
 | `agent.tools` | 工具白名单、调用与审计 | data、navigation、domain |
-| `ui` | 共享 Compose 组件、主题、显示格式化 | feature |
+| `ui` | 共享 Compose 组件、主题、显示格式化 | domain、Compose |
 
 ## 依赖方向
 

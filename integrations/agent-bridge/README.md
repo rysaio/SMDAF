@@ -11,10 +11,7 @@
 
 ## 环境变量
 
-| 变量 | 必填 | 说明 |
-| --- | --- | --- |
-| `SMDAF_TOKEN` | 是 | 应用设置中的 Agent Bearer Token |
-| `SMDAF_URL` | 否 | 默认 `http://127.0.0.1:8747/mcp` |
+变量定义见[根 README](../../README.md#cli-环境变量)。
 
 脚本只在 stderr 输出启动错误，不输出 Token 或请求正文。
 

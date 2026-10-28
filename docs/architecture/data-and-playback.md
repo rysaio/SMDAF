@@ -15,7 +15,7 @@
 | 评论 | reply 列表 | 当前匿名可用 | 只在显式操作时调用 |
 | 播放流 | player playurl | 匿名可取得部分清晰度 | DASH 与渐进流回退 |
 
-接口不是官方承诺的稳定合同。具体探测记录见 `04-research/api-probes.md`。
+接口不是官方承诺的稳定合同。具体探测记录见 `research/api-probes.md`。
 
 ## Cookie
 
@@ -31,6 +31,8 @@
 ## 关注流映射
 
 动态响应不同版本可能把列表放在 `items` 或 `cards`，因此适配器同时兼容两者。只有具备 `major.archive.bvid` 的视频动态会进入领域模型。
+
+v0.1 只请求首屏并在进程内保存列表，不暴露追加分页，也不持久化关注缓存。范围决策见 [ADR-0006](../adr/0006-first-page-in-memory-following.md)。
 
 没有进入模型的内容包括：
 

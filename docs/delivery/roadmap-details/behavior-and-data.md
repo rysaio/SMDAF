@@ -180,7 +180,7 @@ PlaybackResolver(playbackDataProvider).select(data)
 
 - 需求：F-03、N-01、N-08。
 - 依赖：WP-DATA-01。
-- 写入范围：ADR-0005、需求或计划的边界说明。
+- 写入范围：ADR-0006、需求或计划的边界说明。
 - 动作：明确首屏、内存状态、退出清理和未来分页触发条件。
 - 测试：不新增行为测试，以文档审阅和代码范围检查为证据。
 - 证据：accepted ADR 或明确延期记录。
@@ -383,10 +383,7 @@ R0 完整 JDK 与当前构建
 
 构建与测试证据统一使用：
 
-```powershell
-.\gradlew.bat :app:testDebugUnitTest --console=plain
-.\gradlew.bat :app:lintDebug :app:assembleDebug --console=plain
-```
+根 [README.md](../../README.md#构建与验证) 中的构建与验证命令。
 
 ## 11. R2/R3 退出条件
 

@@ -68,7 +68,7 @@ Agent 不能直接访问 Cookie、Token 存储或任意 UI。
 
 ## 当前模块策略
 
-v0.1 使用单 `:app` Gradle 模块，内部按 feature、data、domain、agent 分包。功能还处于快速验证期，过早拆分会增加构建和导航成本。模块边界已经通过包依赖方向表达，达到稳定发布节奏后可并行拆分 `:core:model`、`:data:bilibili`、`:feature:*` 和 `:agent:gateway`。
+v0.1 使用单 `:app` Gradle 模块，内部按 feature、data、domain、agent 分包。功能还处于快速验证期，过早拆分会增加构建和导航成本。模块边界已经通过包依赖方向表达，达到稳定发布节奏后可并行拆分 `:core:model`、`:data:bilibili`、`:feature:*` 和 `:agent:gateway`。该取舍与拆分条件见 [ADR-0005](../adr/0005-single-gradle-module-with-package-boundaries.md)。
 
 ## 质量属性
 

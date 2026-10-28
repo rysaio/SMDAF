@@ -43,17 +43,9 @@
 步骤：
 
 1. 安装或解压完整 JDK 21 到项目外的工具目录，或使用 `tools/` 下已忽略的本地目录。
-2. 新开 PowerShell，显式设置 `JAVA_HOME`。
-3. 验证 Java 与 `jlink` 均存在。
+2. 按根 `README.md` 配置用户级 Gradle JDK。
+3. 执行根 `README.md` 的 Java 与 `jlink` 验证命令。
 4. 记录具体发行版、版本号和路径。
-
-示例：
-
-```powershell
-$env:JAVA_HOME = '<完整 JDK 21 目录>'
-& "$env:JAVA_HOME\bin\java.exe" -version
-& "$env:JAVA_HOME\bin\jlink.exe" --version
-```
 
 完成证据：
 
@@ -65,15 +57,10 @@ $env:JAVA_HOME = '<完整 JDK 21 目录>'
 
 步骤：
 
-1. 先执行单测与编译，不先清理历史产物。
+1. 按根 `README.md` 执行测试、Lint 和 Debug 构建，不先清理历史产物。
 2. 三项命令均成功后，再决定是否需要额外的干净构建。
 3. 若出现 SDK XML 或重复 Platform 警告，记录完整警告并判断是否影响任务。
 4. 将当前日期、JDK、Gradle、AGP、Kotlin、SDK 和命令写入验证记录。
-
-```powershell
-$env:JAVA_HOME = '<完整 JDK 21 目录>'
-.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain
-```
 
 需要比较的产物：
 

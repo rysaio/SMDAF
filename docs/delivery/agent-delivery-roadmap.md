@@ -29,39 +29,7 @@ SMDAF 当前处于“功能纵切片已成形，交付证据不足”的阶段�
 
 ## 2. 采用的文档框架
 
-本路线采用“规格驱动开发 + 仓库约束 + 架构决策 + 证据门禁”的组合，而不是增加一套平行的大纲。
-
-| 层 | 本仓库载体 | 回答的问题 | 更新时机 |
-| --- | --- | --- | --- |
-| 仓库约束 | 根 `AGENTS.md`、`README.md` | 人和 Agent 必须遵守什么 | 工具、目录、边界变化 |
-| 产品契约 | `01-product/vision.md`、`requirements.md`、`journeys.md` | 为什么做、做什么、不做什么 | 需求或成功标准变化 |
-| 功能规格 | `01-product/specs/*`（R1 建立） | 每项能力在什么场景下如何被验收 | 需求或用户任务变化 |
-| 设计契约 | `02-design/*` | 用户如何完成任务 | 交互或视觉变化 |
-| 技术计划 | `03-architecture/*`、`05-delivery/architecture-roadmap.md` | 系统如何承载需求 | 边界或数据流变化 |
-| 决策记录 | `adr/*` | 难以逆转的选择及原因 | 取舍冻结时 |
-| 执行计划 | 本文 | 按什么顺序、以什么证据交付 | 每个阶段门完成后 |
-| 协议契约 | `06-agent/*` | 外部 Agent 能调用什么、结果如何 | 工具或协议变化 |
-| 验证证据 | `05-delivery/verification.md`、测试报告、设备记录 | 为什么可以认为已经完成 | 每次验证后 |
-
-工作流固定为：
-
-```text
-constitution
-  -> specify
-  -> clarify
-  -> plan
-  -> checklist
-  -> tasks
-  -> analyze
-  -> implement
-  -> converge
-```
-
-每项任务必须能回溯到需求 ID，并能指向一个可重复执行的验收证据。研究结论、旧构建结果和主观判断都不能替代当前证据。
-
-框架取舍与一手资料见
-[Agent 编程文档框架调研](../04-research/agent-documentation-frameworks-2026-10.md)。SMDAF
-复用现有产品、架构、ADR 和验收文档，不引入平行的 `.specify/` 事实来源。
+文档、规格、任务、测试和工程标准统一见 [docs/README.md](../README.md)。本文只维护阶段、状态、工作包和交付顺序。
 
 ### 阶段编号关系
 
@@ -166,15 +134,15 @@ constitution
 
 工作：
 
-- 明确 JDK 17 或 21 的完整发行版要求，不能只依赖 IDE 自带精简运行时。
-- 在 PowerShell 中显式设置 `JAVA_HOME` 后执行测试、Lint 和构建。
+- 按根 `README.md` 配置完整 JDK 17 或 21、Android SDK 和 Gradle 用户级设置。
+- 按根 `README.md` 的构建命令执行测试、Lint 和 Debug 构建。
 - 记录 SDK XML 版本警告是否影响构建，并消除路径或平台包不一致。
 - 用本次结果更新 `status.md` 与 `verification.md`，保留失败和成功条件。
 - 从新 Agent 会话确认实体 `AGENTS.md` 可被发现，且构建命令可执行。
 
 退出条件：
 
-- 新终端按 README 步骤可完成 `testDebugUnitTest`、`lintDebug`、`assembleDebug`。
+- 新终端按根 `README.md` 完成 `testDebugUnitTest`、`lintDebug`、`assembleDebug`。
 - 验证记录包含 JDK、Gradle、SDK、命令和日期。
 - 状态文档不再引用过期构建结果。
 
@@ -241,7 +209,7 @@ constitution
 
 工作：
 
-- 以 `tools` 定义作为唯一能力源，核对 `06-agent`、OpenAPI 和 stdio 适配器。
+- 以 `tools` 定义作为唯一能力源，核对 `agent`、OpenAPI 和 stdio 适配器。
 - 所有跨协议时间统一为 UTC ISO-8601；版本从 `BuildConfig.VERSION_NAME` 读取。
 - 未知工具参数返回 `invalid_argument`，OpenAPI 与运行时保持同一严格策略。
 - 建立工具发现、参数校验、鉴权、错误码、审计和 Token 轮换契约测试。
@@ -303,7 +271,7 @@ constitution
 | WP-05 播放与搜索修复 | R2 | WP-03 | 播放纯选择入口、搜索竞态修复 | 矩阵和竞态测试通过 |
 | WP-06 评论触发与 AI 测试 | R2 | WP-03 | 服务测试 | 显式触发与错误路径 |
 | WP-07 外部 DTO fixture | R3 | WP-00 | 脱敏样例与映射测试 | 所有领域对象和过滤规则 |
-| WP-08 范围冻结 | R3 | WP-07 | ADR 或明确延期记录 | 首屏、缓存、多分 P 语义一致 |
+| WP-08 范围冻结 | R3 | WP-07 | ADR-0006 accepted | 首屏、缓存、多分 P 语义一致 |
 | WP-09 评论语料回归 | R3 | WP-02 | 中文语料与统计 | 每类规则有样本 |
 | WP-10 Agent 契约测试 | R4 | WP-02 | 协议矩阵 | MCP、REST、stdio 一致 |
 | WP-11 外部客户端集成 | R4 | WP-10、WP-00 | 客户端配置与记录 | 真实工具发现和调用 |

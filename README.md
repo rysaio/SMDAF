@@ -1,5 +1,7 @@
 # SMDAF
 
+## 产品概览
+
 一个以“关注更新”为首页的 Android 哔哩哔哩客户端实验。
 
 SMDAF 不展示算法推荐、热搜、排行榜、直播、分区或相关推荐。视频使用原生 Media3 播放，不加载弹幕；评论默认隐藏，只在用户明确操作后抓取，并在展示或交给 AI 前经过本地质量筛选。应用还提供仅绑定本机回环地址的 Agent Gateway，供 OpenClaw、DSH、Codex 或其他支持 MCP/HTTP 的 Agent 调用白名单工具。
@@ -17,19 +19,75 @@ SMDAF 不展示算法推荐、热搜、排行榜、直播、分区或相关推�
 - 本机 Agent Gateway：MCP Streamable HTTP、通用 REST、stdio 适配器和白名单工具。
 - B 站 Cookie 由系统 WebView 管理；AI 密钥和 Agent Token 由 Android Keystore 加密。
 
-## 构建
+## 环境
 
-要求 JDK 17 或 21，以及 Android SDK Platform 36 和 Build Tools 36.0.0。
+支持 Windows 11、PowerShell 7 和完整 JDK 17 或 21。Android SDK 要求 Platform 36 和 Build Tools 36.0.0。Agent Bridge 使用 Python 3 标准库。
+
+### JDK
+
+在用户级 `%USERPROFILE%\.gradle\gradle.properties` 中固定 Gradle JDK：
+
+```properties
+org.gradle.java.home=<完整 JDK 目录，使用正斜杠>
+```
+
+设置 `GRADLE_USER_HOME` 后，配置文件位于 `%GRADLE_USER_HOME%\gradle.properties`。
+
+单次终端也可覆盖：
 
 ```powershell
-$env:JAVA_HOME = '<JDK 目录>'
+$env:JAVA_HOME = '<完整 JDK 目录>'
+& "$env:JAVA_HOME\bin\java.exe" -version
+& "$env:JAVA_HOME\bin\jlink.exe" --version
+```
+
+### Android SDK
+
+在 `local.properties` 中指定 SDK：
+
+```properties
+sdk.dir=<Android SDK 目录>
+```
+
+也可仅在当前终端设置：
+
+```powershell
 $env:ANDROID_HOME = '<Android SDK 目录>'
-.\gradlew.bat :app:assembleDebug
+```
+
+项目级 SDK 位于 `tools/android-sdk`，该目录已忽略。
+
+### CLI 环境变量
+
+| 变量 | 用途 | 必需性 |
+| --- | --- | --- |
+| `JAVA_HOME` | 当前终端使用的完整 JDK | 用户级 Gradle JDK 配置存在时可选 |
+| `ANDROID_HOME` | 当前终端使用的 Android SDK | `local.properties` 存在时可选 |
+| `GRADLE_USER_HOME` | Gradle 缓存和用户级配置目录 | 可选，默认 `%USERPROFILE%\.gradle` |
+| `SMDAF_TOKEN` | Agent Bridge 使用的 Bearer Token | stdio 接入时必填 |
+| `SMDAF_URL` | Agent Gateway MCP 地址 | 可选，默认 `http://127.0.0.1:8747/mcp` |
+
+## 构建与验证
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain
+```
+
+也可分别执行：
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest --console=plain
+.\gradlew.bat :app:lintDebug --console=plain
+.\gradlew.bat :app:assembleDebug --console=plain
 ```
 
 Debug APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。
 
-项目级 SDK 安装在 `tools/android-sdk`，该目录已忽略，不进入版本库。
+Agent Bridge 语法检查：
+
+```powershell
+python -m py_compile .\integrations\agent-bridge\smdaf_mcp_stdio.py
+```
 
 ## 使用 Agent Gateway
 
@@ -41,11 +99,22 @@ Debug APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。
 adb forward tcp:8747 tcp:8747
 ```
 
-4. 使用 `http://127.0.0.1:8747/mcp` 接入 MCP；或使用 `GET /v1/tools` 浏览 REST 能力。
-5. 每次请求携带 `Authorization: Bearer <Token>`。
+4. 配置 stdio 适配器变量并启动：
 
-详细接入见 [Agent 集成文档](docs/06-agent/integration.md)。
+```powershell
+$env:SMDAF_TOKEN = '<Token>'
+$env:SMDAF_URL = 'http://127.0.0.1:8747/mcp'
+python .\integrations\agent-bridge\smdaf_mcp_stdio.py
+```
 
+5. HTTP 客户端使用 `http://127.0.0.1:8747/mcp` 接入 MCP；或使用 `GET /v1/tools` 浏览 REST 能力。
+6. 每次请求携带 `Authorization: Bearer <Token>`。
+
+详细接入见 [Agent 集成文档](docs/agent/integration.md)。
+
+## 文档
+
+文档入口与规格、任务、测试、工程标准见 [docs/README.md](docs/README.md)。
 
 ## 重要限制
 

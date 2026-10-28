@@ -85,11 +85,7 @@
 
 ## 构建验收命令
 
-```powershell
-.\gradlew.bat :app:testDebugUnitTest
-.\gradlew.bat :app:lintDebug
-.\gradlew.bat :app:assembleDebug
-```
+环境配置与构建命令见根 [README.md](../../README.md#构建与验证)。
 
 最终报告必须记录命令、构建类型、设备/API 版本、测试日期与未验证项。
 
