@@ -46,19 +46,6 @@ adb forward tcp:8747 tcp:8747
 
 详细接入见 [Agent 集成文档](docs/06-agent/integration.md)。
 
-## 文档入口
-
-从 [文档地图](docs/README.md) 开始阅读。核心资料：
-
-- [产品愿景与边界](docs/01-product/vision.md)
-- [需求规格](docs/01-product/requirements.md)
-- [体验与视觉设计](docs/02-design/experience.md)
-- [架构总览](docs/03-architecture/overview.md)
-- [调研总结](docs/04-research/summary.md)
-- [重点风险](docs/05-delivery/risks.md)
-- [Agent 驱动交付路线](docs/05-delivery/agent-delivery-roadmap.md)
-- [实施状态](docs/05-delivery/status.md)
-- [ADR 索引](docs/adr/README.md)
 
 ## 重要限制
 

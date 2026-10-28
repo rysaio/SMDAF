@@ -10,24 +10,23 @@ SMDAF 是一个 Android 视频客户端。开始任务前依次阅读：
 
 ## 环境与验证
 
-当前环境是 Windows 11 和 PowerShell 7。使用完整 JDK 17 或 21，并显式设置 `JAVA_HOME`：
+当前环境是 Windows 11 和 PowerShell 7。使用完整 JDK 17 或 21。Gradle 使用的 JDK 通过用户级
+`%USERPROFILE%\.gradle\gradle.properties` 持久化，仓库不保存本机绝对路径：
+
+```properties
+org.gradle.java.home=<完整 JDK 目录，使用正斜杠>
+```
+
+完成用户级配置后，直接运行：
 
 ```powershell
-$env:JAVA_HOME = '<完整 JDK 目录>'
-& "$env:JAVA_HOME\bin\java.exe" -version
-& "$env:JAVA_HOME\bin\jlink.exe" --version
 .\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain
 ```
 
+需要单独核对 Java 环境时，调用该 JDK 的 `bin\java.exe` 和 `bin\jlink.exe`。仅在用户级配置缺失时，才为当次 CLI 设置 `JAVA_HOME`。
+
 Android SDK 路径由 `local.properties` 提供。
 
-## 文档规则
-
-- 审查、报告、计划等写Markdown文档
-- 临时文件放在项目工作目录内的独立临时文件夹中。
-- 需求变化先更新 `docs/01-product`，再同步架构、协议、任务和验收。
-- 架构取舍进入 `docs/adr`；日常实现细节留在代码或任务文档。
-- 实现完成后执行检查，核对需求、设计、计划任务与实际代码逻辑联系。并对验收通过作记录
 
 ## 工程规则
 
