@@ -26,6 +26,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.media3.common.AudioAttributes
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -70,7 +71,9 @@ fun NativeVideoPlayer(
     val player = remember(source, candidateIndex) {
         val dataSourceFactory = DefaultHttpDataSource.Factory()
             .setDefaultRequestProperties(source.headers)
-            .setAllowCrossProtocolRedirects(true)
+            .setAllowCrossProtocolRedirects(false)
+            .setConnectTimeoutMs(15_000)
+            .setReadTimeoutMs(20_000)
         val mediaSourceFactory = ProgressiveMediaSource.Factory(dataSourceFactory)
         val videoSource = mediaSourceFactory.createMediaSource(
             MediaItem.fromUri(candidates[candidateIndex]),
@@ -83,6 +86,8 @@ fun NativeVideoPlayer(
         } ?: videoSource
 
         ExoPlayer.Builder(context)
+            .setAudioAttributes(AudioAttributes.DEFAULT, true)
+            .setHandleAudioBecomingNoisy(true)
             .build()
             .apply {
                 setMediaSource(mediaSource)
