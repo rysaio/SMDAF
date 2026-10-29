@@ -1,8 +1,5 @@
 package com.smdaf.app.feature.settings
 
-import android.content.ClipData
-import android.content.ClipboardManager
-import android.content.Context
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
@@ -25,7 +21,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -35,11 +30,8 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -54,16 +46,13 @@ fun SettingsScreen(
     onLogin: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val context = LocalContext.current
     var endpoint by rememberSaveable { mutableStateOf("") }
     var model by rememberSaveable { mutableStateOf("") }
     var apiKey by rememberSaveable { mutableStateOf("") }
-    var portText by rememberSaveable { mutableStateOf(state.settings.agentPort.toString()) }
 
-    LaunchedEffect(state.settings.aiEndpoint, state.settings.aiModel, state.settings.agentPort) {
+    LaunchedEffect(state.settings.aiEndpoint, state.settings.aiModel) {
         endpoint = state.settings.aiEndpoint
         model = state.settings.aiModel
-        portText = state.settings.agentPort.toString()
     }
 
     Scaffold(
@@ -173,105 +162,9 @@ fun SettingsScreen(
                     }
                 }
             }
-            item {
-                SettingsSection("Agent Gateway") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = if (state.agentStatus.running) {
-                                    "运行中 · 127.0.0.1:${state.agentStatus.port}"
-                                } else {
-                                    "未启动"
-                                },
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (state.agentStatus.running) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.onSurfaceVariant
-                                },
-                            )
-                        }
-                        Switch(
-                            checked = state.settings.agentEnabled,
-                            onCheckedChange = viewModel::setAgentEnabled,
-                        )
-                    }
-                    if (state.agentStatus.error != null) {
-                        Text(
-                            text = state.agentStatus.error.orEmpty(),
-                            color = MaterialTheme.colorScheme.error,
-                            style = MaterialTheme.typography.bodySmall,
-                            modifier = Modifier.padding(top = 8.dp),
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.padding(top = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        OutlinedTextField(
-                            value = portText,
-                            onValueChange = { portText = it.filter(Char::isDigit) },
-                            label = { Text("端口") },
-                            singleLine = true,
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f),
-                        )
-                        OutlinedButton(onClick = { viewModel.setAgentPort(portText) }) {
-                            Text("应用端口")
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Text(
-                        text = "Token",
-                        style = MaterialTheme.typography.labelMedium,
-                    )
-                    Text(
-                        text = state.revealedAgentToken ?: "••••••••••••••••",
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.padding(top = 5.dp),
-                    )
-                    Row(
-                        modifier = Modifier.padding(top = 5.dp),
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        TextButton(onClick = viewModel::revealToken) { Text("显示") }
-                        TextButton(onClick = viewModel::hideToken) { Text("隐藏") }
-                        TextButton(onClick = viewModel::rotateToken) { Text("轮换") }
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            state.revealedAgentToken?.let {
-                                copyToClipboard(context, "Agent Token", it)
-                            }
-                        },
-                        enabled = state.revealedAgentToken != null,
-                    ) {
-                        Text("复制 Token")
-                    }
-                    Text(
-                        text = "adb forward tcp:${state.settings.agentPort} " +
-                            "tcp:${state.settings.agentPort}",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 12.dp),
-                    )
-                    Text(
-                        text = "MCP: http://127.0.0.1:${state.settings.agentPort}/mcp\n" +
-                            "REST 列表: GET /v1/tools",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
-            }
         }
     }
 }
-
 @Composable
 private fun SettingsSection(
     title: String,
@@ -287,9 +180,3 @@ private fun SettingsSection(
         content()
     }
 }
-
-private fun copyToClipboard(context: Context, label: String, value: String) {
-    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-    clipboard.setPrimaryClip(ClipData.newPlainText(label, value))
-}
-

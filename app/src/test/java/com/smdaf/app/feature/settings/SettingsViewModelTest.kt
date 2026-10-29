@@ -1,9 +1,9 @@
 package com.smdaf.app.feature.settings
 
-import com.smdaf.app.agent.gateway.AgentGatewayStatus
 import com.smdaf.app.data.bilibili.NavData
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.testing.MainDispatcherRule
+import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -26,18 +26,14 @@ class SettingsViewModelTest {
             settings = SmdafSettings(
                 aiEndpoint = "https://api.example.invalid/v1",
                 aiModel = "test-model",
-                agentPort = 9000,
             ),
             initialKey = "old-key",
         )
-        gateway.agentStatus.value = AgentGatewayStatus(running = true, port = 9000)
         val viewModel = viewModel(gateway, NavData(isLogin = true, uname = "测试用户"))
 
         advanceUntilIdle()
 
         assertEquals("test-model", viewModel.state.value.settings.aiModel)
-        assertEquals(9000, viewModel.state.value.settings.agentPort)
-        assertTrue(viewModel.state.value.agentStatus.running)
         assertTrue(viewModel.state.value.loggedIn)
         assertEquals("测试用户", viewModel.state.value.accountName)
         assertTrue(viewModel.state.value.hasAiKey)
@@ -88,50 +84,6 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `invalid port does not reach settings store`() = runTest {
-        val gateway = FakeSettingsGateway()
-        val viewModel = viewModel(gateway)
-        advanceUntilIdle()
-
-        viewModel.setAgentPort("80")
-        advanceUntilIdle()
-
-        assertEquals(0, gateway.savedPorts.size)
-        assertEquals("端口必须为 1024 到 65535", viewModel.state.value.message)
-    }
-
-    @Test
-    fun `valid port is stored`() = runTest {
-        val gateway = FakeSettingsGateway()
-        val viewModel = viewModel(gateway)
-        advanceUntilIdle()
-
-        viewModel.setAgentPort("9090")
-        advanceUntilIdle()
-
-        assertEquals(listOf(9090), gateway.savedPorts)
-        assertEquals(9090, gateway.settings.value.agentPort)
-        assertEquals("Agent 端口已更新", viewModel.state.value.message)
-    }
-
-    @Test
-    fun `token can be revealed hidden and rotated`() = runTest {
-        val gateway = FakeSettingsGateway(token = "token-old")
-        val viewModel = viewModel(gateway)
-        advanceUntilIdle()
-
-        viewModel.revealToken()
-        assertEquals("token-old", viewModel.state.value.revealedAgentToken)
-
-        viewModel.hideToken()
-        assertNull(viewModel.state.value.revealedAgentToken)
-
-        viewModel.rotateToken()
-        assertEquals("token-new", viewModel.state.value.revealedAgentToken)
-        assertEquals("token-new", gateway.token)
-    }
-
-    @Test
     fun `logout clears session and local account state`() = runTest {
         val gateway = FakeSettingsGateway()
         var clearCalls = 0
@@ -149,6 +101,46 @@ class SettingsViewModelTest {
         assertEquals("", viewModel.state.value.accountName)
     }
 
+    @Test
+    fun `saving ai config failure keeps original values`() = runTest {
+        val gateway = FakeSettingsGateway(
+            settings = SmdafSettings(
+                aiEndpoint = "https://old.example.invalid/v1",
+                aiModel = "old-model",
+            ),
+            initialKey = "old-key",
+        )
+        val viewModel = viewModel(gateway)
+        advanceUntilIdle()
+        gateway.saveAiError = IOException("设置存储不可用")
+
+        viewModel.saveAi(
+            "https://new.example.invalid/v1",
+            "new-model",
+            "new-key",
+        )
+        advanceUntilIdle()
+
+        assertEquals("https://old.example.invalid/v1", viewModel.state.value.settings.aiEndpoint)
+        assertEquals("old-model", viewModel.state.value.settings.aiModel)
+        assertEquals("old-key", gateway.apiKey)
+        assertEquals("设置存储不可用", viewModel.state.value.message)
+        assertTrue(viewModel.state.value.hasAiKey)
+
+        gateway.saveAiError = null
+        viewModel.saveAi(
+            "https://new.example.invalid/v1",
+            "new-model",
+            "new-key",
+        )
+        advanceUntilIdle()
+
+        assertEquals("https://new.example.invalid/v1", viewModel.state.value.settings.aiEndpoint)
+        assertEquals("new-model", viewModel.state.value.settings.aiModel)
+        assertEquals("new-key", gateway.apiKey)
+        assertEquals("AI 配置已保存在本机", viewModel.state.value.message)
+    }
+
     private fun viewModel(
         gateway: FakeSettingsGateway,
         account: NavData = NavData(),
@@ -161,20 +153,19 @@ class SettingsViewModelTest {
     private class FakeSettingsGateway(
         settings: SmdafSettings = SmdafSettings(),
         initialKey: String? = null,
-        var token: String = "token-old",
     ) : SettingsGateway {
         override val settings = MutableStateFlow(settings)
-        override val agentStatus = MutableStateFlow(AgentGatewayStatus())
         override val hasAiKey: Boolean
             get() = !apiKey.isNullOrBlank()
 
         var apiKey: String? = initialKey
+        var saveAiError: Throwable? = null
         var saveAiCalls = 0
         var putKeyCalls = 0
-        val savedPorts = mutableListOf<Int>()
 
         override suspend fun saveAi(endpoint: String, model: String) {
             saveAiCalls += 1
+            saveAiError?.let { throw it }
             this.settings.value = this.settings.value.copy(
                 aiEndpoint = endpoint,
                 aiModel = model,
@@ -186,20 +177,5 @@ class SettingsViewModelTest {
             this.apiKey = apiKey
         }
 
-        override suspend fun setAgentEnabled(enabled: Boolean) {
-            settings.value = settings.value.copy(agentEnabled = enabled)
-        }
-
-        override suspend fun setAgentPort(port: Int) {
-            savedPorts += port
-            settings.value = settings.value.copy(agentPort = port)
-        }
-
-        override fun getAgentToken(): String? = token
-
-        override fun rotateAgentToken(): String {
-            token = "token-new"
-            return token
-        }
     }
 }

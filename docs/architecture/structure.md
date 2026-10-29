@@ -27,11 +27,11 @@ app/src/main/java/com/smdaf/app/
 │   └── login/                  WebView 登录页面
 ├── navigation/                 路由与返回栈
 ├── agent/
-│   ├── gateway/                HTTP/MCP 服务与鉴权
-│   └── tools/                  工具描述、调用与审计
+│   ├── gateway/                休眠 HTTP/MCP 协议骨架
+│   └── tools/                  休眠 Provider 契约
 └── ui/                         主题、共享组件、显示格式化
 
-integrations/agent-bridge/      桌面端 stdio 适配器
+integrations/agent-bridge/      未接线的休眠 stdio 适配器
 ```
 
 ## 承载契约
@@ -42,15 +42,15 @@ integrations/agent-bridge/      桌面端 stdio 适配器
 | `data` | 仓库与外部服务适配 | `domain`、平台库 | 数据源或存储策略出现 |
 | `feature` | 用户任务状态与事件 | `di`、`data`、`domain`、`ui` | 一个完整用户任务 |
 | `ui` | 可复用 Compose 视觉部件 | Compose、`domain` 显示模型 | 两个功能共享呈现 |
-| `agent` | 语义工具和协议入口 | `data`、`navigation`、`domain` | 外部 Agent 接入 |
-| `di` | 对象组装与生命周期 | 所有运行时实现 | 应用启动 |
+| `agent` | 休眠协议骨架 | 仅 Agent 自身、JDK/kotlinx | Agent 功能暂停 |
+| `di` | 对象组装与生命周期 | 主应用运行时实现 | 应用启动 |
 
 ```text
 feature -> data -> external service / local platform
 feature -> domain
 feature -> ui
-agent  -> data + navigation + domain
-di     -> all concrete implementations
+agent  -> isolated (no application modules)
+di     -> main application implementations only
 domain -> pure Kotlin
 ```
 
@@ -63,7 +63,7 @@ domain -> pure Kotlin
 | 关注更新 | `HomeViewModel` | `FollowingRepository` | `feature/home` | 登录后只呈现关注视频 |
 | 主动搜索 | `SearchViewModel` | `BilibiliApi.search` | `feature/search` | 提交后请求并展示视频结果 |
 | 视频观看 | `VideoViewModel` | 详情、`PlaybackResolver`、`DiscussionService` | `feature/video` | 详情、原生播放、按需讨论闭环 |
-| 账号与设置 | `SettingsViewModel` | `SettingsStore`、`SecretVault`、`AgentGateway` | `feature/settings` | 配置、Token、网关状态可见 |
+| 账号与设置 | `SettingsViewModel` | `SettingsStore`、`SecretVault` | `feature/settings` | 账号与 AI 配置可用，无 Agent 入口 |
 | 登录 | WebView 状态 | `CookieManager` | `feature/login` | 登录态回到关注页并刷新 |
 
 ## Gradle 演进
@@ -71,5 +71,5 @@ domain -> pure Kotlin
 1. 当前阶段使用 `:app`，以包依赖和测试目录表达边界。
 2. `domain` 的模型与纯 Kotlin 规则拥有独立测试后，评估 `:core:model`。
 3. `data` 的 B 站适配与评论规则拥有复用宿主后，评估 `:data:bilibili`、`:data:comments`。
-4. Agent 需要桌面或第二宿主时，评估 `:agent:contract` 与 Android 网关实现。
+4. Agent 若恢复，先新增 ADR 并完成依赖反转，再评估独立 `:agent` 模块。
 5. 每次拆分保留同一领域模型和功能验收，先迁移依赖再调整目录。

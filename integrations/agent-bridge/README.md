@@ -1,21 +1,16 @@
 # SMDAF Agent Bridge
 
-`smdaf_mcp_stdio.py` 是仅使用 Python 标准库的 MCP stdio 适配器。它把逐行 JSON-RPC 转发给 Android 应用的 `POST /mcp`，适合 OpenClaw、DSH 或通用桌面 Agent 以 `command + args + env` 方式配置 MCP。
+状态：suspended
 
-## 前置条件
+当前 Android 应用没有 Agent Gateway、监听端口或 Token。这里的 stdio 脚本和
+`config.example.json` 只保留休眠设计，不能用于当前版本接入。
 
-1. 应用已打开 Agent Gateway。
-2. 电脑已连接 Android 设备。
-3. 已执行 `adb forward tcp:8747 tcp:8747`。
-4. 已从应用设置复制当前 Token。
+## 休眠代码测试
 
-## 环境变量
+测试使用本地 HTTP 替身，不需要 Android 设备，也不能证明当前应用存在 Agent 能力：
 
-变量定义见[根 README](../../README.md#cli-环境变量)。
+```powershell
+python -m unittest -v test_smdaf_mcp_stdio.py
+```
 
-脚本只在 stderr 输出启动错误，不输出 Token 或请求正文。
-
-## 配置
-
-将 `config.example.json` 中的脚本绝对路径和 Token 替换为实际值。使用不同端口的，同时修改 `SMDAF_URL` 和应用设置。
-
+恢复 Agent 前必须遵循根 README 和 ADR-0007 的隔离门禁。

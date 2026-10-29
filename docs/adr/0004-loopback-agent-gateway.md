@@ -1,6 +1,6 @@
 # 本机回环 Agent Gateway 与语义工具白名单
 
-状态：accepted
+状态：superseded by [ADR-0007](0007-suspend-and-isolate-agent.md)
 
 应用内提供默认关闭的 Agent Gateway，绑定 `127.0.0.1`，以 Bearer Token 鉴权，同时提供 MCP、REST 和 stdio 适配方式。外部 Agent 使用刷新关注、搜索、打开视频、读取筛选评论等语义工具，不获得 Cookie、播放 URL 或任意 UI 执行能力。
 

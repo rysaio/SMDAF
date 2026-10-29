@@ -1,0 +1,15 @@
+{
+  "bvid": "BV1AAAAAAA1",
+  "aid": 90001,
+  "cid": 80001,
+  "title": "视频一",
+  "desc": "简介",
+  "pic": "http://example.invalid/view.jpg",
+  "pubdate": 1700000000,
+  "duration": 200,
+  "owner": {
+    "mid": 10001,
+    "name": "作者甲",
+    "face": "//example.invalid/avatar.png"
+  }
+}

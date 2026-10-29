@@ -2,6 +2,7 @@ package com.smdaf.app.feature.search
 
 import com.smdaf.app.domain.SearchVideo
 import com.smdaf.app.testing.MainDispatcherRule
+import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
@@ -124,6 +125,61 @@ class SearchViewModelTest {
         assertEquals("second", viewModel.state.value.submittedQuery)
         assertTrue(viewModel.state.value.loading)
         assertNull(viewModel.state.value.error)
+    }
+
+    @Test
+    fun `empty result remains a completed search`() = runTest {
+        val viewModel = SearchViewModel { emptyList() }
+
+        viewModel.onQueryChange("没有结果")
+        viewModel.search()
+        advanceUntilIdle()
+
+        assertEquals("没有结果", viewModel.state.value.submittedQuery)
+        assertTrue(viewModel.state.value.hasSearched)
+        assertTrue(viewModel.state.value.results.isEmpty())
+        assertFalse(viewModel.state.value.loading)
+        assertNull(viewModel.state.value.error)
+    }
+
+    @Test
+    fun `failed search keeps query and exposes error`() = runTest {
+        val viewModel = SearchViewModel {
+            error("搜索服务暂不可用")
+        }
+
+        viewModel.onQueryChange("Compose")
+        viewModel.search()
+        advanceUntilIdle()
+
+        assertEquals("Compose", viewModel.state.value.submittedQuery)
+        assertTrue(viewModel.state.value.hasSearched)
+        assertTrue(viewModel.state.value.results.isEmpty())
+        assertFalse(viewModel.state.value.loading)
+        assertEquals("搜索服务暂不可用", viewModel.state.value.error)
+    }
+
+    @Test
+    fun `failed search can be submitted again`() = runTest {
+        var calls = 0
+        val viewModel = SearchViewModel {
+            calls += 1
+            if (calls == 1) throw IOException("搜索服务暂不可用")
+            listOf(video("retry-result"))
+        }
+
+        viewModel.onQueryChange("Compose")
+        viewModel.search()
+        advanceUntilIdle()
+        assertEquals("搜索服务暂不可用", viewModel.state.value.error)
+
+        viewModel.search()
+        advanceUntilIdle()
+
+        assertEquals(2, calls)
+        assertEquals("retry-result", viewModel.state.value.results.single().bvid)
+        assertNull(viewModel.state.value.error)
+        assertFalse(viewModel.state.value.loading)
     }
 
     private fun video(bvid: String) = SearchVideo(

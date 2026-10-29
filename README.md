@@ -4,7 +4,7 @@
 
 一个以“关注更新”为首页的 Android 哔哩哔哩客户端实验。
 
-SMDAF 不展示算法推荐、热搜、排行榜、直播、分区或相关推荐。视频使用原生 Media3 播放，不加载弹幕；评论默认隐藏，只在用户明确操作后抓取，并在展示或交给 AI 前经过本地质量筛选。应用还提供仅绑定本机回环地址的 Agent Gateway，供 OpenClaw、DSH、Codex 或其他支持 MCP/HTTP 的 Agent 调用白名单工具。
+SMDAF 不展示算法推荐、热搜、排行榜、直播、分区或相关推荐。视频使用原生 Media3 播放，不加载弹幕；评论默认隐藏，只在用户明确操作后抓取，并在展示或交给 AI 前经过本地质量筛选。
 
 > SMDAF 是非官方项目。它使用哔哩哔哩网页端当前可观测的接口行为，接口稳定性、账号权限和内容许可均不由本项目控制。
 
@@ -16,18 +16,27 @@ SMDAF 不展示算法推荐、热搜、排行榜、直播、分区或相关推�
 - 原生 DASH/渐进流播放，不加载弹幕、广告 UI 或相关推荐列表。
 - 评论默认不请求；手动展开后显示经本地规则筛选的评论。
 - 可选 OpenAI 兼容 AI 服务，对筛选后的评论生成结构化提炼。
-- 本机 Agent Gateway：MCP Streamable HTTP、通用 REST、stdio 适配器和白名单工具。
-- B 站 Cookie 由系统 WebView 管理；AI 密钥和 Agent Token 由 Android Keystore 加密。
+- B 站 Cookie 由系统 WebView 管理；AI 密钥由 Android Keystore 加密。
+- Agent 功能暂停并脱离生产装配，不显示设置入口、不启动监听端口，也不能调用其他应用模块。
 
 ## 环境与构建
 
 支持 Windows 11、PowerShell 7、完整 JDK 17/21、Android Platform 36、Build Tools
 36.0.0 和 Python 3。
 
-JDK 由用户级 `%USERPROFILE%\.gradle\gradle.properties` 指定：
+JDK 由用户级 `%USERPROFILE%\.gradle\gradle.properties` 指定给 Gradle daemon：
 
 ```properties
 org.gradle.java.home=<完整 JDK 目录，使用正斜杠>
+```
+
+当前 PowerShell 的 `JAVA_HOME` 也必须指向同一套 JDK 17/21；Wrapper 启动器不会
+只依据 `org.gradle.java.home` 切换自身 JVM。临时设置示例：
+
+```powershell
+$env:JAVA_HOME = '<完整 JDK 目录>'
+$env:Path = "$env:JAVA_HOME\bin;$env:Path"
+java -version
 ```
 
 Android SDK 由项目 `local.properties` 指定：
@@ -36,8 +45,7 @@ Android SDK 由项目 `local.properties` 指定：
 sdk.dir=<Android SDK 目录>
 ```
 
-Agent 直接执行下面一条命令；用户级 JDK 和项目 SDK 已配置时，不再导出
-`JAVA_HOME` 或 `ANDROID_HOME`：
+确认 `JAVA_HOME` 指向完整 JDK 后，执行：
 
 ```powershell
 .\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --offline --console=plain
@@ -46,45 +54,23 @@ Agent 直接执行下面一条命令；用户级 JDK 和项目 SDK 已配置时�
 依赖缓存不完整或新增依赖时去掉 `--offline`。Debug APK 输出到
 `app/build/outputs/apk/debug/app-debug.apk`。
 
-Agent Bridge 语法检查：
+## Agent 功能状态
 
-```powershell
-python -m py_compile .\integrations\agent-bridge\smdaf_mcp_stdio.py
-```
+Agent 代码仅作为隔离的休眠实现保留，不属于当前生产功能：
 
-Agent Bridge 使用的变量只有：
-
-| 变量 | 用途 |
-| --- | --- |
-| `SMDAF_TOKEN` | stdio 接入时的 Bearer Token |
-| `SMDAF_URL` | MCP 地址，默认 `http://127.0.0.1:8747/mcp` |
-
-## 使用 Agent Gateway
-
-1. 在应用“设置”中配置 AI 服务。
-2. 打开 Agent Gateway，显示并复制 Token。
-3. 手机连接电脑后执行：
-
-```powershell
-adb forward tcp:8747 tcp:8747
-```
-
-4. 配置 stdio 适配器变量并启动：
-
-```powershell
-$env:SMDAF_TOKEN = '<Token>'
-$env:SMDAF_URL = 'http://127.0.0.1:8747/mcp'
-python .\integrations\agent-bridge\smdaf_mcp_stdio.py
-```
-
-5. HTTP 客户端使用 `http://127.0.0.1:8747/mcp` 接入 MCP；或使用 `GET /v1/tools` 浏览 REST 能力。
-6. 每次请求携带 `Authorization: Bearer <Token>`。
-
-详细接入见 [Agent 集成文档](docs/agent/integration.md)。
+- 不进入 `AppContainer`，没有可启动入口或设置界面。
+- 不启动 HTTP/MCP 端口，不生成或读取 Agent Token。
+- Agent 包不得依赖数据、导航、功能页、依赖注入或应用容器。
+- 其他生产代码不得引用 Agent 包；边界由 JVM 架构测试持续检查。
+- `docs/agent` 与 `integrations/agent-bridge` 仅保留设计记录，不代表当前可用能力。
 
 ## 文档
 
 文档入口与规格、任务、测试、工程标准见 [docs/README.md](docs/README.md)。
+
+当前内部验证版本：`0.1.0-alpha.1`。版本记录见 [CHANGELOG.md](CHANGELOG.md)，
+归档步骤见 [版本流程](docs/delivery/version-workflow.md)，设备测试见
+[模拟器到实机验证流程](docs/delivery/device-validation.md)。
 
 ## 重要限制
 
@@ -92,7 +78,7 @@ python .\integrations\agent-bridge\smdaf_mcp_stdio.py
 - 哔哩哔哩接口没有面向本客户端的稳定公开合同，升级、风控或版权策略变化可能导致功能失效。
 - 应用不注入、拦截或移除视频画面中的创作者商业植入；它只保证不渲染平台广告组件。
 - 评论规则筛选能移除明显垃圾、攻击和重复内容，无法可靠识别反讽、规避写法和所有低质量讨论。
-- Agent Gateway 随应用进程运行，绑定 `127.0.0.1`。应用进程被系统终止后，Agent 接口同时停止。
+- Agent Gateway 当前暂停，不会在应用中提供任何监听端口或跨模块操作能力。
 
 本项目用于个人学习与个人客户端实验。使用前应自行核对哔哩哔哩最新用户协议、开发者规则和内容版权要求。
 

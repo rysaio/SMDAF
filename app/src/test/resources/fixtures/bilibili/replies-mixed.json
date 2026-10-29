@@ -1,0 +1,22 @@
+{
+  "replies": [
+    {
+      "rpid": 501,
+      "like": 9,
+      "ctime": 1700000200,
+      "member": {
+        "uname": "评论者甲"
+      },
+      "content": {
+        "message": "03:20 的操作步骤可以复现"
+      }
+    },
+    {
+      "rpid": 502,
+      "like": 0,
+      "content": {
+        "message": "字段残缺"
+      }
+    }
+  ]
+}

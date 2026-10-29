@@ -10,13 +10,17 @@
 
 - Home、Search、Video、Settings 已建立最小能力接缝。
 - `PlaybackResolver` 已委托纯选择入口，播放与 URL 安全矩阵现有 8 个测试。
-- `BilibiliApi` 把请求、响应解码和领域映射集中在同一个类中，缺少脱敏 fixture 和可直接测试的映射入口。
-- 当前 44 个 JVM 测试覆盖首页、搜索、视频、设置、AI、播放、登录、评论筛选和 Gateway；DTO 与审计仍缺测试。
+- `BilibiliApi` 保留网络职责，`BilibiliMappers` 承担纯 JSON 到领域映射；现有 6 个
+  脱敏 fixture 和 4 个映射测试。
+- `BilibiliApiTest` 覆盖登录失效、HTTP 状态、畸形响应和网络异常的稳定错误。
+- 改动前 44 个 JVM 测试提供全量基线；四类 ViewModel 当前 31 个定向测试覆盖
+  成功、加载、空、失败、重试与并发隔离。
 - 设置页退出已发布会话清理事件，首页会立即清空登录态、账号名和视频。
 - 搜索使用代次隔离旧请求，取消异常不再写成用户可见错误。
 - 视频使用独立的 `commentsLoaded` 状态；空结果收起后复用，失败可显式重试。
 
-结论：继续补齐外部数据 fixture、首页刷新并发和 Agent 契约。测试改造保持单 `:app`，不提前拆 Gradle 模块。
+结论：R2 行为矩阵已闭环；下一步补真实账号样本、设备网络断言和持续评论语料。
+测试改造保持单 `:app`，不提前拆 Gradle 模块。
 
 ## 2. 范围与不变量
 
@@ -26,7 +30,7 @@
 | 搜索由人发起 | 文本变化不请求；只有提交非空关键词才调用搜索 |
 | 页面自包含 | 视频详情和播放成功不出现相关推荐，视频页不继续拉取内容 |
 | 评论显式加载 | 打开视频、解析播放和展示详情都不调用评论接口 |
-| 先筛选再消费 | 原始评论不进入页面、AI 输入或 Agent 响应 |
+| 先筛选再消费 | 原始评论不进入页面或 AI 输入 |
 | 失败可解释 | 登录、关注、搜索、播放、评论和 AI 失败有不同状态或错误类别 |
 | 范围冻结 | v0.1 只加载关注首屏，不持久化关注缓存，只播放第一个分 P |
 
@@ -42,15 +46,15 @@
 
 | 需求 | 当前承载 | 已实现行为 | 主要缺口 |
 | --- | --- | --- | --- |
-| F-02、F-03 | `HomeViewModel`、`FollowingRepository` | 检查 nav，登录后刷新首屏，退出后同步清空 | 刷新并发策略、真实 fixture |
-| F-04、N-01 | `SearchViewModel`、`BilibiliApi.search` | 输入与提交分离，旧请求隔离，过滤联盟结果 | 失败/空结果与联盟 fixture |
+| F-02、F-03 | `HomeViewModel`、`FollowingRepository` | 首屏、空、失败保留、重试、退出与单请求已测试 | 真实账号 fixture 与设备时序 |
+| F-04、N-01 | `SearchViewModel`、`BilibiliApi.search` | 输入/提交分离、空结果、失败重试、竞态与联盟过滤已测试 | 真实数据与设备请求 |
 | F-05、N-01 | `VideoViewModel`、`PlaybackResolver` | 详情后解析 DASH 或 durl，选择矩阵已测试 | 失败分类、真机播放 |
 | F-06、N-02 | `VideoViewModel` | 初始加载只取详情和播放流，已有零调用测试 | 真机请求检查 |
 | F-07、N-09 | `VideoViewModel`、`DiscussionService`、`CommentQualityFilter` | 点击讨论才抓取，空结果复用，失败可重试 | 回归语料 |
 | F-08、F-09 | `AiCommentSummarizer`、`DiscussionService` | 只把 `selectForSummary` 后的评论交给 AI；请求与错误边界已测试 | 真实 AI 服务验证 |
-| F-12 | `SettingsViewModel` | 保存 AI 配置、显示/轮换 Token、刷新账号；状态与密钥动作已测试 | Android Keystore 真机验证 |
+| N-05 | `SettingsViewModel` | 保存 AI 配置、失败保留与重试、刷新账号；状态与密钥动作已测试 | Android Keystore 真机验证 |
 | N-05 | 各 ViewModel | 多数错误保存为字符串 | 错误类别与 UI 结果缺少矩阵 |
-| N-08 | Gradle 与测试依赖 | 已加入 `kotlinx-coroutines-test` | 继续补外部数据 fixture |
+| N-08 | Gradle 与测试依赖 | 已加入 `kotlinx-coroutines-test`、纯映射与 fixture | 干净检出与当前全量矩阵 |
 
 ## 4. 最小测试接缝
 
@@ -72,7 +76,7 @@
 HomeViewModel(accountReader, followingFeed)
 SearchViewModel(videoSearch)
 VideoViewModel(videoDetailReader, playbackProvider, discussionGateway)
-SettingsViewModel(settingsGateway, secretGateway, accountReader, agentStatus)
+SettingsViewModel(settingsGateway, secretGateway, accountReader)
 PlaybackResolver(playbackDataProvider).select(data)
 ```
 
@@ -98,6 +102,7 @@ PlaybackResolver(playbackDataProvider).select(data)
 
 ### WP-BH-02 首页状态转移
 
+- 状态：done。空、失败保留、重试与重复刷新均已测试。
 - 需求：F-02、F-03、N-05。
 - 依赖：WP-BH-01。
 - 写入范围：`feature/home`、相关测试。
@@ -108,6 +113,7 @@ PlaybackResolver(playbackDataProvider).select(data)
 
 ### WP-BH-03 搜索状态与竞态
 
+- 状态：done。空结果、失败重试、竞态和联盟映射均已测试。
 - 需求：F-04、N-01、N-05。
 - 依赖：WP-BH-01。
 - 写入范围：`feature/search`、相关测试。
@@ -118,6 +124,7 @@ PlaybackResolver(playbackDataProvider).select(data)
 
 ### WP-BH-04 视频与评论边界
 
+- 状态：done（JVM）。详情/播放失败、评论显式触发、空结果、并发与重试已覆盖。
 - 需求：F-05 至 F-08、N-02、N-05。
 - 依赖：WP-BH-01、WP-PLAY-01。
 - 写入范围：`feature/video`、`data/comments`、相关测试。
@@ -128,13 +135,14 @@ PlaybackResolver(playbackDataProvider).select(data)
 
 ### WP-BH-05 设置状态
 
-- 需求：F-09、F-12、F-13、N-05。
+- 状态：partial。保存失败与重试已覆盖；Keystore 真机验证待补。
+- 需求：F-09、F-13、N-05。
 - 依赖：WP-BH-01。
 - 写入范围：`feature/settings`、相关测试。
-- 动作：覆盖配置保存、密钥存在性、端口校验、Token 操作和账号退出；保存失败进入可行动消息。
+- 动作：覆盖配置保存、密钥存在性、保存失败重试和账号退出。
 - 测试：SET01 至 SET10。
 - 证据：内存 fake 前后状态、敏感值是否暴露。
-- 风险：测试把真实 Token 写入 fixture。所有测试值必须是固定占位符。
+- 风险：测试把真实 AI Key 写入 fixture。所有测试值必须是固定占位符。
 
 ### WP-PLAY-01 播放选择矩阵
 
@@ -158,6 +166,7 @@ PlaybackResolver(playbackDataProvider).select(data)
 
 ### WP-DATA-01 B 站 fixture 与纯映射
 
+- 状态：partial。nav、关注、搜索、详情和评论最小样例已闭环；真实账号样本待补。
 - 需求：F-02 至 F-07、N-01、N-09。
 - 依赖：R0。
 - 写入范围：`data/bilibili` 小型映射对象、`app/src/test/resources/fixtures/bilibili/`、映射测试。
@@ -168,6 +177,7 @@ PlaybackResolver(playbackDataProvider).select(data)
 
 ### WP-DISC-01 评论语料回归
 
+- 状态：partial。7 个测试覆盖原因、误杀保护与摘要上限；真实语料持续扩充。
 - 需求：F-07、F-08、N-09。
 - 依赖：R0；先记录当前规则版本的基线样本。
 - 写入范围：评论测试语料和测试。
@@ -238,9 +248,9 @@ PlaybackResolver(playbackDataProvider).select(data)
 | SET02 | 输入端点、模型和新 Key | 保存 | 设置与 Key 分别写入，`hasAiKey=true` | fake 写入记录 |
 | SET03 | 已有 Key，保存时 Key 留空 | 保存 | 端点和模型更新，旧 Key 保留 | Key fake 状态 |
 | SET04 | 已有 Key | 清除 Key | Key 删除，`hasAiKey=false` | fake 状态 |
-| SET05 | 端口非法 | 保存端口 | 不调用设置写入，显示范围提示 | 写入次数 |
-| SET06 | 端口合法 | 保存端口 | 写入正确端口并显示成功消息 | fake 状态 |
-| SET07 | Token 已存在 | 显示、隐藏、轮换 | 仅在显示态暴露；轮换后旧值失效 | 状态与 Token 返回值 |
+| SET05 | AI 设置写入失败 | 保存 | 保留原配置并显示可行动错误 | 写入前后、错误消息 |
+| SET06 | 写入失败后故障恢复 | 再次保存 | 新配置和 Key 正确生效 | fake 状态 |
+| SET07 | 打开设置 | 检查状态 | 不存在 Agent 端口、Token 或 Gateway 状态 | 类型与 UI 编译 |
 | SET08 | Gateway 启动失败 | 接收状态 | 显示运行失败和错误原因，不假装运行中 | 最终状态 |
 | SET09 | 设置存储失败 | 保存 | 显示可行动错误，保留原配置 | 错误状态、写入前后 |
 | SET10 | 已登录 | 退出账号 | Cookie/关注流清理，登录和账号名同步为空 | 跨页面状态 |
@@ -273,7 +283,8 @@ PlaybackResolver(playbackDataProvider).select(data)
 
 ## 7. 数据 fixture 契约
 
-文件建议放在 `app/src/test/resources/fixtures/`。fixture 使用固定假 BVID、假用户名、`example.invalid` 图片域名，不包含 Cookie、Token、真实账号 ID 或签名播放 URL。
+文件建议放在 `app/src/test/resources/fixtures/`。fixture 使用固定假 BVID、假用户名、
+`example.invalid` 图片域名，不包含 Cookie、AI Key、真实账号 ID 或签名播放 URL。
 
 | Fixture | 必须覆盖 | 断言重点 |
 | --- | --- | --- |
@@ -383,7 +394,7 @@ R0 完整 JDK 与当前构建
 
 构建与测试证据统一使用：
 
-根 [README.md](../../README.md#构建与验证) 中的构建与验证命令。
+根 [README.md](../../README.md#环境与构建) 中的构建与验证命令。
 
 ## 11. R2/R3 退出条件
 

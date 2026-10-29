@@ -73,8 +73,6 @@ data class CommentSummary(
 data class SmdafSettings(
     val aiEndpoint: String = "",
     val aiModel: String = "",
-    val agentEnabled: Boolean = false,
-    val agentPort: Int = 8747,
 )
 
 data class FeedPage(

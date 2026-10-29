@@ -20,7 +20,9 @@
 
 **账号操作靠登录态与工具函数。** 扫码后保存 `SESSDATA` 等 Cookie，工具携带登录态请求 B 站；写入操作附带 `bili_jct` 对应的 CSRF，部分接口使用 WBI 签名。模型选择工具、填写参数，程序执行请求。可直接对照[扫码源码](https://github.com/Alterssss/dsh-bili-whale/blob/main/lib/auth.js)、[评论源码](https://github.com/Alterssss/dsh-bili-whale/blob/main/tools/commands/comment.mjs)与 [Bili Toolkit API 封装](https://github.com/hxtx-hi/dsh-bili-toolkit/blob/master/src/bilibili-api.ts)。
 
-[Bili Toolkit](https://github.com/hxtx-hi/dsh-bili-toolkit)还实现了点赞、投币、收藏和关注。这种按动作封装工具的方式与 SMDAF 现有 `AgentToolRegistry` 相配，应用内模型可以复用当前搜索、播放和讨论入口完成多步任务。
+[Bili Toolkit](https://github.com/hxtx-hi/dsh-bili-toolkit)还实现了点赞、投币、
+收藏和关注。这类按动作封装工具的设计可供未来研究，但 SMDAF 当前已按 ADR-0007
+移除应用操作型 ToolRegistry。
 
 “自己刷”来自程序调度。[whale 调度器](https://github.com/Alterssss/dsh-bili-whale/blob/main/lib/scheduler.js)检查计划后向会话投递任务。“看懂”来自提供给模型的内容材料，[debrief 源码](https://github.com/Alterssss/dsh-bili-whale/blob/main/tools/commands/debrief.mjs)组合字幕和抽帧。DeepSeek 当前官方已支持 [`deepseek-flash` 图像输入](https://api-docs.deepseek.com/guides/vision)，手机可直接发送采样画面。
 
@@ -40,7 +42,9 @@
 
 短期可用 DSHBox 或 Operit 尝试调用 SMDAF 的 `http://127.0.0.1:8747/mcp`，携带设置页 Token；REST `/v1/tools/call` 也可用于验证。两个应用同机运行，直接访问手机回环地址，省去电脑端 `adb forward`。这是基于现有协议提出的接入方案，下一步用真机确认客户端传输支持和后台切换。
 
-日常版本建议在 SMDAF 增加对话入口和 Kotlin `AgentRunner`。现有 [AgentToolRegistry](../../app/src/main/java/com/smdaf/app/agent/tools/AgentToolRegistry.kt)已经提供搜索和打开视频等工具：把定义转换成模型的 `tools` 参数，收到 `tool_calls` 后直接调用 Kotlin 函数，将结果追加为 `role=tool` 消息，继续请求至任务完成。这与 [DeepSeek 官方示例](https://api-docs.deepseek.com/guides/tool_calls)一致。当前 AI 客户端处理评论提炼，完整工具循环是本次建议新增的部分。
+日常版本讨论过在 SMDAF 增加对话入口和 Kotlin `AgentRunner`，但当前产品已按
+ADR-0007 暂停 Agent 并移除生产操作 Provider。未来恢复前必须先完成独立宿主接口和
+权限评审，不能直接复用应用内跨模块操作。
 
 刷 B 站项目值得移植的经验是**先轻读、再按需深读**：先看关注更新的标题与简介，用户选中后读取带时间戳字幕，必要时补几张画面。字幕工具是当前内容理解的优先增量。保存 BV 号和简短任务记录，可以复用已经读过的内容；评论沿用用户显式请求的入口。
 

@@ -1,6 +1,19 @@
 # Agent Gateway 与安全
 
-## 设计目标
+状态：suspended。当前生产应用不创建 Agent Gateway，不显示设置入口，不启动监听端口，
+也不提供关注、搜索、导航、评论或 AI 的 Agent 调用路径。
+
+以下内容仅保留休眠协议和安全调研，用于未来独立实现参考，不代表当前可用能力。
+
+## 最终边界
+
+- Agent 包不得依赖应用的数据、导航、功能页、依赖注入或容器。
+- 其他生产包不得引用 Agent 包。
+- 当前版本不生成 Agent Token，不开放 HTTP/MCP/stdio 接入。
+- 启动时清理除 AI Key 外的历史秘密，移除旧版本可能遗留的 Agent Token。
+- `app/src/test/.../AgentBoundaryTest` 检查上述依赖方向。
+
+## 历史设计目标
 
 让 OpenClaw、DSH 或其他 Agent 发现并操作 SMDAF 的语义能力，同时避免开放任意页面执行、原始 Cookie 或无边界的设备控制。
 
@@ -14,18 +27,21 @@
 
 ## 网络与鉴权
 
+以下是未来恢复时的候选约束，当前均未启动：
+
 - 默认关闭。
 - 绑定 `127.0.0.1`，不监听 `0.0.0.0`。
-- 所有能力请求要求 `Authorization: Bearer <Token>`。
-- Token 使用 SecureRandom 生成，Keystore 加密保存，可在设置中轮换。
-- 请求头含 `Origin` 时，仅接受 localhost 来源。
-- 请求体上限 1 MiB，请求头上限 32 KiB，Socket 超时 15 秒。
-- 不启用 CORS 响应头。
+- 未来若恢复，所有能力请求必须要求 Bearer Token。
+- 未来 Token 设计使用 SecureRandom 生成、Keystore 加密保存并可轮换；当前不生成。
+- 未来请求头含 Origin 时仅接受 localhost；当前没有可达请求。
+- 未来仍需请求体和请求头限制及 Socket 超时。
 - 不接受任意 URL、脚本、点击坐标或文件路径参数。
 
 电脑端连接手机时使用 `adb forward`。这把 Android 设备回环端口映射到电脑回环端口，不要求手机监听局域网。
 
 ## 工具白名单
+
+下表是休眠语义记录，当前没有生产 Provider 注册这些工具。
 
 | 工具 | 类型 | 说明 |
 | --- | --- | --- |
@@ -55,12 +71,12 @@
 
 | 威胁 | 缓解 |
 | --- | --- |
-| 局域网其他设备直接连接 | 只绑定回环地址 |
-| 恶意网页通过浏览器访问 localhost | 校验 Origin、Bearer Token、无 CORS |
-| 电脑上其他本地进程探测 | 默认关闭、随机 Token、可轮换 |
+| 局域网其他设备直接连接 | 当前不启动端口；未来仍只绑定回环地址 |
+| 恶意网页通过浏览器访问 localhost | 当前无可达端口；未来恢复需 Origin、Bearer Token、无 CORS |
+| 电脑上其他本地进程探测 | 当前不监听；未来恢复需默认关闭、随机 Token、可轮换 |
 | 日志泄漏密钥 | 不记录 Authorization、Cookie、正文密钥 |
-| Agent 越权点击或读取任意页面 | 语义工具白名单，无脚本/坐标能力 |
-| Agent 触发评论自动抓取 | 评论是单独工具，不跟随 `open_video` |
+| Agent 越权跨模块操作 | 当前 Agent 完全脱离生产装配；未来禁止直接恢复跨模块写操作 |
+| Agent 触发评论自动抓取 | 当前无 Agent 路由；未来也不得自动触发评论 |
 | 应用被休眠后端口残留 | 进程终止即关闭 Socket；设置关闭立即 close |
 
 ## 审计

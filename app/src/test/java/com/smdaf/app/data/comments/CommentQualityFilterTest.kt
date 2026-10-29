@@ -74,6 +74,44 @@ class CommentQualityFilterTest {
         assertTrue(result.dropped.any { it.commentId == 1L })
     }
 
+    @Test
+    fun `drops empty zero width and emoji only comments`() {
+        val result = filter.filter(
+            listOf(
+                comment(1, ""),
+                comment(2, "\u200B\uFEFF"),
+                comment(3, "[大笑][笑哭]"),
+            ),
+        )
+
+        assertTrue(result.kept.isEmpty())
+        assertEquals(3, result.dropped.count { it.reason == FilterReason.EMPTY })
+    }
+
+    @Test
+    fun `keeps legitimate links and concrete experience`() {
+        val result = filter.filter(
+            listOf(
+                comment(1, "我在 Pixel 8 实测 https://example.invalid/docs 可以复现"),
+                comment(2, "第 2 章安装命令少了 JDK 21 参数，补上后正常"),
+            ),
+        )
+
+        assertEquals(2, result.kept.size)
+        assertTrue(result.dropped.isEmpty())
+    }
+
+    @Test
+    fun `summary selection enforces default and hard limits`() {
+        val comments = (1L..100L).map { id ->
+            comment(id, "第 $id 章按步骤实测，版本不匹配会报错")
+        }
+
+        assertEquals(60, filter.selectForSummary(comments).size)
+        assertEquals(80, filter.selectForSummary(comments, limit = 100).size)
+        assertEquals(1, filter.selectForSummary(comments, limit = 0).size)
+    }
+
     private fun comment(
         id: Long,
         text: String,

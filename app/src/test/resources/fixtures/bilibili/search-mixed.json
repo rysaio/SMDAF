@@ -1,0 +1,32 @@
+{
+  "result": [
+    {
+      "type": "video",
+      "bvid": "BV1AAAAAAA1",
+      "title": "<em class=\"keyword\">Compose</em> &amp; state",
+      "author": "作者甲",
+      "mid": 10001,
+      "pic": "//example.invalid/cover.jpg",
+      "duration": "03:20",
+      "pubdate": 1700000000,
+      "play": 42,
+      "is_union_video": 0
+    },
+    {
+      "type": "video",
+      "bvid": "BV1UNION001",
+      "title": "联盟推广",
+      "author": "推广方",
+      "mid": 20002,
+      "is_union_video": 1
+    },
+    {
+      "type": "video",
+      "bvid": "",
+      "title": "缺少编号"
+    }
+  ],
+  "page": 1,
+  "numPages": 2,
+  "numResults": 3
+}

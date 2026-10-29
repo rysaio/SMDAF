@@ -15,7 +15,7 @@
 
 对 SMDAF 的直接启发：
 
-1. 将 `FollowingRepository`、搜索、播放、讨论与 Agent 工具视为业务能力入口，页面只订阅状态并发送用户意图。
+1. 将 `FollowingRepository`、搜索、播放和讨论视为业务能力入口，页面只订阅状态并发送用户意图。
 2. 把 B 站 DTO、Cookie、播放源等实现模型留在 `data` 区域，用领域模型作为跨层契约。
 3. 先在现有 `:app` 内保持 `core`、`domain`、`data`、`feature` 包边界；当边界拥有独立测试和复用场景，再映射为 Gradle 模块。
 4. 将网络同步、缓存与本地存储作为仓库内部策略；v0.1 先使用进程内首屏状态，持久化缓存和离线能力进入独立范围。
@@ -61,12 +61,14 @@ app（组合根、Android 入口）
 │   └── login         LoginScreen
 ├── navigation        顶层路由与返回栈
 ├── agent
-│   ├── gateway       Gateway、协议和鉴权
-│   └── tools         工具注册和审计
+│   ├── gateway       休眠协议骨架
+│   └── tools         休眠 Provider 契约
 └── ui                共享 Compose 组件、主题、格式化
 ```
 
-`agent` 复用仓库与服务的语义入口；`feature` 复用 `ui` 的呈现组件；`ui` 只依赖 Compose 和领域显示模型；`domain` 保存跨页面稳定的业务语言。这个形状承载当前单模块交付，也为未来的 Gradle 拆分保留清晰切口。取舍见 [ADR-0005](../adr/0005-single-gradle-module-with-package-boundaries.md)。
+`agent` 与生产模块双向隔离；`feature` 复用 `ui` 的呈现组件；`ui` 只依赖 Compose
+和领域显示模型；`domain` 保存跨页面稳定的业务语言。该边界见
+[ADR-0007](../adr/0007-suspend-and-isolate-agent.md)。
 
 ## 分阶段结构推进
 
@@ -76,7 +78,7 @@ app（组合根、Android 入口）
 | S1 纵切片 | 以 `Home`、`Search`、`Video`、`Settings` 为功能单元整理状态、事件和测试夹具 | 每个功能拥有 UI state、ViewModel 测试入口 |
 | S2 数据契约 | 固定 B 站 DTO fixture，冻结首屏、内存状态、退出清理和分页延期语义 | 映射回归集、范围决策 |
 | S3 观看与讨论 | 抽出播放源选择契约，沉淀评论筛选语料 | 播放矩阵、筛选回归集 |
-| S4 Agent 边界 | 将 Gateway、工具描述、鉴权和审计聚合为独立 `agent` 组件，继续调用既有仓库 | 工具契约测试、协议冒烟记录 |
+| S4 Agent 隔离 | 将 Agent 从生产容器、设置和依赖图中移除 | 双向边界测试、真机无端口证据 |
 | S5 模块评估 | 完成包名迁移后，以构建时间、测试隔离和复用需求评估 `:core:model`、`:data:comments` 等提取面 | Gradle 依赖图、迁移评估记录 |
 | S6 设备发布 | 连接真机完成登录、播放、后台与 Release 验证；按需引入运行数据源变体 | 设备证据、发布候选、可重复演示 |
 
@@ -88,17 +90,17 @@ app（组合根、Android 入口）
 
 | 编号建议 | 决策主题 | 触发时机 |
 | --- | --- | --- |
-| ADR-0007 | 关注流缓存的 source of truth 与刷新策略 | 持久化缓存或离线能力进入范围时 |
-| ADR-0008 | `:core:model` 与纯 Kotlin 数据模块的拆分面 | S5 首次 Gradle 拆分前 |
-| ADR-0009 | Agent Gateway 作为 app 内组件或独立库的发布边界 | 出现桌面/多宿主复用需求时 |
-| ADR-0010 | mock/prod 数据源与构建变体命名 | S6 引入第二套运行数据源时 |
+| ADR-0011 | 关注流缓存的 source of truth 与刷新策略 | 持久化缓存或离线能力进入范围时 |
+| ADR-0012 | `:core:model` 与纯 Kotlin 数据模块的拆分面 | S5 首次 Gradle 拆分前 |
+| ADR-0013 | Agent 恢复时的独立宿主与权限边界 | 正式恢复 Agent 前 |
+| ADR-0014 | mock/prod 数据源与构建变体命名 | S6 引入第二套运行数据源时 |
 
 ### Issue 候选
 
 - 为 `HomeViewModel`、`SearchViewModel`、`VideoViewModel`、`SettingsViewModel` 建立状态转移与事件测试夹具。
 - 为 B 站 DTO 到领域模型的映射补充固定 JSON fixture，记录字段变更时的兼容决策。
 - 为播放解析器建立 DASH、渐进流、备用 URL 的纯 JVM 选择矩阵。
-- 为 Agent 工具登记表建立协议级契约测试，覆盖工具描述、鉴权和错误语义。
+- 持续检查生产包不引用 Agent、Agent 包不引用应用模块。
 - 评估关注流分页、缓存失效和退出登录清理所需的本地存储接口。
 - 在首次多模块迁移前采集 Gradle 构建时间、测试耗时和依赖图基线。
 

@@ -6,6 +6,7 @@ import com.smdaf.app.data.bilibili.NavData
 import com.smdaf.app.data.feed.FollowingState
 import com.smdaf.app.di.AppContainer
 import com.smdaf.app.domain.SubscriptionVideo
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -41,6 +42,7 @@ class HomeViewModel(
     private val mutableState = MutableStateFlow(HomeUiState())
     val state: StateFlow<HomeUiState> = mutableState.asStateFlow()
     private var refreshGeneration = 0L
+    private var refreshJob: Job? = null
 
     init {
         viewModelScope.launch {
@@ -51,6 +53,8 @@ class HomeViewModel(
         viewModelScope.launch {
             sessionCleared.collect {
                 refreshGeneration += 1
+                refreshJob?.cancel()
+                refreshJob = null
                 mutableState.value = HomeUiState(checkingAccount = false)
             }
         }
@@ -58,8 +62,9 @@ class HomeViewModel(
     }
 
     fun refresh() {
+        if (refreshJob?.isActive == true) return
         val generation = ++refreshGeneration
-        viewModelScope.launch {
+        refreshJob = viewModelScope.launch {
             mutableState.update {
                 it.copy(checkingAccount = it.videos.isEmpty(), error = null)
             }

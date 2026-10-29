@@ -4,13 +4,13 @@
 
 | 模块 | 当前职责 |
 | --- | --- |
-| `:app` | Android 入口、Compose UI、ViewModel、数据适配、播放与 Agent Gateway |
+| `:app` | Android 入口、Compose UI、ViewModel、数据适配与播放；Agent 休眠未接线 |
 
 ## 包结构
 
 | 包 | 职责 | 允许依赖 |
 | --- | --- | --- |
-| `di` | AppContainer、ViewModel 工厂、共享实例组装 | data、domain、navigation、agent |
+| `di` | AppContainer、ViewModel 工厂、共享实例组装 | data、domain、navigation |
 | `core.settings` | DataStore 设置 | domain |
 | `core.security` | Android Keystore 密钥 | 平台 API |
 | `domain` | 领域模型，不依赖 Android UI | 无 |
@@ -20,8 +20,8 @@
 | `data.feed` | 关注流状态与刷新 | domain、bilibili |
 | `feature.*` | 页面、ViewModel 状态与用户意图 | di、domain、data、ui |
 | `navigation` | 顶层路由与返回栈 | 无 Android UI |
-| `agent.gateway` | HTTP/MCP 协议与鉴权 | agent.tools |
-| `agent.tools` | 工具白名单、调用与审计 | data、navigation、domain |
+| `agent.gateway` | 休眠 HTTP/MCP 协议骨架 | agent.tools、平台 JDK/kotlinx |
+| `agent.tools` | 休眠 Provider 契约与异常类型 | 无应用模块依赖 |
 | `ui` | 共享 Compose 组件、主题、显示格式化 | domain、Compose |
 
 ## 依赖方向
@@ -29,12 +29,13 @@
 ```text
 feature -> data/domain/ui
 feature.video -> player -> PlaybackSource
-agent.gateway -> agent.tools -> data/domain/navigation
+agent.gateway -> agent.tools
 di -> composition root
 domain -> no Android dependency
 ```
 
-`domain` 不引用 Compose、OkHttp 或 WebView。`ui` 不解析 B 站 JSON。`agent.tools` 不直接构造 HTTP 请求访问 B 站，而是调用已有业务能力。
+`domain` 不引用 Compose、OkHttp 或 WebView。`ui` 不解析 B 站 JSON。
+生产代码不得引用 `agent`；`agent` 也不得反向引用应用模块。
 
 ## 后续拆分条件
 

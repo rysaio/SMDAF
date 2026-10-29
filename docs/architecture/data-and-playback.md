@@ -2,7 +2,7 @@
 
 ## B 站适配边界
 
-`BilibiliApi` 负责 HTTP、Cookie、JSON 解析和错误映射。UI 与 Agent 只看到领域对象。
+`BilibiliApi` 负责 HTTP、Cookie、JSON 解析和错误映射。UI 只看到领域对象。
 
 当前使用的行为面：
 
@@ -24,7 +24,7 @@
 约束：
 
 - 不把 Cookie 写入普通 SharedPreferences。
-- 不把 Cookie 放入日志、Agent 响应、AI 请求或崩溃报告。
+- 不把 Cookie 放入日志、AI 请求或崩溃报告。
 - 退出账号时清除 WebView Cookie 和关注流内存状态。
 - 第三方登录控件仍由 B 站页面负责，本应用不采集密码。
 

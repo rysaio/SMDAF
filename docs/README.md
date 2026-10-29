@@ -27,10 +27,10 @@ constitution
 
 v0.1 使用四份用户任务纵切片：
 
-- `product/specs/account-and-following.md`
-- `product/specs/search.md`
-- `product/specs/playback-and-discussion.md`
-- `product/specs/agent-and-security.md`
+- [账号与关注规格](product/specs/account-and-following.md)，场景 `AC-AF-*`
+- [主动搜索规格](product/specs/search.md)，场景 `AC-SE-*`
+- [播放与讨论规格](product/specs/playback-and-discussion.md)，场景 `AC-PD-*`
+- [Agent 与安全规格](product/specs/agent-and-security.md)，场景 `AC-AS-*`
 
 每份规格包含：
 
@@ -69,6 +69,8 @@ v0.1 使用四份用户任务纵切片：
 需求 ID -> 验收场景 -> 工作包 -> 测试/证据 -> 当前状态
 ```
 
+当前逐项映射见 [需求、场景与证据追踪](delivery/traceability.md)。
+
 `analyze` 在实现前只读检查需求、规格、计划和工作包之间的冲突、缺口和歧义。`converge` 在实现后检查遗漏并补写工作包。
 
 ## 测试与证据
@@ -82,12 +84,12 @@ v0.1 使用四份用户任务纵切片：
 
 ## 工程标准
 
-- v0.1 保持关注更新、主动搜索、原生播放、显式评论、可选 AI 和本机 Agent Gateway。
+- v0.1 保持关注更新、主动搜索、原生播放、显式评论和可选 AI；Agent 暂停。
 - 界面层、领域层和数据层保持单向数据流；状态由 ViewModel 暴露。
-- 关注动态、评论显式触发、本机回环、工具白名单和密钥保护属于产品不变量。
+- 关注动态、评论显式触发、AI 密钥保护和 Agent 生产隔离属于产品不变量。
 - 有长期影响和真实取舍的架构选择进入 ADR。
 - 模块拆分由构建时间、测试隔离或复用收益驱动。
-- 外部协议以工具定义和能力语义为源，REST、MCP 与 stdio 保持一致。
+- 生产代码不引用 Agent；Agent 包不引用应用模块。
 - 新能力先进入需求与规格，再进入任务、实现和验收。
 
 ## 文档层级
@@ -98,7 +100,7 @@ v0.1 使用四份用户任务纵切片：
 | `design` | 用户如何完成任务、界面如何表达优先级 | UI、Android 开发 |
 | `architecture` | 系统如何分层、数据如何流动、安全边界在哪里 | Android 开发、审查者 |
 | `delivery` | 如何实施、如何验收、当前状态和风险 | 开发、测试、发布 |
-| `agent` | 外部 Agent 如何连接与调用 | Agent 集成者、安全审查者 |
+| `agent` | 休眠协议设计，当前不可接入 | 安全审查者 |
 | `adr` | 做出的决定和原因 | 架构、设计者 |
 
 ## 文档索引
@@ -108,6 +110,10 @@ v0.1 使用四份用户任务纵切片：
 - [愿景与产品边界](product/vision.md)
 - [需求规格](product/requirements.md)
 - [用户旅程](product/journeys.md)
+- [账号与关注规格](product/specs/account-and-following.md)
+- [主动搜索规格](product/specs/search.md)
+- [播放与讨论规格](product/specs/playback-and-discussion.md)
+- [Agent 与安全规格](product/specs/agent-and-security.md)
 
 ### 设计
 
@@ -122,7 +128,7 @@ v0.1 使用四份用户任务纵切片：
 - [系统区域关系](architecture/system-map.md)
 - [数据、网络与播放](architecture/data-and-playback.md)
 - [评论筛选与 AI](architecture/comments-and-ai.md)
-- [Agent Gateway 与安全](architecture/agent-gateway.md)
+- [Agent 隔离与安全](architecture/agent-gateway.md)
 
 ### 调研
 
@@ -136,14 +142,17 @@ v0.1 使用四份用户任务纵切片：
 - [实施计划](delivery/plan.md)
 - [Agent 驱动交付路线](delivery/agent-delivery-roadmap.md)
 - [行为与数据闭环工作包](delivery/roadmap-details/behavior-and-data.md)
-- [工具链、Agent 协议与发布门禁](delivery/roadmap-details/agent-and-release.md)
+- [工具链、Agent 隔离与发布门禁](delivery/roadmap-details/agent-and-release.md)
 - [结构推进路线](delivery/architecture-roadmap.md)
 - [当前状态](delivery/status.md)
 - [重点问题与风险](delivery/risks.md)
 - [测试与验收](delivery/test-and-acceptance.md)
+- [版本流程](delivery/version-workflow.md)
+- [模拟器到实机验证流程](delivery/device-validation.md)
+- [需求、场景与证据追踪](delivery/traceability.md)
 - [本次验证记录](delivery/verification.md)
 
-### Agent 接入
+### Agent 休眠设计
 
 - [OpenClaw、DSH 与通用 MCP 接入](agent/integration.md)
 - [HTTP 协议与工具约定](agent/protocol.md)

@@ -1,0 +1,54 @@
+{
+  "items": [
+    {
+      "modules": {
+        "module_author": {
+          "mid": 10001,
+          "name": "作者甲",
+          "pub_ts": 1700000100
+        },
+        "module_dynamic": {
+          "major": {
+            "archive": {
+              "bvid": "BV1AAAAAAA1",
+              "title": "视频一",
+              "cover": "//example.invalid/cover.jpg",
+              "duration_text": "03:20"
+            }
+          }
+        }
+      }
+    },
+    {
+      "modules": {
+        "module_author": {
+          "mid": 10001,
+          "name": "作者甲",
+          "pub_ts": 1700000100
+        },
+        "module_dynamic": {
+          "major": {
+            "archive": {
+              "bvid": "BV1AAAAAAA1",
+              "title": "重复视频",
+              "duration_text": "03:20"
+            }
+          }
+        }
+      }
+    },
+    {
+      "modules": {
+        "module_dynamic": {
+          "major": {
+            "opus": {
+              "title": "非视频动态"
+            }
+          }
+        }
+      }
+    }
+  ],
+  "has_more": true,
+  "offset": "next-offset"
+}

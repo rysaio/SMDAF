@@ -146,14 +146,116 @@ class VideoViewModelTest {
         assertTrue(viewModel.state.value.commentsLoaded)
     }
 
+    @Test
+    fun `detail failure stops playback and comments`() = runTest {
+        var playbackCalls = 0
+        var commentCalls = 0
+        val viewModel = viewModel(
+            loadDetail = { throw IOException("视频详情不可用") },
+            loadPlayback = {
+                playbackCalls += 1
+                SOURCE
+            },
+            loadComments = {
+                commentCalls += 1
+                emptyComments()
+            },
+        )
+
+        advanceUntilIdle()
+
+        assertEquals("视频详情不可用", viewModel.state.value.error)
+        assertFalse(viewModel.state.value.loading)
+        assertNull(viewModel.state.value.detail)
+        assertEquals(0, playbackCalls)
+        assertEquals(0, commentCalls)
+    }
+
+    @Test
+    fun `playback failure keeps detail and skips comments`() = runTest {
+        var commentCalls = 0
+        val viewModel = viewModel(
+            loadPlayback = { throw IOException("播放源不可用") },
+            loadComments = {
+                commentCalls += 1
+                emptyComments()
+            },
+        )
+
+        advanceUntilIdle()
+
+        assertEquals(DETAIL, viewModel.state.value.detail)
+        assertEquals("播放源不可用", viewModel.state.value.playbackError)
+        assertNull(viewModel.state.value.error)
+        assertEquals(0, commentCalls)
+    }
+
+    @Test
+    fun `duplicate summarize keeps one request`() = runTest {
+        val request = CompletableDeferred<CommentSummary>()
+        var summaryCalls = 0
+        val viewModel = viewModel(
+            loadComments = { emptyComments() },
+            summarize = {
+                summaryCalls += 1
+                request.await()
+            },
+        )
+        advanceUntilIdle()
+
+        viewModel.summarize()
+        viewModel.summarize()
+        runCurrent()
+
+        assertEquals(1, summaryCalls)
+        assertTrue(viewModel.state.value.summaryLoading)
+
+        request.complete(CommentSummary("摘要", 1, "fake"))
+        advanceUntilIdle()
+
+        assertEquals(1, summaryCalls)
+        assertFalse(viewModel.state.value.summaryLoading)
+        assertNull(viewModel.state.value.summaryError)
+    }
+
+    @Test
+    fun `retry while video is loading keeps one request`() = runTest {
+        val request = CompletableDeferred<VideoDetail>()
+        var detailCalls = 0
+        val viewModel = viewModel(
+            loadDetail = {
+                detailCalls += 1
+                request.await()
+            },
+            loadComments = { emptyComments() },
+        )
+        runCurrent()
+
+        viewModel.load()
+        runCurrent()
+
+        assertEquals(1, detailCalls)
+
+        request.complete(DETAIL)
+        advanceUntilIdle()
+
+        assertEquals(DETAIL, viewModel.state.value.detail)
+        assertFalse(viewModel.state.value.loading)
+    }
+
     private fun viewModel(
+        loadDetail: suspend (String) -> VideoDetail = { DETAIL },
+        loadPlayback: suspend (VideoDetail) -> PlaybackSource = { SOURCE },
         loadComments: suspend (VideoDetail) -> CommentFilterResult,
+        summarize: suspend (VideoDetail) -> CommentSummary = {
+            CommentSummary("摘要", 1, "fake")
+        },
     ) = VideoViewModel(
         bvid = DETAIL.bvid,
-        loadVideoDetail = { DETAIL },
-        loadPlayback = { SOURCE },
+        loadVideoDetail = loadDetail,
+        loadPlayback = loadPlayback,
         loadFilteredComments = loadComments,
-        summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+        summarizeDiscussion = summarize,
     )
 
     private fun emptyComments() = CommentFilterResult(emptyList(), emptyList())

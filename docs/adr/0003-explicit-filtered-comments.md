@@ -2,7 +2,8 @@
 
 状态：accepted
 
-评论默认隐藏且不预取。只有视频页显式操作或 Agent 评论工具调用才读取评论；所有展示和 AI 总结路径先经过同一个本地 `CommentQualityFilter`。
+评论默认隐藏且不预取。只有视频页显式操作才读取评论；所有展示和 AI 总结路径
+先经过同一个本地 `CommentQualityFilter`。
 
 ## 考虑过的方案
 

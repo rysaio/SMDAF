@@ -3,10 +3,10 @@ package com.smdaf.app.agent.gateway
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -14,11 +14,14 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 import com.smdaf.app.agent.tools.AgentToolProvider
 import com.smdaf.app.agent.tools.ToolException
@@ -32,7 +35,6 @@ import java.security.MessageDigest
 import java.time.Instant
 import java.util.Locale
 import java.util.concurrent.ConcurrentHashMap
-import kotlin.concurrent.thread
 
 data class AgentGatewayStatus(
     val running: Boolean = false,
@@ -52,6 +54,7 @@ class AgentGateway(
     private val tools: AgentToolProvider,
     private val json: Json,
     private val tokenProvider: () -> String?,
+    private val appVersion: String,
 ) {
     private val mutableStatus = MutableStateFlow(AgentGatewayStatus())
     val status: StateFlow<AgentGatewayStatus> = mutableStatus.asStateFlow()
@@ -158,7 +161,7 @@ class AgentGateway(
                 request.method == "GET" && path == "/health" -> healthResponse(path)
                 request.method == "GET" && path == "/v1/tools" -> toolsResponse(path)
                 request.method == "GET" && path == "/v1/context" ->
-                    successResponse(tools.getContext(), auditPath = path)
+                    contextResponse(path)
                 request.method == "POST" && path == "/v1/tools/call" ->
                     handleGenericToolCall(request.body, path)
                 request.method == "POST" && path == "/v1/search" ->
@@ -196,11 +199,29 @@ class AgentGateway(
     }
 
     private suspend fun handleGenericToolCall(body: String, path: String): HttpResponse {
-        val root = parseObject(body)
-        val name = root.string("name")
-        if (name.isBlank()) throw ToolException("invalid_argument", "缺少工具名 name")
-        val arguments = root["arguments"] as? JsonObject ?: JsonObject(emptyMap())
-        return successResponse(tools.call(name, arguments), toolName = name, auditPath = path)
+        var name = "unknown"
+        var success = false
+        return try {
+            val root = parseObject(body)
+            val unexpected = root.keys - GENERIC_CALL_FIELDS
+            if (unexpected.isNotEmpty()) {
+                throw ToolException(
+                    "invalid_argument",
+                    "不支持的工具调用字段：${unexpected.joinToString()}",
+                )
+            }
+            name = root.string("name")
+            if (name.isBlank()) throw ToolException("invalid_argument", "缺少工具名 name")
+            val arguments = when (val value = root["arguments"]) {
+                null -> JsonObject(emptyMap())
+                is JsonObject -> value
+                else -> throw ToolException("invalid_argument", "arguments 必须是对象")
+            }
+            successResponse(validatedCall(name, arguments))
+                .also { success = true }
+        } finally {
+            recordAudit(path, name, success)
+        }
     }
 
     private suspend fun handleToolRequest(
@@ -208,8 +229,14 @@ class AgentGateway(
         body: String,
         path: String,
     ): HttpResponse {
-        val arguments = if (body.isBlank()) JsonObject(emptyMap()) else parseObject(body)
-        return successResponse(tools.call(name, arguments), toolName = name, auditPath = path)
+        var success = false
+        return try {
+            val arguments = if (body.isBlank()) JsonObject(emptyMap()) else parseObject(body)
+            successResponse(validatedCall(name, arguments))
+                .also { success = true }
+        } finally {
+            recordAudit(path, name, success)
+        }
     }
 
     private suspend fun handleMcp(body: String): HttpResponse {
@@ -223,36 +250,52 @@ class AgentGateway(
         if (id == null) return HttpResponse(202, "")
 
         return when (method) {
-            "initialize" -> HttpResponse(
-                200,
-                mcpResult(
-                    id,
-                    buildJsonObject {
-                        put("protocolVersion", "2025-06-18")
-                        put(
-                            "capabilities",
+            "initialize" -> {
+                val params = request["params"] as? JsonObject ?: JsonObject(emptyMap())
+                val requestedVersion = params.string("protocolVersion")
+                    .ifBlank { LATEST_MCP_VERSION }
+                if (requestedVersion !in SUPPORTED_MCP_VERSIONS) {
+                    HttpResponse(
+                        200,
+                        mcpError(
+                            id,
+                            -32602,
+                            "不支持的 MCP 协议版本：$requestedVersion",
+                        ),
+                    )
+                } else {
+                    HttpResponse(
+                        200,
+                        mcpResult(
+                            id,
                             buildJsonObject {
+                                put("protocolVersion", requestedVersion)
                                 put(
-                                    "tools",
-                                    buildJsonObject { put("listChanged", false) },
+                                    "capabilities",
+                                    buildJsonObject {
+                                        put(
+                                            "tools",
+                                            buildJsonObject { put("listChanged", false) },
+                                        )
+                                    },
+                                )
+                                put(
+                                    "serverInfo",
+                                    buildJsonObject {
+                                        put("name", "smdaf")
+                                        put("version", appVersion)
+                                    },
+                                )
+                                put(
+                                    "instructions",
+                                    "SMDAF 只提供关注更新与按需搜索。评论必须通过显式工具调用读取，" +
+                                        "返回内容已经过本地质量筛选。不要尝试绕过页面、登录或权限边界。",
                                 )
                             },
-                        )
-                        put(
-                            "serverInfo",
-                            buildJsonObject {
-                                put("name", "smdaf")
-                                put("version", "0.1.0")
-                            },
-                        )
-                        put(
-                            "instructions",
-                            "SMDAF 只提供关注更新与按需搜索。评论必须通过显式工具调用读取，" +
-                                "返回内容已经过本地质量筛选。不要尝试绕过页面、登录或权限边界。",
-                        )
-                    },
-                ),
-            )
+                        ),
+                    )
+                }
+            }
             "ping" -> HttpResponse(200, mcpResult(id, buildJsonObject { }))
             "tools/list" -> HttpResponse(
                 200,
@@ -264,9 +307,14 @@ class AgentGateway(
             "tools/call" -> {
                 val params = request["params"] as? JsonObject ?: JsonObject(emptyMap())
                 val name = params.string("name")
-                val arguments = params["arguments"] as? JsonObject ?: JsonObject(emptyMap())
                 val response = try {
-                    val data = tools.call(name, arguments)
+                    val arguments = when (val value = params["arguments"]) {
+                        null -> JsonObject(emptyMap())
+                        is JsonObject -> value
+                        else -> throw ToolException("invalid_argument", "arguments 必须是对象")
+                    }
+                    val data = validatedCall(name, arguments)
+                    recordAudit("/mcp", name, success = true)
                     buildJsonObject {
                         put(
                             "content",
@@ -283,6 +331,9 @@ class AgentGateway(
                         put("isError", false)
                     }
                 } catch (error: Exception) {
+                    val code = toolErrorCode(error)
+                    val message = error.message ?: "工具调用失败"
+                    recordAudit("/mcp", name.ifBlank { "unknown" }, success = false)
                     buildJsonObject {
                         put(
                             "content",
@@ -290,9 +341,16 @@ class AgentGateway(
                                 add(
                                     buildJsonObject {
                                         put("type", "text")
-                                        put("text", error.message ?: "工具调用失败")
+                                        put("text", "$code: $message")
                                     },
                                 )
+                            },
+                        )
+                        put(
+                            "structuredContent",
+                            buildJsonObject {
+                                put("code", code)
+                                put("message", message)
                             },
                         )
                         put("isError", true)
@@ -307,41 +365,128 @@ class AgentGateway(
         }
     }
 
+    private suspend fun contextResponse(path: String): HttpResponse {
+        var success = false
+        return try {
+            successResponse(tools.getContext())
+                .also { success = true }
+        } finally {
+            recordAudit(path, "get_app_context", success)
+        }
+    }
+
     private fun healthResponse(path: String): HttpResponse {
         val status = mutableStatus.value
-        return successResponse(
-            buildJsonObject {
+        return buildJsonObject {
                 put("status", if (status.running) "ok" else "stopped")
                 put("port", status.port)
                 put("protocol", "MCP 2025-06-18 + SMDAF REST v1")
                 put("time", Instant.now().toString())
-            },
-            auditPath = path,
-        )
+            }
+            .let(::successResponse)
+            .also { recordAudit(path, "health", success = true) }
     }
 
-    private suspend fun toolsResponse(path: String): HttpResponse = successResponse(
+    private suspend fun toolsResponse(path: String): HttpResponse =
         buildJsonObject {
             put("tools", tools.definitions())
             put("mcpEndpoint", "/mcp")
-        },
-        auditPath = path,
-    )
+        }
+            .let(::successResponse)
+            .also { recordAudit(path, "tools/list", success = true) }
 
-    private fun successResponse(
-        data: JsonElement,
-        toolName: String? = null,
-        auditPath: String = "/v1",
-    ): HttpResponse {
-        recordAudit(auditPath, toolName ?: "read", success = true)
-        return HttpResponse(
+    private fun successResponse(data: JsonElement): HttpResponse =
+        HttpResponse(
             200,
             buildJsonObject {
                 put("ok", true)
                 put("data", data)
             }.toString(),
         )
+
+    private suspend fun validatedCall(name: String, arguments: JsonObject): JsonElement {
+        if (name.isBlank()) throw ToolException("invalid_argument", "缺少工具名 name")
+        val definitions = tools.definitions()
+        val definition = definitions
+            .firstOrNull { (it as? JsonObject)?.string("name") == name }
+            as? JsonObject
+            ?: throw ToolException("unknown_tool", "未知工具：$name")
+        val schema = definition["inputSchema"] as? JsonObject
+            ?: throw ToolException("invalid_argument", "工具缺少输入契约：$name")
+        val properties = schema["properties"] as? JsonObject ?: JsonObject(emptyMap())
+        val unexpected = arguments.keys - properties.keys
+        if (unexpected.isNotEmpty()) {
+            throw ToolException(
+                "invalid_argument",
+                "参数不受支持：${unexpected.joinToString()}",
+            )
+        }
+        val required = (schema["required"] as? JsonArray)
+            ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+            .orEmpty()
+        val missing = required.filter { key -> arguments[key] == null || arguments[key] == JsonNull }
+        if (missing.isNotEmpty()) {
+            throw ToolException(
+                "invalid_argument",
+                "缺少必填参数：${missing.joinToString()}",
+            )
+        }
+        arguments.forEach { (key, value) ->
+            val property = properties[key] as? JsonObject ?: return@forEach
+            val expectedType = property.string("type")
+            val validType = when (expectedType) {
+                "string" -> value is JsonPrimitive && value.isString
+                "integer" -> value is JsonPrimitive && value.longOrNull != null
+                "boolean" -> value is JsonPrimitive && value.booleanOrNull != null
+                else -> true
+            }
+            if (!validType) {
+                throw ToolException("invalid_argument", "参数 $key 类型必须为 $expectedType")
+            }
+            when (expectedType) {
+                "string" -> {
+                    val text = (value as JsonPrimitive).content
+                    val minLength = property["minLength"]?.jsonPrimitive?.intOrNull
+                    val maxLength = property["maxLength"]?.jsonPrimitive?.intOrNull
+                    val pattern = property["pattern"]?.jsonPrimitive?.contentOrNull
+                    if (minLength != null && text.length < minLength) {
+                        throw ToolException("invalid_argument", "参数 $key 长度不能小于 $minLength")
+                    }
+                    if (maxLength != null && text.length > maxLength) {
+                        throw ToolException("invalid_argument", "参数 $key 长度不能大于 $maxLength")
+                    }
+                    if (!pattern.isNullOrBlank() && !Regex(pattern).matches(text)) {
+                        throw ToolException("invalid_argument", "参数 $key 格式无效")
+                    }
+                }
+                "integer" -> {
+                    val number = (value as JsonPrimitive).longOrNull
+                        ?: throw ToolException("invalid_argument", "参数 $key 必须是整数")
+                    val minimum = property["minimum"]?.jsonPrimitive?.longOrNull
+                    val maximum = property["maximum"]?.jsonPrimitive?.longOrNull
+                    if (minimum != null && number < minimum) {
+                        throw ToolException("invalid_argument", "参数 $key 不能小于 $minimum")
+                    }
+                    if (maximum != null && number > maximum) {
+                        throw ToolException("invalid_argument", "参数 $key 不能大于 $maximum")
+                    }
+                }
+            }
+            val allowed = (property["enum"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                .orEmpty()
+            if (allowed.isNotEmpty() && (value as? JsonPrimitive)?.contentOrNull !in allowed) {
+                throw ToolException(
+                    "invalid_argument",
+                    "参数 $key 只允许：${allowed.joinToString()}",
+                )
+            }
+        }
+        return tools.call(name, arguments)
     }
+
+    private fun toolErrorCode(error: Throwable): String =
+        (error as? ToolException)?.errorCode ?: "internal_error"
 
     private fun errorBody(code: String, message: String): String = buildJsonObject {
         put("ok", false)
@@ -381,11 +526,11 @@ class AgentGateway(
     private fun recordAudit(path: String, tool: String, success: Boolean) {
         val entry = AgentAuditEntry(
             at = Instant.now().toString(),
-            path = path,
-            tool = tool,
+            path = path.take(256),
+            tool = tool.take(128),
             success = success,
         )
-        mutableAudit.value = (listOf(entry) + mutableAudit.value).take(50)
+        mutableAudit.update { current -> (listOf(entry) + current).take(50) }
     }
 
     private fun constantTimeEquals(expected: String, provided: String): Boolean =
@@ -410,6 +555,7 @@ class AgentGateway(
                 else -> 0
             }
         }
+        if (matched < 4) error("Request headers too large")
         val headerText = headerBytes.toString(Charsets.UTF_8.name())
         val lines = headerText.split("\r\n")
         val requestLine = lines.firstOrNull()?.split(' ') ?: error("Missing request line")
@@ -487,6 +633,9 @@ class AgentGateway(
     companion object {
         private const val MAX_HEADER_BYTES = 32 * 1024
         private const val MAX_BODY_BYTES = 1024 * 1024
+        private val GENERIC_CALL_FIELDS = setOf("name", "arguments")
+        private const val LATEST_MCP_VERSION = "2025-06-18"
+        private val SUPPORTED_MCP_VERSIONS = setOf(LATEST_MCP_VERSION, "2025-03-26")
         private val ALLOWED_ORIGIN = Regex(
             "^http://(127\\.0\\.0\\.1|localhost)(:\\d{1,5})?$",
             RegexOption.IGNORE_CASE,

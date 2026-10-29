@@ -3,8 +3,8 @@ info:
   title: SMDAF Local Agent API
   version: 0.1.0
   description: >
-    Loopback-only semantic tools for the SMDAF Android app. Start the Agent
-    Gateway in the app and forward port 8747 with adb before using this API.
+    DORMANT DESIGN ONLY. The SMDAF production app does not start an Agent
+    Gateway, register tools, or listen on this API. There is no usable endpoint.
 servers:
   - url: http://127.0.0.1:8747
 security:
@@ -17,6 +17,14 @@ paths:
       responses:
         "200":
           description: Gateway status
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/context:
     get:
       operationId: getAppContext
@@ -24,6 +32,14 @@ paths:
       responses:
         "200":
           description: Application context
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/tools:
     get:
       operationId: listTools
@@ -31,6 +47,14 @@ paths:
       responses:
         "200":
           description: Tool definitions
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/tools/call:
     post:
       operationId: callTool
@@ -63,6 +87,14 @@ paths:
           description: Tool result
         "400":
           description: Invalid arguments or unknown tool
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/search:
     post:
       operationId: searchVideos
@@ -87,6 +119,14 @@ paths:
       responses:
         "200":
           description: Organic video search results
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/following/refresh:
     post:
       operationId: refreshFollowing
@@ -96,6 +136,14 @@ paths:
           description: Refreshed subscription feed
         "400":
           description: Login required or upstream feed failure
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/video/open:
     post:
       operationId: openVideo
@@ -109,6 +157,14 @@ paths:
       responses:
         "200":
           description: Video opened
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/comments/filtered:
     post:
       operationId: readFilteredComments
@@ -133,6 +189,14 @@ paths:
       responses:
         "200":
           description: Filtered comments and filter counts
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/comments/summarize:
     post:
       operationId: summarizeComments
@@ -157,6 +221,14 @@ paths:
           description: Comment information summary
         "400":
           description: AI is not configured or the request failed
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /v1/navigate:
     post:
       operationId: navigate
@@ -176,13 +248,21 @@ paths:
       responses:
         "200":
           description: Navigation accepted
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
   /mcp:
     post:
       operationId: mcpJsonRpc
       summary: MCP JSON-RPC endpoint
       description: >
-        Handles initialize, ping, tools/list and tools/call for protocol
-        2025-06-18. The server is stateless and returns JSON responses.
+        Handles initialize, ping, tools/list and tools/call. The server supports
+        MCP 2025-06-18 and 2025-03-26, is stateless and returns JSON responses.
       requestBody:
         required: true
         content:
@@ -195,19 +275,77 @@ paths:
           description: JSON-RPC response
         "202":
           description: Notification accepted
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
     get:
       operationId: mcpUnsupportedStream
       summary: Server push is not supported
       responses:
         "405":
           description: POST only
+        "401":
+          $ref: "#/components/responses/Unauthorized"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "500":
+          $ref: "#/components/responses/InternalError"
 components:
   securitySchemes:
     bearerAuth:
       type: http
       scheme: bearer
       description: Token shown in SMDAF Agent Gateway settings.
+  responses:
+    Unauthorized:
+      description: Missing or invalid Bearer Token
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    Forbidden:
+      description: Origin is not an allowed loopback origin
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFound:
+      description: The requested route does not exist
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    InternalError:
+      description: Unclassified gateway or upstream failure
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
   schemas:
+    ErrorResponse:
+      type: object
+      required: [ok, error]
+      properties:
+        ok:
+          type: boolean
+          const: false
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code:
+              type: string
+            message:
+              type: string
+          additionalProperties: false
+      additionalProperties: false
     BvidRequest:
       type: object
       required: [bvid]

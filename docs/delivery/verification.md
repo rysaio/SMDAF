@@ -1,6 +1,100 @@
 # 验证记录
 
-## 2026-10-29 当前复验
+## 2026-10-29 全量复验与边界修复
+
+### 环境与命令
+
+- Windows 11、PowerShell 7、Microsoft OpenJDK 21.0.9。
+- 仓库内 Gradle 8.13；Wrapper 8.13 分发下载本轮超时。
+- Kotlin daemon 无法写入用户临时目录，编译器回退为进程内编译。
+
+```powershell
+.\tools\gradle-8.13\bin\gradle.bat :app:testDebugUnitTest `
+  --rerun-tasks --no-daemon --offline --console=plain `
+  --no-problems-report
+
+.\tools\gradle-8.13\bin\gradle.bat :app:testDebugUnitTest `
+  :app:lintDebug :app:assembleDebug --no-daemon --console=plain `
+  --no-problems-report
+
+cd integrations\agent-bridge
+python -m unittest -v test_smdaf_mcp_stdio.py
+```
+
+### 结果
+
+- JVM 单测：12 个测试类、79 项，0 failures、0 errors、0 skipped。
+- Python stdio 适配器：6 项通过。
+- Android Lint：0 errors、8 warnings，均为工具或依赖版本更新提示。
+- Debug APK：`app/build/outputs/apk/debug/app-debug.apk`，16,709,998 字节；
+  Package `com.smdaf.app`，minSdk 26，targetSdk 36。
+- 匿名接口：搜索、公开详情、评论和播放流返回 `code=0`；关注流返回 `-101`。
+
+### 修复
+
+- `result` 或 `replies` 为 `null` 时映射为空内容，返回空结果而非解析失败。
+- 视频加载期间重复重试只保留一个请求。
+
+### 安全与验证边界
+
+- 未发现 DeepSeek Pro 测试模型或真实 Agent Key 配置；测试只使用
+  `test-model`、`test-key-placeholder` 和 `test-token` 等占位值。
+- `adb devices` 无设备，SDK 未安装模拟器；安装、启动、WebView 登录、
+  关注流和真实播放仍需设备复验。
+
+## 2026-10-29 早先定向复验
+
+### 环境
+
+- JDK：Microsoft OpenJDK 21.0.9。
+- Gradle：本地 Gradle 8.13，因当前终端 Wrapper 未复用缓存分发而直接调用。
+- Kotlin：进程内编译，规避 Kotlin daemon 临时目录权限问题。
+- Android SDK：构建继续报告 Platform 36 目录映射告警。
+- ADB：`adb devices` 无连接设备，R5 本轮未执行。
+
+### 执行命令与结果
+
+最终 JVM 定向回归覆盖受影响模块：
+
+```powershell
+$env:JAVA_HOME='<当时的 Microsoft OpenJDK 21 目录>'
+.\tools\gradle-8.13\bin\gradle.bat :app:testDebugUnitTest `
+  --tests com.smdaf.app.feature.home.HomeViewModelTest `
+  --tests com.smdaf.app.feature.search.SearchViewModelTest `
+  --tests com.smdaf.app.feature.video.VideoViewModelTest `
+  --tests com.smdaf.app.feature.settings.SettingsViewModelTest `
+  --tests com.smdaf.app.data.comments.CommentQualityFilterTest `
+  --tests com.smdaf.app.data.bilibili.BilibiliApiTest `
+  --tests com.smdaf.app.data.bilibili.BilibiliMapperTest `
+  --tests com.smdaf.app.architecture.AgentBoundaryTest `
+  -Pkotlin.compiler.execution.strategy=in-process --no-daemon --console=plain
+```
+
+结果：`BUILD SUCCESSFUL`。
+
+- 8 个测试类共 49 个测试，0 failures，0 errors，0 skipped。
+- HomeViewModel：9 个测试。
+- SearchViewModel：8 个测试。
+- VideoViewModel：8 个测试。
+- SettingsViewModel：6 个测试。
+- CommentQualityFilter：7 个测试。
+- BilibiliApi：4 个测试。
+- BilibiliMapper：4 个测试。
+- AgentBoundary：3 个测试。
+- 当前 Debug 主源码与测试源码编译通过。
+
+边界测试确认：
+
+- 生产代码不引用 Agent。
+- Agent 包不引用 data、di、feature、navigation 或 AppContainer。
+- AppContainer、设置页和密钥存储没有 Agent 入口、默认端口或 Token。
+
+### 验证边界
+
+本轮按目标只验证受影响模块，没有重新执行全量测试、Lint 或 APK 打包。
+全量与 APK 结果保留为下一节的历史基线，不能表述为当前源码全量通过。
+
+## 2026-10-29 全量基线（改动前）
 
 ### 执行命令
 
@@ -24,6 +118,9 @@
 - Agent Gateway：2 个测试。
 - Android Lint：0 errors，7 个依赖版本更新提示。
 - Debug APK：`app/build/outputs/apk/debug/app-debug.apk`，16,692,523 字节。
+
+验证边界：上述历史构建包含当时未跟踪的 Agent 文件，且应用操作型 ToolRegistry
+已在后续隔离中删除。该结果不能用于当前 Agent 边界或干净检出结论。
 
 真机登录和实际播放仍未执行，需要连接 Android 设备与测试账号。
 

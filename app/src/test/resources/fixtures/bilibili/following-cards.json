@@ -1,0 +1,20 @@
+{
+  "cards": [
+    {
+      "module_author": {
+        "mid": 30003,
+        "name": "旧版作者",
+        "pub_ts": 1700000300
+      },
+      "major": {
+        "archive": {
+          "bvid": "BV1BBBBBBB2",
+          "title": "旧版视频",
+          "cover": "http://example.invalid/legacy.jpg",
+          "duration_text": "01:10"
+        }
+      }
+    }
+  ],
+  "has_more": false
+}

@@ -6,7 +6,6 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import androidx.core.content.edit
 import java.security.KeyStore
-import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -14,7 +13,6 @@ import javax.crypto.spec.GCMParameterSpec
 
 class SecretVault(context: Context) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-    private val secureRandom = SecureRandom()
 
     fun put(name: String, value: String?) {
         if (value.isNullOrBlank()) {
@@ -45,13 +43,13 @@ class SecretVault(context: Context) {
 
     fun has(name: String): Boolean = !prefs.getString(name, null).isNullOrBlank()
 
-    fun randomToken(): String {
-        val bytes = ByteArray(32)
-        secureRandom.nextBytes(bytes)
-        return Base64.encodeToString(
-            bytes,
-            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING,
-        )
+    fun retainOnly(names: Set<String>) {
+        val obsolete = prefs.all.keys - names
+        if (obsolete.isNotEmpty()) {
+            prefs.edit {
+                obsolete.forEach { remove(it) }
+            }
+        }
     }
 
     private fun getOrCreateKey(): SecretKey {
@@ -78,7 +76,6 @@ class SecretVault(context: Context) {
 
     companion object {
         const val AI_API_KEY = "ai_api_key"
-        const val AGENT_TOKEN = "agent_token"
 
         private const val PREFS_NAME = "smdaf_secrets"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"

@@ -14,6 +14,22 @@ from typing import Any
 DEFAULT_URL = "http://127.0.0.1:8747/mcp"
 
 
+class GatewayHttpError(RuntimeError):
+    def __init__(self, status: int, detail: str) -> None:
+        super().__init__(f"HTTP {status}: {detail[:500]}")
+        self.status = status
+
+
+def rpc_error_code(error: Exception) -> int:
+    if not isinstance(error, GatewayHttpError):
+        return -32000
+    return {
+        400: -32602,
+        401: -32001,
+        500: -32603,
+    }.get(error.status, -32000)
+
+
 def error_response(request_id: Any, code: int, message: str) -> dict[str, Any]:
     return {
         "jsonrpc": "2.0",
@@ -72,7 +88,7 @@ def forward(payload: dict[str, Any], url: str, token: str) -> list[dict[str, Any
             detail = error.get("message") or body
         except (json.JSONDecodeError, AttributeError):
             pass
-        raise RuntimeError(f"HTTP {exc.code}: {detail[:500]}") from exc
+        raise GatewayHttpError(exc.code, detail) from exc
 
 
 def main() -> int:
@@ -103,9 +119,10 @@ def main() -> int:
             messages = forward(payload, url, token)
         except Exception as exc:
             if request_id is not None:
+                message = str(exc).replace(token, "[redacted]")
                 print(
                     json.dumps(
-                        error_response(request_id, -32000, str(exc)),
+                        error_response(request_id, rpc_error_code(exc), message),
                         ensure_ascii=False,
                     ),
                     flush=True,

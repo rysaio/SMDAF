@@ -9,6 +9,7 @@ import com.smdaf.app.domain.CommentSummary
 import com.smdaf.app.domain.DiscussionComment
 import com.smdaf.app.domain.VideoDetail
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -52,13 +53,15 @@ class VideoViewModel(
 
     private val mutableState = MutableStateFlow(VideoUiState())
     val state: StateFlow<VideoUiState> = mutableState.asStateFlow()
+    private var loadJob: Job? = null
 
     init {
         load()
     }
 
     fun load() {
-        viewModelScope.launch {
+        if (loadJob?.isActive == true) return
+        loadJob = viewModelScope.launch {
             mutableState.value = VideoUiState(loading = true)
             val detail = runCatching { loadVideoDetail(bvid) }
                 .getOrElse { error ->
@@ -106,11 +109,12 @@ class VideoViewModel(
     }
 
     fun summarize() {
+        if (mutableState.value.summaryLoading) return
         val detail = mutableState.value.detail ?: return
+        mutableState.update {
+            it.copy(summaryLoading = true, summaryError = null)
+        }
         viewModelScope.launch {
-            mutableState.update {
-                it.copy(summaryLoading = true, summaryError = null)
-            }
             runCatching { summarizeDiscussion(detail) }
                 .onSuccess { summary ->
                     mutableState.update {
