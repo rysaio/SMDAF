@@ -38,17 +38,51 @@ private data class ChatRequest(
     @kotlinx.serialization.SerialName("max_tokens") val maxTokens: Int = 800,
 )
 
+@Serializable
+private data class PromptComment(
+    val n: Int,
+    val likes: Long,
+    val text: String,
+)
+
+data class AiServiceConfig(
+    val endpoint: String,
+    val model: String,
+    val apiKey: String?,
+)
+
+fun interface AiConfigProvider {
+    suspend fun load(): AiServiceConfig
+}
+
 class AiCommentSummarizer(
-    private val settingsStore: SettingsStore,
-    private val secrets: SecretVault,
+    private val configProvider: AiConfigProvider,
     private val client: OkHttpClient,
     private val json: Json,
 ) {
+    constructor(
+        settingsStore: SettingsStore,
+        secrets: SecretVault,
+        client: OkHttpClient,
+        json: Json,
+    ) : this(
+        configProvider = AiConfigProvider {
+            val settings = settingsStore.settings.first()
+            AiServiceConfig(
+                endpoint = settings.aiEndpoint,
+                model = settings.aiModel,
+                apiKey = secrets.get(SecretVault.AI_API_KEY),
+            )
+        },
+        client = client,
+        json = json,
+    )
+
     suspend fun isConfigured(): Boolean {
-        val settings = settingsStore.settings.first()
-        return settings.aiEndpoint.isNotBlank() &&
-            settings.aiModel.isNotBlank() &&
-            secrets.has(SecretVault.AI_API_KEY)
+        val config = configProvider.load()
+        return config.endpoint.isNotBlank() &&
+            config.model.isNotBlank() &&
+            !config.apiKey.isNullOrBlank()
     }
 
     suspend fun summarize(
@@ -56,21 +90,21 @@ class AiCommentSummarizer(
         comments: List<DiscussionComment>,
         focus: String,
     ): CommentSummary = withContext(Dispatchers.IO) {
-        val settings = settingsStore.settings.first()
-        val apiKey = secrets.get(SecretVault.AI_API_KEY)
-        if (settings.aiEndpoint.isBlank() || settings.aiModel.isBlank() || apiKey.isNullOrBlank()) {
+        val config = configProvider.load()
+        val apiKey = config.apiKey
+        if (config.endpoint.isBlank() || config.model.isBlank() || apiKey.isNullOrBlank()) {
             throw IllegalStateException("请先在设置中配置 OpenAI 兼容的 AI 服务")
         }
         if (comments.isEmpty()) {
             throw IllegalStateException("筛选后没有可供提炼的评论")
         }
 
-        val endpoint = chatCompletionsUrl(settings.aiEndpoint)
+        val endpoint = chatCompletionsUrl(config.endpoint)
         val commentData = comments.mapIndexed { index, comment ->
-            mapOf(
-                "n" to index + 1,
-                "likes" to comment.likeCount,
-                "text" to comment.text.take(800),
+            PromptComment(
+                n = index + 1,
+                likes = comment.likeCount,
+                text = comment.text.take(800),
             )
         }
         val userPrompt = buildString {
@@ -86,7 +120,7 @@ class AiCommentSummarizer(
             append("不要复述无信息量的态度，不要编造。总字数控制在 500 字内。")
         }
         val requestBody = ChatRequest(
-            model = settings.aiModel,
+            model = config.model,
             messages = listOf(
                 ChatMessage(
                     role = "system",
