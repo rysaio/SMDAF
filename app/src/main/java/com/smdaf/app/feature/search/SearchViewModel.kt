@@ -4,7 +4,9 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.smdaf.app.di.AppContainer
 import com.smdaf.app.domain.SearchVideo
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,11 +23,16 @@ data class SearchUiState(
 )
 
 class SearchViewModel(
-    private val container: AppContainer,
+    private val searchVideos: suspend (String) -> List<SearchVideo>,
 ) : ViewModel() {
+    constructor(container: AppContainer) : this({ query ->
+        container.bilibiliApi.search(query)
+    })
+
     private val mutableState = MutableStateFlow(SearchUiState())
     val state: StateFlow<SearchUiState> = mutableState.asStateFlow()
     private var searchJob: Job? = null
+    private var searchGeneration = 0L
 
     fun onQueryChange(value: String) {
         mutableState.update {
@@ -43,6 +50,7 @@ class SearchViewModel(
             mutableState.update { it.copy(error = "请输入搜索关键词") }
             return
         }
+        val generation = ++searchGeneration
         searchJob?.cancel()
         searchJob = viewModelScope.launch {
             mutableState.update {
@@ -54,17 +62,21 @@ class SearchViewModel(
                     error = null,
                 )
             }
-            runCatching { container.bilibiliApi.search(query) }
-                .onSuccess { results ->
-                    mutableState.update {
-                        it.copy(loading = false, results = results, error = null)
-                    }
+            try {
+                val results = searchVideos(query)
+                ensureActive()
+                if (generation != searchGeneration) return@launch
+                mutableState.update {
+                    it.copy(loading = false, results = results, error = null)
                 }
-                .onFailure { error ->
-                    mutableState.update {
-                        it.copy(loading = false, error = error.message ?: "搜索失败")
-                    }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (generation != searchGeneration) return@launch
+                mutableState.update {
+                    it.copy(loading = false, error = error.message ?: "搜索失败")
                 }
+            }
         }
     }
 }
