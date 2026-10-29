@@ -1,22 +1,22 @@
 # 行为与数据闭环工作包
 
-更新时间：2026-10-28
+更新时间：2026-10-29
 
 本文细化主路线中的 R2、R3。目标是把“页面已有实现”推进到“状态可复现、外部数据可诊断、评论边界可验证”。范围严格限制在 v0.1，不借测试改造引入分页、离线缓存、多分 P 或新推荐能力。
 
 ## 1. 结论
 
-主路径代码已经存在，但当前测试基础不足以证明行为：
+主路径代码已经存在，行为测试已完成第一批收敛：
 
-- 四个 ViewModel 都依赖完整 `AppContainer`，构造时同时带入 Android `Context`、Cookie、Keystore、DataStore 和 Gateway，JVM 测试无法只替换所需能力。
-- `PlaybackResolver` 直接依赖具体 `BilibiliApi`，播放选择规则与网络取数没有分开，验收文档列出的测试当前不存在。
+- Home、Search、Video 已建立最小能力接缝；`SettingsViewModel` 仍依赖完整 `AppContainer`。
+- `PlaybackResolver` 已委托纯选择入口，播放与 URL 安全矩阵现有 8 个测试。
 - `BilibiliApi` 把请求、响应解码和领域映射集中在同一个类中，缺少脱敏 fixture 和可直接测试的映射入口。
-- 自动化测试只有 4 个评论筛选测试和 2 个 Gateway 测试，没有功能状态、播放、AI、DTO 或审计测试。
-- 设置页退出账号会清 Cookie 和关注流，但首页 ViewModel 的 `loggedIn` 与账号名没有同步清空，返回首页后可能继续显示“已登录”的空列表。
-- `SearchViewModel` 在 `runCatching` 中执行请求并取消旧 Job。取消异常也会进入 `onFailure`，旧搜索存在写回错误状态的风险。
-- `VideoViewModel` 用 `comments.isNotEmpty()` 判断是否已有评论。合法空结果不会形成“已加载”标记，再次展开会重复请求。
+- 当前 30 个 JVM 测试覆盖首页、搜索、视频、播放、登录、评论筛选和 Gateway；AI、DTO 与审计仍缺测试。
+- 设置页退出已发布会话清理事件，首页会立即清空登录态、账号名和视频。
+- 搜索使用代次隔离旧请求，取消异常不再写成用户可见错误。
+- 视频使用独立的 `commentsLoaded` 状态；空结果收起后复用，失败可显式重试。
 
-结论：先建立最小测试接缝，再补场景和 fixture。测试改造保持单 `:app`，不提前拆 Gradle 模块。
+结论：继续补齐 Settings、AI 与外部数据 fixture。测试改造保持单 `:app`，不提前拆 Gradle 模块。
 
 ## 2. 范围与不变量
 
@@ -42,15 +42,15 @@
 
 | 需求 | 当前承载 | 已实现行为 | 主要缺口 |
 | --- | --- | --- | --- |
-| F-02、F-03 | `HomeViewModel`、`FollowingRepository` | 检查 nav，登录后刷新首屏，失败保留已有列表 | 状态测试、真实 fixture、退出后账号态同步 |
-| F-04、N-01 | `SearchViewModel`、`BilibiliApi.search` | 输入与提交分离，过滤联盟结果 | 取消竞态、空/失败/重试测试 |
-| F-05、N-01 | `VideoViewModel`、`PlaybackResolver` | 详情后解析 DASH 或 durl | 纯选择测试、失败分类、真机播放 |
-| F-06、N-02 | `VideoViewModel` | 初始加载只取详情和播放流 | 用可计数 fake 证明评论零调用 |
-| F-07、N-09 | `VideoViewModel`、`DiscussionService`、`CommentQualityFilter` | 点击讨论才抓取并筛选 | 触发时序、空结果缓存语义、回归语料 |
+| F-02、F-03 | `HomeViewModel`、`FollowingRepository` | 检查 nav，登录后刷新首屏，退出后同步清空 | 刷新并发策略、真实 fixture |
+| F-04、N-01 | `SearchViewModel`、`BilibiliApi.search` | 输入与提交分离，旧请求隔离，过滤联盟结果 | 失败/空结果与联盟 fixture |
+| F-05、N-01 | `VideoViewModel`、`PlaybackResolver` | 详情后解析 DASH 或 durl，选择矩阵已测试 | 失败分类、真机播放 |
+| F-06、N-02 | `VideoViewModel` | 初始加载只取详情和播放流，已有零调用测试 | 真机请求检查 |
+| F-07、N-09 | `VideoViewModel`、`DiscussionService`、`CommentQualityFilter` | 点击讨论才抓取，空结果复用，失败可重试 | 回归语料 |
 | F-08、F-09 | `AiCommentSummarizer`、`DiscussionService` | 只把 `selectForSummary` 后的评论交给 AI | 配置接口、请求边界、响应和错误测试 |
 | F-12 | `SettingsViewModel` | 保存 AI 配置、显示/轮换 Token、刷新账号 | 无完整 JVM 状态测试，保存失败无明确状态 |
 | N-05 | 各 ViewModel | 多数错误保存为字符串 | 错误类别与 UI 结果缺少矩阵 |
-| N-08 | Gradle 与测试依赖 | 只有 JUnit | 无 `kotlinx-coroutines-test`，无法稳定测试 ViewModel |
+| N-08 | Gradle 与测试依赖 | 已加入 `kotlinx-coroutines-test` | Settings 与 AI 仍缺可控替身 |
 
 ## 4. 最小测试接缝
 
@@ -359,11 +359,11 @@ v0.1 使用进程内 `StateFlow`，不做持久化关注缓存。退出账号必
 
 ### 空评论状态
 
-建议在 `VideoUiState` 增加明确的“已加载”语义，而不是继续用列表是否为空推断。失败后允许显式重试，成功空结果在本次视频 ViewModel 生命周期内复用。
+`VideoUiState` 已使用明确的“已加载”语义。失败后可显式重试，成功空结果在本次视频 ViewModel 生命周期内复用。
 
 ### 退出同步
 
-账号会话变化应成为首页可观察事件。设置页退出后，首页立即清空登录态、账号名和视频，不能依赖下一次手动刷新才纠正。
+账号会话变化已发布为首页可观察事件。设置页退出后，首页立即清空登录态、账号名和视频。
 
 ## 10. 执行顺序
 

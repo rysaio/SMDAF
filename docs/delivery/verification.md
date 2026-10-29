@@ -1,6 +1,31 @@
 # 验证记录
 
-## 2026-10-28 当前复验
+## 2026-10-29 当前复验
+
+### 执行命令
+
+```powershell
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --offline --console=plain
+```
+
+结果：`BUILD SUCCESSFUL`。
+
+### 结果
+
+- JVM 单测：30 个，0 failures，0 errors，0 skipped。
+- 首页状态与退出同步：4 个测试。
+- 搜索输入与竞态：5 个测试。
+- 视频评论触发、空结果、并发与重试：5 个测试。
+- 播放选择与 URL 安全：8 个测试。
+- 登录 URL 策略：2 个测试。
+- 评论筛选：4 个测试。
+- Agent Gateway：2 个测试。
+- Android Lint：0 errors，7 个依赖版本更新提示。
+- Debug APK：`app/build/outputs/apk/debug/app-debug.apk`，16,621,856 字节。
+
+真机登录和实际播放仍未执行，需要连接 Android 设备与测试账号。
+
+## 2026-10-28 上一轮复验
 
 ### 执行命令
 
