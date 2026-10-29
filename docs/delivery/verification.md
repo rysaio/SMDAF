@@ -5,34 +5,27 @@
 ### 执行命令
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest :app:assembleDebug --console=plain
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --offline --console=plain
 ```
 
-首次结果：失败。当前 shell 使用 Java 8，Gradle 要求至少 Java 11。
+结果：`BUILD SUCCESSFUL`。
 
-随后使用本机 PyCharm 的 JBR 21.0.7 重试：
+### 环境
 
-```powershell
-$env:JAVA_HOME = 'C:\Program Files\JetBrains\PyCharm 2025.1.3.1\jbr'
-.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain
-```
+- JDK：Microsoft OpenJDK 21.0.9，由用户级 `gradle.properties` 指定。
+- Gradle Wrapper：8.13。
+- Media3：1.11.1。
+- Android SDK 仍报告 Platform 36 路径重复，但当前构建可用。
 
-第二次结果：失败。JBR 是精简运行时，缺少 `jlink.exe`，无法完成
-`JdkImageTransform`。
+### 结果
 
-### 环境观察
+- JVM 单测：16 个，0 failures，0 errors。
+- 播放选择：8 个测试，覆盖 DASH、音频、备用 URL、durl、HTTPS 与私有地址拒绝。
+- 登录 URL 策略：2 个测试，覆盖 B 站域名、外部域名、HTTP、文件 URL 和异常端口。
+- Android Lint：0 errors，7 个依赖版本更新提示。
+- Debug APK：`app/build/outputs/apk/debug/app-debug.apk`。
 
-- Gradle Wrapper 8.13 已获取。
-- Android SDK 报告 `platforms/android-36` 与 `platforms/android-36-2`
-  的包路径不一致。
-- ADB 可执行，设备列表为空。
-- 现有 APK 和测试报告来自 2026-10-27 前后，不能作为本次构建证据。
-
-### 结论
-
-产品代码是否仍通过构建尚未复验。R0 必须先提供完整 JDK 17/21，再执行测试、
-Lint 和 Debug 构建。详细步骤见
-[Agent 与发布门禁](roadmap-details/agent-and-release.md)。
+真机登录和实际播放仍未执行，需要连接 Android 设备与测试账号。
 
 ## 2026-10-27 历史验证
 

@@ -19,75 +19,45 @@ SMDAF 不展示算法推荐、热搜、排行榜、直播、分区或相关推�
 - 本机 Agent Gateway：MCP Streamable HTTP、通用 REST、stdio 适配器和白名单工具。
 - B 站 Cookie 由系统 WebView 管理；AI 密钥和 Agent Token 由 Android Keystore 加密。
 
-## 环境
+## 环境与构建
 
-支持 Windows 11、PowerShell 7 和完整 JDK 17 或 21。Android SDK 要求 Platform 36 和 Build Tools 36.0.0。Agent Bridge 使用 Python 3 标准库。
+支持 Windows 11、PowerShell 7、完整 JDK 17/21、Android Platform 36、Build Tools
+36.0.0 和 Python 3。
 
-### JDK
-
-在用户级 `%USERPROFILE%\.gradle\gradle.properties` 中固定 Gradle JDK：
+JDK 由用户级 `%USERPROFILE%\.gradle\gradle.properties` 指定：
 
 ```properties
 org.gradle.java.home=<完整 JDK 目录，使用正斜杠>
 ```
 
-设置 `GRADLE_USER_HOME` 后，配置文件位于 `%GRADLE_USER_HOME%\gradle.properties`。
-
-单次终端也可覆盖：
-
-```powershell
-$env:JAVA_HOME = '<完整 JDK 目录>'
-& "$env:JAVA_HOME\bin\java.exe" -version
-& "$env:JAVA_HOME\bin\jlink.exe" --version
-```
-
-### Android SDK
-
-在 `local.properties` 中指定 SDK：
+Android SDK 由项目 `local.properties` 指定：
 
 ```properties
 sdk.dir=<Android SDK 目录>
 ```
 
-也可仅在当前终端设置：
+Agent 直接执行下面一条命令；用户级 JDK 和项目 SDK 已配置时，不再导出
+`JAVA_HOME` 或 `ANDROID_HOME`：
 
 ```powershell
-$env:ANDROID_HOME = '<Android SDK 目录>'
+.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --offline --console=plain
 ```
 
-项目级 SDK 位于 `tools/android-sdk`，该目录已忽略。
-
-### CLI 环境变量
-
-| 变量 | 用途 | 必需性 |
-| --- | --- | --- |
-| `JAVA_HOME` | 当前终端使用的完整 JDK | 用户级 Gradle JDK 配置存在时可选 |
-| `ANDROID_HOME` | 当前终端使用的 Android SDK | `local.properties` 存在时可选 |
-| `GRADLE_USER_HOME` | Gradle 缓存和用户级配置目录 | 可选，默认 `%USERPROFILE%\.gradle` |
-| `SMDAF_TOKEN` | Agent Bridge 使用的 Bearer Token | stdio 接入时必填 |
-| `SMDAF_URL` | Agent Gateway MCP 地址 | 可选，默认 `http://127.0.0.1:8747/mcp` |
-
-## 构建与验证
-
-```powershell
-.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --console=plain
-```
-
-也可分别执行：
-
-```powershell
-.\gradlew.bat :app:testDebugUnitTest --console=plain
-.\gradlew.bat :app:lintDebug --console=plain
-.\gradlew.bat :app:assembleDebug --console=plain
-```
-
-Debug APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。
+依赖缓存不完整或新增依赖时去掉 `--offline`。Debug APK 输出到
+`app/build/outputs/apk/debug/app-debug.apk`。
 
 Agent Bridge 语法检查：
 
 ```powershell
 python -m py_compile .\integrations\agent-bridge\smdaf_mcp_stdio.py
 ```
+
+Agent Bridge 使用的变量只有：
+
+| 变量 | 用途 |
+| --- | --- |
+| `SMDAF_TOKEN` | stdio 接入时的 Bearer Token |
+| `SMDAF_URL` | MCP 地址，默认 `http://127.0.0.1:8747/mcp` |
 
 ## 使用 Agent Gateway
 

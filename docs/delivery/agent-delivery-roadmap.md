@@ -19,13 +19,13 @@ SMDAF 当前处于“功能纵切片已成形，交付证据不足”的阶段�
 
 | 阶段 | 当前状态 | 下一步 |
 | --- | --- | --- |
-| R0 可复现基线 | blocked | 提供完整 JDK 17/21，重跑当前构建 |
+| R0 可复现基线 | done | 保持用户级 JDK 配置，清理 SDK 重复路径 |
 | R1 规格与追踪 | in_progress | 建立四份纵切片规格并执行 analyze |
-| R2 功能行为闭环 | ready | 先建立 ViewModel 与播放选择测试接缝 |
+| R2 功能行为闭环 | in_progress | 播放选择已完成；继续 ViewModel 状态与评论触发测试 |
 | R3 数据契约 | ready | 固化脱敏 fixture，冻结数据范围 |
 | R4 Agent 契约 | ready | 统一参数、时间、版本、审计与错误语义 |
 | R5 真机验收 | blocked | 连接 Android 设备并准备专用测试账号 |
-| R6 发布候选 | blocked | 完成 R0、R4、R5 后配置签名与发布清单 |
+| R6 发布候选 | blocked | 完成 R4、R5 后配置签名与发布清单 |
 
 ## 2. 采用的文档框架
 
@@ -51,7 +51,7 @@ SMDAF 当前处于“功能纵切片已成形，交付证据不足”的阶段�
 | WebView 登录与 Cookie 共享 | `feature/login`、`BilibiliCookieJar` | 已实现，待真实设备验证 |
 | 关注更新 | `HomeViewModel`、`FollowingRepository`、`BilibiliApi` | 首屏已实现，真实响应待验证 |
 | 主动搜索 | `SearchViewModel`、`BilibiliApi.search` | 已实现，待状态与设备验证 |
-| 原生播放 | `VideoViewModel`、`PlaybackResolver`、`NativeVideoPlayer` | 主路径已实现，解析测试缺失 |
+| 原生播放 | `VideoViewModel`、`PlaybackResolver`、`NativeVideoPlayer` | Media3 1.11.1 主路径已实现，已有 8 个选择与安全测试 |
 | 显式评论与筛选 | `DiscussionService`、`CommentQualityFilter` | 已实现，已有 4 个 JVM 测试 |
 | AI 提炼 | `AiCommentSummarizer` | 已实现，外部服务未验证 |
 | Agent Gateway | `AgentGateway`、`AgentToolRegistry`、stdio 适配器 | 已实现，已有 2 个 Gateway 测试 |
@@ -63,8 +63,8 @@ SMDAF 当前处于“功能纵切片已成形，交付证据不足”的阶段�
 | --- | --- | --- |
 | 2026-10-27 Debug 构建 | 历史通过 | 只能证明当时环境中的代码状态 |
 | 2026-10-27 6 个 JVM 测试 | 历史通过 | 评论筛选与 Gateway 两条路径有基础保护 |
-| 2026-10-28 复验 | 失败 | 当前 shell 默认 JDK 8；改用不含 `jlink` 的 IDE 运行时后仍无法完成 JVM 编译 |
-| 播放解析测试 | 缺失 | 验收文档列出了预期，但测试代码不存在 |
+| 2026-10-28 复验 | 通过 | 16 个 JVM 测试、Lint 和 Debug 构建通过 |
+| 播放解析测试 | 已覆盖 | 8 个测试覆盖 DASH、durl、备用 URL、HTTPS 与私有地址拒绝 |
 | ViewModel 状态测试 | 缺失 | 加载、空结果、失败、重试主要靠人工验证 |
 | 真实账号关注流 | 未验证 | 动态响应映射仍是当前最大数据风险 |
 | 真机播放与登录 | 未验证 | 原生播放和 Cookie 流程没有设备证据 |
@@ -75,11 +75,8 @@ SMDAF 当前处于“功能纵切片已成形，交付证据不足”的阶段�
 
 | ID | 问题 | 影响 | 处理阶段 |
 | --- | --- | --- | --- |
-| ENV-001 | 当前终端无完整 JDK 17/21，Gradle JVM 工具链不可复现 | 无法验证当前代码，状态文档容易陈旧 | R0 |
 | DOC-001 | 需求、任务、测试和证据缺少逐项映射 | 完成标准依赖人工解释 | R1 |
-| TEST-001 | `test-and-acceptance.md` 要求播放解析测试，仓库中不存在 | 播放回退契约没有可执行保护 | R2 |
 | TEST-002 | 四个功能 ViewModel 依赖完整 `AppContainer` | 状态转移测试会连带启动 Android 存储和 Gateway | R2 |
-| TEST-003 | 播放解析器绑定具体 `BilibiliApi` | DASH 与渐进流选择规则无法独立测试 | R2 |
 | DATA-001 | 关注动态没有真实脱敏 fixture | 首页可能静默空列表或解析失败 | R3 |
 | DATA-002 | 分页字段已读取但尚未形成仓库行为 | 当前只保证首屏，后续扩展容易改变产品语义 | R3 |
 | BEH-001 | 搜索取消异常可能作为失败写回，旧请求可能覆盖新查询 | 新搜索可能被取消提示或旧结果污染 | R2 |
@@ -101,7 +98,7 @@ SMDAF 当前处于“功能纵切片已成形，交付证据不足”的阶段�
 | F-02 关注首页 | `HomeViewModel`、`FollowingRepository` | 脱敏 fixture、真实账号响应 | R3、R5 |
 | F-03 手动刷新 | `HomeViewModel.refresh`、刷新入口 | 状态测试与网络时序验证 | R2、R5 |
 | F-04 主动搜索 | `SearchViewModel`、`BilibiliApi.search` | 取消竞态、空输入、失败、重试、联盟过滤 fixture | R2、R3 |
-| F-05 原生播放 | `VideoViewModel`、`PlaybackResolver`、Media3 | DASH、渐进流、备用 URL 测试与真机播放 | R2、R5 |
+| F-05 原生播放 | `VideoViewModel`、`PlaybackResolver`、Media3 | 真机播放与账号权限验证 | R5 |
 | F-06 评论默认隐藏 | `VideoViewModel` 初始化路径 | 网络请求隔离测试 | R2、R5 |
 | F-07 手动筛选评论 | `toggleComments`、`DiscussionService` | 自动加载回归、空结果缓存语义、展示计数验收 | R2、R5 |
 | F-08 AI 提炼 | `summarize`、`AiCommentSummarizer` | 提示输入边界、未配置与失败测试 | R2、R5 |
