@@ -1,5 +1,39 @@
 # 验证记录
 
+## 2026-10-29 alpha.1 版本归档与设备流程
+
+- 版本：`0.1.0-alpha.1` / `versionCode=1`，当前分支 `main`。
+- 当前工作区与 `.tmp/version-clean-alpha1` 干净检出均完成测试、Lint、Debug 和未签名 Release 构建。
+- 干净检出未复制旧 build 目录；仅复用本机 JDK、SDK 和 Gradle 依赖缓存。
+- 两处 JVM 报告均为 12 类、79 项，0 failures、0 errors、0 skipped；Python 适配器两处均 6 项通过。
+- 工作区 Lint：0 errors、8 个版本提示；干净检出离线 Lint：0 issues。
+- Debug APK：16,605,488 字节，`apksigner verify` 通过。
+- Release APK：11,805,369 字节，未签名；签名校验预期失败，尚未安装。
+- API 36 / Android 16 / Google APIs x86_64 模拟器已安装并启动 alpha.1。
+- `device-smoke.ps1` 实际执行通过，生成安装/启动记录与待验收矩阵。
+- 应用进程存活期间，设备内 `127.0.0.1:8747` 返回 `Connection refused`。
+- 布局可读取匿名首页与设置页；CLI 中文编码异常，截图采集未获批准，视觉验收保持待执行。
+- 实机未连接；真实账号、AI 服务、完整网络时序与设备验收仍待执行。
+
+实际构建命令（工作区执行时省略 `-p`）：
+
+```powershell
+$env:JAVA_HOME='<当时的 Microsoft OpenJDK 21 目录>'
+.\tools\gradle-8.13\bin\gradle.bat -p .tmp/version-clean-alpha1 `
+  :app:testDebugUnitTest :app:lintDebug :app:assembleDebug :app:assembleRelease `
+  --offline --no-daemon --console=plain --no-problems-report `
+  '-Pkotlin.compiler.execution.strategy=in-process'
+python -m unittest discover -s .tmp/version-clean-alpha1/integrations/agent-bridge -p 'test_*.py' -v
+.\scripts\device-smoke.ps1 -Serial emulator-5554 -Stage emulator -Install `
+  -OutputDirectory ./evidence/alpha1-emulator
+```
+
+复验前的失败已修正：沙箱账号无法访问用户依赖缓存；PowerShell 将未加引号的
+`-Pkotlin.compiler.execution.strategy=in-process` 拆成任务名。成功命令以用户环境执行，
+属性参数完整加引号。SDK XML 版本和 Platform 路径告警仍存在。
+
+交付清单与下一阶段门禁见 [alpha.1 交付记录](releases/0.1.0-alpha.1.md)。
+
 ## 2026-10-29 全量复验与边界修复
 
 ### 环境与命令

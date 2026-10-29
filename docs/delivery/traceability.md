@@ -33,15 +33,16 @@
 | N-05 失败可解释 | 各功能异常场景 | WP-04、WP-BH-02 至 WP-BH-05 | ViewModel 与 AI 部分错误测试 | partial |
 | N-06 视觉降噪 | `AC-AF-02`、`AC-PD-01`、`AC-PD-05` | WP-12 | 真机截图与视觉走查待补 | blocked |
 | N-07 可访问性 | `AC-AF-01`、`AC-PD-04` | WP-12 | 大字、触控与 TalkBack 设备验收待补 | blocked |
-| N-08 构建可复现 | `AC-AF-02` | WP-00 | 2026-10-29 工作区构建证据；新增源码跟踪与干净检出复验待补 | partial |
+| N-08 构建可复现 | `AC-AF-02` | WP-00 | alpha.1 源码已归档；本机缓存下干净检出全量构建通过；无缓存环境待补 | partial |
 | N-09 内容安全 | `AC-PD-05`、`AC-PD-07` | WP-DISC-01 | `CommentQualityFilterTest` 7 项、`AiCommentSummarizerTest`；真实语料待补 | partial |
 | N-10 Agent 秘密隔离 | `AC-AS-07` | WP-AGENT-ISO | 不生成 Token，启动仅保留 AI Key；Agent 无应用依赖 | verified |
 
 ## 当前阶段门
 
-- R0：当前工作区测试、Lint 与 Debug 构建有证据；干净检出复验未完成。
+- R0：工作区与干净检出测试、Lint、Debug 和未签名 Release 构建已通过；SDK 路径与无缓存环境继续跟进。
 - R1：四份规格、稳定验收场景与本追踪表已建立。
 - R2：四类 ViewModel 的成功、加载、空、失败与重试矩阵已建立并通过定向测试。
 - R3：ADR-0006 已冻结首屏语义；最小脱敏 DTO fixture 已建立，真实账号样本仍待补。
 - R4：Agent 已退出生产装配并完成双向包边界检查；真实端口不可用验证归入 R5。
-- R5、R6：分别受设备/账号与 Release 配置阻塞。
+- R5：API 36 模拟器安装、启动和 Agent 端口初步冒烟通过，完整矩阵与实机账号验证待补。
+- R6：alpha.1 已归档；签名 Release 候选仍受实机验收与正式签名配置阻塞。
