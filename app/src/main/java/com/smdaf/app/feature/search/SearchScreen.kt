@@ -72,12 +72,6 @@ fun SearchScreen(
                 Icon(Icons.Default.Settings, contentDescription = "设置")
             }
         }
-        Text(
-            text = "输入、提交、只看结果。",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 3.dp),
-        )
         Row(
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(9.dp),
@@ -120,14 +114,11 @@ fun SearchScreen(
                 CircularProgressIndicator()
             }
             !state.hasSearched -> EmptyCanvas(
-                eyebrow = "On demand",
-                title = "结果只在你搜索时出现",
-                detail = "没有搜索建议、奇怪的热搜或替你决定看什么。输入关键词后，这里只返回视频搜索结果。",
+                title = "输入关键词开始搜索",
             )
             state.results.isEmpty() -> EmptyCanvas(
-                eyebrow = "No matches",
-                title = "没有找到视频",
-                detail = "换一个更具体的关键词再试。SMDAF 不会用推荐结果填满空白页。",
+                title = "没有找到相关视频",
+                detail = "换一个关键词再试",
             )
             else -> LazyColumn(
                 modifier = Modifier.fillMaxSize(),

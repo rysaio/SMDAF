@@ -104,7 +104,7 @@ fun SettingsScreen(
                         text = if (state.loggedIn) {
                             "已登录：${state.accountName}"
                         } else {
-                            "登录后才能读取关注更新"
+                            "未登录"
                         },
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -114,7 +114,7 @@ fun SettingsScreen(
                     ) {
                         if (state.loggedIn) {
                             OutlinedButton(onClick = viewModel::logout) {
-                                Text("退出本机登录")
+                                Text("退出登录")
                             }
                         } else {
                             Button(onClick = onLogin) {
@@ -122,22 +122,10 @@ fun SettingsScreen(
                             }
                         }
                     }
-                    Text(
-                        text = "Cookie 保存在系统 WebView，不进入 Agent API，也不写入项目配置。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 10.dp),
-                    )
                 }
             }
             item {
                 SettingsSection("AI 讨论提炼") {
-                    Text(
-                        text = "使用 OpenAI 兼容的 Chat Completions 接口。只有主动点击“提炼讨论”或调用对应工具时，才会发送已经筛选的评论。",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                    Spacer(Modifier.height(12.dp))
                     OutlinedTextField(
                         value = endpoint,
                         onValueChange = { endpoint = it },
@@ -205,11 +193,6 @@ fun SettingsScreen(
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 },
                             )
-                            Text(
-                                text = "MCP Streamable HTTP + REST，仅本机回环地址",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
                         }
                         Switch(
                             checked = state.settings.agentEnabled,
@@ -262,7 +245,7 @@ fun SettingsScreen(
                     OutlinedButton(
                         onClick = {
                             state.revealedAgentToken?.let {
-                                copyToClipboard(context, "SMDAF Agent Token", it)
+                                copyToClipboard(context, "Agent Token", it)
                             }
                         },
                         enabled = state.revealedAgentToken != null,
@@ -270,8 +253,8 @@ fun SettingsScreen(
                         Text("复制 Token")
                     }
                     Text(
-                        text = "电脑端通过 adb forward tcp:${state.settings.agentPort} " +
-                            "tcp:${state.settings.agentPort} 连接。",
+                        text = "adb forward tcp:${state.settings.agentPort} " +
+                            "tcp:${state.settings.agentPort}",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(top = 12.dp),
@@ -284,23 +267,6 @@ fun SettingsScreen(
                         modifier = Modifier.padding(top = 6.dp),
                     )
                 }
-            }
-            item {
-                SettingsSection("产品边界") {
-                    BoundaryLine("关注更新是首页唯一内容来源")
-                    BoundaryLine("搜索只在提交后请求")
-                    BoundaryLine("播放器不加载弹幕、广告和相关推荐")
-                    BoundaryLine("评论只在显式操作后读取并筛选")
-                    BoundaryLine("Agent 只能调用白名单语义工具")
-                }
-            }
-            item {
-                Text(
-                    text = "SMDAF 0.1.0 · 非哔哩哔哩官方客户端",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(vertical = 12.dp),
-                )
             }
         }
     }
@@ -319,25 +285,6 @@ private fun SettingsSection(
         )
         HorizontalDivider(Modifier.padding(vertical = 12.dp))
         content()
-    }
-}
-
-@Composable
-private fun BoundaryLine(text: String) {
-    Row(
-        modifier = Modifier.padding(vertical = 4.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        Text(
-            text = "—",
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(end = 9.dp),
-        )
-        Text(
-            text = text,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
     }
 }
 

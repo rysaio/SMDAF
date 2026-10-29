@@ -140,8 +140,7 @@ private fun VideoContent(
                     color = MaterialTheme.colorScheme.primary,
                 )
                 Text(
-                    text = "${relativePublishedTime(detail.publishedAtEpochSeconds)} · " +
-                        "无弹幕 · 无相关推荐",
+                    text = relativePublishedTime(detail.publishedAtEpochSeconds),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(top = 4.dp),
@@ -216,7 +215,7 @@ private fun VideoContent(
                 ) {
                     Column(Modifier.padding(17.dp)) {
                         Text(
-                            text = "讨论提炼 · ${summary.sourceCount} 条有效评论",
+                            text = "讨论提炼",
                             style = MaterialTheme.typography.labelLarge,
                             color = MaterialTheme.colorScheme.primary,
                         )
@@ -244,14 +243,14 @@ private fun VideoContent(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
-                        text = "筛选后的原始评论",
+                        text = "评论",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.weight(1f),
                     )
                     if (!state.commentsLoading) {
                         Text(
-                            text = "保留 ${state.comments.size} / 过滤 ${state.filteredCommentCount}",
+                            text = "${state.comments.size} 条",
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -280,7 +279,7 @@ private fun VideoContent(
             } else if (state.comments.isEmpty()) {
                 item {
                     Text(
-                        text = "筛选后没有保留评论。",
+                        text = "暂无评论",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 20.dp, vertical = 16.dp),
@@ -316,17 +315,11 @@ private fun VideoContent(
             Column(Modifier.padding(horizontal = 20.dp, vertical = 20.dp)) {
                 OutlinedButton(onClick = onOpenSettings) {
                     Text(
-                        text = "配置 AI Agent",
+                        text = "AI 设置",
                         style = MaterialTheme.typography.labelMedium,
                         fontSize = 12.sp,
                     )
                 }
-                Spacer(Modifier.height(14.dp))
-                Text(
-                    text = "SMDAF 到此结束。这里不会继续塞入相关视频。",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
             }
         }
     }

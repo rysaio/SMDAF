@@ -202,10 +202,9 @@ fun MessagePanel(
 
 @Composable
 fun EmptyCanvas(
-    eyebrow: String,
     title: String,
-    detail: String,
     modifier: Modifier = Modifier,
+    detail: String? = null,
     actionLabel: String? = null,
     onAction: (() -> Unit)? = null,
 ) {
@@ -216,23 +215,18 @@ fun EmptyCanvas(
         horizontalAlignment = Alignment.Start,
     ) {
         Text(
-            text = eyebrow.uppercase(),
-            style = MaterialTheme.typography.labelSmall,
-            letterSpacing = 1.6.sp,
-            color = MaterialTheme.colorScheme.primary,
-        )
-        Text(
             text = title,
             style = MaterialTheme.typography.headlineSmall,
             fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(top = 10.dp),
         )
-        Text(
-            text = detail,
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 10.dp),
-        )
+        if (detail != null) {
+            Text(
+                text = detail,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 10.dp),
+            )
+        }
         if (actionLabel != null && onAction != null) {
             Spacer(Modifier.height(22.dp))
             Surface(
