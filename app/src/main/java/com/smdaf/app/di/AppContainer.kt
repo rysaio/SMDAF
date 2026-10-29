@@ -17,6 +17,8 @@ import com.smdaf.app.navigation.AppNavigator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
@@ -34,6 +36,11 @@ class AppContainer(context: Context) {
     val settings = SettingsStore(context)
     val secrets = SecretVault(context)
     val navigator = AppNavigator()
+    private val mutableSessionCleared = MutableSharedFlow<Unit>(
+        replay = 1,
+        extraBufferCapacity = 1,
+    )
+    val sessionCleared = mutableSessionCleared.asSharedFlow()
 
     private val cookieManager = CookieManager.getInstance().apply {
         setAcceptCookie(true)
@@ -95,6 +102,7 @@ class AppContainer(context: Context) {
         cookieManager.removeAllCookies(null)
         cookieManager.flush()
         following.clear()
+        mutableSessionCleared.tryEmit(Unit)
     }
 
     fun finishLogin() {
