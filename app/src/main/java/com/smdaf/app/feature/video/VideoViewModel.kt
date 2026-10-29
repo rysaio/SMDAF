@@ -4,9 +4,11 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.smdaf.app.di.AppContainer
 import com.smdaf.app.data.bilibili.PlaybackSource
+import com.smdaf.app.domain.CommentFilterResult
 import com.smdaf.app.domain.CommentSummary
 import com.smdaf.app.domain.DiscussionComment
 import com.smdaf.app.domain.VideoDetail
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -21,6 +23,7 @@ data class VideoUiState(
     val error: String? = null,
     val commentsVisible: Boolean = false,
     val commentsLoading: Boolean = false,
+    val commentsLoaded: Boolean = false,
     val comments: List<DiscussionComment> = emptyList(),
     val rawCommentCount: Int = 0,
     val filteredCommentCount: Int = 0,
@@ -31,9 +34,22 @@ data class VideoUiState(
 )
 
 class VideoViewModel(
-    private val container: AppContainer,
     private val bvid: String,
+    private val loadVideoDetail: suspend (String) -> VideoDetail,
+    private val loadPlayback: suspend (VideoDetail) -> PlaybackSource,
+    private val loadFilteredComments: suspend (VideoDetail) -> CommentFilterResult,
+    private val summarizeDiscussion: suspend (VideoDetail) -> CommentSummary,
 ) : ViewModel() {
+    constructor(container: AppContainer, bvid: String) : this(
+        bvid = bvid,
+        loadVideoDetail = container.bilibiliApi::videoDetail,
+        loadPlayback = { detail ->
+            container.playbackResolver.resolve(detail.bvid, detail.cid)
+        },
+        loadFilteredComments = { detail -> container.discussions.loadFiltered(detail) },
+        summarizeDiscussion = { detail -> container.discussions.summarize(detail) },
+    )
+
     private val mutableState = MutableStateFlow(VideoUiState())
     val state: StateFlow<VideoUiState> = mutableState.asStateFlow()
 
@@ -44,7 +60,7 @@ class VideoViewModel(
     fun load() {
         viewModelScope.launch {
             mutableState.value = VideoUiState(loading = true)
-            val detail = runCatching { container.bilibiliApi.videoDetail(bvid) }
+            val detail = runCatching { loadVideoDetail(bvid) }
                 .getOrElse { error ->
                     mutableState.update {
                         it.copy(loading = false, error = error.message ?: "视频加载失败")
@@ -52,7 +68,7 @@ class VideoViewModel(
                     return@launch
                 }
             mutableState.update { it.copy(detail = detail) }
-            runCatching { container.playbackResolver.resolve(detail.bvid, detail.cid) }
+            runCatching { loadPlayback(detail) }
                 .onSuccess { source ->
                     mutableState.update {
                         it.copy(loading = false, playback = source, playbackError = null)
@@ -70,15 +86,22 @@ class VideoViewModel(
     }
 
     fun toggleComments() {
+        if (mutableState.value.commentsLoading) return
         if (mutableState.value.commentsVisible) {
             mutableState.update { it.copy(commentsVisible = false) }
             return
         }
         val detail = mutableState.value.detail ?: return
-        if (mutableState.value.comments.isNotEmpty()) {
+        if (mutableState.value.commentsLoaded) {
             mutableState.update { it.copy(commentsVisible = true) }
             return
         }
+        loadComments(detail)
+    }
+
+    fun retryComments() {
+        if (mutableState.value.commentsLoading) return
+        val detail = mutableState.value.detail ?: return
         loadComments(detail)
     }
 
@@ -88,7 +111,7 @@ class VideoViewModel(
             mutableState.update {
                 it.copy(summaryLoading = true, summaryError = null)
             }
-            runCatching { container.discussions.summarize(detail) }
+            runCatching { summarizeDiscussion(detail) }
                 .onSuccess { summary ->
                     mutableState.update {
                         it.copy(summaryLoading = false, summary = summary, summaryError = null)
@@ -106,34 +129,37 @@ class VideoViewModel(
     }
 
     private fun loadComments(detail: VideoDetail) {
+        mutableState.update {
+            it.copy(
+                commentsLoading = true,
+                commentsVisible = true,
+                commentsError = null,
+            )
+        }
         viewModelScope.launch {
-            mutableState.update {
-                it.copy(
-                    commentsLoading = true,
-                    commentsVisible = true,
-                    commentsError = null,
-                )
+            try {
+                val result = loadFilteredComments(detail)
+                mutableState.update {
+                    it.copy(
+                        commentsLoading = false,
+                        commentsLoaded = true,
+                        comments = result.kept,
+                        rawCommentCount = result.rawCount,
+                        filteredCommentCount = result.dropped.size,
+                        commentsError = null,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                mutableState.update {
+                    it.copy(
+                        commentsLoading = false,
+                        commentsLoaded = false,
+                        commentsError = error.message ?: "评论加载失败",
+                    )
+                }
             }
-            runCatching { container.discussions.loadFiltered(detail) }
-                .onSuccess { result ->
-                    mutableState.update {
-                        it.copy(
-                            commentsLoading = false,
-                            comments = result.kept,
-                            rawCommentCount = result.rawCount,
-                            filteredCommentCount = result.dropped.size,
-                            commentsError = null,
-                        )
-                    }
-                }
-                .onFailure { error ->
-                    mutableState.update {
-                        it.copy(
-                            commentsLoading = false,
-                            commentsError = error.message ?: "评论加载失败",
-                        )
-                    }
-                }
         }
     }
 }

@@ -95,6 +95,7 @@ fun VideoScreen(
                 state = state,
                 contentPadding = padding,
                 onToggleComments = viewModel::toggleComments,
+                onRetryComments = viewModel::retryComments,
                 onSummarize = viewModel::summarize,
                 onOpenSettings = onOpenSettings,
             )
@@ -107,6 +108,7 @@ private fun VideoContent(
     state: VideoUiState,
     contentPadding: PaddingValues,
     onToggleComments: () -> Unit,
+    onRetryComments: () -> Unit,
     onSummarize: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
@@ -273,6 +275,8 @@ private fun VideoContent(
                     MessagePanel(
                         title = "评论没有加载出来",
                         detail = state.commentsError.orEmpty(),
+                        actionLabel = "重试",
+                        onAction = onRetryComments,
                         modifier = Modifier.padding(horizontal = 20.dp),
                     )
                 }
