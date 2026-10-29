@@ -5,6 +5,7 @@ build/
 **/build/
 local.properties
 tools/
+.tmp/
 captures/
 *.iml
 *.apk
@@ -13,3 +14,4 @@ captures/
 __pycache__/
 *.pyc
 
+.tmp
