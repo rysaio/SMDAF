@@ -24,7 +24,7 @@
 | Gradle 配置 | 当前通过 | 用户级配置使用完整 JDK 21，Gradle 8.13 可解析 |
 | Android SDK | 已准备，有路径告警 | Platform 36 目录存在重复映射；Build Tools 36 可用 |
 | Debug 编译 | 当前通过 | 2026-10-29 Debug APK 构建成功 |
-| JVM 单测 | 当前通过 | 30 个测试，0 failures，0 errors |
+| JVM 单测 | 当前通过 | 44 个测试，0 failures，0 errors |
 | Android Lint | 当前通过 | 0 errors，7 个依赖版本更新提示 |
 | APK 安装 | 未执行 | 当前没有连接 Android 设备或模拟器 |
 | 匿名 API 探测 | 已执行 | 见接口探测记录 |
@@ -38,7 +38,7 @@
 
 - 干净环境构建复验与 Android SDK 重复路径清理。
 - 需求、任务、测试和证据的逐项追踪。
-- `SettingsViewModel` 与 AI 请求边界的 JVM 状态测试。
+- AI 外部服务与 Android Keystore 的真机验证。
 - 首页刷新并发策略、搜索失败重试与真实数据 fixture。
 - Agent 的 REST/MCP/stdio 契约一致性、失败审计和真实客户端验证。
 - 真实设备视觉检查与截图。

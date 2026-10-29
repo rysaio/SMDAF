@@ -8,15 +8,15 @@
 
 主路径代码已经存在，行为测试已完成第一批收敛：
 
-- Home、Search、Video 已建立最小能力接缝；`SettingsViewModel` 仍依赖完整 `AppContainer`。
+- Home、Search、Video、Settings 已建立最小能力接缝。
 - `PlaybackResolver` 已委托纯选择入口，播放与 URL 安全矩阵现有 8 个测试。
 - `BilibiliApi` 把请求、响应解码和领域映射集中在同一个类中，缺少脱敏 fixture 和可直接测试的映射入口。
-- 当前 30 个 JVM 测试覆盖首页、搜索、视频、播放、登录、评论筛选和 Gateway；AI、DTO 与审计仍缺测试。
+- 当前 44 个 JVM 测试覆盖首页、搜索、视频、设置、AI、播放、登录、评论筛选和 Gateway；DTO 与审计仍缺测试。
 - 设置页退出已发布会话清理事件，首页会立即清空登录态、账号名和视频。
 - 搜索使用代次隔离旧请求，取消异常不再写成用户可见错误。
 - 视频使用独立的 `commentsLoaded` 状态；空结果收起后复用，失败可显式重试。
 
-结论：继续补齐 Settings、AI 与外部数据 fixture。测试改造保持单 `:app`，不提前拆 Gradle 模块。
+结论：继续补齐外部数据 fixture、首页刷新并发和 Agent 契约。测试改造保持单 `:app`，不提前拆 Gradle 模块。
 
 ## 2. 范围与不变量
 
@@ -47,10 +47,10 @@
 | F-05、N-01 | `VideoViewModel`、`PlaybackResolver` | 详情后解析 DASH 或 durl，选择矩阵已测试 | 失败分类、真机播放 |
 | F-06、N-02 | `VideoViewModel` | 初始加载只取详情和播放流，已有零调用测试 | 真机请求检查 |
 | F-07、N-09 | `VideoViewModel`、`DiscussionService`、`CommentQualityFilter` | 点击讨论才抓取，空结果复用，失败可重试 | 回归语料 |
-| F-08、F-09 | `AiCommentSummarizer`、`DiscussionService` | 只把 `selectForSummary` 后的评论交给 AI | 配置接口、请求边界、响应和错误测试 |
-| F-12 | `SettingsViewModel` | 保存 AI 配置、显示/轮换 Token、刷新账号 | 无完整 JVM 状态测试，保存失败无明确状态 |
+| F-08、F-09 | `AiCommentSummarizer`、`DiscussionService` | 只把 `selectForSummary` 后的评论交给 AI；请求与错误边界已测试 | 真实 AI 服务验证 |
+| F-12 | `SettingsViewModel` | 保存 AI 配置、显示/轮换 Token、刷新账号；状态与密钥动作已测试 | Android Keystore 真机验证 |
 | N-05 | 各 ViewModel | 多数错误保存为字符串 | 错误类别与 UI 结果缺少矩阵 |
-| N-08 | Gradle 与测试依赖 | 已加入 `kotlinx-coroutines-test` | Settings 与 AI 仍缺可控替身 |
+| N-08 | Gradle 与测试依赖 | 已加入 `kotlinx-coroutines-test` | 继续补外部数据 fixture |
 
 ## 4. 最小测试接缝
 
