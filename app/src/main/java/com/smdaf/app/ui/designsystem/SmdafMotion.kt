@@ -8,6 +8,7 @@ import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.spring
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.geometry.Rect
+import kotlin.math.abs
 
 /** 叠卡滚动连续变换结果：不改外部 alpha，消除半透明透底闪烁。 */
 @Immutable
@@ -15,6 +16,20 @@ data class WalletCardTransform(
     val scale: Float,
     val translationY: Float,
     val dimAlpha: Float,
+)
+
+/** Apple Wallet 横向轮播单卡变换结果：兼具景深、遮挡度与视差。 */
+@Immutable
+data class WalletCarouselCardTransform(
+    val scale: Float,
+    val alpha: Float,
+    val translationX: Float,
+    val translationY: Float,
+    val rotationZ: Float,
+    val rotationY: Float,
+    val elevationDp: Float,
+    val zIndex: Float,
+    val innerParallaxX: Float,
 )
 
 /** SMDAF 统一物理动效曲线与过渡时长规范。 */
@@ -35,6 +50,24 @@ object SmdafMotion {
         visibilityThreshold = visibilityThreshold,
     )
 
+    fun <T> walletSnapSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
+        dampingRatio = 0.78f,
+        stiffness = 310f,
+        visibilityThreshold = visibilityThreshold,
+    )
+
+    fun <T> walletExpandSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
+        dampingRatio = 0.84f,
+        stiffness = 340f,
+        visibilityThreshold = visibilityThreshold,
+    )
+
+    fun <T> walletDismissReboundSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
+        dampingRatio = 0.72f,
+        stiffness = 360f,
+        visibilityThreshold = visibilityThreshold,
+    )
+
     @OptIn(ExperimentalSharedTransitionApi::class)
     val SharedBoundsTransform = BoundsTransform { _, _ ->
         spring(
@@ -44,11 +77,48 @@ object SmdafMotion {
         )
     }
 
+    @OptIn(ExperimentalSharedTransitionApi::class)
+    val WalletBoundsTransform = BoundsTransform { _, _ ->
+        spring(
+            dampingRatio = 0.84f,
+            stiffness = 340f,
+            visibilityThreshold = Rect.VisibilityThreshold,
+        )
+    }
+
     /** 三次 Hermite 平滑阶跃函数：保证位置、速度端点的 C1 连续性。 */
     fun smoothStep(t: Float): Float {
         val x = t.coerceIn(0f, 1f)
         return x * x * (3f - 2f * x)
     }
+}
+
+/**
+ * 计算 Apple Wallet 横向轮播中单卡的连续空间变换。
+ * signedPageOffset = 0 表示当前居中卡片，正负值分别表示右侧和左侧卡片偏移。
+ */
+fun computeWalletCarouselTransform(
+    signedPageOffset: Float,
+    densityPx: Float,
+): WalletCarouselCardTransform {
+    val safeDensity = densityPx.coerceAtLeast(0.5f)
+    val absOffset = abs(signedPageOffset).coerceIn(0f, 2f)
+    val tNear = SmdafMotion.smoothStep(absOffset.coerceIn(0f, 1f))
+    val tFar = SmdafMotion.smoothStep((absOffset - 1f).coerceIn(0f, 1f))
+    val clampedSigned16 = signedPageOffset.coerceIn(-1.6f, 1.6f)
+    val clampedSigned15 = signedPageOffset.coerceIn(-1.5f, 1.5f)
+
+    return WalletCarouselCardTransform(
+        scale = 1f - 0.13f * tNear - 0.08f * tFar,
+        alpha = 1f - 0.28f * tNear - 0.27f * tFar,
+        translationX = -clampedSigned16 * 30f * safeDensity,
+        translationY = (-8f + 32f * tNear + 12f * tFar) * safeDensity,
+        rotationZ = clampedSigned15 * 3.6f,
+        rotationY = -clampedSigned15 * 6.5f,
+        elevationDp = 22f - 16f * tNear - 4f * tFar,
+        zIndex = 10f - absOffset * 3f,
+        innerParallaxX = clampedSigned15 * 20f * safeDensity,
+    )
 }
 
 /**

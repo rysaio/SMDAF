@@ -60,4 +60,24 @@ class AppNavigatorTest {
         assertEquals(999L, selfAuthor.mid)
         assertTrue(selfAuthor.isSelf)
     }
+
+    @Test
+    fun `search results pushes on discover root replaces top on repeat search and pops back to discover`() {
+        val navigator = AppNavigator()
+        navigator.selectRoot(AppRoute.Search)
+        assertEquals(AppRoute.Search, navigator.current)
+
+        navigator.openSearchResults("  Compose  ")
+        assertEquals(2, navigator.routes.value.size)
+        assertEquals("search_results", navigator.routeLabel())
+        assertEquals("Compose", (navigator.current as AppRoute.SearchResults).query)
+
+        navigator.openSearchResults("Kotlin")
+        assertEquals(2, navigator.routes.value.size)
+        assertEquals("Kotlin", (navigator.current as AppRoute.SearchResults).query)
+
+        assertTrue(navigator.back())
+        assertEquals(AppRoute.Search, navigator.current)
+        assertFalse(navigator.back())
+    }
 }

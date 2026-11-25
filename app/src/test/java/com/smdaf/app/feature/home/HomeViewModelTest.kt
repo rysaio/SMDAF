@@ -575,6 +575,53 @@ class HomeViewModelTest {
         assertEquals(listOf("BV1NOW", "BV1SECOND"), viewModel.state.value.authorSections.single().videos.map { it.bvid })
     }
 
+    @Test
+    fun `ensureAuthorPreview with card list threshold backfills multi video list once`() = runTest {
+        val feed = MutableStateFlow(
+            FollowingState(
+                videos = listOf(
+                    video("BV1LATEST", creatorId = 10L, creatorName = "作者甲", publishedAt = 500L),
+                ),
+            ),
+        )
+        var pageRequests = 0
+        val viewModel = HomeViewModel(
+            readAccount = { NavData(isLogin = true, uname = "测试用户") },
+            followingState = feed,
+            refreshFollowing = {},
+            clearFollowing = {},
+            sessionCleared = MutableSharedFlow(),
+            loadAuthorVideos = { mid, page, _ ->
+                pageRequests += 1
+                AuthorVideosPage(
+                    profile = AuthorProfile(mid, "作者甲", "", ""),
+                    videos = listOf(
+                        searchVideo("BV1LATEST", mid, 500L),
+                        searchVideo("BV1SECOND", mid, 400L),
+                        searchVideo("BV1THIRD", mid, 300L),
+                    ),
+                    page = page,
+                    totalCount = 3,
+                    hasMore = false,
+                )
+            },
+        )
+        advanceUntilIdle()
+
+        viewModel.ensureAuthorPreview(10L, minVideos = HomeViewModel.CARD_LIST_PREVIEW_COUNT)
+        advanceUntilIdle()
+
+        assertEquals(1, pageRequests)
+        assertEquals(
+            listOf("BV1LATEST", "BV1SECOND", "BV1THIRD"),
+            viewModel.state.value.authorSections.single().videos.map { it.bvid },
+        )
+
+        viewModel.ensureAuthorPreview(10L, minVideos = HomeViewModel.CARD_LIST_PREVIEW_COUNT)
+        advanceUntilIdle()
+        assertEquals(1, pageRequests)
+    }
+
     private fun video(
         bvid: String,
         creatorId: Long = 1L,

@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import dev.chrisbanes.haze.HazeProgressive
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeTint
 import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.materials.ExperimentalHazeMaterialsApi
 import dev.chrisbanes.haze.materials.HazeMaterials
@@ -36,6 +37,8 @@ enum class SmdafGlassStyle {
     Thin,
     ProgressiveTop,
     ProgressiveBottom,
+    BottomBarFollowing,
+    BottomBarDense,
 }
 
 /** 为浮层容器施加基于 Haze 的硬件加速毛玻璃效果（低版本自动回退柔和半透明表面）。 */
@@ -47,12 +50,30 @@ fun Modifier.smdafGlassSurface(
     alpha: Float = 1f,
 ): Modifier {
     val containerColor = MaterialTheme.colorScheme.surface
+    val isDark = containerColor.luminance() < 0.5f
+    val regularBase = HazeMaterials.regular(containerColor)
     val baseStyle = when (style) {
         SmdafGlassStyle.Regular,
         SmdafGlassStyle.ProgressiveTop,
         SmdafGlassStyle.ProgressiveBottom,
-        -> HazeMaterials.regular(containerColor)
+        -> regularBase
         SmdafGlassStyle.Thin -> HazeMaterials.thin(containerColor)
+        SmdafGlassStyle.BottomBarFollowing -> regularBase.copy(
+            tints = listOf(
+                HazeTint(color = containerColor.copy(alpha = if (isDark) 0.74f else 0.78f)),
+            ),
+            blurRadius = 24.dp,
+            noiseFactor = 0.04f,
+            fallbackTint = HazeTint(color = containerColor.copy(alpha = if (isDark) 0.88f else 0.90f)),
+        )
+        SmdafGlassStyle.BottomBarDense -> regularBase.copy(
+            tints = listOf(
+                HazeTint(color = containerColor.copy(alpha = if (isDark) 0.87f else 0.89f)),
+            ),
+            blurRadius = 22.dp,
+            noiseFactor = 0.03f,
+            fallbackTint = HazeTint(color = containerColor.copy(alpha = if (isDark) 0.95f else 0.96f)),
+        )
     }
     val clampedAlpha = alpha.coerceIn(0f, 1f)
     return this.hazeEffect(state = hazeState, style = baseStyle) {
@@ -70,7 +91,16 @@ fun Modifier.smdafGlassSurface(
                     endIntensity = 1f,
                 )
             }
-            SmdafGlassStyle.Regular, SmdafGlassStyle.Thin -> Unit
+            SmdafGlassStyle.BottomBarFollowing -> {
+                progressive = HazeProgressive.verticalGradient(
+                    startIntensity = 0.72f,
+                    endIntensity = 1f,
+                )
+            }
+            SmdafGlassStyle.Regular,
+            SmdafGlassStyle.Thin,
+            SmdafGlassStyle.BottomBarDense,
+            -> Unit
         }
     }
 }

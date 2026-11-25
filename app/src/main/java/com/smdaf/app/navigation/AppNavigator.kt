@@ -7,6 +7,7 @@ import kotlinx.coroutines.flow.asStateFlow
 sealed interface AppRoute {
     data object Following : AppRoute
     data object Search : AppRoute
+    data class SearchResults(val query: String) : AppRoute
     data object Library : AppRoute
     data object Settings : AppRoute
     data object Login : AppRoute
@@ -86,6 +87,18 @@ class AppNavigator {
         push(AppRoute.Login)
     }
 
+    fun openSearchResults(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isBlank()) return
+        val active = current
+        if (active is AppRoute.SearchResults) {
+            if (active.query == trimmed) return
+            backStack.value = backStack.value.dropLast(1) + AppRoute.SearchResults(trimmed)
+        } else {
+            push(AppRoute.SearchResults(trimmed))
+        }
+    }
+
     fun back(): Boolean {
         if (backStack.value.size <= 1) return false
         backStack.value = backStack.value.dropLast(1)
@@ -95,6 +108,7 @@ class AppNavigator {
     fun routeLabel(): String = when (current) {
         AppRoute.Following -> "following"
         AppRoute.Search -> "search"
+        is AppRoute.SearchResults -> "search_results"
         AppRoute.Library -> "library"
         AppRoute.Settings -> "settings"
         AppRoute.Login -> "login"

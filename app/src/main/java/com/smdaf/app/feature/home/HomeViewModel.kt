@@ -254,12 +254,15 @@ class HomeViewModel(
         }
     }
 
-    fun ensureAuthorPreview(mid: Long) {
+    fun ensureAuthorPreview(
+        mid: Long,
+        minVideos: Int = COLLAPSED_PREVIEW_COUNT,
+    ) {
         val stateSnapshot = mutableState.value
         if (mid <= 0L || !stateSnapshot.loggedIn || mid == stateSnapshot.currentUserMid) return
         val section = stateSnapshot.authorSections.firstOrNull { it.mid == mid } ?: return
         val cursor = authorCursors[mid] ?: AuthorSectionCursor()
-        if (section.videos.size >= COLLAPSED_PREVIEW_COUNT ||
+        if (section.videos.size >= minVideos ||
             cursor.previewLoaded ||
             cursor.previewLoading ||
             cursor.loadingMore ||
@@ -566,6 +569,7 @@ class HomeViewModel(
 
     companion object {
         const val COLLAPSED_PREVIEW_COUNT = 1
+        const val CARD_LIST_PREVIEW_COUNT = 3
         const val AUTHOR_PAGE_SIZE = 20
 
         internal fun filterOwnVideos(

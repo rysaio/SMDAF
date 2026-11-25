@@ -18,10 +18,10 @@ SMDAF 前端设计系统优先复用业界成熟的 Jetpack Compose 开源生态
 
 设计系统统一收敛在 `app/src/main/java/com/smdaf/app/ui/designsystem/`：
 
-- [SmdafTokens.kt](../../app/src/main/java/com/smdaf/app/ui/designsystem/SmdafTokens.kt)：集中定义间距（`SmdafSpacing`）、圆角（`SmdafRadius`）、扁平叠卡微阴影参数（`SmdafFlatShadowTokens`），并通过 `LocalSmdafDesignTokens` 随 [Theme.kt](../../app/src/main/java/com/smdaf/app/ui/theme/Theme.kt) 注入。
-- [SmdafMotion.kt](../../app/src/main/java/com/smdaf/app/ui/designsystem/SmdafMotion.kt)：封装临界阻尼物理弹簧（`SmdafMotion.spatialSpring` / `quickSpatialSpring`）、`SharedBoundsTransform`、三次 Hermite `smoothStep` 连续插值与书签叠卡几何计算函数 `computeWalletCardTransform`。
-- [SmdafGlass.kt](../../app/src/main/java/com/smdaf/app/ui/designsystem/SmdafGlass.kt)：封装 `Modifier.smdafGlassSurface`、`Modifier.smdafSoftTopShadow` 与 `SmdafFrostedTopBar`。
-- [SmdafSurfaces.kt](../../app/src/main/java/com/smdaf/app/ui/designsystem/SmdafSurfaces.kt)：提供无框扁平卡片 `SmdafFlatCard`、微光占位 `SmdafShimmerBox` 与带毛玻璃胶囊及轻触觉的 `SmdafPullToRefreshBox`。
+- [SmdafTokens.kt](../../app/src/main/java/com/smdaf/app/ui/designsystem/SmdafTokens.kt)：集中定义间距（`SmdafSpacing`）、圆角（`SmdafRadius`，含 `walletCard`/`walletMedia`/`walletSheetCard`）、扁平叠卡微阴影参数（`SmdafFlatShadowTokens`），并通过 `LocalSmdafDesignTokens` 随 [Theme.kt](../../app/src/main/java/com/smdaf/app/ui/theme/Theme.kt) 注入。
+- [SmdafMotion.kt](../../app/src/main/java/com/smdaf/app/ui/designsystem/SmdafMotion.kt)：封装物理弹簧（`SmdafMotion.spatialSpring` / `quickSpatialSpring` / `walletSnapSpring` / `walletExpandSpring` / `walletDismissReboundSpring`）、`SharedBoundsTransform` / `WalletBoundsTransform`、三次 Hermite `smoothStep` 连续插值与 Apple Wallet 轮播几何变换 `computeWalletCarouselTransform`。
+- [SmdafGlass.kt](../../app/src/main/java/com/smdaf/app/ui/designsystem/SmdafGlass.kt)：封装 `Modifier.smdafGlassSurface`（含底栏分层透明度档位 `BottomBarFollowing` 与更不透明的 `BottomBarDense`）、`Modifier.smdafSoftTopShadow` 与 `SmdafFrostedTopBar`。
+- [SmdafSurfaces.kt](../../app/src/main/java/com/smdaf/app/ui/designsystem/SmdafSurfaces.kt)：提供贝塞尔连续曲率圆角 `SmdafSquircleShape`、轻拟物卡片容器 `SmdafWalletCardSurface`、无框扁平卡片 `SmdafFlatCard`、微光占位 `SmdafShimmerBox` 与带毛玻璃胶囊及轻触觉的 `SmdafPullToRefreshBox`。
 - [SmdafIcons.kt](../../app/src/main/java/com/smdaf/app/ui/designsystem/SmdafIcons.kt)：统一导出 `SmdafIcons` 语义图标映射（基于 Lucide Compose Icons），收口外部图标库依赖。
 - [SmdafLottie.kt](../../app/src/main/java/com/smdaf/app/ui/designsystem/SmdafLottie.kt)：封装 `SmdafLottieAnimation`，统一 Lottie 组合加载与柔和淡入展示。
 

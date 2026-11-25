@@ -1,9 +1,16 @@
 package com.smdaf.app.ui
 
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Outline
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafMotion
+import com.smdaf.app.ui.designsystem.SmdafSquircleShape
 import com.smdaf.app.ui.designsystem.computeWalletCardTransform
+import com.smdaf.app.ui.designsystem.computeWalletCarouselTransform
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -174,17 +181,60 @@ class UiCoreTest {
         val icons = listOf(
             SmdafIcons.Home,
             SmdafIcons.Search,
+            SmdafIcons.Discover,
             SmdafIcons.Profile,
             SmdafIcons.ChevronRight,
             SmdafIcons.Back,
+            SmdafIcons.Close,
             SmdafIcons.Settings,
             SmdafIcons.Play,
             SmdafIcons.Check,
             SmdafIcons.Refresh,
+            SmdafIcons.History,
+            SmdafIcons.Layers,
+            SmdafIcons.Sparkles,
+            SmdafIcons.Trash,
         )
         icons.forEach { icon ->
             assertTrue("Icon ${icon.name} should have positive defaultWidth", icon.defaultWidth.value > 0f)
             assertTrue("Icon ${icon.name} should have positive defaultHeight", icon.defaultHeight.value > 0f)
         }
+    }
+
+    @Test
+    fun `wallet carousel transform elevates center card and shrinks side cards continuously`() {
+        val center = computeWalletCarouselTransform(signedPageOffset = 0f, densityPx = 3f)
+        val right = computeWalletCarouselTransform(signedPageOffset = 1f, densityPx = 3f)
+        val left = computeWalletCarouselTransform(signedPageOffset = -1f, densityPx = 3f)
+        val farRight = computeWalletCarouselTransform(signedPageOffset = 2f, densityPx = 3f)
+
+        assertEquals(1f, center.scale, 0.0001f)
+        assertEquals(1f, center.alpha, 0.0001f)
+        assertTrue(center.translationY < 0f)
+        assertTrue(center.elevationDp > right.elevationDp)
+        assertTrue(center.zIndex > right.zIndex && right.zIndex > farRight.zIndex)
+
+        assertTrue(right.scale < center.scale && farRight.scale < right.scale)
+        assertTrue(right.alpha < center.alpha && farRight.alpha < right.alpha)
+        assertTrue(right.translationY > center.translationY)
+        assertTrue(right.translationX < 0f && left.translationX > 0f)
+        assertEquals(right.scale, left.scale, 0.0001f)
+        assertEquals(right.alpha, left.alpha, 0.0001f)
+        assertTrue(right.rotationZ > 0f && left.rotationZ < 0f)
+    }
+
+    @Test
+    fun `squircle shape creates generic outline and falls back on zero radius or size`() {
+        val density = Density(2f)
+        val squircle = SmdafSquircleShape(26.dp)
+        val outline = squircle.createOutline(Size(300f, 400f), LayoutDirection.Ltr, density)
+        assertTrue(outline is Outline.Generic)
+        assertEquals(SmdafSquircleShape(26.dp), squircle)
+
+        val rectOutline = SmdafSquircleShape(0.dp).createOutline(Size(100f, 100f), LayoutDirection.Ltr, density)
+        assertTrue(rectOutline is Outline.Rectangle)
+
+        val emptyOutline = squircle.createOutline(Size(0f, 100f), LayoutDirection.Ltr, density)
+        assertTrue(emptyOutline is Outline.Rectangle)
     }
 }

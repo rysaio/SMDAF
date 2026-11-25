@@ -14,11 +14,12 @@ fun rememberSearchViewModel(container: AppContainer): SearchViewModel = viewMode
     factory = remember(container) { SimpleViewModelFactory { SearchViewModel(container) } },
 )
 
-/** 主动搜索功能模块统一入口。 */
+/** 主动发现页功能模块统一入口。 */
 @Composable
 fun SearchEntry(
     viewModel: SearchViewModel,
     contentPadding: PaddingValues,
+    onOpenSearchResults: (String) -> Unit = {},
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
     @Suppress("UNUSED_PARAMETER") onSettings: () -> Unit = {},
@@ -26,6 +27,27 @@ fun SearchEntry(
     SearchScreen(
         viewModel = viewModel,
         contentPadding = contentPadding,
+        onOpenSearchResults = onOpenSearchResults,
+        onOpenVideo = onOpenVideo,
+        onOpenAuthor = onOpenAuthor,
+    )
+}
+
+/** 独立搜索结果页功能模块统一入口。 */
+@Composable
+fun SearchResultsEntry(
+    viewModel: SearchViewModel,
+    query: String,
+    onBack: () -> Unit,
+    onUpdateQueryRoute: (String) -> Unit,
+    onOpenVideo: (String, String) -> Unit,
+    onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
+) {
+    SearchResultsScreen(
+        viewModel = viewModel,
+        query = query,
+        onBack = onBack,
+        onUpdateQueryRoute = onUpdateQueryRoute,
         onOpenVideo = onOpenVideo,
         onOpenAuthor = onOpenAuthor,
     )

@@ -95,7 +95,7 @@ class SearchViewModel(
         mutableState.update {
             SearchUiState(
                 searchHistory = it.searchHistory,
-                focusTrigger = it.focusTrigger + 1,
+                focusTrigger = it.focusTrigger,
             )
         }
     }
@@ -178,5 +178,16 @@ class SearchViewModel(
                 }
             }
         }
+    }
+
+    companion object {
+        const val DEFAULT_VISIBLE_HISTORY_COUNT = 6
+
+        fun visibleHistory(history: List<String>, expanded: Boolean): List<String> =
+            if (expanded || history.size <= DEFAULT_VISIBLE_HISTORY_COUNT) {
+                history
+            } else {
+                history.take(DEFAULT_VISIBLE_HISTORY_COUNT)
+            }
     }
 }

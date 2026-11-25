@@ -1,5 +1,15 @@
 package com.smdaf.app.feature.search
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -8,56 +18,59 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.smdaf.app.ui.components.EmptyCanvas
-import com.smdaf.app.ui.components.MessagePanel
-import com.smdaf.app.ui.components.SearchCreatorRow
-import com.smdaf.app.ui.components.SearchVideoRow
+import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
+import com.smdaf.app.ui.designsystem.SmdafFlatCard
+import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.designsystem.SmdafMotion
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
 fun SearchScreen(
     viewModel: SearchViewModel,
     contentPadding: PaddingValues,
+    onOpenSearchResults: (String) -> Unit = {},
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
 ) {
@@ -65,166 +78,210 @@ fun SearchScreen(
     val focusManager = LocalFocusManager.current
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
-    val listState = rememberLazyListState()
+    var historyExpanded by rememberSaveable { mutableStateOf(false) }
+    var blankInputHint by remember { mutableStateOf(false) }
 
+    // 仅响应显式聚焦触发，进入发现页默认不弹输入法
     LaunchedEffect(state.focusTrigger) {
-        if (!state.hasSearched) {
+        if (state.focusTrigger > 0) {
             focusRequester.requestFocus()
             keyboardController?.show()
         }
     }
 
-    val submitDirectOrSearch = { rawQuery: String ->
-        val bvid = videoBvid(rawQuery)
-        val mid = authorMid(rawQuery)
-        when {
-            bvid != null -> {
-                viewModel.recordDirectSearch(rawQuery)
-                onOpenVideo(bvid, "")
+    val navigateWithQuery = { rawQuery: String ->
+        val trimmed = rawQuery.trim()
+        if (trimmed.isBlank()) {
+            blankInputHint = true
+            viewModel.search()
+        } else {
+            blankInputHint = false
+            focusManager.clearFocus()
+            keyboardController?.hide()
+            val bvid = videoBvid(trimmed)
+            val mid = authorMid(trimmed)
+            when {
+                bvid != null -> {
+                    viewModel.recordDirectSearch(trimmed)
+                    onOpenVideo(bvid, "")
+                }
+                mid != null -> {
+                    viewModel.recordDirectSearch(trimmed)
+                    onOpenAuthor(mid, "", "")
+                }
+                else -> {
+                    viewModel.searchFromHistory(trimmed)
+                    onOpenSearchResults(trimmed)
+                }
             }
-            mid != null -> {
-                viewModel.recordDirectSearch(rawQuery)
-                onOpenAuthor(mid, "", "")
-            }
-            else -> viewModel.search()
         }
-    }
-    val submit = {
-        focusManager.clearFocus()
-        keyboardController?.hide()
-        submitDirectOrSearch(state.query)
     }
 
-    val onSelectHistory = { query: String ->
-        focusManager.clearFocus()
-        keyboardController?.hide()
-        val bvid = videoBvid(query)
-        val mid = authorMid(query)
-        when {
-            bvid != null -> {
-                viewModel.recordDirectSearch(query)
-                onOpenVideo(bvid, "")
-            }
-            mid != null -> {
-                viewModel.recordDirectSearch(query)
-                onOpenAuthor(mid, "", "")
-            }
-            else -> viewModel.searchFromHistory(query)
-        }
-    }
+    val tokens = LocalSmdafDesignTokens.current
+    val scrollState = rememberScrollState()
 
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .padding(contentPadding),
+            .verticalScroll(scrollState)
+            .padding(
+                start = tokens.spacing.pageHorizontal + 2.dp,
+                end = tokens.spacing.pageHorizontal + 2.dp,
+                top = 8.dp,
+                bottom = contentPadding.calculateBottomPadding() + 18.dp,
+            ),
     ) {
+        Text(
+            text = "发现",
+            fontSize = 22.sp,
+            lineHeight = 28.sp,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+        )
+
+        Spacer(Modifier.height(6.dp))
+
         Row(
-            modifier = Modifier.padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            OutlinedTextField(
+            CompactSearchBar(
                 value = state.query,
-                onValueChange = viewModel::onQueryChange,
+                onValueChange = {
+                    blankInputHint = false
+                    viewModel.onQueryChange(it)
+                },
+                placeholder = "搜索视频、UP 主或 BV 号",
+                onClear = {
+                    blankInputHint = false
+                    viewModel.clearQuery()
+                },
+                onSubmit = { navigateWithQuery(state.query) },
                 modifier = Modifier
                     .weight(1f)
                     .focusRequester(focusRequester),
-                singleLine = true,
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                trailingIcon = if (state.query.isNotEmpty()) {
-                    {
-                        IconButton(onClick = viewModel::clearQuery) {
-                            Icon(Icons.Default.Close, contentDescription = "清空输入")
-                        }
-                    }
-                } else {
-                    null
-                },
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { submit() }),
-                shape = RoundedCornerShape(24.dp),
             )
-            Button(
-                onClick = submit,
-                enabled = !state.loading,
-                shape = RoundedCornerShape(24.dp),
-                modifier = Modifier.height(50.dp),
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .height(38.dp)
+                    .clip(CircleShape)
+                    .clickable { navigateWithQuery(state.query) },
             ) {
-                Text("搜索")
+                Box(
+                    modifier = Modifier.padding(horizontal = 15.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "搜索",
+                        color = MaterialTheme.colorScheme.onPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
             }
         }
 
-        when {
-            state.error != null -> MessagePanel(
-                title = "搜索没有完成",
-                detail = state.error.orEmpty(),
-                actionLabel = if (state.query.isNotBlank()) "再试一次" else null,
-                onAction = if (state.query.isNotBlank()) submit else null,
-                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+        AnimatedVisibility(
+            visible = blankInputHint && state.query.isBlank(),
+            enter = fadeIn(tween(SmdafMotion.QuickFadeMillis)) + expandVertically(),
+            exit = fadeOut(tween(SmdafMotion.QuickFadeMillis)) + shrinkVertically(),
+        ) {
+            Text(
+                text = "请输入搜索关键词",
+                fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(start = 12.dp, top = 6.dp),
             )
-            state.loading -> Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 44.dp),
-                horizontalArrangement = Arrangement.Center,
-            ) {
-                CircularProgressIndicator()
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        SearchHistoryDrawerCard(
+            history = state.searchHistory,
+            expanded = historyExpanded,
+            onToggleExpand = { historyExpanded = !historyExpanded },
+            onSelectHistory = navigateWithQuery,
+            onRemoveHistory = viewModel::removeSearchHistory,
+            onClearHistory = viewModel::clearSearchHistory,
+        )
+    }
+}
+
+@Composable
+internal fun CompactSearchBar(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    onClear: () -> Unit,
+    onSubmit: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = CircleShape
+    val textColor = MaterialTheme.colorScheme.onSurface
+    val hintColor = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+    Row(
+        modifier = modifier
+            .height(40.dp)
+            .clip(shape)
+            .background(MaterialTheme.colorScheme.surface)
+            .border(
+                width = 0.75.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                shape = shape,
+            )
+            .padding(start = 12.dp, end = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Icon(
+            imageVector = SmdafIcons.Search,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(16.dp),
+        )
+        Box(
+            modifier = Modifier.weight(1f),
+            contentAlignment = Alignment.CenterStart,
+        ) {
+            if (value.isEmpty()) {
+                Text(
+                    text = placeholder,
+                    fontSize = 13.5.sp,
+                    lineHeight = 18.sp,
+                    color = hintColor,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
-            !state.hasSearched -> SearchIdleContent(
-                history = state.searchHistory,
-                onSelectHistory = onSelectHistory,
-                onRemoveHistory = viewModel::removeSearchHistory,
-                onClearHistory = viewModel::clearSearchHistory,
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = TextStyle(
+                    color = textColor,
+                    fontSize = 13.5.sp,
+                    lineHeight = 18.sp,
+                ),
+                cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                keyboardActions = KeyboardActions(onSearch = { onSubmit() }),
+                modifier = Modifier.fillMaxWidth(),
             )
-            state.results.isEmpty() && state.creatorResults.isEmpty() -> EmptyCanvas(
-                title = "没有找到相关内容",
-                detail = "换一个关键词再试",
-            )
-            else -> LazyColumn(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 14.dp, end = 14.dp, top = 4.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+        }
+        if (value.isNotEmpty()) {
+            IconButton(
+                onClick = onClear,
+                modifier = Modifier.size(28.dp),
             ) {
-                val topCreators = state.creatorResults.take(3)
-                if (topCreators.isNotEmpty()) {
-                    items(
-                        items = topCreators,
-                        key = { "creator-${it.mid}" },
-                        contentType = { "creator-row" },
-                    ) { creator ->
-                        SearchCreatorRow(
-                            creator = creator,
-                            onClick = {
-                                onOpenAuthor(creator.mid, creator.name, creator.avatarUrl)
-                            },
-                        )
-                    }
-                    if (state.results.isNotEmpty()) {
-                        item(key = "creators-videos-divider", contentType = "divider") {
-                            HorizontalDivider(
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                                modifier = Modifier.padding(vertical = 6.dp),
-                            )
-                        }
-                    }
-                }
-                items(
-                    items = state.results,
-                    key = { "video-${it.bvid}" },
-                    contentType = { "video-row" },
-                ) { video ->
-                    SearchVideoRow(
-                        video = video,
-                        onClick = { onOpenVideo(video.bvid, video.coverUrl) },
-                        onCreatorClick = if (video.creatorId > 0L) {
-                            { onOpenAuthor(video.creatorId, video.creatorName, "") }
-                        } else {
-                            null
-                        },
-                    )
-                }
+                Icon(
+                    imageVector = SmdafIcons.Close,
+                    contentDescription = "清空输入",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp),
+                )
             }
         }
     }
@@ -232,69 +289,122 @@ fun SearchScreen(
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun SearchIdleContent(
+private fun SearchHistoryDrawerCard(
     history: List<String>,
+    expanded: Boolean,
+    onToggleExpand: () -> Unit,
     onSelectHistory: (String) -> Unit,
     onRemoveHistory: (String) -> Unit,
     onClearHistory: () -> Unit,
 ) {
-    if (history.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize())
-        return
-    }
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+    val shownHistory = SearchViewModel.visibleHistory(history, expanded)
+    val hasHiddenHistory = history.size > SearchViewModel.DEFAULT_VISIBLE_HISTORY_COUNT
+
+    SmdafFlatCard(
+        modifier = Modifier.animateContentSize(
+            animationSpec = SmdafMotion.quickSpatialSpring(),
+        ),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Text(
-                text = "搜索历史",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            TextButton(onClick = onClearHistory) {
-                Text("清空")
-            }
-        }
-        FlowRow(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(top = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp),
+                .padding(horizontal = 14.dp, vertical = 12.dp),
         ) {
-            history.forEach { term ->
-                Surface(
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-                    shape = RoundedCornerShape(18.dp),
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(18.dp))
-                            .clickable { onSelectHistory(term) }
-                            .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(
+                    imageVector = SmdafIcons.History,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(15.dp),
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    text = "搜索历史",
+                    fontSize = 13.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    modifier = Modifier.weight(1f),
+                )
+                if (history.isNotEmpty()) {
+                    TextButton(
+                        onClick = onClearHistory,
+                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.height(28.dp),
                     ) {
                         Text(
-                            text = term,
-                            style = MaterialTheme.typography.bodySmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
+                            text = "清空",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
-                        Icon(
-                            imageVector = Icons.Default.Close,
-                            contentDescription = "删除历史词 $term",
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable { onRemoveHistory(term) },
+                    }
+                }
+            }
+
+            if (shownHistory.isEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "点击上方搜索框输入关键词、BV 号或 UP 主链接",
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            } else {
+                Spacer(Modifier.height(10.dp))
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    shownHistory.forEach { term ->
+                        Surface(
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.74f),
+                            shape = RoundedCornerShape(999.dp),
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .clickable { onSelectHistory(term) }
+                                    .padding(start = 12.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                            ) {
+                                Text(
+                                    text = term,
+                                    fontSize = 12.5.sp,
+                                    lineHeight = 16.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Icon(
+                                    imageVector = SmdafIcons.Close,
+                                    contentDescription = "删除历史词 $term",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                    modifier = Modifier
+                                        .size(14.dp)
+                                        .clip(CircleShape)
+                                        .clickable { onRemoveHistory(term) },
+                                )
+                            }
+                        }
+                    }
+                }
+
+                if (hasHiddenHistory) {
+                    Spacer(Modifier.height(8.dp))
+                    TextButton(
+                        onClick = onToggleExpand,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier
+                            .align(Alignment.CenterHorizontally)
+                            .height(28.dp),
+                    ) {
+                        val hiddenCount = history.size - SearchViewModel.DEFAULT_VISIBLE_HISTORY_COUNT
+                        Text(
+                            text = if (expanded) "收起部分历史" else "展开更多 ($hiddenCount)",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
                     }
                 }

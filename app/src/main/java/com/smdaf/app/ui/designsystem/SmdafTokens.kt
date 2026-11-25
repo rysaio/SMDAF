@@ -21,6 +21,9 @@ data class SmdafRadius(
     val media: Dp = 12.dp,
     val pill: Dp = 999.dp,
     val badge: Dp = 5.dp,
+    val walletCard: Dp = 26.dp,
+    val walletMedia: Dp = 16.dp,
+    val walletSheetCard: Dp = 20.dp,
 )
 
 /** 扁平书签叠卡顶部柔和阴影令牌：替代硬边框与高海拔投影。 */

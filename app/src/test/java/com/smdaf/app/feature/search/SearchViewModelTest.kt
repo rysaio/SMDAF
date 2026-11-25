@@ -280,6 +280,17 @@ class SearchViewModelTest {
         assertTrue(viewModel.state.value.searchHistory.isEmpty())
     }
 
+    @Test
+    fun `visibleHistory caps default preview count and expands on demand`() {
+        val terms = (1..10).map { "关键词$it" }
+        val collapsed = SearchViewModel.visibleHistory(terms, expanded = false)
+        assertEquals(SearchViewModel.DEFAULT_VISIBLE_HISTORY_COUNT, collapsed.size)
+        assertEquals(terms.take(SearchViewModel.DEFAULT_VISIBLE_HISTORY_COUNT), collapsed)
+
+        val expanded = SearchViewModel.visibleHistory(terms, expanded = true)
+        assertEquals(terms, expanded)
+    }
+
     private fun video(bvid: String) = SearchVideo(
         bvid = bvid,
         title = "Title",

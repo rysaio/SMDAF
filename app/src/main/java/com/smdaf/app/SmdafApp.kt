@@ -27,13 +27,17 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
@@ -67,6 +71,7 @@ import com.smdaf.app.feature.library.LibraryViewModel
 import com.smdaf.app.feature.library.rememberLibraryViewModel
 import com.smdaf.app.feature.login.LoginEntry
 import com.smdaf.app.feature.search.SearchEntry
+import com.smdaf.app.feature.search.SearchResultsEntry
 import com.smdaf.app.feature.search.SearchViewModel
 import com.smdaf.app.feature.search.rememberSearchViewModel
 import com.smdaf.app.feature.settings.SettingsEntry
@@ -197,6 +202,16 @@ fun SmdafApp(container: AppContainer) {
                         },
                         onLogin = container.navigator::openLogin,
                     )
+                    is AppRoute.SearchResults -> SearchResultsEntry(
+                        viewModel = searchViewModel,
+                        query = route.query,
+                        onBack = { container.navigator.back() },
+                        onUpdateQueryRoute = container.navigator::openSearchResults,
+                        onOpenVideo = container.navigator::openVideo,
+                        onOpenAuthor = { mid, name, avatar ->
+                            container.navigator.openAuthor(mid, name, avatar)
+                        },
+                    )
                     AppRoute.Following, AppRoute.Search, AppRoute.Library -> RootContent(
                         selected = current.takeIf {
                             it == AppRoute.Following || it == AppRoute.Search || it == AppRoute.Library
@@ -215,6 +230,7 @@ fun SmdafApp(container: AppContainer) {
 
 private fun routeAnimationKey(route: AppRoute): String = when (route) {
     AppRoute.Following, AppRoute.Search, AppRoute.Library -> "root"
+    is AppRoute.SearchResults -> "search-results"
     AppRoute.Settings -> "settings"
     AppRoute.Login -> "login"
     is AppRoute.Video -> "video-${route.bvid}"
@@ -268,21 +284,23 @@ private fun RootContent(
                     )
                 }
             } else {
+                val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                val bottomBarInset = 54.5.dp + navBottomPadding
                 Surface(
                     modifier = Modifier
                         .fillMaxSize()
                         .windowInsetsPadding(
-                            WindowInsets.safeDrawing.only(
-                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,
+                            WindowInsets.statusBars.union(WindowInsets.displayCutout).only(
+                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
                             ),
-                        )
-                        .padding(bottom = 54.5.dp),
+                        ),
                     color = MaterialTheme.colorScheme.background,
                 ) {
                     when (selected) {
                         AppRoute.Search -> SearchEntry(
                             viewModel = searchViewModel,
-                            contentPadding = PaddingValues(0.dp),
+                            contentPadding = PaddingValues(bottom = bottomBarInset),
+                            onOpenSearchResults = container.navigator::openSearchResults,
                             onOpenVideo = container.navigator::openVideo,
                             onOpenAuthor = { mid, name, avatar ->
                                 container.navigator.openAuthor(mid, name, avatar)
@@ -290,7 +308,7 @@ private fun RootContent(
                         )
                         else -> LibraryEntry(
                             viewModel = libraryViewModel,
-                            contentPadding = PaddingValues(0.dp),
+                            contentPadding = PaddingValues(bottom = bottomBarInset),
                             onOpenVideo = container.navigator::openVideo,
                             onOpenAuthor = container.navigator::openAuthor,
                             onLogin = container.navigator::openLogin,
@@ -317,10 +335,7 @@ private fun RootContent(
                 hazeState = rootHazeState,
                 selected = selected,
                 onSelectFollowing = { container.navigator.selectRoot(AppRoute.Following) },
-                onSelectSearch = {
-                    container.navigator.selectRoot(AppRoute.Search)
-                    searchViewModel.requestInputFocus()
-                },
+                onSelectSearch = { container.navigator.selectRoot(AppRoute.Search) },
                 onSelectLibrary = { container.navigator.selectRoot(AppRoute.Library) },
             )
         }
@@ -335,15 +350,21 @@ private fun RootBottomBar(
     onSelectSearch: () -> Unit,
     onSelectLibrary: () -> Unit,
 ) {
+    val glassStyle = if (selected == AppRoute.Following) {
+        SmdafGlassStyle.BottomBarFollowing
+    } else {
+        SmdafGlassStyle.BottomBarDense
+    }
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .smdafGlassSurface(
                 hazeState = hazeState,
-                style = SmdafGlassStyle.ProgressiveBottom,
+                style = glassStyle,
             )
             .windowInsetsPadding(
-                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+                    .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
             ),
     ) {
         HorizontalDivider(
@@ -364,8 +385,8 @@ private fun RootBottomBar(
             )
             CompactBottomNavItem(
                 selected = selected == AppRoute.Search,
-                icon = SmdafIcons.Search,
-                label = "搜索",
+                icon = SmdafIcons.Discover,
+                label = "发现",
                 onClick = onSelectSearch,
             )
             CompactBottomNavItem(
