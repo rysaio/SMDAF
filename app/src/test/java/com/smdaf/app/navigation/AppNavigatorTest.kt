@@ -80,4 +80,25 @@ class AppNavigatorTest {
         assertEquals(AppRoute.Search, navigator.current)
         assertFalse(navigator.back())
     }
+
+    @Test
+    fun `replaceTopVideo keeps stack depth and blockedAuthorMid and openRecommendLab pushes cleanly`() {
+        val navigator = AppNavigator()
+        navigator.openAuthor(10001L, name = "作者甲")
+        navigator.openVideo("BV1FIRST", coverUrl = "https://example.invalid/1.jpg")
+        assertEquals(3, navigator.routes.value.size)
+
+        navigator.replaceTopVideo("BV1SECOND", coverUrl = "https://example.invalid/2.jpg")
+        assertEquals(3, navigator.routes.value.size)
+        val topVideo = navigator.current as AppRoute.Video
+        assertEquals("BV1SECOND", topVideo.bvid)
+        assertEquals(10001L, topVideo.blockedAuthorMid)
+
+        navigator.selectRoot(AppRoute.Search)
+        navigator.openRecommendLab()
+        assertEquals(2, navigator.routes.value.size)
+        assertEquals("recommend_lab", navigator.routeLabel())
+        assertTrue(navigator.back())
+        assertEquals(AppRoute.Search, navigator.current)
+    }
 }

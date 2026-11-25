@@ -9,6 +9,11 @@ import com.smdaf.app.di.AppContainer
 import com.smdaf.app.domain.AuthorProfile
 import com.smdaf.app.domain.AuthorVideosPage
 import com.smdaf.app.domain.FollowedCreator
+import com.smdaf.app.domain.LibraryVideo
+import com.smdaf.app.domain.PlaybackPlaylist
+import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.PlaylistSourceType
+import com.smdaf.app.domain.RecommendationBatch
 import com.smdaf.app.domain.SubscriptionVideo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -18,6 +23,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -51,6 +58,13 @@ internal data class AuthorSectionCursor(
 )
 
 @Immutable
+data class VideoRecommendationState(
+    val loading: Boolean = false,
+    val batch: RecommendationBatch? = null,
+    val error: String? = null,
+)
+
+@Immutable
 data class HomeUiState(
     val checkingAccount: Boolean = true,
     val loggedIn: Boolean = false,
@@ -66,6 +80,7 @@ data class HomeUiState(
     val followingHasMore: Boolean = false,
     val lastRefreshedEpochMillis: Long? = null,
     val error: String? = null,
+    val videoRecommendations: Map<String, VideoRecommendationState> = emptyMap(),
 )
 
 class HomeViewModel(
@@ -84,6 +99,8 @@ class HomeViewModel(
     },
     private val hasSessionCookie: () -> Boolean = { false },
     private val loadAuthorVideosWithProfile: (suspend (Long, Int, Int, AuthorProfile?) -> AuthorVideosPage)? = null,
+    private val loadVideoRecommendations: (suspend (SubscriptionVideo) -> RecommendationBatch)? = null,
+    private val creatorAffinitiesFlow: Flow<Map<Long, Float>> = emptyFlow(),
 ) : ViewModel() {
     constructor(
         readAccount: suspend () -> NavData,
@@ -119,6 +136,26 @@ class HomeViewModel(
                 fallbackProfile = fallback,
             )
         },
+        loadVideoRecommendations = { video ->
+            container.recommendations.recommendForVideo(
+                bvid = video.bvid,
+                fallbackTitle = video.title,
+                fallbackCreatorMid = video.creatorId,
+            )
+        },
+        creatorAffinitiesFlow = combine(
+            container.library.history,
+            container.library.favorites,
+            container.library.likedVideos,
+            container.recommendPrefs.config,
+        ) { history, favorites, liked, config ->
+            computeCreatorAffinities(
+                history = history,
+                favorites = favorites,
+                likedVideos = liked,
+                favoriteCreatorMids = config.favoriteCreatorMids,
+            )
+        },
     ) {
         containerFollowingRefresh = { mid -> container.following.refresh(currentUserMid = mid) }
         containerFollowingRefreshWithMidProvider = { provider ->
@@ -144,11 +181,20 @@ class HomeViewModel(
     private val authorExtraVideos = mutableMapOf<Long, List<SubscriptionVideo>>()
     private val authorCursors = mutableMapOf<Long, AuthorSectionCursor>()
     private var expandedSectionKey: String? = null
+    private var latestCreatorAffinities: Map<Long, Float> = emptyMap()
 
     init {
         viewModelScope.launch {
             followingState.collect { feed ->
                 applyFeed(feed)
+            }
+        }
+        viewModelScope.launch {
+            creatorAffinitiesFlow.collect { affinities ->
+                latestCreatorAffinities = affinities
+                if (mutableState.value.loggedIn && !listScrolling) {
+                    rebuildSections()
+                }
             }
         }
         viewModelScope.launch {
@@ -335,6 +381,116 @@ class HomeViewModel(
         rebuildSections()
     }
 
+    fun ensureVideoRecommendations(
+        video: SubscriptionVideo,
+        forceRefresh: Boolean = false,
+    ) {
+        val loader = loadVideoRecommendations ?: return
+        val current = mutableState.value.videoRecommendations[video.bvid]
+        if (!forceRefresh && (current?.loading == true || current?.batch != null)) return
+        val generation = refreshGeneration
+        mutableState.update { state ->
+            state.copy(
+                videoRecommendations = state.videoRecommendations + (
+                    video.bvid to VideoRecommendationState(loading = true, batch = current?.batch)
+                    ),
+            )
+        }
+        viewModelScope.launch {
+            try {
+                val batch = loader(video)
+                if (generation != refreshGeneration) return@launch
+                mutableState.update { state ->
+                    state.copy(
+                        videoRecommendations = state.videoRecommendations + (
+                            video.bvid to VideoRecommendationState(loading = false, batch = batch)
+                            ),
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (generation != refreshGeneration) return@launch
+                mutableState.update { state ->
+                    state.copy(
+                        videoRecommendations = state.videoRecommendations + (
+                            video.bvid to VideoRecommendationState(
+                                loading = false,
+                                batch = current?.batch,
+                                error = error.message ?: "推荐加载失败",
+                            )
+                            ),
+                    )
+                }
+            }
+        }
+    }
+
+    fun buildAuthorUploadsPlaylist(
+        section: FollowingAuthorSection,
+        startBvid: String,
+    ): PlaybackPlaylist? {
+        if (section.videos.isEmpty()) return null
+        val items = section.videos.map { video ->
+            PlaylistItem(
+                bvid = video.bvid,
+                title = video.title,
+                creatorName = video.creatorName.ifBlank { section.creatorName },
+                creatorId = video.creatorId.takeIf { it > 0L } ?: section.mid,
+                coverUrl = video.coverUrl,
+                durationText = video.durationText,
+                publishedAtEpochSeconds = video.publishedAtEpochSeconds,
+            )
+        }
+        val startIndex = items.indexOfFirst { it.bvid == startBvid }.takeIf { it >= 0 } ?: 0
+        return PlaybackPlaylist(
+            id = "home-author-${section.sectionKey}",
+            title = "${section.creatorName} · 近期投稿",
+            subtitle = "UP 主顺序播放",
+            sourceType = PlaylistSourceType.AUTHOR_UPLOADS,
+            items = items,
+            currentIndex = startIndex,
+        )
+    }
+
+    fun buildRecommendedMixPlaylist(
+        seedVideo: SubscriptionVideo,
+        batch: RecommendationBatch,
+        startBvid: String = seedVideo.bvid,
+    ): PlaybackPlaylist? {
+        if (batch.items.isEmpty()) return null
+        val seedItem = PlaylistItem(
+            bvid = seedVideo.bvid,
+            title = seedVideo.title,
+            creatorName = seedVideo.creatorName,
+            creatorId = seedVideo.creatorId,
+            coverUrl = seedVideo.coverUrl,
+            durationText = seedVideo.durationText,
+            publishedAtEpochSeconds = seedVideo.publishedAtEpochSeconds,
+        )
+        val recItems = batch.items.map { rec ->
+            PlaylistItem(
+                bvid = rec.candidate.bvid,
+                title = rec.candidate.title,
+                creatorName = rec.candidate.creatorName,
+                creatorId = rec.candidate.creatorId,
+                coverUrl = rec.candidate.coverUrl,
+                durationText = rec.candidate.durationText,
+                publishedAtEpochSeconds = rec.candidate.publishedAtEpochSeconds,
+            )
+        }
+        val merged = (listOf(seedItem) + recItems).distinctBy { it.bvid }
+        val startIndex = merged.indexOfFirst { it.bvid == startBvid }.takeIf { it >= 0 } ?: 0
+        return PlaybackPlaylist(
+            id = "mix-${seedVideo.bvid}",
+            title = "推荐合集 · ${seedVideo.title.take(16)}",
+            subtitle = "个性化高质量连播 Mix",
+            sourceType = PlaylistSourceType.RECOMMENDED_MIX,
+            items = merged,
+            currentIndex = startIndex,
+        )
+    }
+
     fun toggleAuthorExpanded(mid: Long) {
         if (!mutableState.value.loggedIn) return
         val section = mutableState.value.authorSections.firstOrNull { it.mid == mid } ?: return
@@ -474,6 +630,7 @@ class HomeViewModel(
                     cursors = authorCursors,
                     excludedMid = state.currentUserMid,
                     expandedSectionKey = expandedSectionKey,
+                    creatorAffinities = latestCreatorAffinities,
                 )
                 if (raw.isNotEmpty() && raw.none { it.sectionKey == expandedSectionKey }) {
                     expandedSectionKey = null
@@ -504,6 +661,7 @@ class HomeViewModel(
                     cursors = authorCursors,
                     excludedMid = it.currentUserMid,
                     expandedSectionKey = expandedSectionKey,
+                    creatorAffinities = latestCreatorAffinities,
                 )
                 if (rawSections.isNotEmpty() && rawSections.none { sec -> sec.sectionKey == expandedSectionKey }) {
                     expandedSectionKey = null
@@ -590,6 +748,30 @@ class HomeViewModel(
             creators
         }
 
+        internal fun computeCreatorAffinities(
+            history: List<LibraryVideo>,
+            favorites: List<LibraryVideo>,
+            likedVideos: List<LibraryVideo>,
+            favoriteCreatorMids: List<Long> = emptyList(),
+        ): Map<Long, Float> {
+            val map = linkedMapOf<Long, Float>()
+            fun add(mid: Long, delta: Float) {
+                if (mid > 0L) map[mid] = (map[mid] ?: 0f) + delta
+            }
+            history.take(40).forEach { add(it.creatorId, 1.0f) }
+            likedVideos.take(40).forEach { add(it.creatorId, 2.2f) }
+            favorites.take(50).forEach { add(it.creatorId, 3.0f) }
+            favoriteCreatorMids.forEach { add(it, 5.0f) }
+            return map
+        }
+
+        internal fun watchPriorityTier(affinity: Float): Int = when {
+            affinity >= 5f -> 3
+            affinity >= 1.5f -> 2
+            affinity > 0f -> 1
+            else -> 0
+        }
+
         internal fun groupAuthorSections(
             feedVideos: List<SubscriptionVideo>,
             followedCreators: List<FollowedCreator> = emptyList(),
@@ -597,6 +779,7 @@ class HomeViewModel(
             cursors: Map<Long, AuthorSectionCursor>,
             excludedMid: Long = 0L,
             expandedSectionKey: String? = null,
+            creatorAffinities: Map<Long, Float> = emptyMap(),
         ): List<FollowingAuthorSection> {
             val visibleFeed = filterOwnVideos(feedVideos, excludedMid)
             val visibleCreators = filterOwnCreators(followedCreators, excludedMid)
@@ -633,7 +816,11 @@ class HomeViewModel(
                     nextPage = cursor.nextPage,
                     error = cursor.error,
                 )
-            }.sortedByDescending { it.latestPublishedAtEpochSeconds }
+            }.sortedWith(
+                compareByDescending<FollowingAuthorSection> {
+                    watchPriorityTier(creatorAffinities[it.mid] ?: 0f)
+                }.thenByDescending { it.latestPublishedAtEpochSeconds },
+            )
 
             val tier0Mids = tier0.mapNotNull { it.mid.takeIf { id -> id > 0L } }.toHashSet()
             val tier1 = visibleCreators
@@ -661,6 +848,7 @@ class HomeViewModel(
                         error = cursor.error,
                     )
                 }
+                .sortedByDescending { watchPriorityTier(creatorAffinities[it.mid] ?: 0f) }
 
             return tier0 + tier1
         }

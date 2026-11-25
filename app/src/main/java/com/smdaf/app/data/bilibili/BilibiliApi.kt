@@ -1,5 +1,6 @@
 package com.smdaf.app.data.bilibili
 
+import com.smdaf.app.domain.AuthorCollectionsPage
 import com.smdaf.app.domain.AuthorDynamicsPage
 import com.smdaf.app.domain.AuthorProfile
 import com.smdaf.app.domain.AuthorVideosPage
@@ -7,12 +8,16 @@ import com.smdaf.app.domain.DiscussionComment
 import com.smdaf.app.domain.FeedPage
 import com.smdaf.app.domain.FollowedCreator
 import com.smdaf.app.domain.FollowingsPage
+import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.RecallSource
+import com.smdaf.app.domain.RecommendationCandidate
 import com.smdaf.app.domain.SearchCreator
 import com.smdaf.app.domain.SearchVideo
 import com.smdaf.app.domain.VideoDetail
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
@@ -154,6 +159,104 @@ class BilibiliApi(
             referer = "https://space.bilibili.com/$mid/dynamic",
         )
         mapAuthorDynamics(data)
+    }
+
+    suspend fun authorCollections(
+        mid: Long,
+        page: Int = 1,
+        pageSize: Int = 20,
+        creatorName: String = "",
+    ): AuthorCollectionsPage = withContext(Dispatchers.IO) {
+        val data = getSignedDataObject(
+            path = "x/polymer/web-space/seasons_series_list",
+            query = mapOf(
+                "mid" to mid.toString(),
+                "page_num" to page.toString(),
+                "page_size" to pageSize.toString(),
+            ),
+            referer = "https://space.bilibili.com/$mid/lists",
+        )
+        mapAuthorCollections(data, fallbackMid = mid, creatorName = creatorName)
+    }
+
+    suspend fun seasonVideos(
+        mid: Long,
+        seasonId: Long,
+        page: Int = 1,
+        pageSize: Int = 30,
+        creatorName: String = "",
+    ): List<PlaylistItem> = withContext(Dispatchers.IO) {
+        val data = getSignedDataObject(
+            path = "x/polymer/web-space/seasons_archives_list",
+            query = mapOf(
+                "mid" to mid.toString(),
+                "season_id" to seasonId.toString(),
+                "sort_reverse" to "false",
+                "page_num" to page.toString(),
+                "page_size" to pageSize.toString(),
+            ),
+            referer = "https://space.bilibili.com/$mid/lists/$seasonId?type=season",
+        )
+        mapCollectionArchives(data, creatorName = creatorName, creatorMid = mid)
+    }
+
+    suspend fun seriesVideos(
+        mid: Long,
+        seriesId: Long,
+        page: Int = 1,
+        pageSize: Int = 30,
+        creatorName: String = "",
+    ): List<PlaylistItem> = withContext(Dispatchers.IO) {
+        val data = getDataObject(
+            path = "x/series/archives",
+            query = mapOf(
+                "mid" to mid.toString(),
+                "series_id" to seriesId.toString(),
+                "only_normal" to "true",
+                "sort" to "desc",
+                "pn" to page.toString(),
+                "ps" to pageSize.toString(),
+            ),
+            referer = "https://space.bilibili.com/$mid/lists/$seriesId?type=series",
+        )
+        mapCollectionArchives(data, creatorName = creatorName, creatorMid = mid)
+    }
+
+    suspend fun relatedVideos(bvid: String): List<RecommendationCandidate> = withContext(Dispatchers.IO) {
+        val data = getDataArray(
+            path = "x/web-interface/archive/related",
+            query = mapOf("bvid" to bvid.trim()),
+            referer = "https://www.bilibili.com/video/${bvid.trim()}/",
+        )
+        mapRelatedVideos(data)
+    }
+
+    suspend fun videoTags(bvid: String): List<String> = withContext(Dispatchers.IO) {
+        val data = getDataArray(
+            path = "x/tag/archive/tags",
+            query = mapOf("bvid" to bvid.trim()),
+            referer = "https://www.bilibili.com/video/${bvid.trim()}/",
+        )
+        mapVideoTags(data)
+    }
+
+    suspend fun searchRecommendationCandidates(
+        query: String,
+        order: String = "totalrank",
+        page: Int = 1,
+        recallSource: RecallSource = RecallSource.TAG_SEARCH,
+    ): List<RecommendationCandidate> = withContext(Dispatchers.IO) {
+        val data = getSignedDataObject(
+            path = "x/web-interface/search/type",
+            query = mapOf(
+                "search_type" to "video",
+                "keyword" to query.trim(),
+                "order" to order,
+                "page" to page.toString(),
+            ),
+            referer = "https://search.bilibili.com/",
+        )
+        mapSearchRecommendationCandidates(data, recallSource = recallSource)
     }
 
     suspend fun relationFollowed(mid: Long): Boolean = withContext(Dispatchers.IO) {
@@ -333,6 +436,15 @@ class BilibiliApi(
         val root = execute(path, query, referer = referer, requireSuccess = true)
         root["data"] as? JsonObject
             ?: throw BilibiliApiException("接口没有返回数据")
+    }
+
+    private suspend fun getDataArray(
+        path: String,
+        query: Map<String, String> = emptyMap(),
+        referer: String = DEFAULT_REFERER,
+    ): JsonArray = withContext(Dispatchers.IO) {
+        val root = execute(path, query, referer = referer, requireSuccess = true)
+        root["data"] as? JsonArray ?: JsonArray(emptyList())
     }
 
     private fun fetchWbiKeysQuietly(): WbiKeys? = runCatching {

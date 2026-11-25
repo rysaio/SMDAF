@@ -3,13 +3,11 @@ package com.smdaf.app.feature.home
 import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -18,51 +16,104 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.smdaf.app.domain.SubscriptionVideo
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.components.VideoDurationBadge
-import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
-import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafMotion
 import com.smdaf.app.ui.designsystem.SmdafShimmerBox
 import com.smdaf.app.ui.designsystem.SmdafSquircleShape
 import com.smdaf.app.ui.designsystem.SmdafWalletCardSurface
+import com.smdaf.app.ui.designsystem.computeWalletCardTransform
 import com.smdaf.app.ui.relativePublishedTime
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
+import kotlin.math.abs
 
-internal fun sectionSubtitle(section: FollowingAuthorSection): String = when {
-    section.latestPublishedAtEpochSeconds > 0L -> "${relativePublishedTime(section.latestPublishedAtEpochSeconds)}更新"
-    section.previewLoading -> "正在同步动态…"
-    section.previewLoaded -> "暂无视频投稿"
-    else -> "关注 UP 主"
+internal val WALLET_CARD_HEIGHT = 212.dp
+
+private val WalletCardTints = listOf(
+    Color(0xFFFB7299),
+    Color(0xFF3B82F6),
+    Color(0xFF10B981),
+    Color(0xFFF59E0B),
+    Color(0xFF8B5CF6),
+)
+
+internal fun sectionSubtitle(section: FollowingAuthorSection): String =
+    if (section.latestPublishedAtEpochSeconds > 0L) {
+        relativePublishedTime(section.latestPublishedAtEpochSeconds)
+    } else {
+        ""
+    }
+
+/**
+ * 缩减向 LazyColumn 上报的槽位高度，让下一张高 zIndex 横版卡片压盖前卡下半区，仅露出前卡顶部卡头或大半卡面。
+ */
+internal fun Modifier.walletCardOverlap(
+    overlapDp: Dp,
+    enabled: Boolean,
+): Modifier = if (!enabled || overlapDp <= 0.dp) {
+    this
+} else {
+    layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints)
+        val overlapPx = overlapDp.roundToPx()
+        val reportedHeight = (placeable.height - overlapPx).coerceAtLeast(1)
+        layout(placeable.width, reportedHeight) {
+            placeable.placeRelative(0, 0)
+        }
+    }
+}
+
+/**
+ * 竖直钱包卡堆滚动物理变换：顶部退让卡片温和收拢并施加内部微暗景深，不改外部 alpha 以杜绝透底闪烁。
+ */
+internal fun Modifier.walletBookmarkMotion(
+    listState: LazyListState,
+    itemKey: String,
+): Modifier = graphicsLayer {
+    val layoutInfo = listState.layoutInfo
+    val item = layoutInfo.visibleItemsInfo.firstOrNull { it.key == itemKey } ?: return@graphicsLayer
+    val viewportEnd = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
+    val transform = computeWalletCardTransform(
+        itemOffset = item.offset,
+        itemSize = item.size,
+        viewportEnd = viewportEnd,
+        densityPx = density,
+    )
+    transformOrigin = TransformOrigin(0.5f, 0f)
+    scaleX = transform.scale
+    scaleY = transform.scale
+    translationY = transform.translationY
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -71,147 +122,105 @@ internal fun FollowingAuthorWalletCard(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     section: FollowingAuthorSection,
-    heroCoverWidth: Dp,
-    heroCoverHeight: Dp,
-    elevation: Dp,
-    innerParallaxX: Float,
-    isCentered: Boolean,
-    onClick: () -> Unit,
+    listState: LazyListState,
+    itemKey: String,
+    cardIndex: Int,
+    coverWidth: Dp,
+    coverHeight: Dp,
+    isListScrolling: () -> Boolean,
+    onExpandAuthor: () -> Unit,
+    onEnsurePreview: (Int) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val tokens = LocalSmdafDesignTokens.current
-    val cardShape = remember(tokens.radius.walletCard) { SmdafSquircleShape(tokens.radius.walletCard) }
-    val showStackLayers = section.videos.size > 1 || (!section.previewLoaded && section.mid > 0L)
+    val desiredVideos = if (cardIndex < 3) {
+        HomeViewModel.CARD_LIST_PREVIEW_COUNT
+    } else {
+        HomeViewModel.COLLAPSED_PREVIEW_COUNT
+    }
+    LaunchedEffect(section.mid, section.videos.size, section.previewLoaded, desiredVideos) {
+        if (section.mid > 0L && section.videos.size < desiredVideos && !section.previewLoaded) {
+            delay(110L)
+            snapshotFlow { isListScrolling() }.first { !it }
+            onEnsurePreview(desiredVideos)
+        }
+    }
 
-    Box(
-        modifier = modifier
+    val cardShape = remember { SmdafSquircleShape(24.dp) }
+    val accentTint = WalletCardTints[(abs(section.mid) % WalletCardTints.size).toInt()]
+    val cardModifier = with(sharedTransitionScope) {
+        modifier
             .fillMaxWidth()
+            .height(WALLET_CARD_HEIGHT)
+            .sharedBounds(
+                sharedContentState = rememberSharedContentState("author-card-${section.sectionKey}"),
+                animatedVisibilityScope = animatedVisibilityScope,
+                enter = fadeIn(tween(SmdafMotion.StandardFadeInMillis, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(SmdafMotion.StandardFadeOutMillis, easing = FastOutSlowInEasing)),
+                boundsTransform = SmdafMotion.WalletBoundsTransform,
+                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                clipInOverlayDuringTransition = OverlayClip(cardShape),
+            )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
-                onClick = onClick,
-            ),
+                onClick = onExpandAuthor,
+            )
+    }
+
+    SmdafWalletCardSurface(
+        modifier = cardModifier,
+        cornerRadius = 24.dp,
+        elevation = if (cardIndex == 0) 14.dp else 9.dp,
+        accentTint = accentTint,
+        shape = cardShape,
     ) {
-        if (showStackLayers) {
-            WalletStackedBackEdges(
-                shape = cardShape,
-                isCentered = isCentered,
-            )
-        }
-
-        val sharedCardModifier = with(sharedTransitionScope) {
-            Modifier
-                .fillMaxWidth()
-                .sharedBounds(
-                    sharedContentState = rememberSharedContentState("author-card-${section.sectionKey}"),
-                    animatedVisibilityScope = animatedVisibilityScope,
-                    enter = fadeIn(tween(SmdafMotion.StandardFadeInMillis, easing = FastOutSlowInEasing)),
-                    exit = fadeOut(tween(SmdafMotion.StandardFadeOutMillis, easing = FastOutSlowInEasing)),
-                    boundsTransform = SmdafMotion.WalletBoundsTransform,
-                    resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
-                    clipInOverlayDuringTransition = OverlayClip(cardShape),
-                )
-        }
-
-        SmdafWalletCardSurface(
-            modifier = sharedCardModifier,
-            cornerRadius = tokens.radius.walletCard,
-            elevation = elevation,
-            shape = cardShape,
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithContent {
+                    drawContent()
+                    val layoutInfo = listState.layoutInfo
+                    val item = layoutInfo.visibleItemsInfo.firstOrNull { it.key == itemKey }
+                    if (item != null) {
+                        val viewportEnd = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
+                        val dim = computeWalletCardTransform(
+                            itemOffset = item.offset,
+                            itemSize = item.size,
+                            viewportEnd = viewportEnd,
+                            densityPx = 1f,
+                        ).dimAlpha
+                        if (dim > 0.001f) {
+                            drawRect(Color.Black.copy(alpha = dim))
+                        }
+                    }
+                },
         ) {
-            CreatorPassHeader(
+            // 顶部卡头区（约 56dp）：下方高遮挡卡片始终完整露出头像与昵称
+            WalletPassTopStrip(
                 sharedTransitionScope = sharedTransitionScope,
                 animatedVisibilityScope = animatedVisibilityScope,
                 section = section,
             )
 
-            CreatorPassVisualCover(
+            // 横版卡面主体区（顶部优先 UP 露出更多面积，下方 UP 被后卡遮挡收起）
+            WalletPassLandscapeBody(
                 sharedTransitionScope = sharedTransitionScope,
                 animatedVisibilityScope = animatedVisibilityScope,
                 section = section,
-                coverWidth = heroCoverWidth,
-                coverHeight = heroCoverHeight,
-                innerParallaxX = innerParallaxX,
-            )
-
-            Spacer(Modifier.height(12.dp))
-
-            CreatorPassVideoPreviewList(section = section)
-
-            Spacer(Modifier.height(10.dp))
-
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.24f),
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-
-            Row(
+                coverWidth = coverWidth,
+                coverHeight = coverHeight,
                 modifier = Modifier
+                    .weight(1f)
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 11.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = if (isCentered) "轻触展开全部视频" else "点击居中查看",
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
-                )
-                Icon(
-                    imageVector = SmdafIcons.ChevronRight,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                    modifier = Modifier.size(16.dp),
-                )
-            }
+                    .padding(start = 14.dp, end = 14.dp, bottom = 14.dp),
+            )
         }
     }
 }
 
-@Composable
-private fun WalletStackedBackEdges(
-    shape: SmdafSquircleShape,
-    isCentered: Boolean,
-) {
-    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val backColor1 = if (isDark) Color(0xFF282C34) else Color(0xFFE7E9EE)
-    val backColor2 = if (isDark) Color(0xFF22262E) else Color(0xFFDFE2E8)
-    val edgeAlpha = if (isCentered) 1f else 0.75f
-
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 24.dp)
-            .offset(y = (-13).dp)
-            .height(28.dp)
-            .graphicsLayer { alpha = edgeAlpha }
-            .clip(shape)
-            .background(backColor2)
-            .border(
-                BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.26f)),
-                shape = shape,
-            ),
-    )
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 12.dp)
-            .offset(y = (-7).dp)
-            .height(28.dp)
-            .graphicsLayer { alpha = edgeAlpha }
-            .clip(shape)
-            .background(backColor1)
-            .border(
-                BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.34f)),
-                shape = shape,
-            ),
-    )
-}
-
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun CreatorPassHeader(
+private fun WalletPassTopStrip(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     section: FollowingAuthorSection,
@@ -225,7 +234,7 @@ private fun CreatorPassHeader(
                 boundsTransform = SmdafMotion.WalletBoundsTransform,
                 resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
             )
-            .padding(start = 16.dp, end = 14.dp, top = 15.dp, bottom = 12.dp)
+            .padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 10.dp)
     }
 
     Row(
@@ -233,50 +242,36 @@ private fun CreatorPassHeader(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        AuthorAvatar(avatarUrl = section.creatorAvatar, size = 38.dp)
-        Column(modifier = Modifier.weight(1f)) {
+        AuthorAvatar(avatarUrl = section.creatorAvatar, size = 34.dp)
+        Text(
+            text = section.creatorName,
+            fontSize = 15.sp,
+            lineHeight = 19.sp,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        val timeText = sectionSubtitle(section)
+        if (timeText.isNotEmpty()) {
             Text(
-                text = section.creatorName,
-                fontSize = 16.sp,
-                lineHeight = 20.sp,
-                fontWeight = FontWeight.SemiBold,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                text = sectionSubtitle(section),
+                text = timeText,
                 fontSize = 11.5.sp,
-                lineHeight = 15.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
             )
         }
-        val countBadge = when {
-            section.videos.isEmpty() -> "UP 主"
-            section.hasMore -> "${section.videos.size}+ 投稿"
-            else -> "${section.videos.size} 投稿"
-        }
-        Surface(
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-        ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+        if (section.videos.size > 1) {
+            Surface(
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
             ) {
-                Icon(
-                    imageVector = SmdafIcons.Layers,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(12.dp),
-                )
                 Text(
-                    text = countBadge,
+                    text = "${section.videos.size}",
                     fontSize = 11.sp,
-                    lineHeight = 14.sp,
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
                 )
             }
         }
@@ -285,31 +280,28 @@ private fun CreatorPassHeader(
 
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
-private fun CreatorPassVisualCover(
+private fun WalletPassLandscapeBody(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     section: FollowingAuthorSection,
     coverWidth: Dp,
     coverHeight: Dp,
-    innerParallaxX: Float,
+    modifier: Modifier = Modifier,
 ) {
-    val tokens = LocalSmdafDesignTokens.current
-    val mediaShape = remember(tokens.radius.walletMedia) {
-        SmdafSquircleShape(tokens.radius.walletMedia)
-    }
+    val mediaShape = remember { SmdafSquircleShape(14.dp) }
     val latest = section.videos.firstOrNull()
 
-    Box(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp),
+    Row(
+        modifier = modifier,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.Top,
     ) {
         when {
             latest != null -> {
                 val coverModifier = with(sharedTransitionScope) {
                     Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 10f)
+                        .weight(0.54f)
+                        .aspectRatio(16f / 9f)
                         .sharedElement(
                             sharedContentState = rememberSharedContentState("author-latest-cover-${section.sectionKey}"),
                             animatedVisibilityScope = animatedVisibilityScope,
@@ -323,60 +315,47 @@ private fun CreatorPassVisualCover(
                         url = latest.coverUrl,
                         widthDp = coverWidth,
                         heightDp = coverHeight,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .graphicsLayer {
-                                scaleX = 1.12f
-                                scaleY = 1.12f
-                                translationX = innerParallaxX
-                            },
+                        modifier = Modifier.fillMaxSize(),
                     )
-                    Box(
+                    VideoDurationBadge(
+                        text = latest.durationText,
+                        compact = true,
                         modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    0f to Color.Transparent,
-                                    0.55f to Color.Transparent,
-                                    1f to Color.Black.copy(alpha = 0.56f),
-                                ),
-                            ),
+                            .align(Alignment.BottomEnd)
+                            .padding(5.dp),
                     )
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp, vertical = 9.dp),
-                        verticalAlignment = Alignment.Bottom,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Surface(
-                                shape = CircleShape,
-                                color = Color.White.copy(alpha = 0.22f),
-                            ) {
-                                Text(
-                                    text = "最新投稿",
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = Color.White,
-                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                                )
-                            }
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = latest.title,
-                                fontSize = 13.5.sp,
-                                lineHeight = 18.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = Color.White,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        VideoDurationBadge(
-                            text = latest.durationText,
-                            compact = true,
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(0.46f)
+                        .fillMaxHeight(),
+                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    Text(
+                        text = latest.title,
+                        fontSize = 13.5.sp,
+                        lineHeight = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    section.videos.drop(1).take(2).forEach { next ->
+                        Text(
+                            text = next.title,
+                            fontSize = 11.5.sp,
+                            lineHeight = 15.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (section.videos.size == 1 && !section.previewLoaded && section.mid > 0L) {
+                        SmdafShimmerBox(
+                            shape = RoundedCornerShape(5.dp),
+                            modifier = Modifier
+                                .fillMaxWidth(0.85f)
+                                .height(13.dp),
                         )
                     }
                 }
@@ -385,141 +364,33 @@ private fun CreatorPassVisualCover(
                 SmdafShimmerBox(
                     shape = mediaShape,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 10f),
+                        .weight(0.54f)
+                        .aspectRatio(16f / 9f),
                 )
-            }
-            else -> {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 10f)
-                        .clip(mediaShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
-                    contentAlignment = Alignment.Center,
+                Column(
+                    modifier = Modifier.weight(0.46f),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    Text(
-                        text = "暂无视频投稿",
-                        fontSize = 12.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    SmdafShimmerBox(
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(16.dp),
+                    )
+                    SmdafShimmerBox(
+                        shape = RoundedCornerShape(6.dp),
+                        modifier = Modifier
+                            .fillMaxWidth(0.7f)
+                            .height(14.dp),
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun CreatorPassVideoPreviewList(section: FollowingAuthorSection) {
-    val previewVideos = section.videos.take(HomeViewModel.CARD_LIST_PREVIEW_COUNT)
-    val needsExtraPreviewShimmer = !section.previewLoaded && section.mid > 0L && previewVideos.size <= 1
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(7.dp),
-    ) {
-        Text(
-            text = "近期视频列表",
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f),
-        )
-        when {
-            previewVideos.isEmpty() && !section.previewLoaded && section.mid > 0L -> {
-                repeat(2) {
-                    PassVideoShimmerRow()
-                }
-            }
-            previewVideos.isEmpty() -> {
-                Text(
-                    text = "等待作者发布新视频",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            else -> {
-                previewVideos.forEachIndexed { idx, video ->
-                    PassVideoCompactRow(
-                        index = idx + 1,
-                        video = video,
-                    )
-                }
-                if (needsExtraPreviewShimmer) {
-                    PassVideoShimmerRow()
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PassVideoCompactRow(
-    index: Int,
-    video: SubscriptionVideo,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Box(
-            modifier = Modifier
-                .size(20.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = index.toString(),
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            else -> Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clip(mediaShape)
+                    .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)),
             )
         }
-        Text(
-            text = video.title,
-            fontSize = 12.5.sp,
-            lineHeight = 16.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
-        )
-        if (video.durationText.isNotBlank()) {
-            Text(
-                text = video.durationText,
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-            )
-        }
-    }
-}
-
-@Composable
-private fun PassVideoShimmerRow() {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        SmdafShimmerBox(
-            shape = RoundedCornerShape(6.dp),
-            modifier = Modifier.size(20.dp),
-        )
-        SmdafShimmerBox(
-            shape = RoundedCornerShape(6.dp),
-            modifier = Modifier
-                .weight(1f)
-                .height(14.dp),
-        )
-        SmdafShimmerBox(
-            shape = RoundedCornerShape(5.dp),
-            modifier = Modifier
-                .width(34.dp)
-                .height(12.dp),
-        )
     }
 }

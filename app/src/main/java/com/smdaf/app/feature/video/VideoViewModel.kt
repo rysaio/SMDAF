@@ -9,7 +9,11 @@ import com.smdaf.app.domain.CommentFilterResult
 import com.smdaf.app.domain.CommentSummary
 import com.smdaf.app.domain.DiscussionComment
 import com.smdaf.app.domain.LibraryVideo
+import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.PlaylistSourceType
+import com.smdaf.app.domain.RecommendationBatch
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.feature.video.player.playerTime
@@ -51,6 +55,10 @@ data class VideoUiState(
     val summaryLoading: Boolean = false,
     val summary: CommentSummary? = null,
     val summaryError: String? = null,
+    val activePlaylist: PlaybackPlaylist? = null,
+    val recommendations: RecommendationBatch? = null,
+    val recommendationsLoading: Boolean = false,
+    val recommendationsError: String? = null,
 )
 
 class VideoViewModel(
@@ -79,6 +87,10 @@ class VideoViewModel(
     private val assignFavoriteCategoryAction: suspend (String, String) -> Unit = { _, _ -> },
     private val createCategoryAction: suspend (String) -> Unit = {},
     private val refreshPlayback: suspend (VideoDetail) -> PlaybackSource = loadPlayback,
+    private val activePlaylistFlow: Flow<PlaybackPlaylist?> = emptyFlow(),
+    private val toggleReverseOrderAction: () -> Unit = {},
+    private val syncQueueOnOpen: (String) -> Unit = {},
+    private val loadRecommendations: (suspend (VideoDetail, Boolean) -> RecommendationBatch)? = null,
 ) : ViewModel() {
     constructor(
         bvid: String,
@@ -146,14 +158,33 @@ class VideoViewModel(
         refreshPlayback = { detail ->
             container.playbackResolver.resolve(detail.bvid, detail.cid, forceRefresh = true)
         },
+        activePlaylistFlow = container.playbackQueue.activePlaylist,
+        toggleReverseOrderAction = container.playbackQueue::toggleReverseOrder,
+        syncQueueOnOpen = container.playbackQueue::syncStandaloneOpen,
+        loadRecommendations = { detail, force ->
+            container.recommendations.recommendForVideo(
+                bvid = detail.bvid,
+                fallbackTitle = detail.title,
+                fallbackDurationSeconds = detail.durationSeconds,
+                fallbackCreatorMid = detail.creatorId,
+                forceRefresh = force,
+            )
+        },
     )
 
     private val mutableState = MutableStateFlow(VideoUiState())
     val state: StateFlow<VideoUiState> = mutableState.asStateFlow()
     private var loadJob: Job? = null
     private var followJob: Job? = null
+    private var recommendJob: Job? = null
 
     init {
+        syncQueueOnOpen(bvid)
+        viewModelScope.launch {
+            activePlaylistFlow.collect { playlist ->
+                mutableState.update { it.copy(activePlaylist = playlist) }
+            }
+        }
         viewModelScope.launch {
             followStates.collect { states ->
                 val mid = mutableState.value.detail?.creatorId ?: return@collect
@@ -210,6 +241,7 @@ class VideoViewModel(
                     playerSingleLoop = current.playerSingleLoop,
                     playerAspectMode = current.playerAspectMode,
                     backgroundPlayback = current.backgroundPlayback,
+                    activePlaylist = current.activePlaylist,
                 )
             }
             val detail = runCatching { loadVideoDetail(bvid) }
@@ -223,6 +255,9 @@ class VideoViewModel(
             mutableState.update { it.copy(detail = detail, isFollowed = initialFollow) }
             launch {
                 runCatching { recordHistory(detail.toLibraryVideo(System.currentTimeMillis())) }
+            }
+            if (loadRecommendations != null) {
+                fetchRecommendations(detail, forceRefresh = false)
             }
             if (detail.creatorId > 0L) {
                 launch {
@@ -460,6 +495,94 @@ class VideoViewModel(
                         )
                     }
                 }
+        }
+    }
+
+    fun togglePlaylistReverse() {
+        toggleReverseOrderAction()
+    }
+
+    fun retryRecommendations() {
+        val detail = mutableState.value.detail ?: return
+        if (loadRecommendations == null) return
+        fetchRecommendations(detail, forceRefresh = true)
+    }
+
+    fun buildSeasonPlaylist(startBvid: String = bvid): PlaybackPlaylist? {
+        val detail = mutableState.value.detail ?: return null
+        val season = detail.ugcSeason ?: return null
+        if (season.episodes.isEmpty()) return null
+        val startIndex = season.episodes.indexOfFirst { it.bvid == startBvid }.takeIf { it >= 0 } ?: 0
+        return PlaybackPlaylist(
+            id = "season-${season.seasonId}",
+            title = season.title,
+            subtitle = "${detail.creatorName} · UP 主合集",
+            sourceType = PlaylistSourceType.AUTHOR_COLLECTION,
+            items = season.episodes,
+            currentIndex = startIndex,
+        )
+    }
+
+    fun buildRecommendedMixPlaylist(startBvid: String = bvid): PlaybackPlaylist? {
+        val detail = mutableState.value.detail ?: return null
+        val recs = mutableState.value.recommendations?.items.orEmpty()
+        if (recs.isEmpty()) return null
+        val seedItem = PlaylistItem(
+            bvid = detail.bvid,
+            title = detail.title,
+            creatorName = detail.creatorName,
+            creatorId = detail.creatorId,
+            coverUrl = detail.coverUrl,
+            durationText = if (detail.durationSeconds > 0) playerTime(detail.durationSeconds * 1000L) else "",
+            publishedAtEpochSeconds = detail.publishedAtEpochSeconds,
+        )
+        val recItems = recs.map { rec ->
+            PlaylistItem(
+                bvid = rec.candidate.bvid,
+                title = rec.candidate.title,
+                creatorName = rec.candidate.creatorName,
+                creatorId = rec.candidate.creatorId,
+                coverUrl = rec.candidate.coverUrl,
+                durationText = rec.candidate.durationText,
+                publishedAtEpochSeconds = rec.candidate.publishedAtEpochSeconds,
+            )
+        }
+        val merged = (listOf(seedItem) + recItems).distinctBy { it.bvid }
+        val startIndex = merged.indexOfFirst { it.bvid == startBvid }.takeIf { it >= 0 } ?: 0
+        return PlaybackPlaylist(
+            id = "mix-${detail.bvid}",
+            title = "推荐合集 · ${detail.title.take(16)}",
+            subtitle = "个性化高质量连播 Mix",
+            sourceType = PlaylistSourceType.RECOMMENDED_MIX,
+            items = merged,
+            currentIndex = startIndex,
+        )
+    }
+
+    private fun fetchRecommendations(detail: VideoDetail, forceRefresh: Boolean) {
+        val loader = loadRecommendations ?: return
+        recommendJob?.cancel()
+        recommendJob = viewModelScope.launch {
+            mutableState.update { it.copy(recommendationsLoading = true, recommendationsError = null) }
+            try {
+                val batch = loader(detail, forceRefresh)
+                mutableState.update {
+                    it.copy(
+                        recommendations = batch,
+                        recommendationsLoading = false,
+                        recommendationsError = null,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                mutableState.update {
+                    it.copy(
+                        recommendationsLoading = false,
+                        recommendationsError = error.message ?: "相关推荐加载失败",
+                    )
+                }
+            }
         }
     }
 

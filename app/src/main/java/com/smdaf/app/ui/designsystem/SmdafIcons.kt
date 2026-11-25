@@ -2,18 +2,27 @@ package com.smdaf.app.ui.designsystem
 
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.composables.icons.lucide.ArrowLeft
+import com.composables.icons.lucide.ArrowUpDown
 import com.composables.icons.lucide.Check
+import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronRight
+import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.Compass
 import com.composables.icons.lucide.History
 import com.composables.icons.lucide.House
 import com.composables.icons.lucide.Layers
+import com.composables.icons.lucide.ListVideo
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Play
+import com.composables.icons.lucide.Plus
 import com.composables.icons.lucide.RefreshCw
 import com.composables.icons.lucide.Search
 import com.composables.icons.lucide.Settings
+import com.composables.icons.lucide.ShieldCheck
+import com.composables.icons.lucide.SkipBack
+import com.composables.icons.lucide.SkipForward
 import com.composables.icons.lucide.Sparkles
+import com.composables.icons.lucide.Star
 import com.composables.icons.lucide.Trash
 import com.composables.icons.lucide.User
 import com.composables.icons.lucide.X
@@ -27,6 +36,8 @@ object SmdafIcons {
     val Discover: ImageVector get() = Lucide.Compass
     val Profile: ImageVector get() = Lucide.User
     val ChevronRight: ImageVector get() = Lucide.ChevronRight
+    val ChevronDown: ImageVector get() = Lucide.ChevronDown
+    val ChevronUp: ImageVector get() = Lucide.ChevronUp
     val Back: ImageVector get() = Lucide.ArrowLeft
     val Close: ImageVector get() = Lucide.X
     val Settings: ImageVector get() = Lucide.Settings
@@ -37,4 +48,11 @@ object SmdafIcons {
     val Layers: ImageVector get() = Lucide.Layers
     val Sparkles: ImageVector get() = Lucide.Sparkles
     val Trash: ImageVector get() = Lucide.Trash
+    val ListVideo: ImageVector get() = Lucide.ListVideo
+    val SkipNext: ImageVector get() = Lucide.SkipForward
+    val SkipPrevious: ImageVector get() = Lucide.SkipBack
+    val ArrowUpDown: ImageVector get() = Lucide.ArrowUpDown
+    val Plus: ImageVector get() = Lucide.Plus
+    val Star: ImageVector get() = Lucide.Star
+    val ShieldCheck: ImageVector get() = Lucide.ShieldCheck
 }

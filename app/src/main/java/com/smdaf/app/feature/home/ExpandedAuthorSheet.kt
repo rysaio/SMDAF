@@ -19,6 +19,8 @@ import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -41,6 +43,7 @@ import androidx.compose.foundation.pager.PagerSnapDistance
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -77,6 +80,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.smdaf.app.domain.RecommendationBatch
+import com.smdaf.app.domain.RecommendedVideo
 import com.smdaf.app.domain.SubscriptionVideo
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.EmptyCanvas
@@ -88,9 +93,11 @@ import com.smdaf.app.ui.designsystem.SmdafFlatCard
 import com.smdaf.app.ui.designsystem.SmdafGlassStyle
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafMotion
+import com.smdaf.app.ui.designsystem.SmdafShimmerBox
 import com.smdaf.app.ui.designsystem.SmdafSquircleShape
 import com.smdaf.app.ui.designsystem.SmdafWalletCardSurface
 import com.smdaf.app.ui.designsystem.smdafGlassSurface
+import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
@@ -108,8 +115,13 @@ internal fun ExpandedAuthorSheet(
     section: FollowingAuthorSection,
     heroCoverWidth: Dp,
     heroCoverHeight: Dp,
+    videoRecommendations: Map<String, VideoRecommendationState> = emptyMap(),
     onCollapse: () -> Unit,
     onOpenVideo: (String, String) -> Unit,
+    onPlayUploads: (String) -> Unit = {},
+    onPlayRecommendedMix: (SubscriptionVideo, RecommendationBatch, String) -> Unit = { _, _, _ -> },
+    onLoadRecommendations: (SubscriptionVideo) -> Unit = {},
+    onRetryRecommendations: (SubscriptionVideo) -> Unit = {},
     onOpenAuthor: () -> Unit,
     onLoadMore: () -> Unit,
 ) {
@@ -227,6 +239,21 @@ internal fun ExpandedAuthorSheet(
             .collect { onLoadMore() }
     }
 
+    // 停留在某个视频时按该视频特征加载差异化高质量推荐
+    LaunchedEffect(videoPagerState, section.sectionKey, section.videos.size) {
+        snapshotFlow {
+            val list = latestSection.videos
+            if (list.isEmpty()) null
+            else list[videoPagerState.settledPage.coerceIn(0, list.lastIndex)]
+        }
+            .distinctUntilChanged()
+            .collect { active ->
+                if (active != null) {
+                    onLoadRecommendations(active)
+                }
+            }
+    }
+
     val dynamicCorner = ((dismissProgress * 2.2f).coerceIn(0f, 1f) * tokens.radius.walletCard.value).dp
     val sheetShape = remember(dynamicCorner) { SmdafSquircleShape(dynamicCorner) }
 
@@ -342,6 +369,10 @@ internal fun ExpandedAuthorSheet(
 
                             Spacer(Modifier.height(10.dp))
 
+                            val activeVideo = section.videos.getOrNull(
+                                videoPagerState.currentPage.coerceIn(0, section.videos.lastIndex),
+                            )
+
                             HorizontalVideoStatusBar(
                                 currentIndex = videoPagerState.currentPage,
                                 totalCount = section.videos.size,
@@ -349,16 +380,30 @@ internal fun ExpandedAuthorSheet(
                                 hasMore = section.hasMore,
                                 error = section.error,
                                 onLoadMore = onLoadMore,
+                                onPlayUploads = {
+                                    activeVideo?.let { onPlayUploads(it.bvid) }
+                                },
                             )
 
                             Spacer(Modifier.height(18.dp))
 
-                            val activeVideo = section.videos.getOrNull(
-                                videoPagerState.currentPage.coerceIn(0, section.videos.lastIndex),
-                            )
                             if (activeVideo != null) {
+                                val recState = videoRecommendations[activeVideo.bvid] ?: VideoRecommendationState()
                                 VideoRecommendationSectionSlot(
                                     video = activeVideo,
+                                    recState = recState,
+                                    onRetry = { onRetryRecommendations(activeVideo) },
+                                    onPlayMix = { batch ->
+                                        onPlayRecommendedMix(activeVideo, batch, activeVideo.bvid)
+                                    },
+                                    onOpenRecommendedVideo = { targetBvid ->
+                                        val batch = recState.batch
+                                        if (batch != null) {
+                                            onPlayRecommendedMix(activeVideo, batch, targetBvid)
+                                        } else {
+                                            onOpenVideo(targetBvid, "")
+                                        }
+                                    },
                                     modifier = Modifier.padding(horizontal = 18.dp),
                                 )
                             }
@@ -460,19 +505,17 @@ private fun ExpandedAuthorTopBar(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                val subtitle = when {
-                    section.videos.isNotEmpty() && !section.hasMore -> "共 ${section.videos.size} 个视频"
-                    section.videos.isNotEmpty() -> "已加载 ${section.videos.size} 个视频 · ${sectionSubtitle(section)}"
-                    else -> sectionSubtitle(section)
+                val subtitle = sectionSubtitle(section)
+                if (subtitle.isNotEmpty()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
                 }
-                Text(
-                    text = subtitle,
-                    fontSize = 11.5.sp,
-                    lineHeight = 15.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
             }
             if (section.mid > 0L) {
                 TextButton(onClick = onOpenAuthor) {
@@ -597,18 +640,11 @@ private fun ExpandedHorizontalVideoCard(
                     .fillMaxWidth()
                     .padding(horizontal = 4.dp, vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
                     text = relativePublishedTime(video.publishedAtEpochSeconds),
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Text(
-                    text = "轻触播放",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary,
                 )
             }
         }
@@ -623,6 +659,7 @@ private fun HorizontalVideoStatusBar(
     hasMore: Boolean,
     error: String?,
     onLoadMore: () -> Unit,
+    onPlayUploads: () -> Unit,
 ) {
     Column(
         modifier = Modifier
@@ -636,42 +673,60 @@ private fun HorizontalVideoStatusBar(
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             Text(
-                text = "第 ${currentIndex + 1} / $totalCount 个视频 · 左右滑动切换",
+                text = "${currentIndex + 1} / $totalCount",
                 fontSize = 12.sp,
+                fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            when {
-                loadingMore -> Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(onClick = onPlayUploads),
                 ) {
-                    CircularProgressIndicator(
+                    Row(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        Icon(
+                            imageVector = SmdafIcons.ListVideo,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(12.dp),
+                        )
+                        Text(
+                            text = "顺序播放",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                }
+                when {
+                    loadingMore -> CircularProgressIndicator(
                         modifier = Modifier.size(13.dp),
                         strokeWidth = 1.6.dp,
                     )
-                    Text(
-                        text = "同步更早投稿…",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                    hasMore && error == null -> TextButton(
+                        onClick = onLoadMore,
+                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                        modifier = Modifier.height(26.dp),
+                    ) {
+                        Text(text = "更多", fontSize = 11.5.sp)
+                    }
+                    else -> Unit
                 }
-                hasMore && error == null -> TextButton(
-                    onClick = onLoadMore,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.height(26.dp),
-                ) {
-                    Text(text = "加载更多", fontSize = 11.5.sp)
-                }
-                !hasMore -> Text(
-                    text = "已全部加载",
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                )
             }
         }
         if (error != null) {
             MessagePanel(
-                title = "更早视频加载未完成",
+                title = "加载未完成",
                 detail = error,
                 actionLabel = "重试",
                 onAction = onLoadMore,
@@ -683,11 +738,15 @@ private fun HorizontalVideoStatusBar(
 @Composable
 private fun VideoRecommendationSectionSlot(
     video: SubscriptionVideo,
+    recState: VideoRecommendationState,
+    onRetry: () -> Unit,
+    onPlayMix: (RecommendationBatch) -> Unit,
+    onOpenRecommendedVideo: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     AnimatedContent(
-        targetState = video,
-        contentKey = { it.bvid },
+        targetState = video to recState,
+        contentKey = { it.first.bvid },
         transitionSpec = {
             (fadeIn(tween(220, easing = FastOutSlowInEasing)) +
                 slideInVertically(animationSpec = SmdafMotion.quickSpatialSpring()) { it / 8 })
@@ -695,7 +754,8 @@ private fun VideoRecommendationSectionSlot(
         },
         label = "video-recommendation-slot",
         modifier = modifier.fillMaxWidth(),
-    ) { targetVideo ->
+    ) { (targetVideo, targetRecState) ->
+        val batch = targetRecState.batch
         Column(
             modifier = Modifier.fillMaxWidth(),
             verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -707,7 +767,7 @@ private fun VideoRecommendationSectionSlot(
             ) {
                 Icon(
                     imageVector = SmdafIcons.Sparkles,
-                    contentDescription = null,
+                    contentDescription = targetVideo.title,
                     tint = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.size(16.dp),
                 )
@@ -717,37 +777,159 @@ private fun VideoRecommendationSectionSlot(
                     fontWeight = FontWeight.SemiBold,
                     modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = targetVideo.bvid,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
-                )
+                if (batch != null && batch.items.isNotEmpty()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onPlayMix(batch) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Icon(
+                                imageVector = SmdafIcons.ListVideo,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(12.dp),
+                            )
+                            Text(
+                                text = "合集连播",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                        }
+                    }
+                }
             }
 
-            SmdafFlatCard(
-                shape = SmdafSquircleShape(16.dp),
-                cornerRadius = 16.dp,
+            when {
+                targetRecState.loading && batch == null -> repeat(3) {
+                    SmdafShimmerBox(
+                        shape = RoundedCornerShape(14.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(74.dp),
+                    )
+                }
+                targetRecState.error != null && batch == null -> MessagePanel(
+                    title = "推荐加载未完成",
+                    detail = targetRecState.error,
+                    actionLabel = "重试",
+                    onAction = onRetry,
+                )
+                batch != null && batch.items.isNotEmpty() -> batch.items.forEach { rec ->
+                    WalletRecommendationRow(
+                        item = rec,
+                        onClick = { onOpenRecommendedVideo(rec.candidate.bvid) },
+                    )
+                }
+                else -> Unit
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WalletRecommendationRow(
+    item: RecommendedVideo,
+    onClick: () -> Unit,
+) {
+    val video = item.candidate
+    SmdafFlatCard(
+        shape = SmdafSquircleShape(14.dp),
+        cornerRadius = 14.dp,
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(10.dp),
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(
+                modifier = Modifier
+                    .width(120.dp)
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(9.dp))
+                    .background(MaterialTheme.colorScheme.surfaceVariant),
             ) {
-                Column(
+                SizedAsyncImage(
+                    url = video.coverUrl,
+                    widthDp = 120.dp,
+                    heightDp = 68.dp,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                VideoDurationBadge(
+                    text = video.durationText,
+                    compact = true,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
+                        .align(Alignment.BottomEnd)
+                        .padding(4.dp),
+                )
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = video.title,
+                    fontSize = 13.sp,
+                    lineHeight = 17.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(3.dp))
+                val meta = buildString {
+                    if (video.creatorName.isNotBlank()) append(video.creatorName)
+                    if (video.stat.view > 0L) {
+                        if (isNotEmpty()) append(" · ")
+                        append("${formatViewCount(video.stat.view)}播放")
+                    }
+                }
+                if (meta.isNotEmpty()) {
                     Text(
-                        text = "当前关联：${targetVideo.title}",
-                        fontSize = 13.sp,
-                        lineHeight = 18.sp,
-                        fontWeight = FontWeight.Medium,
-                        maxLines = 2,
+                        text = meta,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = "高质量差异化推荐栏位已就绪。后续将结合当前视频特征独立召回并过滤低质短视频与切片，确保每个视频的推荐彼此不同。",
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                }
+                if (item.badges.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        item.badges.forEach { badge ->
+                            val highlight = badge == "官方账号" || badge == "喜好主播"
+                            Surface(
+                                shape = RoundedCornerShape(5.dp),
+                                color = if (highlight) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
+                                },
+                            ) {
+                                Text(
+                                    text = badge,
+                                    fontSize = 10.sp,
+                                    fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (highlight) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

@@ -46,6 +46,9 @@ data class VideoDetail(
     val publishedAtEpochSeconds: Long,
     val durationSeconds: Long,
     val coverUrl: String,
+    val tname: String = "",
+    val stat: VideoStat = VideoStat(),
+    val ugcSeason: VideoSeasonInfo? = null,
 )
 
 data class DiscussionComment(

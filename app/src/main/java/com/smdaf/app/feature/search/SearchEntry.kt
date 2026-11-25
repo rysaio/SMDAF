@@ -6,6 +6,7 @@ import androidx.compose.runtime.remember
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.smdaf.app.di.AppContainer
 import com.smdaf.app.di.SimpleViewModelFactory
+import com.smdaf.app.domain.PlaybackPlaylist
 
 /** 创建并缓存主动搜索页 ViewModel。 */
 @Composable
@@ -14,12 +15,20 @@ fun rememberSearchViewModel(container: AppContainer): SearchViewModel = viewMode
     factory = remember(container) { SimpleViewModelFactory { SearchViewModel(container) } },
 )
 
+/** 创建并缓存画像推送测试 ViewModel。 */
+@Composable
+fun rememberRecommendLabViewModel(container: AppContainer): RecommendLabViewModel = viewModel(
+    key = "recommend_lab",
+    factory = remember(container) { SimpleViewModelFactory { RecommendLabViewModel(container) } },
+)
+
 /** 主动发现页功能模块统一入口。 */
 @Composable
 fun SearchEntry(
     viewModel: SearchViewModel,
     contentPadding: PaddingValues,
     onOpenSearchResults: (String) -> Unit = {},
+    onOpenRecommendLab: () -> Unit = {},
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
     @Suppress("UNUSED_PARAMETER") onSettings: () -> Unit = {},
@@ -28,6 +37,7 @@ fun SearchEntry(
         viewModel = viewModel,
         contentPadding = contentPadding,
         onOpenSearchResults = onOpenSearchResults,
+        onOpenRecommendLab = onOpenRecommendLab,
         onOpenVideo = onOpenVideo,
         onOpenAuthor = onOpenAuthor,
     )
@@ -50,5 +60,21 @@ fun SearchResultsEntry(
         onUpdateQueryRoute = onUpdateQueryRoute,
         onOpenVideo = onOpenVideo,
         onOpenAuthor = onOpenAuthor,
+    )
+}
+
+/** 推送画像测试实验室统一入口。 */
+@Composable
+fun RecommendLabEntry(
+    viewModel: RecommendLabViewModel,
+    onBack: () -> Unit,
+    onOpenVideo: (String, String) -> Unit,
+    onOpenPlaylist: ((PlaybackPlaylist, Int) -> Unit)? = null,
+) {
+    RecommendLabScreen(
+        viewModel = viewModel,
+        onBack = onBack,
+        onOpenVideo = onOpenVideo,
+        onOpenPlaylist = onOpenPlaylist,
     )
 }

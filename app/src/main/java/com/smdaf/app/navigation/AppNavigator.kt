@@ -8,6 +8,7 @@ sealed interface AppRoute {
     data object Following : AppRoute
     data object Search : AppRoute
     data class SearchResults(val query: String) : AppRoute
+    data object RecommendLab : AppRoute
     data object Library : AppRoute
     data object Settings : AppRoute
     data object Login : AppRoute
@@ -87,6 +88,25 @@ class AppNavigator {
         push(AppRoute.Login)
     }
 
+    fun openRecommendLab() {
+        if (current == AppRoute.RecommendLab) return
+        push(AppRoute.RecommendLab)
+    }
+
+    fun replaceTopVideo(bvid: String, coverUrl: String = "") {
+        val active = current
+        if (active is AppRoute.Video) {
+            if (active.bvid == bvid) return
+            backStack.value = backStack.value.dropLast(1) + AppRoute.Video(
+                bvid = bvid,
+                blockedAuthorMid = active.blockedAuthorMid,
+                initialCoverUrl = coverUrl,
+            )
+        } else {
+            openVideo(bvid, coverUrl)
+        }
+    }
+
     fun openSearchResults(query: String) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return
@@ -109,6 +129,7 @@ class AppNavigator {
         AppRoute.Following -> "following"
         AppRoute.Search -> "search"
         is AppRoute.SearchResults -> "search_results"
+        AppRoute.RecommendLab -> "recommend_lab"
         AppRoute.Library -> "library"
         AppRoute.Settings -> "settings"
         AppRoute.Login -> "login"

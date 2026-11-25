@@ -4,10 +4,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.smdaf.app.data.bilibili.LoginRequiredException
 import com.smdaf.app.di.AppContainer
+import com.smdaf.app.domain.AuthorCollectionSummary
+import com.smdaf.app.domain.AuthorCollectionsPage
 import com.smdaf.app.domain.AuthorDynamicItem
 import com.smdaf.app.domain.AuthorDynamicsPage
 import com.smdaf.app.domain.AuthorProfile
 import com.smdaf.app.domain.AuthorVideosPage
+import com.smdaf.app.domain.PlaybackPlaylist
+import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.PlaylistSourceType
 import com.smdaf.app.domain.SearchVideo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -20,6 +25,7 @@ import kotlinx.coroutines.launch
 
 enum class AuthorTab {
     VIDEOS,
+    COLLECTIONS,
     DYNAMICS,
 }
 
@@ -39,6 +45,13 @@ data class AuthorUiState(
     val videosLoadingMore: Boolean = false,
     val videosHasMore: Boolean = false,
     val videosError: String? = null,
+    val collections: List<AuthorCollectionSummary> = emptyList(),
+    val collectionsLoaded: Boolean = false,
+    val collectionsLoading: Boolean = false,
+    val collectionsError: String? = null,
+    val expandedCollectionKey: String? = null,
+    val collectionVideosByKey: Map<String, List<PlaylistItem>> = emptyMap(),
+    val loadingCollectionKey: String? = null,
     val dynamics: List<AuthorDynamicItem> = emptyList(),
     val dynamicsLoaded: Boolean = false,
     val dynamicsLoading: Boolean = false,
@@ -57,6 +70,12 @@ class AuthorViewModel(
     private val followStates: StateFlow<Map<Long, Boolean>> = MutableStateFlow(emptyMap()),
     private val setFollowing: suspend (Long, Boolean) -> Boolean = { _, follow -> follow },
     private val isSelf: Boolean = false,
+    private val loadCollections: suspend (Long, String, Boolean) -> AuthorCollectionsPage = { _, _, _ ->
+        AuthorCollectionsPage(emptyList(), false)
+    },
+    private val loadCollectionVideos: suspend (Long, Long, Boolean, String) -> List<PlaylistItem> = { _, _, _, _ ->
+        emptyList()
+    },
 ) : ViewModel() {
     constructor(
         container: AppContainer,
@@ -76,6 +95,18 @@ class AuthorViewModel(
         followStates = container.authors.followStates,
         setFollowing = container.authors::setFollowing,
         isSelf = isSelf,
+        loadCollections = { id, name, force ->
+            container.authors.collections(id, creatorName = name, forceRefresh = force)
+        },
+        loadCollectionVideos = { id, collectionId, isSeries, name ->
+            container.authors.collectionVideos(
+                mid = id,
+                collectionId = collectionId,
+                isSeries = isSeries,
+                page = 1,
+                creatorName = name,
+            )
+        },
     )
 
     private val fallbackProfile = AuthorProfile(
@@ -96,6 +127,7 @@ class AuthorViewModel(
 
     private var refreshJob: Job? = null
     private var videosMoreJob: Job? = null
+    private var collectionsJob: Job? = null
     private var dynamicsJob: Job? = null
     private var followJob: Job? = null
     private var nextVideosPage = 1
@@ -263,9 +295,142 @@ class AuthorViewModel(
 
     fun selectTab(tab: AuthorTab) {
         mutableState.update { it.copy(selectedTab = tab) }
-        if (tab == AuthorTab.DYNAMICS && !mutableState.value.dynamicsLoaded && !mutableState.value.dynamicsLoading) {
+        if (tab == AuthorTab.COLLECTIONS && !mutableState.value.collectionsLoaded && !mutableState.value.collectionsLoading) {
+            loadFirstCollections(force = false)
+        } else if (tab == AuthorTab.DYNAMICS && !mutableState.value.dynamicsLoaded && !mutableState.value.dynamicsLoading) {
             loadFirstDynamics()
         }
+    }
+
+    fun retryCollections() {
+        loadFirstCollections(force = true)
+    }
+
+    fun toggleCollection(summary: AuthorCollectionSummary) {
+        val key = collectionKey(summary)
+        val currentExpanded = mutableState.value.expandedCollectionKey
+        if (currentExpanded == key) {
+            mutableState.update { it.copy(expandedCollectionKey = null) }
+            return
+        }
+        mutableState.update { it.copy(expandedCollectionKey = key) }
+        val existing = mutableState.value.collectionVideosByKey[key]
+        if (existing != null && (existing.size >= summary.totalCount || existing.isNotEmpty() && summary.totalCount <= 0)) return
+        if (summary.previewVideos.isNotEmpty() && summary.totalCount in 1..summary.previewVideos.size) {
+            mutableState.update {
+                it.copy(collectionVideosByKey = it.collectionVideosByKey + (key to summary.previewVideos))
+            }
+            return
+        }
+        viewModelScope.launch {
+            mutableState.update { it.copy(loadingCollectionKey = key) }
+            val loaded = runCatching {
+                loadCollectionVideos(mid, summary.id, summary.isSeries, mutableState.value.profile.name)
+            }.getOrElse { summary.previewVideos }
+            val resolved = loaded.ifEmpty { summary.previewVideos }
+            mutableState.update {
+                it.copy(
+                    loadingCollectionKey = if (it.loadingCollectionKey == key) null else it.loadingCollectionKey,
+                    collectionVideosByKey = it.collectionVideosByKey + (key to resolved),
+                )
+            }
+        }
+    }
+
+    fun buildUploadsPlaylist(startBvid: String? = null): PlaybackPlaylist? {
+        val current = mutableState.value
+        val items = current.videos.map { video ->
+            PlaylistItem(
+                bvid = video.bvid,
+                title = video.title,
+                creatorName = video.creatorName.ifBlank { current.profile.name },
+                creatorId = video.creatorId.takeIf { it > 0L } ?: mid,
+                coverUrl = video.coverUrl,
+                durationText = video.durationText,
+                publishedAtEpochSeconds = video.publishedAtEpochSeconds,
+            )
+        }
+        if (items.isEmpty()) return null
+        val startIndex = startBvid?.let { bvid ->
+            items.indexOfFirst { it.bvid == bvid }.takeIf { it >= 0 }
+        } ?: 0
+        return PlaybackPlaylist(
+            id = "author-uploads-$mid",
+            title = "${current.profile.name} · 全部视频",
+            subtitle = "共 ${items.size} 个投稿",
+            sourceType = PlaylistSourceType.AUTHOR_UPLOADS,
+            items = items,
+            currentIndex = startIndex,
+        )
+    }
+
+    fun buildCollectionPlaylist(
+        summary: AuthorCollectionSummary,
+        startBvid: String? = null,
+    ): PlaybackPlaylist? {
+        val key = collectionKey(summary)
+        val items = mutableState.value.collectionVideosByKey[key]
+            ?.takeIf { it.isNotEmpty() }
+            ?: summary.previewVideos
+        if (items.isEmpty()) return null
+        val startIndex = startBvid?.let { bvid ->
+            items.indexOfFirst { it.bvid == bvid }.takeIf { it >= 0 }
+        } ?: 0
+        return PlaybackPlaylist(
+            id = key,
+            title = summary.title,
+            subtitle = "${mutableState.value.profile.name} · ${if (summary.isSeries) "系列" else "合集"}",
+            sourceType = if (summary.isSeries) PlaylistSourceType.AUTHOR_SERIES else PlaylistSourceType.AUTHOR_COLLECTION,
+            items = items,
+            currentIndex = startIndex,
+        )
+    }
+
+    private fun loadFirstCollections(force: Boolean) {
+        if (collectionsJob?.isActive == true) return
+        collectionsJob = viewModelScope.launch {
+            mutableState.update { it.copy(collectionsLoading = true, collectionsError = null) }
+            try {
+                val page = loadCollections(mid, mutableState.value.profile.name, force)
+                mutableState.update { state ->
+                    val preloaded = buildMap {
+                        putAll(state.collectionVideosByKey)
+                        page.collections.forEach { col ->
+                            val key = collectionKey(col)
+                            if (col.previewVideos.isNotEmpty() &&
+                                col.totalCount in 1..col.previewVideos.size &&
+                                key !in this
+                            ) {
+                                put(key, col.previewVideos)
+                            }
+                        }
+                    }
+                    state.copy(
+                        collections = page.collections,
+                        collectionsLoaded = true,
+                        collectionsLoading = false,
+                        collectionsError = null,
+                        collectionVideosByKey = preloaded,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                mutableState.update {
+                    it.copy(
+                        collectionsLoading = false,
+                        collectionsError = error.message ?: "合集列表加载失败",
+                    )
+                }
+            }
+        }
+    }
+
+    companion object {
+        const val PAGE_SIZE = 20
+
+        fun collectionKey(summary: AuthorCollectionSummary): String =
+            "${if (summary.isSeries) "series" else "season"}:${summary.id}"
     }
 
     fun retryVideos() {
@@ -395,9 +560,5 @@ class AuthorViewModel(
                 }
             }
         }
-    }
-
-    companion object {
-        const val PAGE_SIZE = 20
     }
 }

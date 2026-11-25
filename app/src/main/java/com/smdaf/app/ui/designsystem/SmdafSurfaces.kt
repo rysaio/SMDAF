@@ -45,6 +45,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.font.FontWeight
@@ -114,20 +115,25 @@ fun SmdafWalletCardSurface(
     modifier: Modifier = Modifier,
     cornerRadius: Dp = LocalSmdafDesignTokens.current.radius.walletCard,
     elevation: Dp = 18.dp,
+    accentTint: Color = Color.Unspecified,
     shape: Shape = remember(cornerRadius) { SmdafSquircleShape(cornerRadius) },
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
-    val cardBrush = remember(isDark) {
-        if (isDark) {
-            Brush.verticalGradient(
-                colors = listOf(Color(0xFF20232A), Color(0xFF17191E)),
-            )
+    val cardBrush = remember(isDark, accentTint) {
+        val baseTop = if (isDark) Color(0xFF20232A) else Color(0xFFFFFFFF)
+        val baseBottom = if (isDark) Color(0xFF17191E) else Color(0xFFF7F8FA)
+        val tintedTop = if (accentTint != Color.Unspecified) {
+            lerp(baseTop, accentTint, if (isDark) 0.12f else 0.06f)
         } else {
-            Brush.verticalGradient(
-                colors = listOf(Color(0xFFFFFFFF), Color(0xFFF7F8FA)),
-            )
+            baseTop
         }
+        val tintedBottom = if (accentTint != Color.Unspecified) {
+            lerp(baseBottom, accentTint, if (isDark) 0.06f else 0.025f)
+        } else {
+            baseBottom
+        }
+        Brush.verticalGradient(colors = listOf(tintedTop, tintedBottom))
     }
     val borderBrush = remember(isDark) {
         if (isDark) {

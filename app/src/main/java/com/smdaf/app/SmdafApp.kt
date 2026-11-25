@@ -62,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.di.AppContainer
+import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.feature.author.AuthorEntry
 import com.smdaf.app.feature.home.HomeEntry
 import com.smdaf.app.feature.home.HomeViewModel
@@ -70,9 +71,12 @@ import com.smdaf.app.feature.library.LibraryEntry
 import com.smdaf.app.feature.library.LibraryViewModel
 import com.smdaf.app.feature.library.rememberLibraryViewModel
 import com.smdaf.app.feature.login.LoginEntry
+import com.smdaf.app.feature.search.RecommendLabEntry
+import com.smdaf.app.feature.search.RecommendLabViewModel
 import com.smdaf.app.feature.search.SearchEntry
 import com.smdaf.app.feature.search.SearchResultsEntry
 import com.smdaf.app.feature.search.SearchViewModel
+import com.smdaf.app.feature.search.rememberRecommendLabViewModel
 import com.smdaf.app.feature.search.rememberSearchViewModel
 import com.smdaf.app.feature.settings.SettingsEntry
 import com.smdaf.app.feature.settings.SettingsViewModel
@@ -99,8 +103,20 @@ fun SmdafApp(container: AppContainer) {
     val current = routes.last()
     val homeViewModel = rememberHomeViewModel(container)
     val searchViewModel = rememberSearchViewModel(container)
+    val recommendLabViewModel = rememberRecommendLabViewModel(container)
     val libraryViewModel = rememberLibraryViewModel(container)
     val settingsViewModel = rememberSettingsViewModel(container)
+
+    val openPlaylist: (PlaybackPlaylist, Int) -> Unit = { playlist, startIndex ->
+        val picked = container.playbackQueue.startPlaylist(playlist, startIndex = startIndex)
+        if (picked != null) {
+            if (container.navigator.current is AppRoute.Video) {
+                container.navigator.replaceTopVideo(picked.bvid, picked.coverUrl)
+            } else {
+                container.navigator.openVideo(picked.bvid, picked.coverUrl)
+            }
+        }
+    }
 
     BackHandler(enabled = routes.size > 1) {
         container.navigator.back()
@@ -173,6 +189,8 @@ fun SmdafApp(container: AppContainer) {
                         },
                         onOpenSettings = { container.navigator.push(AppRoute.Settings) },
                         onLogin = container.navigator::openLogin,
+                        onSwitchVideo = container.navigator::replaceTopVideo,
+                        onOpenPlaylist = openPlaylist,
                     )
                     is AppRoute.Author -> AuthorEntry(
                         container = container,
@@ -182,7 +200,14 @@ fun SmdafApp(container: AppContainer) {
                         isSelf = route.isSelf,
                         onBack = { container.navigator.back() },
                         onOpenVideo = container.navigator::openVideo,
+                        onOpenPlaylist = openPlaylist,
                         onLogin = container.navigator::openLogin,
+                    )
+                    AppRoute.RecommendLab -> RecommendLabEntry(
+                        viewModel = recommendLabViewModel,
+                        onBack = { container.navigator.back() },
+                        onOpenVideo = container.navigator::openVideo,
+                        onOpenPlaylist = openPlaylist,
                     )
                     AppRoute.Login -> LoginEntry(
                         onClose = { container.navigator.back() },
@@ -221,6 +246,7 @@ fun SmdafApp(container: AppContainer) {
                         searchViewModel = searchViewModel,
                         libraryViewModel = libraryViewModel,
                         settingsViewModel = settingsViewModel,
+                        onOpenPlaylist = openPlaylist,
                     )
                 }
             }
@@ -231,6 +257,7 @@ fun SmdafApp(container: AppContainer) {
 private fun routeAnimationKey(route: AppRoute): String = when (route) {
     AppRoute.Following, AppRoute.Search, AppRoute.Library -> "root"
     is AppRoute.SearchResults -> "search-results"
+    AppRoute.RecommendLab -> "recommend-lab"
     AppRoute.Settings -> "settings"
     AppRoute.Login -> "login"
     is AppRoute.Video -> "video-${route.bvid}"
@@ -245,6 +272,7 @@ private fun RootContent(
     searchViewModel: SearchViewModel,
     libraryViewModel: LibraryViewModel,
     settingsViewModel: SettingsViewModel,
+    onOpenPlaylist: (PlaybackPlaylist, Int) -> Unit,
 ) {
     val openSettings = {
         settingsViewModel.refreshAccount()
@@ -279,6 +307,7 @@ private fun RootContent(
                         onOpenAuthor = { mid, name, avatar ->
                             container.navigator.openAuthor(mid, name, avatar)
                         },
+                        onOpenPlaylist = onOpenPlaylist,
                         onLogin = container.navigator::openLogin,
                         onSettings = openSettings,
                     )
@@ -301,6 +330,7 @@ private fun RootContent(
                             viewModel = searchViewModel,
                             contentPadding = PaddingValues(bottom = bottomBarInset),
                             onOpenSearchResults = container.navigator::openSearchResults,
+                            onOpenRecommendLab = container.navigator::openRecommendLab,
                             onOpenVideo = container.navigator::openVideo,
                             onOpenAuthor = { mid, name, avatar ->
                                 container.navigator.openAuthor(mid, name, avatar)

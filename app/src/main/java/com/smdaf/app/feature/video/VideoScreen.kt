@@ -67,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.view.WindowCompat
+import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.feature.video.player.NativeVideoPlayer
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.feature.video.player.PlayerFullscreen
@@ -88,11 +89,14 @@ fun VideoScreen(
     onOpenSettings: () -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
     onLogin: () -> Unit = {},
+    onSwitchVideo: (String, String) -> Unit = { _, _ -> },
+    onOpenPlaylist: ((PlaybackPlaylist, Int) -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var fullscreenPortrait by remember(viewModel) { mutableStateOf<Boolean?>(null) }
     var playerSettingsVisible by remember(viewModel) { mutableStateOf(false) }
     var categorySheetVisible by remember(viewModel) { mutableStateOf(false) }
+    var playlistSheetVisible by remember(viewModel) { mutableStateOf(false) }
     var selectedTab by remember(viewModel) { mutableIntStateOf(0) }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val fullscreen = fullscreenPortrait != null
@@ -153,6 +157,22 @@ fun VideoScreen(
                     isLoading = state.loading,
                     onRetry = if (state.detail != null && !state.loading) viewModel::retryPlayback else null,
                     playbackRuntime = playbackRuntime,
+                    resetPositionKey = state.detail?.bvid ?: Unit,
+                    onPlaybackEnded = {
+                        val playlist = state.activePlaylist
+                        if (!state.playerSingleLoop && playlist != null) {
+                            val ordered = playlist.orderedItems()
+                            val nextIdx = playlist.nextIndex()
+                            if (nextIdx != null) {
+                                val nextItem = ordered[nextIdx]
+                                if (onOpenPlaylist != null) {
+                                    onOpenPlaylist(playlist, nextIdx)
+                                } else {
+                                    onSwitchVideo(nextItem.bvid, nextItem.coverUrl)
+                                }
+                            }
+                        }
+                    },
                     modifier = Modifier.fillMaxWidth().height(playerHeight),
                 )
                 if (!fullscreen) {
@@ -240,6 +260,41 @@ fun VideoScreen(
                                         onOpenSettings = onOpenSettings,
                                         onOpenAuthor = onOpenAuthor,
                                         onLogin = onLogin,
+                                        onExpandPlaylist = { playlistSheetVisible = true },
+                                        onStepPlaylist = { step ->
+                                            val playlist = state.activePlaylist ?: return@VideoIntroPage
+                                            val ordered = playlist.orderedItems()
+                                            val targetIdx = if (step > 0) playlist.nextIndex() else playlist.previousIndex()
+                                            if (targetIdx != null) {
+                                                val item = ordered[targetIdx]
+                                                if (onOpenPlaylist != null) {
+                                                    onOpenPlaylist(playlist, targetIdx)
+                                                } else {
+                                                    onSwitchVideo(item.bvid, item.coverUrl)
+                                                }
+                                            }
+                                        },
+                                        onStartSeasonPlaylist = {
+                                            val seasonPlaylist = viewModel.buildSeasonPlaylist()
+                                            if (seasonPlaylist != null && onOpenPlaylist != null) {
+                                                onOpenPlaylist(seasonPlaylist, seasonPlaylist.currentIndex)
+                                            }
+                                        },
+                                        onRetryRecommendations = viewModel::retryRecommendations,
+                                        onPlayRecommendedMix = {
+                                            val mix = viewModel.buildRecommendedMixPlaylist()
+                                            if (mix != null && onOpenPlaylist != null) {
+                                                onOpenPlaylist(mix, 0)
+                                            }
+                                        },
+                                        onOpenRecommendedVideo = { targetBvid, coverUrl ->
+                                            val mix = viewModel.buildRecommendedMixPlaylist(targetBvid)
+                                            if (mix != null && onOpenPlaylist != null) {
+                                                onOpenPlaylist(mix, mix.currentIndex)
+                                            } else {
+                                                onSwitchVideo(targetBvid, coverUrl)
+                                            }
+                                        },
                                     )
                                 } else {
                                     VideoCommentsPage(
@@ -281,6 +336,23 @@ fun VideoScreen(
             onDismiss = { categorySheetVisible = false },
         )
     }
+
+    val activePlaylist = state.activePlaylist
+    if (playlistSheetVisible && activePlaylist != null) {
+        VideoPlaylistModalSheet(
+            playlist = activePlaylist,
+            onSelectItem = { item ->
+                val targetIdx = activePlaylist.orderedItems().indexOfFirst { it.bvid == item.bvid }
+                if (targetIdx >= 0 && onOpenPlaylist != null) {
+                    onOpenPlaylist(activePlaylist, targetIdx)
+                } else {
+                    onSwitchVideo(item.bvid, item.coverUrl)
+                }
+            },
+            onToggleReverse = viewModel::togglePlaylistReverse,
+            onDismiss = { playlistSheetVisible = false },
+        )
+    }
 }
 
 @Composable
@@ -297,6 +369,12 @@ private fun VideoIntroPage(
     onOpenSettings: () -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit,
     onLogin: () -> Unit,
+    onExpandPlaylist: () -> Unit,
+    onStepPlaylist: (Int) -> Unit,
+    onStartSeasonPlaylist: () -> Unit,
+    onRetryRecommendations: () -> Unit,
+    onPlayRecommendedMix: () -> Unit,
+    onOpenRecommendedVideo: (String, String) -> Unit,
 ) {
     val detail = state.detail ?: return
     var detailExpanded by remember(detail.bvid) { mutableStateOf(false) }
@@ -527,6 +605,38 @@ private fun VideoIntroPage(
                     providerLabel = summary.providerLabel,
                 )
             }
+        }
+
+        val activePlaylist = state.activePlaylist
+        val season = detail.ugcSeason
+        if (activePlaylist != null && activePlaylist.orderedItems().isNotEmpty()) {
+            item(key = "intro-active-playlist") {
+                VideoPlaylistBar(
+                    playlist = activePlaylist,
+                    onExpand = onExpandPlaylist,
+                    onPrevious = { onStepPlaylist(-1) },
+                    onNext = { onStepPlaylist(1) },
+                )
+            }
+        } else if (season != null && season.episodes.isNotEmpty()) {
+            item(key = "intro-ugc-season") {
+                VideoSeasonEntryBar(
+                    season = season,
+                    currentBvid = detail.bvid,
+                    onStartSeasonPlaylist = onStartSeasonPlaylist,
+                )
+            }
+        }
+
+        item(key = "intro-recommendations") {
+            VideoRelatedRecommendSection(
+                batch = state.recommendations,
+                loading = state.recommendationsLoading,
+                error = state.recommendationsError,
+                onRetry = onRetryRecommendations,
+                onPlayMix = onPlayRecommendedMix,
+                onOpenVideo = onOpenRecommendedVideo,
+            )
         }
     }
 }

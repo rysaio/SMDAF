@@ -5,6 +5,8 @@ import com.smdaf.app.data.feed.FollowingState
 import com.smdaf.app.domain.AuthorProfile
 import com.smdaf.app.domain.AuthorVideosPage
 import com.smdaf.app.domain.FollowedCreator
+import com.smdaf.app.domain.LibraryVideo
+import com.smdaf.app.domain.PlaylistSourceType
 import com.smdaf.app.domain.SearchVideo
 import com.smdaf.app.domain.SubscriptionVideo
 import com.smdaf.app.testing.MainDispatcherRule
@@ -620,6 +622,47 @@ class HomeViewModelTest {
         viewModel.ensureAuthorPreview(10L, minVideos = HomeViewModel.CARD_LIST_PREVIEW_COUNT)
         advanceUntilIdle()
         assertEquals(1, pageRequests)
+    }
+
+    @Test
+    fun `prioritizes frequently watched creators before publish timestamp and builds uploads playlist`() = runTest {
+        val feed = MutableStateFlow(
+            FollowingState(
+                videos = listOf(
+                    video("BV1UNWATCHED_NEW", creatorId = 20L, creatorName = "刚更新陌生UP", publishedAt = 900L),
+                    video("BV1FREQUENT_OLD", creatorId = 10L, creatorName = "常看UP", publishedAt = 300L),
+                    video("BV1FAV_OLDER", creatorId = 30L, creatorName = "喜好主播", publishedAt = 100L),
+                ),
+            ),
+        )
+        val affinities = MutableStateFlow(
+            HomeViewModel.computeCreatorAffinities(
+                history = listOf(
+                    LibraryVideo("BV_H1", "历史", "常看UP", 10L, ""),
+                    LibraryVideo("BV_H2", "历史2", "常看UP", 10L, ""),
+                ),
+                favorites = emptyList(),
+                likedVideos = emptyList(),
+                favoriteCreatorMids = listOf(30L),
+            ),
+        )
+        val viewModel = HomeViewModel(
+            readAccount = { NavData(isLogin = true, uname = "测试用户") },
+            followingState = feed,
+            refreshFollowing = {},
+            clearFollowing = {},
+            sessionCleared = MutableSharedFlow(),
+            creatorAffinitiesFlow = affinities,
+        )
+        advanceUntilIdle()
+
+        // 喜好主播(30L, affinity>=5) > 常看UP(10L, affinity>=1.5) > 未常看最新UP(20L)
+        assertEquals(listOf(30L, 10L, 20L), viewModel.state.value.authorSections.map { it.mid })
+
+        val section = viewModel.state.value.authorSections.first { it.mid == 10L }
+        val playlist = viewModel.buildAuthorUploadsPlaylist(section, "BV1FREQUENT_OLD")
+        assertEquals(PlaylistSourceType.AUTHOR_UPLOADS, playlist?.sourceType)
+        assertEquals(listOf("BV1FREQUENT_OLD"), playlist?.items?.map { it.bvid })
     }
 
     private fun video(

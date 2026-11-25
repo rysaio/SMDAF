@@ -1,0 +1,323 @@
+package com.smdaf.app.data.recommend
+
+import com.smdaf.app.data.author.AuthorRepository
+import com.smdaf.app.data.bilibili.BilibiliApi
+import com.smdaf.app.data.feed.FollowingRepository
+import com.smdaf.app.data.library.LibraryStore
+import com.smdaf.app.domain.RecallSource
+import com.smdaf.app.domain.RecommendationBatch
+import com.smdaf.app.domain.RecommendationCandidate
+import com.smdaf.app.domain.UserInterestProfile
+import com.smdaf.app.domain.UserPreferenceConfig
+import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.domain.VideoStat
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.first
+import java.util.concurrent.ConcurrentHashMap
+
+/** 画像推送测试完整输出（包含解析出的种子详情、用户画像及排序结果）。 */
+data class ProfileTestResult(
+    val seedDetails: List<VideoDetail>,
+    val profile: UserInterestProfile,
+    val batch: RecommendationBatch,
+)
+
+/**
+ * 个性化高质量视频推荐仓库：
+ * 负责多路召回（单视频关联、细分长尾 Tag、主题官方号检索、喜好主播投稿）与跨视频差异化去重。
+ */
+class RecommendationRepository(
+    private val api: BilibiliApi,
+    private val library: LibraryStore,
+    private val following: FollowingRepository,
+    private val authors: AuthorRepository,
+    private val prefs: PreferenceProfileStore,
+) {
+    private val cache = ConcurrentHashMap<String, RecommendationBatch>()
+    private val sessionShownBvids = ArrayDeque<String>()
+    private val sessionLock = Any()
+
+    suspend fun recommendForVideo(
+        bvid: String,
+        fallbackTitle: String = "",
+        fallbackDurationSeconds: Long = 0L,
+        fallbackCreatorMid: Long = 0L,
+        forceRefresh: Boolean = false,
+    ): RecommendationBatch {
+        val config = prefs.config.first()
+        val cacheKey = "${bvid}_${config.hashCode()}"
+        if (!forceRefresh) {
+            cache[cacheKey]?.let { return it }
+        }
+
+        val snapshot = collectBehaviorSnapshot(config)
+        val batch = coroutineScope {
+            val detailDeferred = async { runCatching { api.videoDetail(bvid) }.getOrNull() }
+            val relatedDeferred = async { runCatching { api.relatedVideos(bvid) }.getOrDefault(emptyList()) }
+            val tagsDeferred = async { runCatching { api.videoTags(bvid) }.getOrDefault(emptyList()) }
+
+            val detail = detailDeferred.await()
+            val related = relatedDeferred.await()
+            val tags = tagsDeferred.await()
+
+            val seedTitle = detail?.title ?: fallbackTitle
+            val seedDuration = detail?.durationSeconds ?: fallbackDurationSeconds
+            val creatorName = detail?.creatorName.orEmpty()
+            val seedTagsMap = if (tags.isNotEmpty()) mapOf(bvid to tags) else emptyMap()
+            val seedDetailsList = listOfNotNull(detail)
+
+            val profile = RecommendationEngine.buildUserProfile(
+                history = snapshot.history,
+                favorites = snapshot.favorites,
+                likedVideos = snapshot.liked,
+                followedMids = snapshot.followedMids,
+                seedDetails = seedDetailsList,
+                seedTags = seedTagsMap,
+                config = config,
+            )
+
+            val distinctiveTags = RecommendationEngine.extractDistinctiveTags(
+                tags = tags,
+                creatorName = creatorName,
+                limit = 2,
+            )
+            val matchedTopics = RecommendationEngine.detectMatchedTopics(
+                title = seedTitle,
+                tags = tags,
+                tname = detail?.tname.orEmpty(),
+                rules = config.topicRules,
+            )
+
+            val extraCalls = buildList {
+                if (distinctiveTags.isNotEmpty()) {
+                    add(
+                        async {
+                            runCatching {
+                                api.searchRecommendationCandidates(
+                                    query = distinctiveTags.joinToString(" "),
+                                    order = "stow",
+                                    recallSource = RecallSource.TAG_SEARCH,
+                                )
+                            }.getOrDefault(emptyList())
+                        },
+                    )
+                }
+                matchedTopics.firstOrNull()?.let { topic ->
+                    val officialKw = topic.officialKeywords.firstOrNull().orEmpty()
+                    val topicKw = topic.keywords.firstOrNull().orEmpty()
+                    if (officialKw.isNotBlank() && topicKw.isNotBlank()) {
+                        add(
+                            async {
+                                runCatching {
+                                    api.searchRecommendationCandidates(
+                                        query = "$officialKw $topicKw",
+                                        order = "pubdate",
+                                        recallSource = RecallSource.OFFICIAL_TOPIC,
+                                    )
+                                }.getOrDefault(emptyList())
+                            },
+                        )
+                    }
+                }
+                val creatorMidsToPull = (config.favoriteCreatorMids + listOfNotNull(fallbackCreatorMid.takeIf { it > 0L }))
+                    .distinct()
+                    .take(2)
+                creatorMidsToPull.forEach { mid ->
+                    add(
+                        async {
+                            loadPreferredCreatorCandidates(mid)
+                        },
+                    )
+                }
+            }
+
+            val extraCandidates = extraCalls.awaitAll().flatten()
+            val recentShown = synchronized(sessionLock) { sessionShownBvids.toSet() }
+            val result = RecommendationEngine.rankAndDiversify(
+                seedBvid = bvid,
+                seedTitle = seedTitle,
+                seedDurationSeconds = seedDuration,
+                seedTags = tags,
+                candidates = related + extraCandidates,
+                profile = profile,
+                config = config,
+                recentlyShownBvids = recentShown,
+                limit = 8,
+            )
+            recordShown(result.items.map { it.candidate.bvid })
+            cache[cacheKey] = result
+            result
+        }
+        return batch
+    }
+
+    suspend fun runProfileTest(
+        seedBvids: List<String>,
+        configOverride: UserPreferenceConfig? = null,
+    ): ProfileTestResult = coroutineScope {
+        val config = configOverride ?: prefs.config.first()
+        val snapshot = collectBehaviorSnapshot(config)
+        val cleanedSeeds = seedBvids.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(6)
+
+        val detailJobs = cleanedSeeds.map { bvid ->
+            async { bvid to runCatching { api.videoDetail(bvid) }.getOrNull() }
+        }
+        val tagJobs = cleanedSeeds.map { bvid ->
+            async { bvid to runCatching { api.videoTags(bvid) }.getOrDefault(emptyList()) }
+        }
+        val relatedJobs = cleanedSeeds.map { bvid ->
+            async { runCatching { api.relatedVideos(bvid) }.getOrDefault(emptyList()) }
+        }
+
+        val seedDetails = detailJobs.awaitAll().mapNotNull { it.second }
+        val seedTags = tagJobs.awaitAll().toMap()
+        val relatedCandidates = relatedJobs.awaitAll().flatten()
+
+        val profile = RecommendationEngine.buildUserProfile(
+            history = snapshot.history,
+            favorites = snapshot.favorites,
+            likedVideos = snapshot.liked,
+            followedMids = snapshot.followedMids,
+            seedDetails = seedDetails,
+            seedTags = seedTags,
+            config = config,
+        )
+
+        val topProfileTags = profile.tagWeights.entries
+            .sortedByDescending { it.value }
+            .take(3)
+            .map { it.key }
+        val extraCalls = buildList {
+            if (topProfileTags.isNotEmpty()) {
+                add(
+                    async {
+                        runCatching {
+                            api.searchRecommendationCandidates(
+                                query = topProfileTags.take(2).joinToString(" "),
+                                order = "stow",
+                                recallSource = RecallSource.TAG_SEARCH,
+                            )
+                        }.getOrDefault(emptyList())
+                    },
+                )
+            }
+            profile.activeTopics.take(2).forEach { topic ->
+                val officialKw = topic.officialKeywords.firstOrNull().orEmpty()
+                val topicKw = topic.keywords.firstOrNull().orEmpty()
+                if (officialKw.isNotBlank() && topicKw.isNotBlank()) {
+                    add(
+                        async {
+                            runCatching {
+                                api.searchRecommendationCandidates(
+                                    query = "$officialKw $topicKw",
+                                    order = "pubdate",
+                                    recallSource = RecallSource.OFFICIAL_TOPIC,
+                                )
+                            }.getOrDefault(emptyList())
+                        },
+                    )
+                }
+            }
+            val topCreators = profile.creatorAffinities.entries
+                .sortedByDescending { it.value }
+                .take(3)
+                .map { it.key }
+            topCreators.forEach { mid ->
+                add(async { loadPreferredCreatorCandidates(mid) })
+            }
+        }
+
+        val extraCandidates = extraCalls.awaitAll().flatten()
+        val combinedTitle = seedDetails.joinToString(" ") { it.title }
+        val combinedTags = seedTags.values.flatten().distinct()
+        val primarySeed = cleanedSeeds.firstOrNull().orEmpty()
+        val filteredPool = (relatedCandidates + extraCandidates)
+            .filterNot { it.bvid in cleanedSeeds }
+
+        val batch = RecommendationEngine.rankAndDiversify(
+            seedBvid = primarySeed,
+            seedTitle = combinedTitle,
+            seedDurationSeconds = seedDetails.firstOrNull()?.durationSeconds ?: 180L,
+            seedTags = combinedTags,
+            candidates = filteredPool,
+            profile = profile,
+            config = config,
+            recentlyShownBvids = emptySet(),
+            limit = 12,
+        )
+        ProfileTestResult(
+            seedDetails = seedDetails,
+            profile = profile,
+            batch = batch,
+        )
+    }
+
+    fun clearSession() {
+        cache.clear()
+        synchronized(sessionLock) { sessionShownBvids.clear() }
+    }
+
+    private suspend fun loadPreferredCreatorCandidates(mid: Long): List<RecommendationCandidate> {
+        val page = runCatching {
+            authors.videosPage(mid = mid, page = 1, pageSize = 8)
+        }.getOrNull() ?: return emptyList()
+        return page.videos.take(5).map { video ->
+            RecommendationCandidate(
+                bvid = video.bvid,
+                title = video.title,
+                creatorName = video.creatorName,
+                creatorId = video.creatorId.takeIf { it > 0L } ?: mid,
+                creatorAvatar = page.profile.avatarUrl,
+                creatorOfficialTitle = page.profile.officialTitle,
+                isOfficialAccount = page.profile.officialTitle.contains("官方"),
+                coverUrl = video.coverUrl,
+                durationSeconds = com.smdaf.app.data.bilibili.parseDurationSeconds(video.durationText),
+                durationText = video.durationText,
+                publishedAtEpochSeconds = video.publishedAtEpochSeconds,
+                stat = VideoStat(view = video.viewCount),
+                recallSource = RecallSource.PREFERRED_CREATOR,
+            )
+        }
+    }
+
+    private suspend fun collectBehaviorSnapshot(config: UserPreferenceConfig): BehaviorSnapshot {
+        val history = library.history.first()
+        val favorites = library.favorites.first()
+        val liked = library.likedVideos.first()
+        val followedFromFeed = following.state.value.followedCreators.map { it.mid }.toSet()
+        val followedFromRepo = authors.followStates.value.filterValues { it }.keys
+        return BehaviorSnapshot(
+            history = history,
+            favorites = favorites,
+            liked = liked,
+            followedMids = followedFromFeed + followedFromRepo + config.favoriteCreatorMids,
+        )
+    }
+
+    private fun recordShown(bvids: List<String>) {
+        if (bvids.isEmpty()) return
+        synchronized(sessionLock) {
+            bvids.forEach { bvid ->
+                if (bvid !in sessionShownBvids) {
+                    sessionShownBvids.addLast(bvid)
+                    while (sessionShownBvids.size > MAX_SESSION_SHOWN) {
+                        sessionShownBvids.removeFirst()
+                    }
+                }
+            }
+        }
+    }
+
+    private data class BehaviorSnapshot(
+        val history: List<com.smdaf.app.domain.LibraryVideo>,
+        val favorites: List<com.smdaf.app.domain.LibraryVideo>,
+        val liked: List<com.smdaf.app.domain.LibraryVideo>,
+        val followedMids: Set<Long>,
+    )
+
+    private companion object {
+        const val MAX_SESSION_SHOWN = 48
+    }
+}

@@ -58,21 +58,24 @@ internal class PlaybackSession(
         private set
     var allowBackgroundPlayback: Boolean = false
     var onExpiredUrlRefresh: (() -> Unit)? = null
+    var onPlaybackEnded: (() -> Unit)? = null
 
     private var source: PlaybackSource? = null
     private lateinit var media: PlaybackMediaSource
     private val excludedCodecs = mutableSetOf<String>()
     private var resumeOnStart = false
     private var expiredRefreshAttempted = false
+    private var endedNotified = false
 
-    fun open(source: PlaybackSource) {
+    fun open(source: PlaybackSource, resetPosition: Boolean = false) {
         this.source = source
         media = PlaybackMediaSource(source, runtime)
         excludedCodecs.clear()
         failure = null
         hasRenderedFirstFrame = false
         isActivelyShowingVideo = false
-        prepareAtCurrentPosition()
+        endedNotified = false
+        prepareAtCurrentPosition(resetPosition = resetPosition)
     }
 
     override fun onRenderedFirstFrame() {
@@ -87,6 +90,15 @@ internal class PlaybackSession(
 
     override fun onPlaybackStateChanged(playbackState: Int) {
         refreshShowingVideoState()
+        if (playbackState == Player.STATE_ENDED &&
+            player.repeatMode != Player.REPEAT_MODE_ONE &&
+            !endedNotified
+        ) {
+            endedNotified = true
+            onPlaybackEnded?.invoke()
+        } else if (playbackState != Player.STATE_ENDED) {
+            endedNotified = false
+        }
     }
 
     private fun refreshShowingVideoState() {
@@ -103,8 +115,8 @@ internal class PlaybackSession(
         }
     }
 
-    private fun prepareAtCurrentPosition() {
-        val position = player.currentPosition
+    private fun prepareAtCurrentPosition(resetPosition: Boolean = false) {
+        val position = if (resetPosition) 0L else player.currentPosition
         player.setMediaSource(media.create(excludedCodecs), position)
         player.prepare()
     }

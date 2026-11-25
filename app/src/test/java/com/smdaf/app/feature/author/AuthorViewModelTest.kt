@@ -1,11 +1,15 @@
 package com.smdaf.app.feature.author
 
 import com.smdaf.app.data.bilibili.LoginRequiredException
+import com.smdaf.app.domain.AuthorCollectionSummary
+import com.smdaf.app.domain.AuthorCollectionsPage
 import com.smdaf.app.domain.AuthorDynamicItem
 import com.smdaf.app.domain.AuthorDynamicType
 import com.smdaf.app.domain.AuthorDynamicsPage
 import com.smdaf.app.domain.AuthorProfile
 import com.smdaf.app.domain.AuthorVideosPage
+import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.PlaylistSourceType
 import com.smdaf.app.domain.SearchVideo
 import com.smdaf.app.testing.MainDispatcherRule
 import java.io.IOException
@@ -185,6 +189,60 @@ class AuthorViewModelTest {
         advanceUntilIdle()
         assertEquals(0, followCalls)
         assertFalse(viewModel.state.value.isFollowed)
+    }
+
+    @Test
+    fun `collections tab lazy loads expands episodes and builds uploads or collection playlists`() = runTest {
+        var collectionsCalls = 0
+        var episodesCalls = 0
+        val summary = AuthorCollectionSummary(
+            id = 55L,
+            mid = 10001L,
+            title = "长篇合集",
+            totalCount = 2,
+            isSeries = false,
+            previewVideos = listOf(
+                PlaylistItem("BV1EP1", "第一集", "作者甲", 10001L, ""),
+            ),
+        )
+        val viewModel = AuthorViewModel(
+            mid = 10001L,
+            loadProfile = { mid, _ -> profile(mid) },
+            loadVideos = { mid, _, _, _, _ ->
+                AuthorVideosPage(profile(mid), listOf(video("BV1UP1"), video("BV1UP2")), page = 1, totalCount = 2)
+            },
+            loadDynamics = { _, _ -> AuthorDynamicsPage(emptyList(), false, "") },
+            loadCollections = { _, _, _ ->
+                collectionsCalls += 1
+                AuthorCollectionsPage(listOf(summary), hasMore = false)
+            },
+            loadCollectionVideos = { _, _, _, _ ->
+                episodesCalls += 1
+                listOf(
+                    PlaylistItem("BV1EP1", "第一集", "作者甲", 10001L, ""),
+                    PlaylistItem("BV1EP2", "第二集", "作者甲", 10001L, ""),
+                )
+            },
+        )
+        advanceUntilIdle()
+
+        val uploadsPlaylist = viewModel.buildUploadsPlaylist("BV1UP2")
+        assertEquals(PlaylistSourceType.AUTHOR_UPLOADS, uploadsPlaylist?.sourceType)
+        assertEquals(1, uploadsPlaylist?.currentIndex)
+
+        viewModel.selectTab(AuthorTab.COLLECTIONS)
+        advanceUntilIdle()
+        assertEquals(1, collectionsCalls)
+        assertEquals(1, viewModel.state.value.collections.size)
+
+        viewModel.toggleCollection(summary)
+        advanceUntilIdle()
+        assertEquals(1, episodesCalls)
+
+        val colPlaylist = viewModel.buildCollectionPlaylist(summary, "BV1EP2")
+        assertEquals(PlaylistSourceType.AUTHOR_COLLECTION, colPlaylist?.sourceType)
+        assertEquals(1, colPlaylist?.currentIndex)
+        assertEquals(listOf("BV1EP1", "BV1EP2"), colPlaylist?.items?.map { it.bvid })
     }
 
     private fun profile(mid: Long) = AuthorProfile(

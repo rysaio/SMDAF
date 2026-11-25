@@ -2,8 +2,11 @@ package com.smdaf.app.data.bilibili
 
 import com.smdaf.app.domain.AuthorDynamicType
 import com.smdaf.app.domain.AuthorProfile
+import com.smdaf.app.domain.RecallSource
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -244,6 +247,117 @@ class BilibiliMapperTest {
         )
         assertEquals(AuthorDynamicType.VIDEO, authorDynamics.items.single().type)
         assertEquals("BV1SEASON999", authorDynamics.items.single().videoBvid)
+    }
+
+    @Test
+    fun `maps video ugc_season author collections related candidates and tags`() {
+        val detail = mapVideoView(
+            json.parseToJsonElement(
+                """
+                {
+                  "bvid": "BV1MAIN00001",
+                  "aid": 11,
+                  "cid": 22,
+                  "title": "崩铁 3.0 剧情解析",
+                  "tname": "单机游戏",
+                  "pubdate": 1700000000,
+                  "duration": 620,
+                  "pic": "//example.invalid/main.jpg",
+                  "owner": {"mid": 1001, "name": "解析UP", "face": "//example.invalid/f.jpg"},
+                  "stat": {"view": 120000, "like": 9000, "coin": 3200, "favorite": 4500},
+                  "ugc_season": {
+                    "id": 88,
+                    "mid": 1001,
+                    "title": "崩铁剧情合集",
+                    "sections": [
+                      {
+                        "episodes": [
+                          {"bvid": "BV1MAIN00001", "title": "第一集", "arc": {"pic": "//example.invalid/e1.jpg", "duration": 620}},
+                          {"bvid": "BV1MAIN00002", "title": "第二集", "arc": {"pic": "//example.invalid/e2.jpg", "duration": 700}}
+                        ]
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ).jsonObject,
+        )
+        assertEquals("单机游戏", detail.tname)
+        assertEquals(3200L, detail.stat.coin)
+        assertEquals("崩铁剧情合集", detail.ugcSeason?.title)
+        assertEquals(listOf("BV1MAIN00001", "BV1MAIN00002"), detail.ugcSeason?.episodes?.map { it.bvid })
+
+        val collections = mapAuthorCollections(
+            data = json.parseToJsonElement(
+                """
+                {
+                  "items_lists": {
+                    "page": {"page_num": 1, "page_size": 20, "total": 2},
+                    "seasons_list": [
+                      {
+                        "meta": {"season_id": 101, "mid": 1001, "name": "合集甲", "cover": "//example.invalid/c1.jpg", "total": 4},
+                        "archives": [{"bvid": "BV1S1", "title": "S1", "pic": "//example.invalid/s1.jpg", "duration": 300}]
+                      }
+                    ],
+                    "series_list": [
+                      {
+                        "meta": {"series_id": 202, "mid": 1001, "name": "系列乙", "cover": "", "total": 2},
+                        "archives": [{"bvid": "BV1R1", "title": "R1", "pic": "//example.invalid/r1.jpg", "duration": 420}]
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ).jsonObject,
+            fallbackMid = 1001L,
+            creatorName = "解析UP",
+        )
+        assertEquals(2, collections.collections.size)
+        assertFalse(collections.collections[0].isSeries)
+        assertTrue(collections.collections[1].isSeries)
+        assertEquals("https://example.invalid/r1.jpg", collections.collections[1].coverUrl)
+
+        val related = mapRelatedVideos(
+            json.parseToJsonElement(
+                """
+                [
+                  {
+                    "bvid": "BV1REL00001",
+                    "aid": 55,
+                    "title": "官方角色PV",
+                    "pic": "//example.invalid/rel.jpg",
+                    "duration": 160,
+                    "pubdate": 1700000300,
+                    "tname": "动画",
+                    "owner": {"mid": 1340190821, "name": "崩坏星穹铁道", "face": ""},
+                    "official_verify": {"type": 1, "desc": "崩坏星穹铁道官方账号"},
+                    "stat": {"view": 500000, "like": 60000, "coin": 25000, "favorite": 30000}
+                  }
+                ]
+                """.trimIndent(),
+            ).jsonArray,
+        )
+        assertTrue(related.single().isOfficialAccount)
+        assertEquals(25000L, related.single().stat.coin)
+
+        val tags = mapVideoTags(
+            json.parseToJsonElement("""[{"tag_name":"崩坏：星穹铁道"},{"tag_name":"剧情解析"}]""").jsonArray,
+        )
+        assertEquals(listOf("崩坏：星穹铁道", "剧情解析"), tags)
+
+        val searchRecs = mapSearchRecommendationCandidates(
+            json.parseToJsonElement(
+                """
+                {"result":[
+                  {"bvid":"BV1SR1","title":"&lt;攻略&gt;","author":"攻略UP","mid":77,"pic":"//example.invalid/sr.jpg","duration":"06:30","play":80000,"favorites":2400,"like":4000,"tag":"星穹铁道,攻略"}
+                ]}
+                """.trimIndent(),
+            ).jsonObject,
+            recallSource = RecallSource.TAG_SEARCH,
+        )
+        assertEquals("<攻略>", searchRecs.single().title)
+        assertEquals(390L, searchRecs.single().durationSeconds)
+        assertEquals(listOf("星穹铁道", "攻略"), searchRecs.single().tags)
     }
 
     private fun fixture(name: String): JsonObject {

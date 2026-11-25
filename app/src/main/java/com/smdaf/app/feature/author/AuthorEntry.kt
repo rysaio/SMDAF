@@ -5,6 +5,7 @@ import androidx.compose.runtime.remember
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.smdaf.app.di.AppContainer
 import com.smdaf.app.di.SimpleViewModelFactory
+import com.smdaf.app.domain.PlaybackPlaylist
 
 /** UP 主作者页功能模块统一入口。 */
 @Composable
@@ -16,6 +17,7 @@ fun AuthorEntry(
     isSelf: Boolean = false,
     onBack: () -> Unit,
     onOpenVideo: (String, String) -> Unit,
+    onOpenPlaylist: ((PlaybackPlaylist, Int) -> Unit)? = null,
     onLogin: () -> Unit = {},
 ) {
     val authorViewModel: AuthorViewModel = viewModel(
@@ -36,6 +38,7 @@ fun AuthorEntry(
         viewModel = authorViewModel,
         onBack = onBack,
         onOpenVideo = onOpenVideo,
+        onOpenPlaylist = onOpenPlaylist,
         onLogin = onLogin,
     )
 }

@@ -3,13 +3,22 @@ package com.smdaf.app.feature.video
 import com.smdaf.app.data.bilibili.LoginRequiredException
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackPart
+import com.smdaf.app.data.playlist.PlaybackQueueStore
 import com.smdaf.app.domain.CommentFilterResult
 import com.smdaf.app.domain.CommentSummary
 import com.smdaf.app.domain.DiscussionComment
 import com.smdaf.app.domain.LibraryVideo
+import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.PlaylistSourceType
+import com.smdaf.app.domain.RecommendationBatch
+import com.smdaf.app.domain.RecommendationBucket
+import com.smdaf.app.domain.RecommendationCandidate
+import com.smdaf.app.domain.RecommendedVideo
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.domain.VideoSeasonInfo
 import com.smdaf.app.testing.MainDispatcherRule
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
@@ -472,6 +481,93 @@ class VideoViewModelTest {
         assertEquals(1, cachedLoads)
         assertEquals(1, forcedRefreshes)
         assertEquals(freshSource, viewModel.state.value.playback)
+    }
+
+    @Test
+    fun `playbackQueueStore steps reverses preserves active item and clears on standalone open`() {
+        val store = PlaybackQueueStore()
+        val playlist = PlaybackPlaylist(
+            id = "p1",
+            title = "测试队列",
+            sourceType = PlaylistSourceType.AUTHOR_UPLOADS,
+            items = listOf(
+                PlaylistItem("BV1A", "A", "UP", 1L, ""),
+                PlaylistItem("BV1B", "B", "UP", 1L, ""),
+                PlaylistItem("BV1C", "C", "UP", 1L, ""),
+            ),
+            currentIndex = 0,
+        )
+
+        val started = store.startPlaylist(playlist, startIndex = 1)
+        assertEquals("BV1B", started?.bvid)
+        assertEquals("BV1C", store.advanceNext()?.bvid)
+        assertEquals("BV1B", store.movePrevious()?.bvid)
+
+        // 倒序后仍锚定当前播放的 BV1B（在倒序列表中仍为 index 1）
+        store.toggleReverseOrder()
+        assertTrue(store.activePlaylist.value?.reverseOrder == true)
+        assertEquals("BV1B", store.activePlaylist.value?.currentItem()?.bvid)
+        assertEquals("BV1A", store.advanceNext()?.bvid)
+
+        // 打开队列外视频会自动清理队列
+        store.syncStandaloneOpen("BV1OUTSIDE")
+        assertNull(store.activePlaylist.value)
+    }
+
+    @Test
+    fun `videoViewModel loads recommendations and builds season or mix playlists`() = runTest {
+        val seasonDetail = DETAIL.copy(
+            ugcSeason = VideoSeasonInfo(
+                seasonId = 10L,
+                mid = 3L,
+                title = "原生合集",
+                episodes = listOf(
+                    PlaylistItem("BV1TEST", "测试视频", "作者", 3L, ""),
+                    PlaylistItem("BV1EP2", "第二集", "作者", 3L, ""),
+                ),
+            ),
+        )
+        val recCandidate = RecommendationCandidate(
+            bvid = "BV1REC1",
+            title = "精选推荐",
+            creatorName = "其他UP",
+            creatorId = 99L,
+        )
+        val viewModel = VideoViewModel(
+            bvid = "BV1TEST",
+            loadVideoDetail = { seasonDetail },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() },
+            summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadRecommendations = { _, _ ->
+                RecommendationBatch(
+                    seedBvid = "BV1TEST",
+                    items = listOf(
+                        RecommendedVideo(
+                            candidate = recCandidate,
+                            totalScore = 88f,
+                            qualityScore = 80f,
+                            affinityScore = 94f,
+                            badges = listOf("高投币收藏"),
+                            bucket = RecommendationBucket.DISCOVERY,
+                        ),
+                    ),
+                )
+            },
+        )
+        advanceUntilIdle()
+
+        assertEquals(listOf("BV1REC1"), viewModel.state.value.recommendations?.items?.map { it.candidate.bvid })
+        val seasonQueue = viewModel.buildSeasonPlaylist()
+        assertEquals(PlaylistSourceType.AUTHOR_COLLECTION, seasonQueue?.sourceType)
+        assertEquals(listOf("BV1TEST", "BV1EP2"), seasonQueue?.items?.map { it.bvid })
+
+        val mixQueue = viewModel.buildRecommendedMixPlaylist()
+        assertEquals(PlaylistSourceType.RECOMMENDED_MIX, mixQueue?.sourceType)
+        assertEquals(listOf("BV1TEST", "BV1REC1"), mixQueue?.items?.map { it.bvid })
     }
 
     private fun viewModel(

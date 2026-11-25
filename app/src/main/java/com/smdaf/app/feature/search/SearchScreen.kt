@@ -71,6 +71,7 @@ fun SearchScreen(
     viewModel: SearchViewModel,
     contentPadding: PaddingValues,
     onOpenSearchResults: (String) -> Unit = {},
+    onOpenRecommendLab: () -> Unit = {},
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
 ) {
@@ -199,14 +200,59 @@ fun SearchScreen(
 
         Spacer(Modifier.height(12.dp))
 
-        SearchHistoryDrawerCard(
-            history = state.searchHistory,
-            expanded = historyExpanded,
-            onToggleExpand = { historyExpanded = !historyExpanded },
-            onSelectHistory = navigateWithQuery,
-            onRemoveHistory = viewModel::removeSearchHistory,
-            onClearHistory = viewModel::clearSearchHistory,
-        )
+        if (state.searchHistory.isNotEmpty()) {
+            SearchHistoryDrawerCard(
+                history = state.searchHistory,
+                expanded = historyExpanded,
+                onToggleExpand = { historyExpanded = !historyExpanded },
+                onSelectHistory = navigateWithQuery,
+                onRemoveHistory = viewModel::removeSearchHistory,
+                onClearHistory = viewModel::clearSearchHistory,
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+
+        DiscoverRecommendLabCard(onClick = onOpenRecommendLab)
+    }
+}
+
+@Composable
+private fun DiscoverRecommendLabCard(onClick: () -> Unit) {
+    SmdafFlatCard(
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Icon(
+                imageVector = SmdafIcons.Sparkles,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(18.dp),
+            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "画像推送测试",
+                    fontSize = 14.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                )
+                Text(
+                    text = "种子视频 · 主题权重 · 喜好主播",
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Icon(
+                imageVector = SmdafIcons.ChevronRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(16.dp),
+            )
+        }
     }
 }
 

@@ -78,18 +78,26 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import com.smdaf.app.domain.AuthorCollectionSummary
 import com.smdaf.app.domain.AuthorDynamicItem
 import com.smdaf.app.domain.AuthorDynamicType
 import com.smdaf.app.domain.AuthorProfile
+import com.smdaf.app.domain.PlaybackPlaylist
+import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.CompactTabRow
 import com.smdaf.app.ui.components.EmptyCanvas
 import com.smdaf.app.ui.components.ExpandableText
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SearchVideoRow
+import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.components.SlideTabPager
 import com.smdaf.app.ui.components.VideoDurationBadge
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
+import com.smdaf.app.ui.designsystem.SmdafFlatCard
+import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.designsystem.SmdafMotion
+import com.smdaf.app.ui.designsystem.SmdafSquircleShape
 import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
 import kotlin.math.roundToInt
@@ -100,11 +108,16 @@ fun AuthorScreen(
     viewModel: AuthorViewModel,
     onBack: () -> Unit,
     onOpenVideo: (String, String) -> Unit,
+    onOpenPlaylist: ((PlaybackPlaylist, Int) -> Unit)? = null,
     onLogin: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val selectedIndex = if (state.selectedTab == AuthorTab.VIDEOS) 0 else 1
-    val pagerState = rememberPagerState(initialPage = selectedIndex, pageCount = { 2 })
+    val selectedIndex = when (state.selectedTab) {
+        AuthorTab.VIDEOS -> 0
+        AuthorTab.COLLECTIONS -> 1
+        AuthorTab.DYNAMICS -> 2
+    }
+    val pagerState = rememberPagerState(initialPage = selectedIndex, pageCount = { 3 })
     val videosListState = rememberLazyListState()
     val dynamicsListState = rememberLazyListState()
     var headerHeightPx by remember(state.mid) { mutableIntStateOf(0) }
@@ -262,12 +275,17 @@ fun AuthorScreen(
                     )
                 } else {
                     CompactTabRow(
-                        titles = listOf("视频", "动态"),
+                        titles = listOf("视频", "合集", "动态"),
                         selectedIndex = selectedIndex,
                         pagerState = pagerState,
                         fillWidth = true,
                         onSelect = { idx ->
-                            viewModel.selectTab(if (idx == 0) AuthorTab.VIDEOS else AuthorTab.DYNAMICS)
+                            val tab = when (idx) {
+                                0 -> AuthorTab.VIDEOS
+                                1 -> AuthorTab.COLLECTIONS
+                                else -> AuthorTab.DYNAMICS
+                            }
+                            viewModel.selectTab(tab)
                         },
                     )
 
@@ -275,15 +293,19 @@ fun AuthorScreen(
                         pagerState = pagerState,
                         selectedIndex = selectedIndex,
                         onPageSettled = { page ->
-                            val tab = if (page == 0) AuthorTab.VIDEOS else AuthorTab.DYNAMICS
+                            val tab = when (page) {
+                                0 -> AuthorTab.VIDEOS
+                                1 -> AuthorTab.COLLECTIONS
+                                else -> AuthorTab.DYNAMICS
+                            }
                             if (state.selectedTab != tab) {
                                 viewModel.selectTab(tab)
                             }
                         },
                         modifier = Modifier.weight(1f),
                     ) { page ->
-                        if (page == 0) {
-                            LazyColumn(
+                        when (page) {
+                            0 -> LazyColumn(
                                 state = videosListState,
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
@@ -305,6 +327,56 @@ fun AuthorScreen(
                                         EmptyCanvas(title = "暂无视频投稿")
                                     }
                                     else -> {
+                                        item(key = "videos-play-all") {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                            ) {
+                                                Text(
+                                                    text = "投稿视频 (${state.videos.size}${if (state.videosHasMore) "+" else ""})",
+                                                    fontSize = 12.5.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                )
+                                                Surface(
+                                                    shape = CircleShape,
+                                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                                                    modifier = Modifier
+                                                        .clip(CircleShape)
+                                                        .clickable {
+                                                            val playlist = viewModel.buildUploadsPlaylist()
+                                                            if (playlist != null && onOpenPlaylist != null) {
+                                                                onOpenPlaylist(playlist, 0)
+                                                            } else {
+                                                                state.videos.firstOrNull()?.let { first ->
+                                                                    onOpenVideo(first.bvid, first.coverUrl)
+                                                                }
+                                                            }
+                                                        },
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = SmdafIcons.ListVideo,
+                                                            contentDescription = null,
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(14.dp),
+                                                        )
+                                                        Text(
+                                                            text = "顺序播放全部",
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = MaterialTheme.colorScheme.primary,
+                                                        )
+                                                    }
+                                                }
+                                            }
+                                        }
                                         items(
                                             items = state.videos,
                                             key = { "author-video-${it.bvid}" },
@@ -312,7 +384,14 @@ fun AuthorScreen(
                                         ) { video ->
                                             SearchVideoRow(
                                                 video = video,
-                                                onClick = { onOpenVideo(video.bvid, video.coverUrl) },
+                                                onClick = {
+                                                    val playlist = viewModel.buildUploadsPlaylist(video.bvid)
+                                                    if (playlist != null && onOpenPlaylist != null) {
+                                                        onOpenPlaylist(playlist, playlist.currentIndex)
+                                                    } else {
+                                                        onOpenVideo(video.bvid, video.coverUrl)
+                                                    }
+                                                },
                                                 modifier = Modifier.padding(horizontal = 14.dp),
                                             )
                                         }
@@ -330,8 +409,24 @@ fun AuthorScreen(
                                     }
                                 }
                             }
-                        } else {
-                            AuthorDynamicsList(
+                            1 -> AuthorCollectionsTab(
+                                state = state,
+                                onRetry = viewModel::retryCollections,
+                                onToggleCollection = viewModel::toggleCollection,
+                                onPlayCollection = { summary, startBvid ->
+                                    val playlist = viewModel.buildCollectionPlaylist(summary, startBvid)
+                                    if (playlist != null && onOpenPlaylist != null) {
+                                        onOpenPlaylist(playlist, playlist.currentIndex)
+                                    } else {
+                                        val fallback = startBvid ?: summary.previewVideos.firstOrNull()?.bvid
+                                        if (fallback != null) {
+                                            onOpenVideo(fallback, summary.coverUrl)
+                                        }
+                                    }
+                                },
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                            else -> AuthorDynamicsList(
                                 state = state,
                                 dynamicsListState = dynamicsListState,
                                 onRetryDynamics = viewModel::retryDynamics,
@@ -343,6 +438,222 @@ fun AuthorScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AuthorCollectionsTab(
+    state: AuthorUiState,
+    onRetry: () -> Unit,
+    onToggleCollection: (AuthorCollectionSummary) -> Unit,
+    onPlayCollection: (AuthorCollectionSummary, String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    LazyColumn(
+        modifier = modifier.fillMaxSize(),
+        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        when {
+            state.collectionsLoading && state.collections.isEmpty() -> item(key = "collections-loading") {
+                LoadingRow()
+            }
+            state.collectionsError != null && state.collections.isEmpty() -> item(key = "collections-error") {
+                MessagePanel(
+                    title = "合集列表没有加载出来",
+                    detail = state.collectionsError.orEmpty(),
+                    actionLabel = "重试",
+                    onAction = onRetry,
+                )
+            }
+            state.collectionsLoaded && state.collections.isEmpty() -> item(key = "collections-empty") {
+                EmptyCanvas(
+                    title = "该 UP 主暂无视频合集或系列",
+                    detail = "可在「视频」页使用顺序播放全部投稿",
+                )
+            }
+            else -> items(
+                items = state.collections,
+                key = { AuthorViewModel.collectionKey(it) },
+            ) { summary ->
+                val key = AuthorViewModel.collectionKey(summary)
+                val expanded = state.expandedCollectionKey == key
+                val episodes = state.collectionVideosByKey[key] ?: summary.previewVideos
+                val isLoadingEpisodes = state.loadingCollectionKey == key
+
+                SmdafFlatCard(
+                    shape = SmdafSquircleShape(16.dp),
+                    cornerRadius = 16.dp,
+                    modifier = Modifier.animateContentSize(
+                        animationSpec = SmdafMotion.quickSpatialSpring(),
+                    ),
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { onToggleCollection(summary) }
+                            .padding(12.dp),
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(96.dp)
+                                    .aspectRatio(16f / 9f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant),
+                            ) {
+                                if (summary.coverUrl.isNotBlank()) {
+                                    SizedAsyncImage(
+                                        url = summary.coverUrl,
+                                        widthDp = 96.dp,
+                                        heightDp = 54.dp,
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                                Surface(
+                                    color = Color.Black.copy(alpha = 0.62f),
+                                    shape = RoundedCornerShape(5.dp),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomEnd)
+                                        .padding(4.dp),
+                                ) {
+                                    Text(
+                                        text = if (summary.isSeries) "系列" else "合集",
+                                        fontSize = 9.5.sp,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
+                                    )
+                                }
+                            }
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = summary.title,
+                                    fontSize = 14.5.sp,
+                                    lineHeight = 19.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                Spacer(Modifier.height(3.dp))
+                                Text(
+                                    text = "共 ${summary.totalCount} 个视频",
+                                    fontSize = 11.5.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                            Icon(
+                                imageVector = if (expanded) SmdafIcons.ChevronUp else SmdafIcons.ChevronDown,
+                                contentDescription = if (expanded) "收起合集" else "展开合集",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp),
+                            )
+                        }
+
+                        if (expanded) {
+                            Spacer(Modifier.height(10.dp))
+                            HorizontalDivider(
+                                thickness = 0.5.dp,
+                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                            )
+                            Spacer(Modifier.height(8.dp))
+
+                            if (episodes.isNotEmpty()) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        text = "剧集目录 (${episodes.size})",
+                                        fontSize = 12.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                    TextButton(
+                                        onClick = { onPlayCollection(summary, episodes.first().bvid) },
+                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                        modifier = Modifier.height(28.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = SmdafIcons.Play,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("顺序播放合集", fontSize = 12.sp)
+                                    }
+                                }
+                                episodes.forEachIndexed { idx, ep ->
+                                    CollectionEpisodeRow(
+                                        index = idx + 1,
+                                        item = ep,
+                                        onClick = { onPlayCollection(summary, ep.bvid) },
+                                    )
+                                }
+                            } else if (isLoadingEpisodes) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 12.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                ) {
+                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                }
+                            } else {
+                                Text(
+                                    text = "暂未获取到合集视频",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.padding(vertical = 6.dp),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun CollectionEpisodeRow(
+    index: Int,
+    item: PlaylistItem,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 7.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Text(
+            text = index.toString().padStart(2, '0'),
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Text(
+            text = item.title,
+            fontSize = 13.sp,
+            lineHeight = 17.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (item.durationText.isNotBlank()) {
+            Text(
+                text = item.durationText,
+                fontSize = 11.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

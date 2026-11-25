@@ -11,6 +11,7 @@ import com.smdaf.app.ui.designsystem.SmdafMotion
 import com.smdaf.app.ui.designsystem.SmdafSquircleShape
 import com.smdaf.app.ui.designsystem.computeWalletCardTransform
 import com.smdaf.app.ui.designsystem.computeWalletCarouselTransform
+import com.smdaf.app.ui.designsystem.computeWalletStackOverlapDp
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -194,6 +195,15 @@ class UiCoreTest {
             SmdafIcons.Layers,
             SmdafIcons.Sparkles,
             SmdafIcons.Trash,
+            SmdafIcons.ListVideo,
+            SmdafIcons.SkipNext,
+            SmdafIcons.SkipPrevious,
+            SmdafIcons.ArrowUpDown,
+            SmdafIcons.Plus,
+            SmdafIcons.ChevronDown,
+            SmdafIcons.ChevronUp,
+            SmdafIcons.Star,
+            SmdafIcons.ShieldCheck,
         )
         icons.forEach { icon ->
             assertTrue("Icon ${icon.name} should have positive defaultWidth", icon.defaultWidth.value > 0f)
@@ -236,5 +246,17 @@ class UiCoreTest {
 
         val emptyOutline = squircle.createOutline(Size(0f, 100f), LayoutDirection.Ltr, density)
         assertTrue(emptyOutline is Outline.Rectangle)
+    }
+
+    @Test
+    fun `wallet stack overlap increases with index so top creators expose larger area`() {
+        val top0 = computeWalletStackOverlapDp(0)
+        val top1 = computeWalletStackOverlapDp(1)
+        val top2 = computeWalletStackOverlapDp(2)
+        val deep3 = computeWalletStackOverlapDp(3)
+        val deep8 = computeWalletStackOverlapDp(8)
+
+        assertTrue(top0 < top1 && top1 < top2 && top2 < deep3)
+        assertEquals(deep3, deep8, 0.0001f)
     }
 }

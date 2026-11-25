@@ -30,7 +30,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -68,6 +71,8 @@ fun NativeVideoPlayer(
     isLoading: Boolean = false,
     onRetry: (() -> Unit)? = null,
     playbackRuntime: PlaybackRuntime? = null,
+    resetPositionKey: Any = Unit,
+    onPlaybackEnded: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current.applicationContext
     val session = remember(context, playbackRuntime) { PlaybackSession(context, playbackRuntime) }
@@ -94,8 +99,16 @@ fun NativeVideoPlayer(
     LaunchedEffect(session, onRetry) {
         session.onExpiredUrlRefresh = onRetry
     }
-    LaunchedEffect(session, source, revision) {
-        if (source != null) session.open(source)
+    LaunchedEffect(session, onPlaybackEnded) {
+        session.onPlaybackEnded = onPlaybackEnded
+    }
+    var lastResetKey by remember(session) { mutableStateOf<Any?>(null) }
+    LaunchedEffect(session, source, revision, resetPositionKey) {
+        if (source != null) {
+            val shouldReset = lastResetKey != null && lastResetKey != resetPositionKey
+            lastResetKey = resetPositionKey
+            session.open(source, resetPosition = shouldReset)
+        }
     }
 
     val resizeMode = when (aspectMode) {

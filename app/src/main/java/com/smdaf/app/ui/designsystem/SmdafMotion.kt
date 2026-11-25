@@ -122,6 +122,17 @@ fun computeWalletCarouselTransform(
 }
 
 /**
+ * 计算竖直 Apple Wallet 叠卡的纵向遮挡重叠量（适配 212dp 横版卡片）：
+ * 靠上的常看/最新 UP 主露出更大面积，越靠下遮挡越多、逐步收拢为顶部卡头。
+ */
+fun computeWalletStackOverlapDp(index: Int): Float = when {
+    index <= 0 -> 14f
+    index == 1 -> 58f
+    index == 2 -> 106f
+    else -> 148f
+}
+
+/**
  * 计算书签式叠卡在当前视口位置下的连续几何变换：
  * 顶部退让卡片温和缩小并用内部遮罩微暗表达景深；底部进入卡片温和轻托，保持边界零跳变。
  */

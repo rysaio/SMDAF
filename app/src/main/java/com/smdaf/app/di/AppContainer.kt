@@ -13,6 +13,9 @@ import com.smdaf.app.data.comments.CommentQualityFilter
 import com.smdaf.app.data.comments.DiscussionService
 import com.smdaf.app.data.library.LibraryStore
 import com.smdaf.app.data.feed.FollowingRepository
+import com.smdaf.app.data.playlist.PlaybackQueueStore
+import com.smdaf.app.data.recommend.PreferenceProfileStore
+import com.smdaf.app.data.recommend.RecommendationRepository
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.navigation.AppNavigator
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -57,6 +60,15 @@ class AppContainer(context: Context) {
     )
     val following = FollowingRepository(bilibiliApi)
     val authors = AuthorRepository(bilibiliApi)
+    val playbackQueue = PlaybackQueueStore()
+    val recommendPrefs = PreferenceProfileStore(context)
+    val recommendations = RecommendationRepository(
+        api = bilibiliApi,
+        library = library,
+        following = following,
+        authors = authors,
+        prefs = recommendPrefs,
+    )
     val commentFilter = CommentQualityFilter()
     val summarizer = AiCommentSummarizer(settings, secrets, httpClient, json)
     val discussions = DiscussionService(bilibiliApi, commentFilter, summarizer)
@@ -72,6 +84,8 @@ class AppContainer(context: Context) {
         playbackResolver.clearCache()
         following.clear()
         authors.clear()
+        playbackQueue.clear()
+        recommendations.clearSession()
         mutableSessionCleared.tryEmit(Unit)
     }
 

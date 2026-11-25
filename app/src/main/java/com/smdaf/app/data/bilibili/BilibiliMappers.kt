@@ -1,5 +1,7 @@
 package com.smdaf.app.data.bilibili
 
+import com.smdaf.app.domain.AuthorCollectionSummary
+import com.smdaf.app.domain.AuthorCollectionsPage
 import com.smdaf.app.domain.AuthorDynamicItem
 import com.smdaf.app.domain.AuthorDynamicType
 import com.smdaf.app.domain.AuthorDynamicsPage
@@ -9,10 +11,15 @@ import com.smdaf.app.domain.DiscussionComment
 import com.smdaf.app.domain.FeedPage
 import com.smdaf.app.domain.FollowedCreator
 import com.smdaf.app.domain.FollowingsPage
+import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.RecallSource
+import com.smdaf.app.domain.RecommendationCandidate
 import com.smdaf.app.domain.SearchCreator
 import com.smdaf.app.domain.SearchVideo
 import com.smdaf.app.domain.SubscriptionVideo
 import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.domain.VideoSeasonInfo
+import com.smdaf.app.domain.VideoStat
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -77,18 +84,254 @@ internal fun mapFollowingFeed(data: JsonObject): FeedPage {
 
 internal fun mapVideoView(data: JsonObject): VideoDetail {
     val owner = data.obj("owner") ?: JsonObject(emptyMap())
+    val creatorName = owner.string("name")
+    val creatorId = owner.long("mid")
+    val season = data.obj("ugc_season")?.let { seasonObj ->
+        mapVideoSeasonInfo(seasonObj, fallbackCreatorName = creatorName, fallbackCreatorId = creatorId)
+    }
     return VideoDetail(
         bvid = data.string("bvid"),
         aid = data.long("aid"),
         cid = data.long("cid"),
         title = data.string("title"),
         description = data.string("desc"),
-        creatorName = owner.string("name"),
-        creatorId = owner.long("mid"),
+        creatorName = creatorName,
+        creatorId = creatorId,
         creatorAvatar = normalizeUrl(owner.string("face")),
         publishedAtEpochSeconds = data.long("pubdate"),
         durationSeconds = data.long("duration"),
         coverUrl = normalizeUrl(data.string("pic")),
+        tname = data.string("tname"),
+        stat = mapVideoStat(data.obj("stat")),
+        ugcSeason = season,
+    )
+}
+
+internal fun mapAuthorCollections(
+    data: JsonObject,
+    fallbackMid: Long,
+    creatorName: String = "",
+): AuthorCollectionsPage {
+    val itemsLists = data.obj("items_lists") ?: JsonObject(emptyMap())
+    val seasons = (itemsLists["seasons_list"] as? JsonArray).orEmpty().mapNotNull { el ->
+        mapCollectionEntry(el as? JsonObject ?: return@mapNotNull null, isSeries = false, fallbackMid = fallbackMid, creatorName = creatorName)
+    }
+    val series = (itemsLists["series_list"] as? JsonArray).orEmpty().mapNotNull { el ->
+        mapCollectionEntry(el as? JsonObject ?: return@mapNotNull null, isSeries = true, fallbackMid = fallbackMid, creatorName = creatorName)
+    }
+    val combined = seasons + series
+    val page = itemsLists.obj("page") ?: data.obj("page")
+    val total = page?.int("total") ?: 0
+    val pageNum = page?.int("page_num")?.takeIf { it > 0 } ?: 1
+    val pageSize = page?.int("page_size")?.takeIf { it > 0 } ?: 20
+    val hasMore = total > 0 && pageNum * pageSize < total && combined.isNotEmpty()
+    return AuthorCollectionsPage(
+        collections = combined,
+        hasMore = hasMore,
+    )
+}
+
+internal fun mapCollectionArchives(
+    data: JsonObject,
+    creatorName: String = "",
+    creatorMid: Long = 0L,
+): List<PlaylistItem> =
+    (data["archives"] as? JsonArray).orEmpty().mapNotNull { element ->
+        val item = element as? JsonObject ?: return@mapNotNull null
+        val bvid = item.string("bvid")
+        if (bvid.isBlank()) return@mapNotNull null
+        val durationSec = item.long("duration")
+        PlaylistItem(
+            bvid = bvid,
+            title = cleanHtml(item.string("title")),
+            creatorName = creatorName,
+            creatorId = creatorMid,
+            coverUrl = normalizeUrl(item.string("pic")),
+            durationText = if (durationSec > 0L) formatDurationText(durationSec) else item.string("duration_text"),
+            publishedAtEpochSeconds = item.long("pubdate"),
+        )
+    }.distinctBy { it.bvid }
+
+internal fun mapRelatedVideos(items: JsonArray): List<RecommendationCandidate> =
+    items.mapNotNull { element ->
+        val item = element as? JsonObject ?: return@mapNotNull null
+        val bvid = item.string("bvid")
+        if (bvid.isBlank()) return@mapNotNull null
+        val owner = item.obj("owner") ?: JsonObject(emptyMap())
+        val officialVerify = item.obj("official_verify") ?: owner.obj("official_verify")
+        val officialTitle = officialVerify?.string("desc").orEmpty()
+            .ifBlank { item.obj("owner_official")?.string("title").orEmpty() }
+            .trim()
+        val officialType = officialVerify?.int("type") ?: -1
+        val durationSec = item.long("duration")
+        val creatorName = owner.string("name")
+        val isOfficial = officialType == 1 ||
+            officialTitle.contains("官方") ||
+            officialTitle.contains("机构") ||
+            creatorName.contains("官方")
+
+        RecommendationCandidate(
+            bvid = bvid,
+            aid = item.long("aid"),
+            title = cleanHtml(item.string("title")),
+            creatorName = creatorName,
+            creatorId = owner.long("mid"),
+            creatorAvatar = normalizeUrl(owner.string("face")),
+            creatorOfficialTitle = officialTitle,
+            isOfficialAccount = isOfficial,
+            coverUrl = normalizeUrl(item.string("pic")),
+            durationSeconds = durationSec,
+            durationText = formatDurationText(durationSec),
+            publishedAtEpochSeconds = item.long("pubdate"),
+            tname = item.string("tname"),
+            stat = mapVideoStat(item.obj("stat")),
+            tags = emptyList(),
+            recallSource = RecallSource.RELATED,
+        )
+    }.distinctBy { it.bvid }
+
+internal fun mapVideoTags(items: JsonArray): List<String> =
+    items.mapNotNull { element ->
+        val obj = element as? JsonObject ?: return@mapNotNull null
+        obj.string("tag_name").trim().takeIf { it.isNotBlank() }
+    }.distinct()
+
+internal fun mapSearchRecommendationCandidates(
+    data: JsonObject,
+    recallSource: RecallSource,
+): List<RecommendationCandidate> =
+    (data["result"] as? JsonArray).orEmpty().mapNotNull { element ->
+        val item = element as? JsonObject ?: return@mapNotNull null
+        val bvid = item.string("bvid")
+        if (bvid.isBlank()) return@mapNotNull null
+        if (item.int("is_union_video") == 1) return@mapNotNull null
+        val rawDuration = item.string("duration")
+        val durationSec = parseDurationSeconds(rawDuration)
+        val rawTags = item.string("tag")
+            .split(',', '，')
+            .map { it.trim() }
+            .filter { it.isNotBlank() }
+        val creatorName = item.string("author")
+        RecommendationCandidate(
+            bvid = bvid,
+            aid = item.long("aid"),
+            title = cleanHtml(item.string("title")),
+            creatorName = creatorName,
+            creatorId = item.long("mid"),
+            isOfficialAccount = creatorName.contains("官方"),
+            coverUrl = normalizeUrl(item.string("pic")),
+            durationSeconds = durationSec,
+            durationText = rawDuration.ifBlank { formatDurationText(durationSec) },
+            publishedAtEpochSeconds = item.long("pubdate"),
+            tname = item.string("typename"),
+            stat = VideoStat(
+                view = item.long("play"),
+                like = item.long("like"),
+                coin = item.long("coin"),
+                favorite = item.long("favorites"),
+                danmaku = item.long("danmaku"),
+            ),
+            tags = rawTags,
+            recallSource = recallSource,
+        )
+    }.distinctBy { it.bvid }
+
+internal fun parseDurationSeconds(text: String): Long {
+    val trimmed = text.trim()
+    if (trimmed.isBlank()) return 0L
+    trimmed.toLongOrNull()?.let { return it.coerceAtLeast(0L) }
+    val parts = trimmed.split(':').mapNotNull { it.toLongOrNull() }
+    return when (parts.size) {
+        2 -> (parts[0] * 60L + parts[1]).coerceAtLeast(0L)
+        3 -> (parts[0] * 3600L + parts[1] * 60L + parts[2]).coerceAtLeast(0L)
+        else -> 0L
+    }
+}
+
+internal fun formatDurationText(seconds: Long): String {
+    if (seconds <= 0L) return ""
+    val h = seconds / 3600L
+    val m = (seconds % 3600L) / 60L
+    val s = seconds % 60L
+    return if (h > 0L) "%d:%02d:%02d".format(h, m, s) else "%02d:%02d".format(m, s)
+}
+
+private fun mapVideoStat(stat: JsonObject?): VideoStat {
+    if (stat == null) return VideoStat()
+    return VideoStat(
+        view = stat.long("view"),
+        like = stat.long("like"),
+        coin = stat.long("coin"),
+        favorite = stat.long("favorite"),
+        danmaku = stat.long("danmaku"),
+    )
+}
+
+private fun mapVideoSeasonInfo(
+    seasonObj: JsonObject,
+    fallbackCreatorName: String,
+    fallbackCreatorId: Long,
+): VideoSeasonInfo? {
+    val seasonId = seasonObj.long("id")
+    val title = seasonObj.string("title").trim()
+    val mid = seasonObj.long("mid").takeIf { it > 0L } ?: fallbackCreatorId
+    val episodes = (seasonObj["sections"] as? JsonArray).orEmpty().flatMap { sectionEl ->
+        val section = sectionEl as? JsonObject ?: return@flatMap emptyList()
+        (section["episodes"] as? JsonArray).orEmpty().mapNotNull { epEl ->
+            val ep = epEl as? JsonObject ?: return@mapNotNull null
+            val bvid = ep.string("bvid")
+            if (bvid.isBlank()) return@mapNotNull null
+            val arc = ep.obj("arc")
+            val page = ep.obj("page")
+            val durationSec = arc?.long("duration")?.takeIf { it > 0L }
+                ?: page?.long("duration")
+                ?: 0L
+            PlaylistItem(
+                bvid = bvid,
+                title = cleanHtml(ep.string("title").ifBlank { arc?.string("title").orEmpty() }),
+                creatorName = fallbackCreatorName,
+                creatorId = mid,
+                coverUrl = normalizeUrl(arc?.string("pic").orEmpty()),
+                durationText = formatDurationText(durationSec),
+                publishedAtEpochSeconds = arc?.long("pubdate") ?: 0L,
+            )
+        }
+    }.distinctBy { it.bvid }
+    if (seasonId <= 0L && title.isBlank() && episodes.isEmpty()) return null
+    return VideoSeasonInfo(
+        seasonId = seasonId,
+        mid = mid,
+        title = title.ifBlank { "视频合集" },
+        intro = seasonObj.string("intro"),
+        coverUrl = normalizeUrl(seasonObj.string("cover")),
+        episodes = episodes,
+    )
+}
+
+private fun mapCollectionEntry(
+    entry: JsonObject,
+    isSeries: Boolean,
+    fallbackMid: Long,
+    creatorName: String,
+): AuthorCollectionSummary? {
+    val meta = entry.obj("meta") ?: return null
+    val id = if (isSeries) meta.long("series_id") else meta.long("season_id")
+    val title = meta.string("name").trim()
+    if (id <= 0L || title.isBlank()) return null
+    val mid = meta.long("mid").takeIf { it > 0L } ?: fallbackMid
+    val previewVideos = mapCollectionArchives(entry, creatorName = creatorName, creatorMid = mid)
+    val cover = normalizeUrl(meta.string("cover"))
+        .ifBlank { previewVideos.firstOrNull()?.coverUrl.orEmpty() }
+    val totalCount = meta.int("total").takeIf { it > 0 } ?: previewVideos.size
+    return AuthorCollectionSummary(
+        id = id,
+        mid = mid,
+        title = title,
+        intro = meta.string("description").trim(),
+        coverUrl = cover,
+        totalCount = totalCount,
+        isSeries = isSeries,
+        previewVideos = previewVideos,
     )
 }
 

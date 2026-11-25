@@ -1,21 +1,25 @@
 package com.smdaf.app.data.author
 
 import com.smdaf.app.data.bilibili.BilibiliApi
+import com.smdaf.app.domain.AuthorCollectionsPage
 import com.smdaf.app.domain.AuthorDynamicsPage
 import com.smdaf.app.domain.AuthorProfile
 import com.smdaf.app.domain.AuthorVideosPage
+import com.smdaf.app.domain.PlaylistItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import java.util.concurrent.ConcurrentHashMap
 
-/** UP 主资料、投稿列表、动态及关注关系的内存仓库。 */
+/** UP 主资料、投稿列表、合集系列、动态及关注关系的内存仓库。 */
 class AuthorRepository(
     private val api: BilibiliApi,
 ) {
     private val profileCache = ConcurrentHashMap<Long, AuthorProfile>()
     private val firstPageCache = ConcurrentHashMap<Long, AuthorVideosPage>()
+    private val collectionsCache = ConcurrentHashMap<Long, AuthorCollectionsPage>()
+    private val collectionVideosCache = ConcurrentHashMap<String, List<PlaylistItem>>()
     private val mutableFollowStates = MutableStateFlow<Map<Long, Boolean>>(emptyMap())
     val followStates: StateFlow<Map<Long, Boolean>> = mutableFollowStates.asStateFlow()
 
@@ -101,9 +105,45 @@ class AuthorRepository(
     suspend fun dynamicsPage(mid: Long, offset: String = ""): AuthorDynamicsPage =
         api.authorDynamics(mid = mid, offset = offset)
 
+    suspend fun collections(
+        mid: Long,
+        creatorName: String = "",
+        forceRefresh: Boolean = false,
+    ): AuthorCollectionsPage {
+        if (!forceRefresh) {
+            collectionsCache[mid]?.let { return it }
+        }
+        val loaded = api.authorCollections(mid = mid, page = 1, pageSize = 20, creatorName = creatorName)
+        collectionsCache[mid] = loaded
+        return loaded
+    }
+
+    suspend fun collectionVideos(
+        mid: Long,
+        collectionId: Long,
+        isSeries: Boolean,
+        page: Int = 1,
+        creatorName: String = "",
+        forceRefresh: Boolean = false,
+    ): List<PlaylistItem> {
+        val key = "${if (isSeries) "series" else "season"}:$mid:$collectionId:$page"
+        if (!forceRefresh) {
+            collectionVideosCache[key]?.let { return it }
+        }
+        val loaded = if (isSeries) {
+            api.seriesVideos(mid = mid, seriesId = collectionId, page = page, creatorName = creatorName)
+        } else {
+            api.seasonVideos(mid = mid, seasonId = collectionId, page = page, creatorName = creatorName)
+        }
+        collectionVideosCache[key] = loaded
+        return loaded
+    }
+
     fun clear() {
         profileCache.clear()
         firstPageCache.clear()
+        collectionsCache.clear()
+        collectionVideosCache.clear()
         mutableFollowStates.value = emptyMap()
     }
 }
