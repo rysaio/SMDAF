@@ -6,17 +6,22 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.SideEffect
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
+import com.smdaf.app.core.settings.SettingsStore
 
 private val LightColors = lightColorScheme(
-    primary = Teal,
-    onPrimary = PaperRaised,
-    primaryContainer = TealSoft,
-    onPrimaryContainer = Ink,
-    secondary = Coral,
-    onSecondary = PaperRaised,
+    primary = BiliPink,
+    onPrimary = Color.White,
+    primaryContainer = BiliPinkSoftLight,
+    onPrimaryContainer = BiliPinkDarkText,
+    secondary = BiliPink,
+    onSecondary = Color.White,
     background = Paper,
     onBackground = Ink,
     surface = PaperRaised,
@@ -24,33 +29,30 @@ private val LightColors = lightColorScheme(
     surfaceVariant = PaperLow,
     onSurfaceVariant = InkMuted,
     outline = Hairline,
-    error = Coral,
+    error = ErrorLight,
 )
 
 private val DarkColors = darkColorScheme(
-    primary = NightTeal,
-    onPrimary = Night,
-    primaryContainer = Teal,
-    onPrimaryContainer = NightText,
-    secondary = Coral,
-    onSecondary = NightText,
+    primary = BiliPink,
+    onPrimary = Color.White,
+    primaryContainer = BiliPinkSoftDark,
+    onPrimaryContainer = BiliPinkDark,
+    secondary = BiliPink,
+    onSecondary = Color.White,
     background = Night,
     onBackground = NightText,
     surface = NightRaised,
     onSurface = NightText,
     surfaceVariant = NightLow,
     onSurfaceVariant = NightMuted,
-    outline = ColorTokens.darkOutline,
-    error = Coral,
+    outline = NightHairline,
+    error = ErrorDark,
 )
-
-private object ColorTokens {
-    val darkOutline = androidx.compose.ui.graphics.Color(0xFF434B46)
-}
 
 @Composable
 fun SmdafTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
+    fontScale: Float = 1f,
     content: @Composable () -> Unit,
 ) {
     val colors = if (darkTheme) DarkColors else LightColors
@@ -65,9 +67,17 @@ fun SmdafTheme(
         }
     }
 
-    MaterialTheme(
-        colorScheme = colors,
-        content = content,
-    )
+    val baseDensity = LocalDensity.current
+    val clampedScale = fontScale.coerceIn(SettingsStore.MIN_FONT_SCALE, SettingsStore.MAX_FONT_SCALE)
+    CompositionLocalProvider(
+        LocalDensity provides Density(
+            density = baseDensity.density,
+            fontScale = baseDensity.fontScale * clampedScale,
+        ),
+    ) {
+        MaterialTheme(
+            colorScheme = colors,
+            content = content,
+        )
+    }
 }
-

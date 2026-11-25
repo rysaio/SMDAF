@@ -1,7 +1,7 @@
 # 测试与验收
 
 设备执行顺序、用例矩阵、命令与证据模板见
-[模拟器到实机验证流程](device-validation.md)；版本提交与标签见
+[Android 16 模拟器验证](emulator-validation.md)；版本提交与标签见
 [版本流程](version-workflow.md)。
 
 ## JVM 单元测试
@@ -21,9 +21,9 @@
 
 ### PlaybackResolver / PlaybackSelector
 
-状态：已实现，`PlaybackSelectorTest` 当前有 8 个测试。
+选流与线路恢复由 `PlaybackSelectorTest` 和 `PlayerLogicTest`（`CdnRoutes` 路由部分）覆盖。
 
-- 优先选择最高可用 DASH 高度与最高带宽音频。
+- 保留音视频编码、分段索引和完整签名地址。不同轨道独立切换备用线路。
 - DASH 缺失或不可用时回退到 durl。
 - 保留渐进流与备用地址顺序。
 - 拒绝不安全、私有或缺失的媒体 URL，并返回清晰错误。
@@ -48,9 +48,9 @@
 - 视频详情与评论字段映射。
 - 空 `result` 与 `replies` 映射为空内容。
 
-### BilibiliApi 错误路径
+### BilibiliProtocol（API 错误路径与 WBI 签名）
 
-状态：已实现，当前 4 个测试。
+状态：已实现，归口于 `BilibiliProtocolTest`。
 
 - `code=-101` 映射为需要登录。
 - HTTP 非成功状态显示状态码。
@@ -115,7 +115,7 @@
 
 ## 构建验收命令
 
-环境配置与构建命令见根 [README.md](../../README.md#环境与构建)。
+单域日常验证使用 `.\scripts\test\scope.ps1 <scope>`（见 [CODEBASE_MAP.md](../../CODEBASE_MAP.md#5-分层验证与空间流程)）；完整环境配置与全量构建命令见根 [README.md](../../README.md#环境与构建)。
 
 最终报告必须记录命令、构建类型、设备/API 版本、测试日期与未验证项。
 

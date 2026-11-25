@@ -1,173 +1,231 @@
 package com.smdaf.app.feature.video.player
 
+import android.view.LayoutInflater
 import androidx.annotation.OptIn
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.common.AudioAttributes
-import androidx.media3.common.MediaItem
-import androidx.media3.common.PlaybackException
-import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
-import androidx.media3.datasource.DefaultHttpDataSource
-import androidx.media3.exoplayer.ExoPlayer
-import androidx.media3.exoplayer.source.MergingMediaSource
-import androidx.media3.exoplayer.source.ProgressiveMediaSource
+import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import coil.compose.AsyncImage
+import com.smdaf.app.R
 import com.smdaf.app.data.bilibili.PlaybackSource
+import com.smdaf.app.domain.PlayerAspectMode
 
 @OptIn(UnstableApi::class)
 @Composable
 fun NativeVideoPlayer(
     source: PlaybackSource?,
+    revision: Int,
     fallbackMessage: String?,
+    onBack: () -> Unit,
+    fullscreen: Boolean,
+    onToggleFullscreen: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    coverUrl: String = "",
+    singleLoop: Boolean = false,
+    aspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
+    backgroundPlayback: Boolean = false,
+    onOpenPlayerSettings: () -> Unit = {},
+    isLoading: Boolean = false,
+    onRetry: (() -> Unit)? = null,
 ) {
-    if (source == null) {
-        Box(
-            modifier = modifier
-                .fillMaxWidth()
-                .background(Color.Black),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = fallbackMessage ?: "正在准备播放",
-                color = Color.White.copy(alpha = 0.72f),
-                style = MaterialTheme.typography.bodySmall,
-            )
-        }
-        return
-    }
-
-    val context = LocalContext.current
-    val lifecycleOwner = LocalLifecycleOwner.current
-    val candidates = remember(source) {
-        (listOf(source.videoUrl) + source.fallbackVideoUrls).distinct()
-    }
-    var candidateIndex by remember(source) { mutableIntStateOf(0) }
-    var playbackFailure by remember(source) { mutableStateOf<String?>(null) }
-    val player = remember(source, candidateIndex) {
-        val dataSourceFactory = DefaultHttpDataSource.Factory()
-            .setDefaultRequestProperties(source.headers)
-            .setAllowCrossProtocolRedirects(false)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(20_000)
-        val mediaSourceFactory = ProgressiveMediaSource.Factory(dataSourceFactory)
-        val videoSource = mediaSourceFactory.createMediaSource(
-            MediaItem.fromUri(candidates[candidateIndex]),
-        )
-        val mediaSource = source.audioUrl?.let { audioUrl ->
-            MergingMediaSource(
-                videoSource,
-                mediaSourceFactory.createMediaSource(MediaItem.fromUri(audioUrl)),
-            )
-        } ?: videoSource
-
-        ExoPlayer.Builder(context)
-            .setAudioAttributes(AudioAttributes.DEFAULT, true)
-            .setHandleAudioBecomingNoisy(true)
-            .build()
-            .apply {
-                setMediaSource(mediaSource)
-                prepare()
-                playWhenReady = false
-            }
-    }
-
-    DisposableEffect(player) {
-        val listener = object : Player.Listener {
-            override fun onPlayerError(error: PlaybackException) {
-                if (candidateIndex + 1 < candidates.size) {
-                    candidateIndex += 1
-                } else {
-                    playbackFailure = "播放流不可用，可能受登录、版权或 CDN 限制"
-                }
-            }
-        }
-        player.addListener(listener)
-        onDispose {
-            player.removeListener(listener)
-            player.release()
-        }
-    }
-
-    DisposableEffect(player, lifecycleOwner) {
-        var wasPlaying = false
+    val context = LocalContext.current.applicationContext
+    val session = remember(context) { PlaybackSession(context) }
+    val player = session.player
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(session) { onDispose(session::release) }
+    DisposableEffect(session, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_STOP -> {
-                    wasPlaying = player.isPlaying
-                    player.pause()
-                }
-                Lifecycle.Event.ON_START -> if (wasPlaying) player.play()
+                Lifecycle.Event.ON_STOP -> session.background()
+                Lifecycle.Event.ON_START -> session.foreground()
                 else -> Unit
             }
         }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+    LaunchedEffect(session, singleLoop) {
+        session.setSingleLoop(singleLoop)
+    }
+    LaunchedEffect(session, backgroundPlayback) {
+        session.allowBackgroundPlayback = backgroundPlayback
+    }
+    LaunchedEffect(session, source, revision) {
+        if (source != null) session.open(source)
     }
 
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(Color.Black),
-    ) {
-        AndroidView(
-            factory = {
-                PlayerView(it).apply {
-                    this.player = player
-                    useController = true
-                    setShowBuffering(PlayerView.SHOW_BUFFERING_WHEN_PLAYING)
-                    keepScreenOn = true
-                }
-            },
-            update = { view -> view.player = player },
+    val resizeMode = when (aspectMode) {
+        PlayerAspectMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        PlayerAspectMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        PlayerAspectMode.RATIO_16_9,
+        PlayerAspectMode.RATIO_4_3,
+        PlayerAspectMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+    }
+
+    Box(modifier.background(Color.Black)) {
+        val safeControls = if (fullscreen) Modifier.windowInsetsPadding(
+            WindowInsets.displayCutout.union(WindowInsets.navigationBars),
+        ) else Modifier
+
+        BoxWithConstraints(
             modifier = Modifier.fillMaxSize(),
-        )
-        Text(
-            text = source.qualityLabel,
-            color = Color.White.copy(alpha = 0.72f),
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(12.dp)
-                .clip(RoundedCornerShape(5.dp))
-                .background(Color.Black.copy(alpha = 0.42f))
-                .padding(horizontal = 7.dp, vertical = 3.dp),
-        )
-        if (playbackFailure != null) {
-            Text(
-                text = playbackFailure.orEmpty(),
-                color = Color.White,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            val fixedRatio = when (aspectMode) {
+                PlayerAspectMode.RATIO_16_9 -> 16f / 9f
+                PlayerAspectMode.RATIO_4_3 -> 4f / 3f
+                else -> null
+            }
+            val playerFrameModifier = if (fixedRatio != null && maxWidth > 0.dp && maxHeight > 0.dp) {
+                val containerRatio = maxWidth.value / maxHeight.value
+                if (containerRatio > fixedRatio) {
+                    Modifier.size(width = maxHeight * fixedRatio, height = maxHeight)
+                } else {
+                    Modifier.size(width = maxWidth, height = maxWidth / fixedRatio)
+                }
+            } else {
+                Modifier.fillMaxSize()
+            }
+
+            AndroidView(
+                factory = { ctx ->
+                    val inflated = LayoutInflater.from(ctx)
+                        .inflate(R.layout.view_exo_texture_player, null, false) as PlayerView
+                    inflated.apply {
+                        useController = false
+                        artworkDisplayMode = PlayerView.ARTWORK_DISPLAY_MODE_OFF
+                        setKeepContentOnPlayerReset(true)
+                        this.resizeMode = resizeMode
+                        this.player = player
+                    }
+                },
+                update = { view ->
+                    if (view.resizeMode != resizeMode) {
+                        view.resizeMode = resizeMode
+                    }
+                },
+                onRelease = { it.player = null },
+                modifier = playerFrameModifier,
             )
+        }
+
+        AnimatedVisibility(
+            visible = !session.isActivelyShowingVideo && coverUrl.isNotBlank(),
+            enter = fadeIn(tween(150)),
+            exit = fadeOut(tween(180)),
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            AsyncImage(
+                model = coverUrl,
+                contentDescription = "视频封面",
+                contentScale = if (fullscreen) ContentScale.Fit else ContentScale.Crop,
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+
+        if (source != null) {
+            PlayerControls(
+                player = player,
+                qualityLabel = when (source) {
+                    is PlaybackSource.Dash -> "自动"
+                    is PlaybackSource.Progressive -> source.qualityLabel
+                },
+                qualities = session.qualities,
+                preferredQuality = session.preferredQuality,
+                onQuality = session::selectQuality,
+                fullscreen = fullscreen,
+                onToggleFullscreen = {
+                    val size = player.videoSize
+                    onToggleFullscreen(size.height > size.width * size.pixelWidthHeightRatio)
+                },
+                failed = session.failure != null,
+                onBack = onBack,
+                modifier = Modifier.fillMaxSize().then(safeControls),
+                onOpenPlayerSettings = onOpenPlayerSettings,
+            )
+            if (!session.isActivelyShowingVideo && session.failure == null && !isLoading) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(54.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.56f))
+                        .clickable {
+                            if (player.playbackState == androidx.media3.common.Player.STATE_ENDED) {
+                                player.seekTo(0)
+                            }
+                            player.play()
+                        },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.PlayArrow,
+                        contentDescription = "播放视频",
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp),
+                    )
+                }
+            }
+        }
+        if (source == null || session.failure != null) {
+            Column(
+                modifier = Modifier.align(Alignment.Center)
+                    .background(Color.Black.copy(alpha = 0.72f)).padding(16.dp),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                if (isLoading) CircularProgressIndicator(
+                    modifier = Modifier.padding(bottom = 8.dp).size(24.dp),
+                    color = Color.White,
+                    strokeWidth = 2.dp,
+                )
+                (if (source == null) fallbackMessage else session.failure)?.let { message ->
+                    Text(message, color = Color.White, style = MaterialTheme.typography.bodySmall)
+                }
+                onRetry?.let { retry ->
+                    TextButton(onClick = retry) { Text("重试播放", color = Color.White) }
+                }
+            }
+            if (source == null) PlayerBackButton(onBack, Modifier.align(Alignment.TopStart).then(safeControls).padding(4.dp))
         }
     }
 }
-
-

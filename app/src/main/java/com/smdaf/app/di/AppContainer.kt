@@ -5,11 +5,13 @@ import android.webkit.CookieManager
 import com.smdaf.app.core.security.SecretVault
 import com.smdaf.app.core.settings.SettingsStore
 import com.smdaf.app.data.ai.AiCommentSummarizer
+import com.smdaf.app.data.author.AuthorRepository
 import com.smdaf.app.data.bilibili.BilibiliApi
 import com.smdaf.app.data.bilibili.BilibiliCookieJar
 import com.smdaf.app.data.bilibili.PlaybackResolver
 import com.smdaf.app.data.comments.CommentQualityFilter
 import com.smdaf.app.data.comments.DiscussionService
+import com.smdaf.app.data.library.LibraryStore
 import com.smdaf.app.data.feed.FollowingRepository
 import com.smdaf.app.navigation.AppNavigator
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -26,6 +28,7 @@ class AppContainer(context: Context) {
         isLenient = true
     }
     val settings = SettingsStore(context)
+    val library = LibraryStore(context)
     val secrets = SecretVault(context)
     val navigator = AppNavigator()
     private val mutableSessionCleared = MutableSharedFlow<Unit>(
@@ -37,7 +40,7 @@ class AppContainer(context: Context) {
     private val cookieManager = CookieManager.getInstance().apply {
         setAcceptCookie(true)
     }
-    private val httpClient = OkHttpClient.Builder()
+    internal val httpClient = OkHttpClient.Builder()
         .cookieJar(BilibiliCookieJar(cookieManager))
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
@@ -47,6 +50,7 @@ class AppContainer(context: Context) {
     val bilibiliApi = BilibiliApi(httpClient, json)
     val playbackResolver = PlaybackResolver(bilibiliApi)
     val following = FollowingRepository(bilibiliApi)
+    val authors = AuthorRepository(bilibiliApi)
     val commentFilter = CommentQualityFilter()
     val summarizer = AiCommentSummarizer(settings, secrets, httpClient, json)
     val discussions = DiscussionService(bilibiliApi, commentFilter, summarizer)
@@ -58,7 +62,9 @@ class AppContainer(context: Context) {
     fun clearBilibiliSession() {
         cookieManager.removeAllCookies(null)
         cookieManager.flush()
+        bilibiliApi.clearSessionHints()
         following.clear()
+        authors.clear()
         mutableSessionCleared.tryEmit(Unit)
     }
 

@@ -1,7 +1,13 @@
 package com.smdaf.app.data.bilibili
 
+import com.smdaf.app.domain.AuthorDynamicsPage
+import com.smdaf.app.domain.AuthorProfile
+import com.smdaf.app.domain.AuthorVideosPage
 import com.smdaf.app.domain.DiscussionComment
 import com.smdaf.app.domain.FeedPage
+import com.smdaf.app.domain.FollowedCreator
+import com.smdaf.app.domain.FollowingsPage
+import com.smdaf.app.domain.SearchCreator
 import com.smdaf.app.domain.SearchVideo
 import com.smdaf.app.domain.VideoDetail
 import kotlinx.coroutines.Dispatchers
@@ -12,7 +18,10 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Cookie
+import okhttp3.FormBody
 import okhttp3.HttpUrl
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.IOException
@@ -20,21 +29,38 @@ import java.io.IOException
 class BilibiliApi(
     private val client: OkHttpClient,
     private val json: Json,
+    private val wbiSigner: WbiSigner = WbiSigner(),
 ) {
+    @Volatile
+    private var buvidChecked = false
+
+    fun clearSessionHints() {
+        wbiSigner.clear()
+        buvidChecked = false
+    }
+
+    fun hasSessionCookie(): Boolean = runCatching {
+        client.cookieJar.loadForRequest(BILIBILI_API_BASE)
+            .any { it.name == "SESSDATA" && it.value.isNotBlank() }
+    }.getOrDefault(false)
+
     suspend fun nav(): NavData = withContext(Dispatchers.IO) {
         val payload = execute("x/web-interface/nav")
-        mapNav(payload["data"]?.jsonObject ?: JsonObject(emptyMap()))
+        mapNav(payload["data"]?.jsonObject ?: JsonObject(emptyMap())).also { navData ->
+            wbiSigner.updateFromNav(navData)
+        }
     }
 
     suspend fun searchVideos(query: String, page: Int = 1): SearchData =
         withContext(Dispatchers.IO) {
-            val data = getDataObject(
-                "x/web-interface/search/type",
-                mapOf(
+            val data = getSignedDataObject(
+                path = "x/web-interface/search/type",
+                query = mapOf(
                     "search_type" to "video",
                     "keyword" to query.trim(),
                     "page" to page.toString(),
                 ),
+                referer = "https://search.bilibili.com/",
             )
             mapSearch(data, page)
         }
@@ -53,17 +79,179 @@ class BilibiliApi(
             )
         }
 
-    suspend fun followingFeed(page: Int = 1): FeedPage = withContext(Dispatchers.IO) {
-        val root = execute(
-            "x/polymer/web-dynamic/v1/feed/all",
-            mapOf(
-                "type" to "video",
-                "page" to page.toString(),
-            ),
-            requireSuccess = true,
+    suspend fun searchCreators(query: String, page: Int = 1): List<SearchCreator> =
+        withContext(Dispatchers.IO) {
+            val data = getSignedDataObject(
+                path = "x/web-interface/search/type",
+                query = mapOf(
+                    "search_type" to "bili_user",
+                    "keyword" to query.trim(),
+                    "page" to page.toString(),
+                ),
+                referer = "https://search.bilibili.com/",
+            )
+            mapSearchCreators(data)
+        }
+
+    suspend fun authorProfile(mid: Long): AuthorProfile = withContext(Dispatchers.IO) {
+        val referer = "https://space.bilibili.com/$mid/"
+        val infoData = getSignedDataObject(
+            path = "x/space/wbi/acc/info",
+            query = mapOf("mid" to mid.toString()),
+            referer = referer,
         )
-        val data = root["data"]?.jsonObject ?: JsonObject(emptyMap())
-        mapFollowingFeed(data)
+        val statData = runCatching {
+            getDataObject(
+                path = "x/relation/stat",
+                query = mapOf("vmid" to mid.toString()),
+                referer = referer,
+            )
+        }.getOrNull()
+        mapAuthorProfile(infoData, statData)
+    }
+
+    suspend fun authorVideos(
+        mid: Long,
+        page: Int = 1,
+        pageSize: Int = 20,
+        cachedProfile: AuthorProfile? = null,
+    ): AuthorVideosPage = withContext(Dispatchers.IO) {
+        val referer = "https://space.bilibili.com/$mid/"
+        val profile = cachedProfile ?: runCatching { authorProfile(mid) }.getOrElse {
+            AuthorProfile(mid = mid, name = "UP 主", avatarUrl = "", sign = "")
+        }
+        val data = getSignedDataObject(
+            path = "x/space/wbi/arc/search",
+            query = mapOf(
+                "mid" to mid.toString(),
+                "pn" to page.toString(),
+                "ps" to pageSize.toString(),
+                "order" to "pubdate",
+            ),
+            referer = referer,
+        )
+        mapAuthorVideos(data, profile)
+    }
+
+    suspend fun authorDynamics(
+        mid: Long,
+        offset: String = "",
+    ): AuthorDynamicsPage = withContext(Dispatchers.IO) {
+        val query = buildMap {
+            put("host_mid", mid.toString())
+            put("features", "itemOpusStyle,listOnlyfans,opusBigPic,onlyfansVote")
+            if (offset.isNotBlank()) put("offset", offset)
+        }
+        val data = getSignedDataObject(
+            path = "x/polymer/web-dynamic/v1/feed/space",
+            query = query,
+            referer = "https://space.bilibili.com/$mid/dynamic",
+        )
+        mapAuthorDynamics(data)
+    }
+
+    suspend fun relationFollowed(mid: Long): Boolean = withContext(Dispatchers.IO) {
+        val data = getDataObject(
+            path = "x/relation",
+            query = mapOf("fid" to mid.toString()),
+            referer = "https://space.bilibili.com/$mid/",
+        )
+        mapRelationFollowed(data)
+    }
+
+    suspend fun modifyRelation(mid: Long, follow: Boolean) = withContext(Dispatchers.IO) {
+        val csrf = client.cookieJar.loadForRequest(BILIBILI_API_BASE)
+            .firstOrNull { it.name == "bili_jct" && it.value.isNotBlank() }
+            ?.value
+            ?: throw LoginRequiredException("请先登录 B 站后再关注 UP 主")
+        val form = FormBody.Builder()
+            .add("fid", mid.toString())
+            .add("act", if (follow) "1" else "2")
+            .add("re_src", "11")
+            .add("csrf", csrf)
+            .build()
+        val request = Request.Builder()
+            .url("https://api.bilibili.com/x/relation/modify")
+            .post(form)
+            .header("User-Agent", USER_AGENT)
+            .header("Origin", "https://www.bilibili.com")
+            .header("Referer", "https://space.bilibili.com/$mid/")
+            .header("Accept", "application/json")
+            .build()
+        val body = try {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) {
+                    throw BilibiliApiException("哔哩哔哩接口返回 HTTP ${response.code}")
+                }
+                response.body?.string().orEmpty()
+            }
+        } catch (error: IOException) {
+            throw BilibiliApiException("网络连接失败，请稍后重试", cause = error)
+        }
+        val root = try {
+            json.parseToJsonElement(body).jsonObject
+        } catch (error: Exception) {
+            throw BilibiliApiException("无法解析哔哩哔哩响应", cause = error)
+        }
+        val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+        if (code != 0) {
+            if (code == -101 || code == -111) {
+                throw LoginRequiredException("登录状态已失效，请重新登录 B 站")
+            }
+            val message = root["message"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            throw BilibiliApiException(
+                message.ifBlank { "关注操作失败（$code）" },
+                code,
+            )
+        }
+    }
+
+    suspend fun followingFeed(page: Int = 1, offset: String = ""): FeedPage =
+        withContext(Dispatchers.IO) {
+            val query = buildMap {
+                put("type", "video")
+                put("page", page.toString())
+                if (offset.isNotBlank()) put("offset", offset)
+            }
+            val root = execute(
+                path = "x/polymer/web-dynamic/v1/feed/all",
+                query = query,
+                requireSuccess = true,
+            )
+            val data = root["data"]?.jsonObject ?: JsonObject(emptyMap())
+            mapFollowingFeed(data)
+        }
+
+    suspend fun followings(
+        vmid: Long,
+        page: Int = 1,
+        pageSize: Int = 50,
+    ): FollowingsPage = withContext(Dispatchers.IO) {
+        val data = getDataObject(
+            path = "x/relation/followings",
+            query = mapOf(
+                "vmid" to vmid.toString(),
+                "pn" to page.toString(),
+                "ps" to pageSize.toString(),
+            ),
+            referer = "https://space.bilibili.com/$vmid/fans/follow",
+        )
+        mapFollowingsPage(data, page, pageSize)
+    }
+
+    suspend fun whispers(
+        page: Int = 1,
+        pageSize: Int = 50,
+    ): List<FollowedCreator> = withContext(Dispatchers.IO) {
+        val data = getDataObject(
+            path = "x/relation/whispers",
+            query = mapOf(
+                "pn" to page.toString(),
+                "ps" to pageSize.toString(),
+            ),
+            referer = "https://space.bilibili.com/",
+        )
+        mapFollowingsCreators(data)
     }
 
     suspend fun videoDetail(bvid: String): VideoDetail = withContext(Dispatchers.IO) {
@@ -106,18 +294,75 @@ class BilibiliApi(
         mapReplies(data)
     }
 
+    private suspend fun getSignedDataObject(
+        path: String,
+        query: Map<String, String> = emptyMap(),
+        referer: String = DEFAULT_REFERER,
+    ): JsonObject = withContext(Dispatchers.IO) {
+        ensureBuvid3()
+        val firstKeys = wbiSigner.currentKeysOrNull() ?: fetchWbiKeysQuietly()
+        val firstParams = if (firstKeys != null) wbiSigner.sign(query, firstKeys) else query
+        try {
+            val root = execute(path, firstParams, referer = referer, requireSuccess = true)
+            root["data"] as? JsonObject ?: throw BilibiliApiException("接口没有返回数据")
+        } catch (error: BilibiliApiException) {
+            if (error.code != -352 && error.code != -403) throw error
+            wbiSigner.invalidateKeys()
+            val refreshedKeys = fetchWbiKeysQuietly() ?: throw error
+            val retriedParams = wbiSigner.sign(query, refreshedKeys)
+            val root = execute(path, retriedParams, referer = referer, requireSuccess = true)
+            root["data"] as? JsonObject ?: throw BilibiliApiException("接口没有返回数据")
+        }
+    }
+
     private suspend fun getDataObject(
         path: String,
         query: Map<String, String> = emptyMap(),
+        referer: String = DEFAULT_REFERER,
     ): JsonObject = withContext(Dispatchers.IO) {
-        val root = execute(path, query, requireSuccess = true)
+        val root = execute(path, query, referer = referer, requireSuccess = true)
         root["data"] as? JsonObject
             ?: throw BilibiliApiException("接口没有返回数据")
+    }
+
+    private fun fetchWbiKeysQuietly(): WbiKeys? = runCatching {
+        val payload = execute("x/web-interface/nav")
+        val navData = mapNav(payload["data"]?.jsonObject ?: JsonObject(emptyMap()))
+        wbiSigner.updateFromNav(navData)
+    }.getOrNull()
+
+    private fun ensureBuvid3() {
+        if (buvidChecked || wbiSigner.buvid3.isNotBlank()) return
+        buvidChecked = true
+        val existing = runCatching {
+            client.cookieJar.loadForRequest(BILIBILI_API_BASE)
+                .firstOrNull { it.name == "buvid3" && it.value.isNotBlank() }
+                ?.value
+        }.getOrNull()
+        if (!existing.isNullOrBlank()) {
+            wbiSigner.updateBuvid3(existing)
+            return
+        }
+        runCatching {
+            val payload = execute("x/frontend/finger/spi")
+            val b3 = payload["data"]?.jsonObject?.get("b_3")?.jsonPrimitive?.contentOrNull.orEmpty()
+            if (b3.isNotBlank()) {
+                wbiSigner.updateBuvid3(b3)
+                val cookie = Cookie.Builder()
+                    .name("buvid3")
+                    .value(b3)
+                    .domain("bilibili.com")
+                    .path("/")
+                    .build()
+                client.cookieJar.saveFromResponse(BILIBILI_API_BASE, listOf(cookie))
+            }
+        }
     }
 
     private fun execute(
         path: String,
         query: Map<String, String> = emptyMap(),
+        referer: String = DEFAULT_REFERER,
         requireSuccess: Boolean = false,
     ): JsonObject {
         val url = HttpUrl.Builder()
@@ -129,7 +374,7 @@ class BilibiliApi(
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", USER_AGENT)
-            .header("Referer", "https://www.bilibili.com/")
+            .header("Referer", referer)
             .header("Accept", "application/json")
             .build()
 
@@ -163,8 +408,9 @@ class BilibiliApi(
 
     companion object {
         const val USER_AGENT =
-            "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 " +
-                "(KHTML, like Gecko) Chrome/122.0 Mobile Safari/537.36"
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+                "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        private const val DEFAULT_REFERER = "https://www.bilibili.com/"
+        private val BILIBILI_API_BASE = "https://api.bilibili.com/".toHttpUrl()
     }
 }
-

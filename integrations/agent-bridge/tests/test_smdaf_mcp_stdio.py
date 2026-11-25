@@ -11,11 +11,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
+SOURCE_ROOT = Path(__file__).resolve().parents[1] / "src"
+sys.path.insert(0, str(SOURCE_ROOT))
+
 import smdaf_mcp_stdio
 
 
 Responder = Callable[[dict[str, Any]], tuple[int, str, str]]
-SCRIPT = Path(__file__).with_name("smdaf_mcp_stdio.py")
+SCRIPT = SOURCE_ROOT / "smdaf_mcp_stdio.py"
 
 
 @contextlib.contextmanager

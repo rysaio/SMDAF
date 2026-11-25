@@ -17,6 +17,8 @@ data class NavData(
     val uname: String = "",
     val mid: Long = 0,
     val face: String = "",
+    val wbiImgUrl: String = "",
+    val wbiSubUrl: String = "",
 )
 
 @Serializable
@@ -62,6 +64,14 @@ data class OwnerDto(
     val face: String = "",
 )
 
+@kotlinx.serialization.Serializable
+data class AuthorProfileDto(
+    val mid: Long = 0,
+    val name: String = "",
+    val face: String = "",
+    val sign: String = "",
+)
+
 @Serializable
 data class ReplyData(
     val replies: List<ReplyDto>? = null,
@@ -92,5 +102,7 @@ class BilibiliApiException(
     cause: Throwable? = null,
 ) : Exception(message, cause)
 
-class LoginRequiredException : Exception("登录后才会显示关注更新")
+class LoginRequiredException(
+    message: String = "登录后才会显示关注更新",
+) : Exception(message)
 

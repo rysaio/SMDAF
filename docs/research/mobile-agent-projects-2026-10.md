@@ -6,7 +6,7 @@
 
 **可以在手机上独立使用 SMDAF。** 现有播放、搜索和评论 AI 已在 Android 应用内执行，AI 请求由手机直接发到配置的模型服务。自然语言操作还需加入应用内 Agent 循环。手机运行 Agent、云端完成模型推理，就能让电脑只承担开发调试。
 
-本项目依据：[应用依赖组装](../../app/src/main/java/com/smdaf/app/di/AppContainer.kt)、[AI 请求实现](../../app/src/main/java/com/smdaf/app/data/ai/AiCommentSummarizer.kt)。现有 Debug APK 已构建，登录、播放与 AI 的实际体验继续以真机验收为准。
+本项目依据：[应用依赖组装](../../app/src/main/java/com/smdaf/app/di/AppContainer.kt)、[AI 请求实现](../../app/src/main/java/com/smdaf/app/data/ai/AiCommentSummarizer.kt)。现有 Debug APK 已构建。
 
 ## 最近的“DeepSeek 刷 B 站”怎样实现
 
@@ -40,7 +40,7 @@
 
 ## 怎么用到 SMDAF
 
-短期可用 DSHBox 或 Operit 尝试调用 SMDAF 的 `http://127.0.0.1:8747/mcp`，携带设置页 Token；REST `/v1/tools/call` 也可用于验证。两个应用同机运行，直接访问手机回环地址，省去电脑端 `adb forward`。这是基于现有协议提出的接入方案，下一步用真机确认客户端传输支持和后台切换。
+短期可用 DSHBox 或 Operit 尝试调用 SMDAF 的 `http://127.0.0.1:8747/mcp`，携带设置页 Token；REST `/v1/tools/call` 也可用于验证。两个应用同机运行，直接访问手机回环地址，省去电脑端 `adb forward`。这是基于当时协议提出的接入方案。
 
 日常版本讨论过在 SMDAF 增加对话入口和 Kotlin `AgentRunner`，但当前产品已按
 ADR-0007 暂停 Agent 并移除生产操作 Provider。未来恢复前必须先完成独立宿主接口和
@@ -49,6 +49,4 @@ ADR-0007 暂停 Agent 并移除生产操作 Provider。未来恢复前必须先�
 刷 B 站项目值得移植的经验是**先轻读、再按需深读**：先看关注更新的标题与简介，用户选中后读取带时间戳字幕，必要时补几张画面。字幕工具是当前内容理解的优先增量。保存 BV 号和简短任务记录，可以复用已经读过的内容；评论沿用用户显式请求的入口。
 
 前台交互先用协程完成。以后增加每日关注摘要时，可用 [WorkManager](https://developer.android.com/develop/background-work/background-tasks/persistent/getting-started/define-work)安排周期任务：最短周期 15 分钟，执行时间由系统调度。跨应用持续任务再按具体用途采用[前台服务](https://developer.android.com/develop/background-work/services/fgs)，配合可见通知。
-
-真机验收可以直接关闭电脑，在手机输入“找出今天关注里提到 Kotlin 的视频并打开第一条”，检查登录、工具调用与播放，再显式请求评论提炼。本次完成源码与文档调研，端到端运行留给这一步验证。
 

@@ -1,22 +1,40 @@
 package com.smdaf.app
 
+import android.content.res.Configuration
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import com.smdaf.app.SmdafApp
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.smdaf.app.domain.SmdafSettings
+import com.smdaf.app.ui.applyPreferredHighRefreshRate
 import com.smdaf.app.ui.theme.SmdafTheme
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        applyPreferredHighRefreshRate()
         val container = (application as SmdafApplication).container
         setContent {
-            SmdafTheme {
+            val settings by container.settings.settings.collectAsStateWithLifecycle(
+                initialValue = SmdafSettings(),
+            )
+            SmdafTheme(fontScale = settings.fontScale) {
                 SmdafApp(container)
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        applyPreferredHighRefreshRate()
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        applyPreferredHighRefreshRate()
     }
 }
 

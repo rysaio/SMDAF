@@ -3,8 +3,10 @@ package com.smdaf.app.feature.settings
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.smdaf.app.core.security.SecretVault
+import com.smdaf.app.core.settings.SettingsStore
 import com.smdaf.app.data.bilibili.NavData
 import com.smdaf.app.di.AppContainer
+import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.SmdafSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -26,6 +28,11 @@ internal interface SettingsGateway {
     val hasAiKey: Boolean
 
     suspend fun saveAi(endpoint: String, model: String)
+    suspend fun setFontScale(fontScale: Float)
+    suspend fun setNotificationsEnabled(enabled: Boolean)
+    suspend fun setBackgroundPlayback(enabled: Boolean)
+    suspend fun setPlayerSingleLoop(enabled: Boolean)
+    suspend fun setPlayerAspectMode(mode: PlayerAspectMode)
     fun putAiKey(apiKey: String?)
 }
 
@@ -38,6 +45,26 @@ private class ContainerSettingsGateway(
 
     override suspend fun saveAi(endpoint: String, model: String) {
         container.settings.saveAi(endpoint, model)
+    }
+
+    override suspend fun setFontScale(fontScale: Float) {
+        container.settings.setFontScale(fontScale)
+    }
+
+    override suspend fun setNotificationsEnabled(enabled: Boolean) {
+        container.settings.setNotificationsEnabled(enabled)
+    }
+
+    override suspend fun setBackgroundPlayback(enabled: Boolean) {
+        container.settings.setBackgroundPlayback(enabled)
+    }
+
+    override suspend fun setPlayerSingleLoop(enabled: Boolean) {
+        container.settings.setPlayerSingleLoop(enabled)
+    }
+
+    override suspend fun setPlayerAspectMode(mode: PlayerAspectMode) {
+        container.settings.setPlayerAspectMode(mode)
     }
 
     override fun putAiKey(apiKey: String?) {
@@ -68,6 +95,53 @@ class SettingsViewModel internal constructor(
             }
         }
         refreshAccount()
+    }
+
+    fun updateFontScale(fontScale: Float) {
+        val clamped = fontScale.coerceIn(SettingsStore.MIN_FONT_SCALE, SettingsStore.MAX_FONT_SCALE)
+        updateSetting("字号配置保存失败") {
+            gateway.setFontScale(clamped)
+        }
+    }
+
+    fun setNotificationsEnabled(enabled: Boolean) {
+        updateSetting("通知设置保存失败") {
+            gateway.setNotificationsEnabled(enabled)
+        }
+    }
+
+    fun setBackgroundPlayback(enabled: Boolean) {
+        updateSetting("后台播放设置保存失败") {
+            gateway.setBackgroundPlayback(enabled)
+        }
+    }
+
+    fun setPlayerSingleLoop(enabled: Boolean) {
+        updateSetting("单集循环设置保存失败") {
+            gateway.setPlayerSingleLoop(enabled)
+        }
+    }
+
+    fun setPlayerAspectMode(mode: PlayerAspectMode) {
+        updateSetting("画面比例设置保存失败") {
+            gateway.setPlayerAspectMode(mode)
+        }
+    }
+
+    fun showMessage(text: String) {
+        mutableState.update { it.copy(message = text) }
+    }
+
+    private fun updateSetting(fallbackError: String, block: suspend () -> Unit) {
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (error: Exception) {
+                mutableState.update {
+                    it.copy(message = error.message ?: fallbackError)
+                }
+            }
+        }
     }
 
     fun saveAi(endpoint: String, model: String, apiKey: String) {

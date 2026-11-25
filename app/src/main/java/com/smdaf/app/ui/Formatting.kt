@@ -7,15 +7,20 @@ import java.util.Locale
 
 fun relativePublishedTime(epochSeconds: Long): String {
     if (epochSeconds <= 0) return "时间未知"
-    val seconds = (Instant.now().epochSecond - epochSeconds).coerceAtLeast(0)
+    val now = Instant.now()
+    val seconds = (now.epochSecond - epochSeconds).coerceAtLeast(0)
     return when {
         seconds < 60 -> "刚刚"
         seconds < 3_600 -> "${seconds / 60} 分钟前"
         seconds < 86_400 -> "${seconds / 3_600} 小时前"
         seconds < 604_800 -> "${seconds / 86_400} 天前"
-        else -> Instant.ofEpochSecond(epochSeconds)
-            .atZone(ZoneId.systemDefault())
-            .format(DateTimeFormatter.ofPattern("M月d日", Locale.SIMPLIFIED_CHINESE))
+        else -> {
+            val zone = ZoneId.systemDefault()
+            val targetDate = Instant.ofEpochSecond(epochSeconds).atZone(zone)
+            val currentYear = now.atZone(zone).year
+            val pattern = if (targetDate.year == currentYear) "M月d日" else "yyyy年M月d日"
+            targetDate.format(DateTimeFormatter.ofPattern(pattern, Locale.SIMPLIFIED_CHINESE))
+        }
     }
 }
 
@@ -30,3 +35,9 @@ private fun compactNumber(value: Double): String {
     return rounded.removeSuffix(".0")
 }
 
+/** 将 B 站图床原图转为与显示尺寸匹配的 WebP 缩略图，降低内存解码和网络耗时。 */
+fun biliThumbnailUrl(url: String, widthPx: Int, heightPx: Int): String {
+    if (url.isBlank() || widthPx <= 0 || heightPx <= 0) return url
+    if (".hdslb.com/" !in url || '@' in url || '?' in url) return url
+    return "$url@${widthPx}w_${heightPx}h_1c.webp"
+}

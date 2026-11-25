@@ -17,7 +17,7 @@
 
 1. 新增 ADR，明确独立宿主接口和权限模型。
 2. 禁止 Agent 直接依赖应用数据、导航、功能页或依赖注入。
-3. 通过生产零引用、Agent 零应用依赖和真机端口隔离测试。
+3. 通过生产零引用、Agent 零应用依赖和模拟器端口隔离测试。
 4. 重新评估是否需要独立 Gradle 模块。
 
 休眠协议设计仅见 [protocol.md](protocol.md) 与 [openapi.yaml](openapi.yaml)。

@@ -25,7 +25,7 @@
 
 - 不加载弹幕或相关推荐。
 - 不自动打开网页播放器作为失败兜底。
-- v0.1 不提供播放进度持久化、分 P 选择或手动清晰度切换。
+- 播放进度持久化与分 P 选择留待后续版本。
 - 不把未筛选评论发送给 AI。
 
 ## 验收场景
@@ -36,15 +36,15 @@
 - Given：视频详情和播放源可用。
 - When：用户打开视频并开始播放。
 - Then：页面展示详情和播放器；评论服务调用次数为 0；不出现弹幕或相关推荐请求。
-- 证据：`VideoViewModelTest.opening video loads detail and playback without comments`；真机网络断言待补。
+- 证据：`VideoViewModelTest.opening video loads detail and playback without comments`；模拟器网络断言待补。
 
-### AC-PD-02 选择最高可用播放源
+### AC-PD-02 自动与手动画质
 
 - 类型：主流程
-- Given：响应包含多个 DASH 视频高度和音频带宽。
+- Given：响应包含多个 DASH 编码、视频高度和音频带宽。
 - When：解析播放源。
-- Then：选择最高高度视频和最高带宽音频；标签显示实际高度；携带预期请求头。
-- 证据：`PlaybackSelectorTest.selects highest dash video and audio`、`PlaybackSelectorTest.uses quality id when dash height is absent`。
+- Then：Media3 根据设备能力和带宽选择音视频，画质菜单列出支持的档位。切换画质保留进度和倍速。缺少分段索引时使用兼容播放路径。
+- 证据：`PlaybackSelectorTest` 与[模拟器播放验证](../../delivery/stages/player-ui/verification.md)。
 
 ### AC-PD-03 回退渐进流并拒绝不安全 URL
 
@@ -62,6 +62,11 @@
 - Then：详情失败时不解析播放；播放失败时保留详情；评论服务均不被调用；页面不跳转网页播放器。
 - 证据：`VideoViewModelTest.detail failure stops playback and comments`、
   `VideoViewModelTest.playback failure keeps detail and skips comments`；设备限制提示待验。
+- 媒体失败时显示实际 HTTP 状态、网络或解码类别；音视频独立尝试备用地址。
+  “重试播放”重新解析地址，保留详情和已加载讨论。
+- 重试证据：`CdnRoutesTest`、
+  `VideoViewModelTest.playback retry refreshes url once and preserves loaded comments`；
+  模拟器记录见[播放验证](../../delivery/stages/playback-fix/verification.md)。
 
 ### AC-PD-05 点击讨论后才加载并筛选
 
@@ -95,4 +100,26 @@
 - Then：缺少配置或无可提炼内容时不发网络请求；服务错误和畸形响应返回稳定可读消息；Key 不出现在错误或日志中。
 - 证据：`AiCommentSummarizerTest` 的配置缺失、空评论、HTTP 错误与畸形响应测试；
   `VideoViewModelTest.duplicate summarize keeps one request`。
+
+### AC-PD-09 扁平播放控制与显隐
+
+- 类型：主流程
+- Given：视频已准备就绪。
+- When：用户单击画面、点击底部播放/暂停、拖动进度或选择倍速。
+- Then：单击切换控制层；播放中闲置 3 秒隐藏；暂停、拖动和倍速菜单展开时保持可见。
+  底部显示播放/暂停、时间、倍速与细进度，隐藏后底边保留 2dp 进度；中央在缓冲时显示小号指示。
+  拖动目标限制在有效时长内，松手才跳转；播放结束后底部按钮可重新播放。
+- 证据：`PlayerControlsStateTest` 覆盖显隐、拖动边界与松手状态；界面操作见
+  [播放器阶段验证](../../delivery/stages/player-ui/verification.md)。
+
+### AC-PD-10 播放器固定与返回
+
+- 类型：主流程
+- Given：视频详情已加载或正在加载、失败。
+- When：用户滚动详情、展开讨论或返回上一页。
+- Then：播放器固定在顶部，正文独立滚动；返回按钮位于播放器顶栏，加载与失败时仍可操作。
+  页面仅在正文展示标题，UP 主与发布时间共用一行。
+- 进入全屏时隐藏正文，返回键先退出全屏。全屏与内嵌共用进度、倍速和播放状态。画面两侧双击快退或快进 10 秒，中间双击暂停或继续。
+- 横滑预览时间，松手提交。上滑进入全屏，下滑退出，斜滑与系统返回边缘不触发播放跳转。临时时间提示限制在画面顶部的小区域内。
+- 证据：[播放器阶段验证](../../delivery/stages/player-ui/verification.md)。
 

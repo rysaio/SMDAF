@@ -8,6 +8,7 @@ data class SubscriptionVideo(
     val coverUrl: String,
     val publishedAtEpochSeconds: Long,
     val durationText: String,
+    val creatorAvatar: String = "",
 )
 
 data class SearchVideo(
@@ -19,6 +20,18 @@ data class SearchVideo(
     val durationText: String,
     val publishedAtEpochSeconds: Long,
     val viewCount: Long,
+)
+
+@kotlinx.serialization.Serializable
+data class LibraryVideo(
+    val bvid: String,
+    val title: String,
+    val creatorName: String,
+    val creatorId: Long,
+    val coverUrl: String,
+    val durationText: String = "",
+    val viewedAtEpochMillis: Long = 0,
+    val category: String = "",
 )
 
 data class VideoDetail(
@@ -70,9 +83,22 @@ data class CommentSummary(
     val providerLabel: String,
 )
 
+enum class PlayerAspectMode(val label: String) {
+    FIT("适应屏幕"),
+    FILL("铺满画面"),
+    RATIO_16_9("16:9"),
+    RATIO_4_3("4:3"),
+    STRETCH("拉伸填满"),
+}
+
 data class SmdafSettings(
     val aiEndpoint: String = "",
     val aiModel: String = "",
+    val fontScale: Float = 1f,
+    val notificationsEnabled: Boolean = true,
+    val backgroundPlayback: Boolean = false,
+    val playerSingleLoop: Boolean = false,
+    val playerAspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
 )
 
 data class FeedPage(

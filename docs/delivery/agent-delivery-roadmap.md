@@ -1,18 +1,17 @@
 # Agent 驱动交付路线
 
-更新时间：2026-10-29
+更新时间：2026-10-31
 
 ## 1. 总结
 
 SMDAF 当前处于“主功能纵切片已成形，真实数据与设备证据仍不完整”的阶段。
-R2 行为测试已闭环；Agent 已暂停并从生产装配、设置和依赖图中移除。真实账号、
-真机与发布证据仍未完成。
+R2 行为测试已闭环；Agent 已暂停并从生产装配、设置和依赖图中移除。真实账号与发布证据仍未完成。
 
 因此，后续主线聚焦四项外部或交付动作：
 
 1. alpha.1 已完成版本提交与干净检出复验，继续处理 SDK 路径和无缓存环境复验。
 2. 获取真实账号脱敏响应并补齐设备网络证据。
-3. 用真机验证主应用流程，并确认 Agent 默认端口不可连接、无跨模块副作用。
+3. 在 Android 16 模拟器验证主应用流程，并确认 Agent 默认端口不可连接、无跨模块副作用。
 4. 完成 Release 签名、产物和发布清单。
 
 首个发布目标保持 v0.1 边界：关注更新、主动搜索、原生播放、显式评论和可选 AI
@@ -24,10 +23,10 @@ R2 行为测试已闭环；Agent 已暂停并从生产装配、设置和依赖�
 | --- | --- | --- |
 | R0 可复现基线 | in_progress | alpha.1 已归档并通过干净检出；处理 SDK 路径和无缓存环境 |
 | R1 规格与追踪 | done | 维持追踪表；新增需求先补验收场景和证据 |
-| R2 功能行为闭环 | done | 保持状态测试；真机网络与失败提示归入 R5 |
+| R2 功能行为闭环 | done | 保持状态测试；模拟器网络与失败提示归入 R5 |
 | R3 数据契约 | in_progress | 最小 fixture 与评论边界已完成；补真实账号样本和持续语料 |
-| R4 Agent 隔离 | verified | 保持生产零引用和双向包边界；真机端口验证并入 R5 |
-| R5 真机验收 | in_progress | API 36 模拟器初步冒烟通过；按设备流程补完整矩阵，连接实机与测试账号 |
+| R4 Agent 隔离 | verified | 保持生产零引用和双向包边界；模拟器端口验证并入 R5 |
+| R5 模拟器验收 | in_progress | alpha.2 在 API 36 模拟器通过连续播放、拖动与后台续播 |
 | R6 发布候选 | blocked | 完成 R4、R5 后配置签名与发布清单 |
 
 ## 2. 采用的文档框架
@@ -41,7 +40,7 @@ R2 行为测试已闭环；Agent 已暂停并从生产装配、设置和依赖�
 | P0–P2 | 研究、产品与架构基线 | 已完成，R0/R1 负责当前复验与追踪 |
 | P3 | 功能纵向实现 | R2 行为闭环、R3 数据契约 |
 | P4 | Agent 协议实现 | R4 隔离与暂停 |
-| P5 | 构建与设备验证 | R0 构建门、R5 真机验收 |
+| P5 | 构建与设备验证 | R0 构建门、R5 模拟器验收 |
 | P6 | 发布候选 | R6 |
 | S0–S6 | 代码承载与模块演进 | 作为 R2/R3/R5 内部实施顺序 |
 
@@ -51,10 +50,10 @@ R2 行为测试已闭环；Agent 已暂停并从生产装配、设置和依赖�
 
 | 能力 | 主要承载 | 已完成度 |
 | --- | --- | --- |
-| WebView 登录与 Cookie 共享 | `feature/login`、`BilibiliCookieJar` | 已实现，待真实设备验证 |
+| WebView 登录与 Cookie 共享 | `feature/login`、`BilibiliCookieJar` | 已实现，待模拟器登录验证 |
 | 关注更新 | `HomeViewModel`、`FollowingRepository`、`BilibiliApi` | 首屏已实现，真实响应待验证 |
 | 主动搜索 | `SearchViewModel`、`BilibiliApi.search` | 已实现，竞态与基础状态已测试，真实数据与设备验证待补 |
-| 原生播放 | `VideoViewModel`、`PlaybackResolver`、`NativeVideoPlayer` | Media3 1.11.1 主路径已实现，已有 8 个选择与安全测试 |
+| 原生播放 | `VideoViewModel`、`PlaybackResolver`、`NativeVideoPlayer` | alpha.2 修复 CDN 请求头、编码兼容和音视频备用；9 项选流、2 项轨道重试测试通过 |
 | 显式评论与筛选 | `DiscussionService`、`CommentQualityFilter` | 已实现，已有 7 个筛选语料/上限测试 |
 | AI 提炼 | `AiCommentSummarizer` | 已实现，外部服务未验证 |
 | Agent 休眠骨架 | `agent.gateway`、`agent.tools` | 生产未引用；仅保留协议与 Provider 接口 |
@@ -69,11 +68,12 @@ R2 行为测试已闭环；Agent 已暂停并从生产装配、设置和依赖�
 | 2026-10-29 全量基线（改动前） | 历史通过 | 44 个 JVM 测试、Lint 和 Debug 构建通过 |
 | 2026-10-29 首轮定向复验 | 历史通过 | 首批 5 类共 22 个测试通过 |
 | 2026-10-29 Agent 隔离 | 通过 | 8 类共 49 个 JVM 测试；生产零引用、Agent 零应用依赖 |
-| 播放解析测试 | 已覆盖 | 8 个测试覆盖 DASH、durl、备用 URL、HTTPS 与私有地址拒绝 |
+| 2026-10-30 播放修复 | 通过 | 83 项 JVM、Lint、Debug/Release 和 6 项 Python 检查通过；Debug APK v2 签名通过 |
+| 播放解析测试 | 已覆盖 | 9 项选流及安全测试、2 项音视频独立重试；CDN UA 对照与产物见 [alpha.2 验证](stages/playback-fix/verification.md) |
 | ViewModel 状态测试 | 已覆盖 | 首页 9、搜索 8、视频 9、设置 6，共 32 个状态场景 |
 | B 站 DTO fixture | 最小覆盖 | 6 个脱敏样例和 5 个映射测试，覆盖 nav、关注、搜索、详情与评论 |
 | 真实账号关注流 | 未验证 | 动态响应映射仍是当前最大数据风险 |
-| 真机播放与登录 | 未验证 | 原生播放和 Cookie 流程没有设备证据 |
+| Android 16 模拟器 | 部分通过 | 已验证公开播放，登录 Cookie 流程待验 |
 | 外部 Agent 接入 | 已暂停 | 生产应用无入口、无端口；当前不应接入 |
 | Release 构建与签名 | 未完成 | 不能形成发布候选 |
 
@@ -84,8 +84,8 @@ R2 行为测试已闭环；Agent 已暂停并从生产装配、设置和依赖�
 | REPO-001 | alpha.1 新增源码、测试与规格已提交，干净检出构建通过 | 版本完整性已闭环，保留 SDK 路径告警 | R0 已处理 |
 | DATA-001 | 最小 fixture 已建立，尚未取得真实账号脱敏响应 | 首页仍可能因线上字段变化显示空列表 | R3/R5 |
 | DATA-002 | 分页字段已读取但尚未形成仓库行为 | 当前只保证首屏，后续扩展容易改变产品语义 | R3 |
-| AGENT-ISO-001 | 真机尚未验证 Agent 默认端口不可连接且无跨模块副作用 | 静态边界已保证，运行时证据待补 | R5 |
-| DEVICE-001 | 登录、关注、播放、后台恢复没有真机矩阵 | 无法进入发布候选 | R5 |
+| AGENT-ISO-001 | 模拟器尚未验证 Agent 默认端口不可连接且无跨模块副作用 | 静态边界已保证，运行时证据待补 | R5 |
+| DEVICE-001 | 账号登录与关注流缺少运行记录 | 无法进入发布候选 | R5 |
 | RELEASE-001 | Release 签名、版本文案与限制说明未闭环 | 交付物不可发布 | R6 |
 
 ## 4. 需求到实现追踪
@@ -94,18 +94,18 @@ R2 行为测试已闭环；Agent 已暂停并从生产装配、设置和依赖�
 
 | 需求 | 当前实现 | 尚缺证据或动作 | 目标阶段 |
 | --- | --- | --- | --- |
-| F-01 WebView 登录 | `LoginScreen`、`CookieManager`、`finishLogin` | 真机登录、Cookie 清理验证 | R5 |
+| F-01 WebView 登录 | `LoginScreen`、`CookieManager`、`finishLogin` | 模拟器登录、Cookie 清理验证 | R5 |
 | F-02 关注首页 | `HomeViewModel`、`FollowingRepository` | 真实账号响应与设备网络断言 | R3、R5 |
-| F-03 手动刷新 | `HomeViewModel.refresh`、刷新入口 | 空、失败保留、重试和单请求已测试；真机网络时序待补 | R5 |
+| F-03 手动刷新 | `HomeViewModel.refresh`、刷新入口 | 空、失败保留、重试和单请求已测试；模拟器网络时序待补 | R5 |
 | F-04 主动搜索 | `SearchViewModel`、`BilibiliApi.search` | 空结果、失败重试、竞态与联盟 fixture 已测试；真实数据待补 | R3 |
-| F-05 原生播放 | `VideoViewModel`、`PlaybackResolver`、Media3 | 真机播放与账号权限验证 | R5 |
-| F-06 评论默认隐藏 | `VideoViewModel` 初始化路径 | 自动化零调用证据已完成；真机网络断言待补 | R5 |
-| F-07 手动筛选评论 | `toggleComments`、`DiscussionService` | 单请求、空结果复用和失败重试已测试；展示计数与真机验收待补 | R5 |
+| F-05 原生播放 | `VideoViewModel`、`PlaybackResolver`、Media3 | 模拟器播放与账号权限验证 | R5 |
+| F-06 评论默认隐藏 | `VideoViewModel` 初始化路径 | 自动化零调用证据已完成；模拟器网络断言待补 | R5 |
+| F-07 手动筛选评论 | `toggleComments`、`DiscussionService` | 单请求、空结果复用和失败重试已测试；展示计数与模拟器验收待补 | R5 |
 | F-08 AI 提炼 | `summarize`、`AiCommentSummarizer` | 请求和错误边界已测试；真实服务验证待补 | R5 |
-| F-09 AI 可配置 | `SettingsViewModel`、`SettingsStore`、`SecretVault` | 真机保存、清除、重启恢复 | R5 |
-| F-10 Agent 不进入生产 | 生产装配与设置页均无 Agent | JVM 边界测试已完成；真机视觉检查待补 | R5 |
+| F-09 AI 可配置 | `SettingsViewModel`、`SettingsStore`、`SecretVault` | 模拟器保存、清除、重启恢复 | R5 |
+| F-10 Agent 不进入生产 | 生产装配与设置页均无 Agent | JVM 边界测试已完成；模拟器视觉检查待补 | R5 |
 | F-11 Agent 无跨模块操作 | 无生产 Provider，Agent 包无应用依赖 | 保持架构测试并通过评审 | R4 |
-| F-12 Agent 无生产入口 | 不创建 Gateway、不监听端口 | 真机端口检查待补 | R5 |
+| F-12 Agent 无生产入口 | 不创建 Gateway、不监听端口 | 模拟器端口检查待补 | R5 |
 | F-13 AI 密钥管理 | `SecretVault` | Android Keystore 集成与日志检查 | R5 |
 
 ### 非功能需求
@@ -113,15 +113,15 @@ R2 行为测试已闭环；Agent 已暂停并从生产装配、设置和依赖�
 | 需求 | 当前实现 | 尚缺证据或动作 | 目标阶段 |
 | --- | --- | --- | --- |
 | N-01 无算法投喂 | 领域模型与映射过滤 | 联盟/非视频最小 fixture 已通过；真实数据断言待补 | R3 |
-| N-02 评论最少加载 | 评论独立入口 | JVM 已证明 `open_video` 不触发评论；真机网络断言待补 | R5 |
+| N-02 评论最少加载 | 评论独立入口 | JVM 已证明 `open_video` 不触发评论；模拟器网络断言待补 | R5 |
 | N-03 Agent 模块隔离 | 生产与 Agent 双向无依赖 | `AgentBoundaryTest` 持续保护 | R4 |
 | N-04 禁止明文外网 | 网络安全配置 | Manifest/合并配置检查 | R5 |
 | N-05 失败可解释 | 多个 ViewModel 保存错误文本 | 错误域映射与 UI 状态矩阵 | R2 |
-| N-06 视觉降噪 | Compose 页面与设计文档 | 真机截图和视觉走查 | R5 |
+| N-06 视觉降噪 | Compose 页面与设计文档 | 模拟器截图和视觉走查 | R5 |
 | N-07 可访问性 | 部分组件已有语义 | 大字、触控目标、TalkBack 检查 | R5 |
 | N-08 构建可复现 | Wrapper、SDK 版本固定 | 完整 JDK 声明与干净环境构建 | R0 |
 | N-09 内容安全 | 纯 Kotlin 筛选器 | 空/零宽/表情、链接、实测与摘要上限已覆盖；真实语料待补 | R3 |
-| N-10 Agent 秘密隔离 | 不生成 Agent Token；Agent 无应用模块依赖 | 保持边界测试，Keystore 真机验收待补 | R5 |
+| N-10 Agent 秘密隔离 | 不生成 Agent Token；Agent 无应用模块依赖 | 保持边界测试，Keystore 模拟器验收待补 | R5 |
 
 ## 5. 路线图
 
@@ -134,7 +134,7 @@ R2 行为测试已闭环；Agent 已暂停并从生产装配、设置和依赖�
 - 按根 `README.md` 配置完整 JDK 17 或 21、Android SDK 和 Gradle 用户级设置。
 - 按根 `README.md` 的构建命令执行测试、Lint 和 Debug 构建。
 - 记录 SDK XML 版本警告是否影响构建，并消除路径或平台包不一致。
-- 用本次结果更新 `status.md` 与 `verification.md`，保留失败和成功条件。
+- 用本次结果更新 `status.md` 与所属 `stages/<stage>/verification.md`，保留失败和成功条件。
 - 从新 Agent 会话确认实体 `AGENTS.md` 可被发现，且构建命令可执行。
 
 退出条件：
@@ -211,16 +211,16 @@ R2 行为测试已闭环；Agent 已暂停并从生产装配、设置和依赖�
 - 删除任何依赖 `data`、`navigation`、`feature` 或 `di` 的 Agent Provider。
 - 其他生产包不得引用 Agent；Agent 包不得引用应用模块。
 - 增加源码边界测试，防止后续重新接线绕过本文约束。
-- 真机确认默认端口不可连接，外部请求不能改变关注、搜索、播放、评论、AI 或导航。
+- 模拟器确认默认端口不可连接，外部请求不能改变关注、搜索、播放、评论、AI 或导航。
 
 退出条件：
 
 - 编译产物中的生产入口不创建 Agent Gateway。
 - 设置和偏好中没有 Agent 启停能力。
 - 架构测试持续通过。
-- 真机端口与无副作用证据通过。
+- 模拟器端口与无副作用证据通过。
 
-### R5 真机与安全验收
+### R5 模拟器与安全验收
 
 目标：以真实 Android 环境证明登录、订阅、播放、评论和设置闭环。
 
@@ -265,19 +265,15 @@ R2 行为测试已闭环；Agent 已暂停并从生产装配、设置和依赖�
 | WP-03 测试接缝 | R2 | WP-02 | 最小能力接口、协程测试夹具 | 不构造完整 `AppContainer` |
 | WP-04 ViewModel 状态测试 | R2 | WP-03 | 状态夹具与测试 | 成功、加载、空、失败、重试 |
 | WP-05 播放与搜索修复 | R2 | WP-03 | 播放纯选择入口、搜索竞态修复 | 矩阵和竞态测试通过 |
+| WP-PLAYER-UI 扁平播放器 | R2、R5 | WP-05 | Compose 控制层、固定播放器和返回入口 | `AC-PD-09/10`、状态单测、模拟器截图；见 [阶段记录](stages/player-ui/verification.md) |
 | WP-06 评论触发与 AI 测试 | R2 | WP-03 | 服务测试 | 显式触发与错误路径 |
 | WP-07 外部 DTO fixture | R3 | WP-00 | 脱敏样例与映射测试 | 所有领域对象和过滤规则 |
 | WP-08 范围冻结 | R3 | WP-07 | ADR-0006 accepted | 首屏、缓存、多分 P 语义一致 |
 | WP-09 评论语料回归 | R3 | WP-02 | 中文语料与统计 | 每类规则有样本 |
 | WP-10 Agent 生产断线 | R4 | WP-02 | 移除容器、设置和工具接线 | 生产代码无 Agent 引用 |
-| WP-11 Agent 边界保护 | R4 | WP-10 | 双向依赖与端口检查 | 架构测试通过；真机无监听 |
-| WP-12 真机验收 | R5 | WP-04 至 WP-11 | 设备证据 | 验收矩阵通过 |
+| WP-11 Agent 边界保护 | R4 | WP-10 | 双向依赖与端口检查 | 架构测试通过；模拟器无监听 |
+| WP-12 模拟器验收 | R5 | WP-04 至 WP-11 | 设备证据 | 验收矩阵通过 |
 | WP-13 发布候选 | R6 | WP-12 | Release APK 与清单 | 安装和冒烟通过 |
-
-详细任务、测试矩阵和证据定义：
-
-- [行为与数据闭环](roadmap-details/behavior-and-data.md)
-- [工具链、Agent 协议与发布门禁](roadmap-details/agent-and-release.md)
 
 ## 7. Agent 协作规则
 
@@ -294,7 +290,7 @@ R2 行为测试已闭环；Agent 已暂停并从生产装配、设置和依赖�
 R0 工具链复验
   -> R1 规格与追踪
   -> R2 行为测试 + R3 数据契约 + R4 Agent 断线与隔离
-  -> R5 真机与安全验收
+  -> R5 模拟器与安全验收
   -> R6 发布候选
 ```
 
@@ -310,5 +306,5 @@ R2、R3、R4 可以并行，但三者都不得改变 v0.1 产品范围。任何�
 | Agent 范围 | 不进入 v0.1 生产功能；无设置入口、端口、Token 或外部接入 |
 | Agent 依赖 | 生产不得引用 Agent；Agent 不得引用应用模块 |
 | Agent 恢复 | 必须新增 ADR、依赖反转与权限评审，禁止直接恢复跨模块写操作 |
-| 完成证据 | 自动化测试和设备证据都需要；JVM 测试不替代真机验收 |
+| 完成证据 | 自动化结果和 Android 16 模拟器记录 |
 

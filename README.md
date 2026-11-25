@@ -13,7 +13,7 @@ SMDAF 不展示算法推荐、热搜、排行榜、直播、分区或相关推�
 - 登录后首页只请求关注动态中的视频更新。
 - 搜索页最初为空，提交关键词后才请求视频搜索结果。
 - 搜索结果与关注流在映射层丢弃相关推荐字段和联盟推广结果。
-- 原生 DASH/渐进流播放，不加载弹幕、广告 UI 或相关推荐列表。
+- 原生 DASH 自适应与渐进流播放，支持画质、倍速、全屏及双击快进快退。
 - 评论默认不请求；手动展开后显示经本地规则筛选的评论。
 - 可选 OpenAI 兼容 AI 服务，对筛选后的评论生成结构化提炼。
 - B 站 Cookie 由系统 WebView 管理；AI 密钥由 Android Keystore 加密。
@@ -24,20 +24,15 @@ SMDAF 不展示算法推荐、热搜、排行榜、直播、分区或相关推�
 支持 Windows 11、PowerShell 7、完整 JDK 17/21、Android Platform 36、Build Tools
 36.0.0 和 Python 3。
 
-JDK 由用户级 `%USERPROFILE%\.gradle\gradle.properties` 指定给 Gradle daemon：
+构建 JDK 由项目根 `gradle.properties` 指定给 Gradle daemon：
 
 ```properties
 org.gradle.java.home=<完整 JDK 目录，使用正斜杠>
 ```
 
-当前 PowerShell 的 `JAVA_HOME` 也必须指向同一套 JDK 17/21；Wrapper 启动器不会
-只依据 `org.gradle.java.home` 切换自身 JVM。临时设置示例：
-
-```powershell
-$env:JAVA_HOME = '<完整 JDK 目录>'
-$env:Path = "$env:JAVA_HOME\bin;$env:Path"
-java -version
-```
+Windows 用户级 `JAVA_HOME` 默认指向同一套 JDK 21，Gradle Wrapper 启动器直接使用该值。
+`org.gradle.java.home` 负责 Gradle daemon，`JAVA_HOME` 负责启动器。
+修改用户环境变量后，重新打开终端或 Codex，让新进程继承配置；随后直接执行项目命令。
 
 Android SDK 由项目 `local.properties` 指定：
 
@@ -45,14 +40,35 @@ Android SDK 由项目 `local.properties` 指定：
 sdk.dir=<Android SDK 目录>
 ```
 
-确认 `JAVA_HOME` 指向完整 JDK 后，执行：
+执行：
 
 ```powershell
-.\gradlew.bat :app:testDebugUnitTest :app:lintDebug :app:assembleDebug --offline --console=plain
+.\scripts\test\check.ps1 -Offline
 ```
 
-依赖缓存不完整或新增依赖时去掉 `--offline`。Debug APK 输出到
-`app/build/outputs/apk/debug/app-debug.apk`。
+该入口执行 JVM 测试、Lint、Debug/Release 构建和 Python 适配器测试。
+依赖缓存不完整或新增依赖时省略 `-Offline`。单独构建仍使用根 Gradle Wrapper：
+
+```powershell
+.\gradlew.bat :app:assembleDebug --offline --console=plain
+```
+
+Debug APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。
+本机 Gradle 路径、设备记录和产物归档参数见 [脚本说明](scripts/README.md)。
+
+## 项目布局
+
+| 目录 | 职责 |
+| --- | --- |
+| `app/src/main`、`app/src/test` | Android 实现、JVM 测试与脱敏 fixture |
+| `integrations` | 外部适配器及其专属测试 |
+| `scripts` | 工程验证、设备记录与产物归档 |
+| `docs` | 产品、架构、交付、调研与决策 |
+| `artifacts/<version>` | 本地交付产物 |
+| `tools`、`.tmp` | 本机工具链与按用途组织的临时文件 |
+
+包职责和依赖方向见 [项目结构](docs/architecture/structure.md)。
+设备证据归入 `docs/delivery/stages/<stage>/evidence/<run>`，原始记录保持 Git 忽略。
 
 ## Agent 功能状态
 
@@ -68,9 +84,11 @@ Agent 代码仅作为隔离的休眠实现保留，不属于当前生产功能�
 
 文档入口与规格、任务、测试、工程标准见 [docs/README.md](docs/README.md)。
 
-当前内部验证版本：`0.1.0-alpha.1`。版本记录见 [CHANGELOG.md](CHANGELOG.md)，
+当前工作区修复版：`0.1.0-alpha.2`，安装包与模拟器记录见
+[播放修复验证](docs/delivery/stages/playback-fix/verification.md)。
+已归档基线为 `0.1.0-alpha.1`。版本记录见 [CHANGELOG.md](CHANGELOG.md)，
 归档步骤见 [版本流程](docs/delivery/version-workflow.md)，设备测试见
-[模拟器到实机验证流程](docs/delivery/device-validation.md)。
+[Android 16 模拟器验证](docs/delivery/emulator-validation.md)。
 
 ## 重要限制
 

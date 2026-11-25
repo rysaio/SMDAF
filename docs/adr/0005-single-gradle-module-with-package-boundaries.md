@@ -15,4 +15,4 @@ v0.1 保持单一 `:app` Gradle 模块，以 `core`、`domain`、`data`、`featu
 `domain` 保持纯 Kotlin，`feature` 使用共享 `ui`，`di` 作为主应用组合根。
 `agent` 休眠且不与应用模块互相依赖。包边界需要持续审查；当出现独立团队、
 第二宿主、独立测试或可量化构建收益时，再按稳定边界提取 Gradle 模块。具体承载见
-`docs/architecture/module-map.md` 和 `docs/architecture/structure.md`。
+[项目结构](../architecture/structure.md)。

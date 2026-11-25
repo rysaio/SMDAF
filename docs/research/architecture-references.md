@@ -36,7 +36,7 @@
 
 ## 对照当前工程
 
-当前 `settings.gradle.kts` 只包含 `:app`；`app/src/main/java/com/smdaf/app` 已经按 `core`、`domain`、`data.*`、`feature.*`、`agent`、`navigation`、`ui` 划分。`app/build.gradle.kts` 集中声明 Compose、Media3、OkHttp、DataStore、WebKit 与测试依赖。现有 `docs/architecture/module-map.md` 已定义依赖方向和拆分条件，这与两个参考项目的增量演进方式一致。
+当前 `settings.gradle.kts` 只包含 `:app`；`app/src/main/java/com/smdaf/app` 已经按 `core`、`domain`、`data.*`、`feature.*`、`agent`、`navigation`、`ui` 划分。`app/build.gradle.kts` 集中声明 Compose、Media3、OkHttp、DataStore、WebKit 与测试依赖。[项目结构](../architecture/structure.md) 定义依赖方向和拆分条件，这与两个参考项目的增量演进方式一致。
 
 结合当前包名迁移，建议的承载关系保持如下形状：
 
@@ -78,9 +78,9 @@ app（组合根、Android 入口）
 | S1 纵切片 | 以 `Home`、`Search`、`Video`、`Settings` 为功能单元整理状态、事件和测试夹具 | 每个功能拥有 UI state、ViewModel 测试入口 |
 | S2 数据契约 | 固定 B 站 DTO fixture，冻结首屏、内存状态、退出清理和分页延期语义 | 映射回归集、范围决策 |
 | S3 观看与讨论 | 抽出播放源选择契约，沉淀评论筛选语料 | 播放矩阵、筛选回归集 |
-| S4 Agent 隔离 | 将 Agent 从生产容器、设置和依赖图中移除 | 双向边界测试、真机无端口证据 |
+| S4 Agent 隔离 | 将 Agent 从生产容器、设置和依赖图中移除 | 双向边界测试、模拟器无端口证据 |
 | S5 模块评估 | 完成包名迁移后，以构建时间、测试隔离和复用需求评估 `:core:model`、`:data:comments` 等提取面 | Gradle 依赖图、迁移评估记录 |
-| S6 设备发布 | 连接真机完成登录、播放、后台与 Release 验证；按需引入运行数据源变体 | 设备证据、发布候选、可重复演示 |
+| S6 设备发布 | 在 Android 16 模拟器验证登录、播放、后台与 Release 安装；按需引入运行数据源变体 | 设备证据、发布候选、可重复演示 |
 
 每一阶段沿着一个用户任务完成闭环，结构变化由可观测的测试、构建或复用收益驱动。
 

@@ -23,7 +23,7 @@
 - REST：`/v1/*`，统一 JSON envelope。
 - 工具发现：MCP `tools/list` 或 `GET /v1/tools`。
 - 工具调用：MCP `tools/call` 或 `POST /v1/tools/call`。
-- 通用 stdio 适配器：`integrations/agent-bridge/smdaf_mcp_stdio.py`。
+- 通用 stdio 适配器：`integrations/agent-bridge/src/smdaf_mcp_stdio.py`。
 
 ## 网络与鉴权
 

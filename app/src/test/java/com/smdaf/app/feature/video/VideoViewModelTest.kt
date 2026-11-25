@@ -1,14 +1,20 @@
 package com.smdaf.app.feature.video
 
+import com.smdaf.app.data.bilibili.LoginRequiredException
 import com.smdaf.app.data.bilibili.PlaybackSource
+import com.smdaf.app.data.bilibili.PlaybackPart
 import com.smdaf.app.domain.CommentFilterResult
 import com.smdaf.app.domain.CommentSummary
 import com.smdaf.app.domain.DiscussionComment
+import com.smdaf.app.domain.LibraryVideo
+import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.testing.MainDispatcherRule
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -37,7 +43,7 @@ class VideoViewModelTest {
         advanceUntilIdle()
 
         assertEquals("BV1TEST", viewModel.state.value.detail?.bvid)
-        assertEquals("https://video.invalid/stream.m4s", viewModel.state.value.playback?.videoUrl)
+        assertEquals(SOURCE, viewModel.state.value.playback)
         assertFalse(viewModel.state.value.loading)
         assertEquals(0, commentCalls)
     }
@@ -191,6 +197,50 @@ class VideoViewModelTest {
     }
 
     @Test
+    fun `playback retry refreshes url once and preserves loaded comments`() = runTest {
+        var detailCalls = 0
+        var playbackCalls = 0
+        var commentCalls = 0
+        val request = CompletableDeferred<PlaybackSource>()
+        val viewModel = viewModel(
+            loadDetail = {
+                detailCalls += 1
+                DETAIL
+            },
+            loadPlayback = {
+                playbackCalls += 1
+                if (playbackCalls == 1) throw IOException("旧地址不可用")
+                request.await()
+            },
+            loadComments = {
+                commentCalls += 1
+                CommentFilterResult(listOf(comment(1)), emptyList())
+            },
+        )
+        advanceUntilIdle()
+        viewModel.toggleComments()
+        advanceUntilIdle()
+
+        viewModel.retryPlayback()
+        viewModel.retryPlayback()
+        runCurrent()
+
+        assertTrue(viewModel.state.value.loading)
+        assertNull(viewModel.state.value.playbackError)
+        assertEquals(2, playbackCalls)
+        assertEquals(listOf(comment(1)), viewModel.state.value.comments)
+
+        request.complete(SOURCE)
+        advanceUntilIdle()
+
+        assertEquals(SOURCE, viewModel.state.value.playback)
+        assertFalse(viewModel.state.value.loading)
+        assertTrue(viewModel.state.value.commentsVisible)
+        assertEquals(1, detailCalls)
+        assertEquals(1, commentCalls)
+    }
+
+    @Test
     fun `duplicate summarize keeps one request`() = runTest {
         val request = CompletableDeferred<CommentSummary>()
         var summaryCalls = 0
@@ -243,6 +293,149 @@ class VideoViewModelTest {
         assertFalse(viewModel.state.value.loading)
     }
 
+    @Test
+    fun `loads and toggles creator follow state and surfaces login prompt`() = runTest {
+        val followStates = MutableStateFlow(emptyMap<Long, Boolean>())
+        var requireLogin = false
+        val viewModel = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() },
+            summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = followStates,
+            loadFollowState = { false },
+            setFollowing = { mid, follow ->
+                if (requireLogin) throw LoginRequiredException("请先登录 B 站")
+                followStates.value = mapOf(mid to follow)
+                follow
+            },
+        )
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.isFollowed)
+
+        viewModel.toggleFollow()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isFollowed)
+
+        requireLogin = true
+        viewModel.toggleFollow()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.followRequiresLogin)
+        assertEquals("请先登录 B 站", viewModel.state.value.followError)
+    }
+
+    @Test
+    fun `records history toggles favorite and syncs player settings`() = runTest {
+        val recorded = mutableListOf<LibraryVideo>()
+        val favored = MutableStateFlow(false)
+        val settings = MutableStateFlow(SmdafSettings())
+        val viewModel = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() },
+            summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, follow -> follow },
+            recordHistory = { recorded += it },
+            isFavoriteFlow = favored,
+            saveFavorite = { _, enabled -> favored.value = enabled },
+            settingsFlow = settings,
+            saveSingleLoop = { enabled -> settings.value = settings.value.copy(playerSingleLoop = enabled) },
+            saveAspectMode = { mode -> settings.value = settings.value.copy(playerAspectMode = mode) },
+            saveBackgroundPlayback = { enabled -> settings.value = settings.value.copy(backgroundPlayback = enabled) },
+        )
+
+        advanceUntilIdle()
+        assertEquals(1, recorded.size)
+        assertEquals("BV1TEST", recorded.single().bvid)
+        assertEquals("01:00", recorded.single().durationText)
+
+        viewModel.toggleFavorite()
+        viewModel.setSingleLoop(true)
+        viewModel.setAspectMode(PlayerAspectMode.FILL)
+        viewModel.setBackgroundPlayback(true)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.isFavorite)
+        assertTrue(favored.value)
+        assertTrue(viewModel.state.value.playerSingleLoop)
+        assertEquals(PlayerAspectMode.FILL, viewModel.state.value.playerAspectMode)
+        assertTrue(viewModel.state.value.backgroundPlayback)
+        assertTrue(settings.value.playerSingleLoop)
+        assertEquals(PlayerAspectMode.FILL, settings.value.playerAspectMode)
+        assertTrue(settings.value.backgroundPlayback)
+    }
+
+    @Test
+    fun `openComments is idempotent and keeps comments loaded`() = runTest {
+        var commentCalls = 0
+        val viewModel = viewModel(
+            loadComments = {
+                commentCalls += 1
+                CommentFilterResult(listOf(comment(1)), emptyList())
+            },
+        )
+        advanceUntilIdle()
+
+        viewModel.openComments()
+        advanceUntilIdle()
+        viewModel.openComments()
+        advanceUntilIdle()
+
+        assertEquals(1, commentCalls)
+        assertTrue(viewModel.state.value.commentsVisible)
+        assertTrue(viewModel.state.value.commentsLoaded)
+        assertEquals(1, viewModel.state.value.comments.size)
+    }
+
+    @Test
+    fun `toggles like independently from favorite and manages favorite category`() = runTest {
+        val liked = MutableStateFlow(false)
+        val favored = MutableStateFlow(false)
+        val favCategory = MutableStateFlow<String?>(null)
+        val categories = MutableStateFlow(listOf("教程"))
+        val viewModel = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() },
+            summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, follow -> follow },
+            isFavoriteFlow = favored,
+            saveFavoriteWithCategory = { _, enabled, cat ->
+                favored.value = enabled
+                favCategory.value = if (enabled) cat else null
+            },
+            isLikedFlow = liked,
+            saveLiked = { _, enabled -> liked.value = enabled },
+            favoriteCategoryFlow = favCategory,
+            favoriteCategoriesFlow = categories,
+            assignFavoriteCategoryAction = { _, cat -> favCategory.value = cat },
+            createCategoryAction = { name -> categories.value = (categories.value + name).distinct() },
+        )
+        advanceUntilIdle()
+
+        viewModel.toggleLike()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isLiked)
+        assertFalse(viewModel.state.value.isFavorite)
+
+        viewModel.createAndSelectCategory("音乐")
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.isFavorite)
+        assertEquals("音乐", viewModel.state.value.favoriteCategory)
+        assertTrue("音乐" in viewModel.state.value.availableCategories)
+
+        viewModel.selectFavoriteCategory("教程")
+        advanceUntilIdle()
+        assertEquals("教程", viewModel.state.value.favoriteCategory)
+    }
+
     private fun viewModel(
         loadDetail: suspend (String) -> VideoDetail = { DETAIL },
         loadPlayback: suspend (VideoDetail) -> PlaybackSource = { SOURCE },
@@ -283,12 +476,9 @@ class VideoViewModelTest {
             coverUrl = "",
         )
 
-        val SOURCE = PlaybackSource(
-            videoUrl = "https://video.invalid/stream.m4s",
-            audioUrl = null,
-            fallbackVideoUrls = emptyList(),
+        val SOURCE = PlaybackSource.Progressive(
+            parts = listOf(PlaybackPart(listOf("https://video.invalid/stream.m4s"), 60_000)),
             qualityLabel = "720p",
-            headers = emptyMap(),
         )
     }
 }

@@ -1,11 +1,13 @@
 package com.smdaf.app.feature.search
 
+import com.smdaf.app.domain.SearchCreator
 import com.smdaf.app.domain.SearchVideo
 import com.smdaf.app.testing.MainDispatcherRule
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -21,6 +23,15 @@ import org.junit.Test
 class SearchViewModelTest {
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
+
+    @Test
+    fun `direct input recognizes BV numbers and video links only`() {
+        val bvid = "BV1GJ411x7h7"
+        assertEquals(bvid, videoBvid("  $bvid  "))
+        assertEquals(bvid, videoBvid("https://www.bilibili.com/video/$bvid/?from=search"))
+        assertNull(videoBvid("Kotlin $bvid"))
+        assertNull(videoBvid("https://other.invalid/video/$bvid"))
+    }
 
     @Test
     fun `typing does not request search`() = runTest {
@@ -180,6 +191,93 @@ class SearchViewModelTest {
         assertEquals("retry-result", viewModel.state.value.results.single().bvid)
         assertNull(viewModel.state.value.error)
         assertFalse(viewModel.state.value.loading)
+    }
+
+    @Test
+    fun `parses space urls and uid inputs for author direct entry`() {
+        assertEquals(123456L, authorMid("https://space.bilibili.com/123456/video"))
+        assertEquals(98765L, authorMid("uid:98765"))
+        assertEquals(98765L, authorMid("MID: 98765"))
+        assertNull(authorMid("https://other.invalid/123456"))
+        assertNull(authorMid("Compose"))
+    }
+
+    @Test
+    fun `unified search loads creators and videos in parallel and tolerates creator error`() = runTest {
+        var creatorCalls = 0
+        val viewModel = SearchViewModel(
+            searchVideos = { listOf(video("BV1VID")) },
+            searchCreators = { query ->
+                creatorCalls += 1
+                if (query == "failCreator") throw IOException("UP主接口波动")
+                listOf(
+                    SearchCreator(
+                        mid = 10001L,
+                        name = "$query UP",
+                        avatarUrl = "",
+                        sign = "",
+                        followerCount = 500L,
+                        videoCount = 10,
+                    ),
+                )
+            },
+        )
+
+        viewModel.onQueryChange("影视")
+        viewModel.search()
+        advanceUntilIdle()
+        assertEquals(1, creatorCalls)
+        assertEquals(10001L, viewModel.state.value.creatorResults.single().mid)
+        assertEquals("BV1VID", viewModel.state.value.results.single().bvid)
+
+        viewModel.onQueryChange("failCreator")
+        viewModel.search()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.creatorResults.isEmpty())
+        assertEquals("BV1VID", viewModel.state.value.results.single().bvid)
+        assertNull(viewModel.state.value.error)
+
+        val beforeTrigger = viewModel.state.value.focusTrigger
+        viewModel.requestInputFocus()
+        assertEquals(beforeTrigger + 1, viewModel.state.value.focusTrigger)
+    }
+
+    @Test
+    fun `records searches supports history search removal and clearing`() = runTest {
+        val history = MutableStateFlow(listOf("旧词"))
+        val searched = mutableListOf<String>()
+        val viewModel = SearchViewModel(
+            searchVideos = { query ->
+                searched += query
+                listOf(video("BV1"))
+            },
+            searchCreators = { emptyList() },
+            searchHistoryFlow = history,
+            recordSearchQuery = { q -> history.value = listOf(q) + history.value.filterNot { it == q } },
+            removeSearchQuery = { q -> history.value = history.value.filterNot { it == q } },
+            clearSearchQueries = { history.value = emptyList() },
+        )
+        advanceUntilIdle()
+        assertEquals(listOf("旧词"), viewModel.state.value.searchHistory)
+
+        viewModel.searchFromHistory("Compose")
+        advanceUntilIdle()
+        assertEquals("Compose", viewModel.state.value.query)
+        assertEquals(listOf("Compose"), searched)
+        assertEquals(listOf("Compose", "旧词"), viewModel.state.value.searchHistory)
+
+        viewModel.clearQuery()
+        assertEquals("", viewModel.state.value.query)
+        assertFalse(viewModel.state.value.hasSearched)
+        assertEquals(listOf("Compose", "旧词"), viewModel.state.value.searchHistory)
+
+        viewModel.removeSearchHistory("旧词")
+        advanceUntilIdle()
+        assertEquals(listOf("Compose"), viewModel.state.value.searchHistory)
+
+        viewModel.clearSearchHistory()
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.searchHistory.isEmpty())
     }
 
     private fun video(bvid: String) = SearchVideo(

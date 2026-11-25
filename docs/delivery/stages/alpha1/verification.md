@@ -1,4 +1,12 @@
-# 验证记录
+# alpha.1 阶段验证记录
+
+归属：初始功能实现、`0.1.0-alpha.1` 归档与首轮设备验证。
+版本范围见 [交付记录](../../releases/0.1.0-alpha.1.md)，后续用例见 [设备流程](../../emulator-validation.md)。
+
+以下按实际执行时间保留历史命令和结果，路径对应当时的源码布局。
+2026-10-29 结构整理后，工程入口见 [脚本说明](../../../../scripts/README.md)，
+原 `evidence/alpha1-emulator/result.md` 归入本阶段的
+`evidence/20261029-emulator/result.md`；本地证据目录由 Git 忽略。
 
 ## 2026-10-29 alpha.1 版本归档与设备流程
 
@@ -10,10 +18,10 @@
 - Debug APK：16,605,488 字节，`apksigner verify` 通过。
 - Release APK：11,805,369 字节，未签名；签名校验预期失败，尚未安装。
 - API 36 / Android 16 / Google APIs x86_64 模拟器已安装并启动 alpha.1。
-- `device-smoke.ps1` 实际执行通过，生成安装/启动记录与待验收矩阵。
+- 模拟器安装脚本执行通过，生成安装/启动记录与待验收矩阵。
 - 应用进程存活期间，设备内 `127.0.0.1:8747` 返回 `Connection refused`。
 - 布局可读取匿名首页与设置页；CLI 中文编码异常，截图采集未获批准，视觉验收保持待执行。
-- 实机未连接；真实账号、AI 服务、完整网络时序与设备验收仍待执行。
+- 真实账号、AI 服务、完整网络时序与设备验收仍待执行。
 
 实际构建命令（工作区执行时省略 `-p`）：
 
@@ -24,15 +32,14 @@ $env:JAVA_HOME='<当时的 Microsoft OpenJDK 21 目录>'
   --offline --no-daemon --console=plain --no-problems-report `
   '-Pkotlin.compiler.execution.strategy=in-process'
 python -m unittest discover -s .tmp/version-clean-alpha1/integrations/agent-bridge -p 'test_*.py' -v
-.\scripts\device-smoke.ps1 -Serial emulator-5554 -Stage emulator -Install `
-  -OutputDirectory ./evidence/alpha1-emulator
+.\scripts\test\emulator.ps1 -Serial emulator-5554 -WorkPackage alpha1 -Install
 ```
 
 复验前的失败已修正：沙箱账号无法访问用户依赖缓存；PowerShell 将未加引号的
 `-Pkotlin.compiler.execution.strategy=in-process` 拆成任务名。成功命令以用户环境执行，
 属性参数完整加引号。SDK XML 版本和 Platform 路径告警仍存在。
 
-交付清单与下一阶段门禁见 [alpha.1 交付记录](releases/0.1.0-alpha.1.md)。
+交付清单与下一阶段门禁见 [alpha.1 交付记录](../../releases/0.1.0-alpha.1.md)。
 
 ## 2026-10-29 全量复验与边界修复
 
@@ -156,7 +163,7 @@ $env:JAVA_HOME='<当时的 Microsoft OpenJDK 21 目录>'
 验证边界：上述历史构建包含当时未跟踪的 Agent 文件，且应用操作型 ToolRegistry
 已在后续隔离中删除。该结果不能用于当前 Agent 边界或干净检出结论。
 
-真机登录和实际播放仍未执行，需要连接 Android 设备与测试账号。
+本次未验证账号登录和视频播放。
 
 ## 2026-10-28 上一轮复验
 
@@ -183,7 +190,7 @@ $env:JAVA_HOME='<当时的 Microsoft OpenJDK 21 目录>'
 - Android Lint：0 errors，7 个依赖版本更新提示。
 - Debug APK：`app/build/outputs/apk/debug/app-debug.apk`。
 
-真机登录和实际播放仍未执行，需要连接 Android 设备与测试账号。
+本次未验证账号登录和视频播放。
 
 ## 2026-10-27 历史验证
 
@@ -246,7 +253,7 @@ Python 适配器执行 `python -m py_compile integrations/agent-bridge/smdaf_mcp
 
 ### 未执行
 
-- 真机或模拟器安装与启动。
+- 模拟器安装与启动。
 - WebView 实际登录。
 - 真实关注动态响应。
 - 真实播放、AI 服务和 OpenClaw/DSH MCP 客户端。

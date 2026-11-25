@@ -1,58 +1,99 @@
 package com.smdaf.app
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VisibilityThreshold
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.viewmodel.compose.viewModel
 import com.smdaf.app.di.AppContainer
-import com.smdaf.app.di.SimpleViewModelFactory
+import com.smdaf.app.feature.author.AuthorEntry
+import com.smdaf.app.feature.home.HomeEntry
 import com.smdaf.app.feature.home.HomeViewModel
+import com.smdaf.app.feature.home.rememberHomeViewModel
+import com.smdaf.app.feature.library.LibraryEntry
+import com.smdaf.app.feature.library.LibraryViewModel
+import com.smdaf.app.feature.library.rememberLibraryViewModel
+import com.smdaf.app.feature.login.LoginEntry
+import com.smdaf.app.feature.search.SearchEntry
 import com.smdaf.app.feature.search.SearchViewModel
+import com.smdaf.app.feature.search.rememberSearchViewModel
+import com.smdaf.app.feature.settings.SettingsEntry
 import com.smdaf.app.feature.settings.SettingsViewModel
-import com.smdaf.app.feature.video.VideoViewModel
+import com.smdaf.app.feature.settings.rememberSettingsViewModel
+import com.smdaf.app.feature.video.VideoEntry
 import com.smdaf.app.navigation.AppRoute
-import com.smdaf.app.feature.home.FollowingScreen
-import com.smdaf.app.feature.login.LoginScreen
-import com.smdaf.app.feature.search.SearchScreen
-import com.smdaf.app.feature.settings.SettingsScreen
-import com.smdaf.app.feature.video.VideoScreen
+
+private data class RouteSnapshot(
+    val route: AppRoute,
+    val depth: Int,
+)
+
+private const val NAV_SPRING_STIFFNESS = 460f
 
 @Composable
 fun SmdafApp(container: AppContainer) {
     val routes by container.navigator.routes.collectAsStateWithLifecycle()
     val current = routes.last()
-    val homeViewModel: HomeViewModel = viewModel(
-        key = "home",
-        factory = remember(container) { SimpleViewModelFactory { HomeViewModel(container) } },
-    )
-    val searchViewModel: SearchViewModel = viewModel(
-        key = "search",
-        factory = remember(container) { SimpleViewModelFactory { SearchViewModel(container) } },
-    )
-    val settingsViewModel: SettingsViewModel = viewModel(
-        key = "settings",
-        factory = remember(container) { SimpleViewModelFactory { SettingsViewModel(container) } },
-    )
+    val homeViewModel = rememberHomeViewModel(container)
+    val searchViewModel = rememberSearchViewModel(container)
+    val libraryViewModel = rememberLibraryViewModel(container)
+    val settingsViewModel = rememberSettingsViewModel(container)
 
     BackHandler(enabled = routes.size > 1) {
         container.navigator.back()
@@ -62,45 +103,120 @@ fun SmdafApp(container: AppContainer) {
         if (current == AppRoute.Settings) settingsViewModel.refreshAccount()
     }
 
-    when (current) {
-        is AppRoute.Video -> {
-            val videoViewModel: VideoViewModel = viewModel(
-                key = "video-${current.bvid}",
-                factory = remember(container, current.bvid) {
-                    SimpleViewModelFactory { VideoViewModel(container, current.bvid) }
-                },
-            )
-            VideoScreen(
-                viewModel = videoViewModel,
-                onBack = { container.navigator.back() },
-                onOpenSettings = { container.navigator.push(AppRoute.Settings) },
-            )
-        }
-        AppRoute.Login -> LoginScreen(
-            onClose = { container.navigator.back() },
-            onLoggedIn = {
-                container.finishLogin()
-                homeViewModel.onLoginCompleted()
-                container.navigator.back()
-            },
-        )
-        AppRoute.Settings -> SettingsScreen(
-            viewModel = settingsViewModel,
-            onBack = {
-                if (!container.navigator.back()) {
-                    container.navigator.selectRoot(AppRoute.Following)
+    val snapshot = RouteSnapshot(route = current, depth = routes.size)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        AnimatedContent(
+            targetState = snapshot,
+            contentKey = { item -> routeAnimationKey(item.route) },
+            transitionSpec = {
+                val navSpring = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = NAV_SPRING_STIFFNESS,
+                    visibilityThreshold = IntOffset.VisibilityThreshold,
+                )
+                val isPop = targetState.depth < initialState.depth
+                if (isPop) {
+                    val enter = slideInHorizontally(
+                        animationSpec = navSpring,
+                        initialOffsetX = { fullWidth -> -(fullWidth * 0.28f).toInt() },
+                    )
+                    val exit = slideOutHorizontally(
+                        animationSpec = navSpring,
+                        targetOffsetX = { fullWidth -> fullWidth },
+                    )
+                    enter.togetherWith(exit).apply {
+                        targetContentZIndex = targetState.depth.toFloat()
+                    }
+                } else if (targetState.depth > initialState.depth) {
+                    val enter = slideInHorizontally(
+                        animationSpec = navSpring,
+                        initialOffsetX = { fullWidth -> fullWidth },
+                    )
+                    val exit = slideOutHorizontally(
+                        animationSpec = navSpring,
+                        targetOffsetX = { fullWidth -> -(fullWidth * 0.28f).toInt() },
+                    )
+                    enter.togetherWith(exit).apply {
+                        targetContentZIndex = targetState.depth.toFloat()
+                    }
+                } else {
+                    EnterTransition.None togetherWith ExitTransition.None
                 }
             },
-            onLogin = container.navigator::openLogin,
-        )
-        AppRoute.Following, AppRoute.Search -> RootContent(
-            selected = current,
-            container = container,
-            homeViewModel = homeViewModel,
-            searchViewModel = searchViewModel,
-            settingsViewModel = settingsViewModel,
-        )
+            label = "app-push-pop-transition",
+        ) { target ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colorScheme.background),
+            ) {
+                when (val route = target.route) {
+                    is AppRoute.Video -> VideoEntry(
+                        container = container,
+                        bvid = route.bvid,
+                        blockedAuthorMid = route.blockedAuthorMid,
+                        initialCoverUrl = route.initialCoverUrl,
+                        onBack = { container.navigator.back() },
+                        onOpenAuthor = { mid, name, avatar ->
+                            container.navigator.openAuthor(mid, name, avatar)
+                        },
+                        onOpenSettings = { container.navigator.push(AppRoute.Settings) },
+                        onLogin = container.navigator::openLogin,
+                    )
+                    is AppRoute.Author -> AuthorEntry(
+                        container = container,
+                        mid = route.mid,
+                        initialName = route.initialName,
+                        initialAvatar = route.initialAvatar,
+                        isSelf = route.isSelf,
+                        onBack = { container.navigator.back() },
+                        onOpenVideo = container.navigator::openVideo,
+                        onLogin = container.navigator::openLogin,
+                    )
+                    AppRoute.Login -> LoginEntry(
+                        onClose = { container.navigator.back() },
+                        onLoggedIn = {
+                            container.finishLogin()
+                            homeViewModel.onLoginCompleted()
+                            libraryViewModel.refreshAccount()
+                            container.navigator.back()
+                        },
+                    )
+                    AppRoute.Settings -> SettingsEntry(
+                        viewModel = settingsViewModel,
+                        onBack = {
+                            if (!container.navigator.back()) {
+                                container.navigator.selectRoot(AppRoute.Following)
+                            }
+                        },
+                        onLogin = container.navigator::openLogin,
+                    )
+                    AppRoute.Following, AppRoute.Search, AppRoute.Library -> RootContent(
+                        selected = current.takeIf {
+                            it == AppRoute.Following || it == AppRoute.Search || it == AppRoute.Library
+                        } ?: route,
+                        container = container,
+                        homeViewModel = homeViewModel,
+                        searchViewModel = searchViewModel,
+                        libraryViewModel = libraryViewModel,
+                        settingsViewModel = settingsViewModel,
+                    )
+                }
+            }
+        }
     }
+}
+
+private fun routeAnimationKey(route: AppRoute): String = when (route) {
+    AppRoute.Following, AppRoute.Search, AppRoute.Library -> "root"
+    AppRoute.Settings -> "settings"
+    AppRoute.Login -> "login"
+    is AppRoute.Video -> "video-${route.bvid}"
+    is AppRoute.Author -> "author-${route.mid}-${route.isSelf}"
 }
 
 @Composable
@@ -109,57 +225,202 @@ private fun RootContent(
     container: AppContainer,
     homeViewModel: HomeViewModel,
     searchViewModel: SearchViewModel,
+    libraryViewModel: LibraryViewModel,
     settingsViewModel: SettingsViewModel,
 ) {
-    Scaffold(
-        modifier = Modifier.fillMaxSize(),
-        contentWindowInsets = WindowInsets.safeDrawing,
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(
-                    selected = selected == AppRoute.Following,
-                    onClick = { container.navigator.selectRoot(AppRoute.Following) },
-                    icon = { Icon(Icons.Default.Home, contentDescription = null) },
-                    label = { Text("关注") },
-                )
-                NavigationBarItem(
-                    selected = selected == AppRoute.Search,
-                    onClick = { container.navigator.selectRoot(AppRoute.Search) },
-                    icon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    label = { Text("搜索") },
+    val openSettings = {
+        settingsViewModel.refreshAccount()
+        container.navigator.push(AppRoute.Settings)
+    }
+    val isHomeExpanded by remember(homeViewModel, selected) {
+        homeViewModel.state
+            .map { selected == AppRoute.Following && it.expandedSectionKey != null }
+            .distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = false)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colorScheme.background),
+    ) {
+        if (selected == AppRoute.Following) {
+            Surface(
+                modifier = Modifier.fillMaxSize(),
+                color = MaterialTheme.colorScheme.background,
+            ) {
+                HomeEntry(
+                    viewModel = homeViewModel,
+                    contentPadding = PaddingValues(bottom = 55.dp),
+                    onOpenVideo = container.navigator::openVideo,
+                    onOpenAuthor = { mid, name, avatar ->
+                        container.navigator.openAuthor(mid, name, avatar)
+                    },
+                    onLogin = container.navigator::openLogin,
+                    onSettings = openSettings,
                 )
             }
-        },
-    ) { padding ->
-        Surface(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-            color = MaterialTheme.colorScheme.background,
+        } else {
+            Surface(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(
+                        WindowInsets.safeDrawing.only(
+                            WindowInsetsSides.Top + WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,
+                        ),
+                    )
+                    .padding(bottom = 54.5.dp),
+                color = MaterialTheme.colorScheme.background,
+            ) {
+                when (selected) {
+                    AppRoute.Search -> SearchEntry(
+                        viewModel = searchViewModel,
+                        contentPadding = PaddingValues(0.dp),
+                        onOpenVideo = container.navigator::openVideo,
+                        onOpenAuthor = { mid, name, avatar ->
+                            container.navigator.openAuthor(mid, name, avatar)
+                        },
+                    )
+                    else -> LibraryEntry(
+                        viewModel = libraryViewModel,
+                        contentPadding = PaddingValues(0.dp),
+                        onOpenVideo = container.navigator::openVideo,
+                        onOpenAuthor = container.navigator::openAuthor,
+                        onLogin = container.navigator::openLogin,
+                        onSettings = openSettings,
+                    )
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = !isHomeExpanded,
+            enter = fadeIn(tween(240, delayMillis = 60, easing = FastOutSlowInEasing)) +
+                slideInVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = 380f,
+                        visibilityThreshold = IntOffset.VisibilityThreshold,
+                    ),
+                ) { it / 2 },
+            exit = fadeOut(tween(170, easing = FastOutSlowInEasing)) +
+                slideOutVertically(
+                    animationSpec = spring(
+                        dampingRatio = Spring.DampingRatioNoBouncy,
+                        stiffness = 420f,
+                        visibilityThreshold = IntOffset.VisibilityThreshold,
+                    ),
+                ) { it / 2 },
+            modifier = Modifier.align(Alignment.BottomCenter),
         ) {
-            if (selected == AppRoute.Following) {
-                FollowingScreen(
-                    viewModel = homeViewModel,
-                    contentPadding = PaddingValues(0.dp),
-                    onOpenVideo = container.navigator::openVideo,
-                    onLogin = container.navigator::openLogin,
-                    onSettings = {
-                        settingsViewModel.refreshAccount()
-                        container.navigator.push(AppRoute.Settings)
-                    },
+            RootBottomBar(
+                selected = selected,
+                onSelectFollowing = { container.navigator.selectRoot(AppRoute.Following) },
+                onSelectSearch = {
+                    container.navigator.selectRoot(AppRoute.Search)
+                    searchViewModel.requestInputFocus()
+                },
+                onSelectLibrary = { container.navigator.selectRoot(AppRoute.Library) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun RootBottomBar(
+    selected: AppRoute,
+    onSelectFollowing: () -> Unit,
+    onSelectSearch: () -> Unit,
+    onSelectLibrary: () -> Unit,
+) {
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 0.dp,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                ),
+        ) {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CompactBottomNavItem(
+                    selected = selected == AppRoute.Following,
+                    icon = Icons.Default.Home,
+                    label = "关注",
+                    onClick = onSelectFollowing,
                 )
-            } else {
-                SearchScreen(
-                    viewModel = searchViewModel,
-                    contentPadding = PaddingValues(0.dp),
-                    onOpenVideo = container.navigator::openVideo,
-                    onSettings = {
-                        settingsViewModel.refreshAccount()
-                        container.navigator.push(AppRoute.Settings)
-                    },
+                CompactBottomNavItem(
+                    selected = selected == AppRoute.Search,
+                    icon = Icons.Default.Search,
+                    label = "搜索",
+                    onClick = onSelectSearch,
+                )
+                CompactBottomNavItem(
+                    selected = selected == AppRoute.Library,
+                    icon = Icons.Default.Person,
+                    label = "我的",
+                    onClick = onSelectLibrary,
                 )
             }
         }
     }
 }
 
+@Composable
+private fun RowScope.CompactBottomNavItem(
+    selected: Boolean,
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+) {
+    val tint = if (selected) {
+        MaterialTheme.colorScheme.primary
+    } else {
+        MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Column(
+        modifier = Modifier
+            .weight(1f)
+            .height(54.dp)
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+                    else Color.Transparent,
+                )
+                .padding(horizontal = 14.dp, vertical = 2.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(20.dp),
+            )
+        }
+        Text(
+            text = label,
+            fontSize = 10.5.sp,
+            lineHeight = 13.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = tint,
+            maxLines = 1,
+        )
+    }
+}

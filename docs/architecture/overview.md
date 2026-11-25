@@ -25,6 +25,9 @@ flowchart LR
 UI 只消费状态和发出意图。ViewModels 将用户意图转为用例调用。Repository/Service
 负责网络、筛选与 AI。Agent 休眠骨架不连接此数据流。
 
+`MainActivity` 提供 Android 入口，`SmdafApplication` 创建 `AppContainer`，
+`SmdafApp` 绑定导航、ViewModel 和 Compose 主题。目录与包依赖见 [项目结构](structure.md)。
+
 ## 关键数据流
 
 ### 关注更新
@@ -67,8 +70,8 @@ Agent Token 或跨模块调用路径。休眠 Agent 包也不能引用应用数�
 ## 当前模块策略
 
 v0.1 使用单 `:app` Gradle 模块，内部按 feature、data、domain 分包。Agent
-保持休眠且与生产包双向隔离。模块边界由源码边界测试保护；达到稳定发布节奏后
-可拆分 `:core:model`、`:data:bilibili` 和 `:feature:*`。该取舍见
+保持休眠且与生产包双向隔离。Agent 边界由源码边界测试保护；出现独立宿主、
+测试隔离或可量化构建收益时，再评估模块拆分。该取舍见
 [ADR-0005](../adr/0005-single-gradle-module-with-package-boundaries.md)。
 
 ## 质量属性

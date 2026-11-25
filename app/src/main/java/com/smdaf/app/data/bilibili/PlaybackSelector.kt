@@ -1,7 +1,3 @@
-/*
- * 将 playurl 响应转换为播放器媒体源。
- * DASH 优先选择最高可用视频和最高带宽音频，再回退到 durl 渐进流。
- */
 package com.smdaf.app.data.bilibili
 
 import kotlinx.serialization.json.JsonArray
@@ -15,77 +11,74 @@ import java.net.InetAddress
 
 internal object PlaybackSelector {
     fun select(data: JsonObject): PlaybackSource {
-        data.objectOrNull("dash")?.let { selectDash(it) }?.let { return it }
+        data.objectOrNull("dash")?.let { dash ->
+            val video = dash.objects("video").mapNotNull { it.toTrack() }
+            if (video.isNotEmpty()) {
+                return PlaybackSource.Dash(
+                    video = video,
+                    audio = dash.objects("audio").mapNotNull { it.toTrack() },
+                    durationMs = data.long("timelength").takeIf { it > 0 } ?: dash.long("duration") * 1000,
+                )
+            }
+        }
         selectProgressive(data)?.let { return it }
         throw BilibiliApiException("当前视频没有可用的公开播放流")
     }
 
-    private fun selectDash(dash: JsonObject): PlaybackSource? {
-        val video = dash.objects("video")
-            .mapNotNull { it.toDashVideo() }
-            .maxByOrNull { it.height }
-            ?: return null
-        val audio = dash.objects("audio")
-            .mapNotNull { it.toDashAudio() }
-            .maxByOrNull { it.bandwidth }
-
-        return PlaybackSource(
-            videoUrl = video.url,
-            audioUrl = audio?.url,
-            fallbackVideoUrls = video.backupUrls.without(video.url),
-            qualityLabel = video.qualityLabel(),
-            headers = playbackHeaders(),
-        )
-    }
-
     private fun selectProgressive(data: JsonObject): PlaybackSource? {
-        val item = data.objects("durl")
-            .firstOrNull { it.mediaUrl().isNotBlank() }
-            ?: return null
-        val url = item.mediaUrl()
-        val quality = item.int("quality").takeIf { it != 0 } ?: data.int("quality")
+        val items = data.objects("durl")
+        val first = items.firstOrNull() ?: return null
+        val parts = items.map { item ->
+            val urls = item.mediaUrls()
+            if (urls.isEmpty()) return null
+            PlaybackPart(urls, item.long("length"))
+        }
+        val quality = first.int("quality").takeIf { it > 0 } ?: data.int("quality")
+        return PlaybackSource.Progressive(parts, qualityLabel(quality))
+    }
 
-        return PlaybackSource(
-            videoUrl = url,
-            fallbackVideoUrls = item.backupUrls().without(url),
-            qualityLabel = qualityLabel(quality),
-            headers = playbackHeaders(),
+    private fun JsonObject.toTrack(): PlaybackTrack? {
+        val urls = mediaUrls()
+        if (urls.isEmpty()) return null
+        val height = int("height")
+        val id = int("id")
+        val segmentBase = objectOrNull("SegmentBase") ?: objectOrNull("segment_base")
+        val init = segmentBase?.let { it.byteRange("Initialization") ?: it.byteRange("initialization") }
+        val index = segmentBase?.let { it.byteRange("indexRange") ?: it.byteRange("index_range") }
+        val rate = string("frameRate").ifBlank { string("frame_rate") }
+        val numerator = rate.substringBefore('/').toFloatOrNull()
+        val denominator = rate.substringAfter('/', "1").toFloatOrNull()
+        return PlaybackTrack(
+            urls = urls,
+            qualityLabel = if (height > 0 && id !in specialQualities) "${height}p" else qualityLabel(id),
+            codec = string("codecs").ifBlank {
+                when (int("codecid")) {
+                    7 -> "avc1"
+                    12 -> "hev1"
+                    13 -> "av01"
+                    else -> ""
+                }
+            },
+            bandwidth = int("bandwidth"),
+            width = int("width"),
+            height = height,
+            frameRate = if (numerator != null && denominator != null && denominator > 0) numerator / denominator else 0f,
+            index = if (init != null && index != null) SegmentIndex(init, index) else null,
         )
     }
 
-    private fun JsonObject.toDashVideo(): DashVideo? {
-        val url = mediaUrl()
-        if (url.isBlank()) return null
-        return DashVideo(
-            url = url,
-            backupUrls = backupUrls(),
-            height = long("height"),
-            qualityId = int("id"),
-        )
+    private val specialQualities = setOf(74, 112, 116, 120, 125, 126, 127)
+
+    private fun JsonObject.byteRange(key: String): LongRange? {
+        val parts = string(key).split('-', limit = 2)
+        val first = parts.first().toLongOrNull() ?: return null
+        val last = parts.getOrNull(1)?.toLongOrNull() ?: return null
+        return (first..last).takeIf { first >= 0 && last >= first && last < Long.MAX_VALUE }
     }
 
-    private fun JsonObject.toDashAudio(): DashAudio? {
-        val url = mediaUrl()
-        if (url.isBlank()) return null
-        return DashAudio(url = url, bandwidth = long("bandwidth"))
-    }
-
-    private fun JsonObject.mediaUrl(): String =
-        string("baseUrl").ifBlank { string("base_url") }
-            .ifBlank { string("url") }
-            .let(::secureMediaUrl)
-            .orEmpty()
-
-    private fun JsonObject.backupUrls(): List<String> =
-        stringList("backup_url") + stringList("backupUrl")
-
-    private fun List<String>.without(primaryUrl: String): List<String> =
-        mapNotNull(::secureMediaUrl)
-            .filterNot { it == primaryUrl }
-            .distinct()
-
-    private fun DashVideo.qualityLabel(): String =
-        height.takeIf { it > 0 }?.let { "${it}p" } ?: qualityLabel(qualityId)
+    private fun JsonObject.mediaUrls(): List<String> =
+        (listOf(string("baseUrl"), string("base_url"), string("url")) +
+            stringList("backup_url") + stringList("backupUrl")).mapNotNull(::secureMediaUrl).distinct()
 
     private fun qualityLabel(quality: Int): String = when (quality) {
         127 -> "8K"
@@ -101,12 +94,6 @@ internal object PlaybackSelector {
         16 -> "360P"
         else -> "自动"
     }
-
-    private fun playbackHeaders(): Map<String, String> = mapOf(
-        "User-Agent" to BilibiliApi.USER_AGENT,
-        "Referer" to "https://www.bilibili.com/",
-        "Origin" to "https://www.bilibili.com",
-    )
 
     private fun JsonObject.objectOrNull(key: String): JsonObject? = this[key] as? JsonObject
 
@@ -144,7 +131,7 @@ internal object PlaybackSelector {
         if (url.scheme != "https" || url.username.isNotEmpty() || url.password.isNotEmpty()) {
             return null
         }
-        return url.toString().takeIf { isPublicHost(url.host) }
+        return normalized.takeIf { isPublicHost(url.host) }
     }
 
     private fun isPublicHost(host: String): Boolean {
@@ -176,15 +163,4 @@ internal object PlaybackSelector {
         return !ipv4Cgnat && !ipv6UniqueLocal
     }
 
-    private data class DashVideo(
-        val url: String,
-        val backupUrls: List<String>,
-        val height: Long,
-        val qualityId: Int,
-    )
-
-    private data class DashAudio(
-        val url: String,
-        val bandwidth: Long,
-    )
 }

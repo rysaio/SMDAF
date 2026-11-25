@@ -1,6 +1,7 @@
 package com.smdaf.app.feature.settings
 
 import com.smdaf.app.data.bilibili.NavData
+import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.testing.MainDispatcherRule
 import java.io.IOException
@@ -141,6 +142,27 @@ class SettingsViewModelTest {
         assertEquals("AI 配置已保存在本机", viewModel.state.value.message)
     }
 
+    @Test
+    fun `updates font scale notifications background playback single loop and aspect mode`() = runTest {
+        val gateway = FakeSettingsGateway()
+        val viewModel = viewModel(gateway)
+        advanceUntilIdle()
+
+        viewModel.updateFontScale(2.0f)
+        viewModel.setNotificationsEnabled(false)
+        viewModel.setBackgroundPlayback(true)
+        viewModel.setPlayerSingleLoop(true)
+        viewModel.setPlayerAspectMode(PlayerAspectMode.FILL)
+        advanceUntilIdle()
+
+        val saved = viewModel.state.value.settings
+        assertEquals(1.30f, saved.fontScale, 0.001f)
+        assertFalse(saved.notificationsEnabled)
+        assertTrue(saved.backgroundPlayback)
+        assertTrue(saved.playerSingleLoop)
+        assertEquals(PlayerAspectMode.FILL, saved.playerAspectMode)
+    }
+
     private fun viewModel(
         gateway: FakeSettingsGateway,
         account: NavData = NavData(),
@@ -170,6 +192,26 @@ class SettingsViewModelTest {
                 aiEndpoint = endpoint,
                 aiModel = model,
             )
+        }
+
+        override suspend fun setFontScale(fontScale: Float) {
+            this.settings.value = this.settings.value.copy(fontScale = fontScale)
+        }
+
+        override suspend fun setNotificationsEnabled(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(notificationsEnabled = enabled)
+        }
+
+        override suspend fun setBackgroundPlayback(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(backgroundPlayback = enabled)
+        }
+
+        override suspend fun setPlayerSingleLoop(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(playerSingleLoop = enabled)
+        }
+
+        override suspend fun setPlayerAspectMode(mode: PlayerAspectMode) {
+            this.settings.value = this.settings.value.copy(playerAspectMode = mode)
         }
 
         override fun putAiKey(apiKey: String?) {

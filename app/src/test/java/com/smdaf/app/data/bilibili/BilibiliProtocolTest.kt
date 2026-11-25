@@ -9,10 +9,14 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
-class BilibiliApiTest {
+/** B 站网络协议归口测试：API 错误域映射与 WBI 参数签名缓存。 */
+class BilibiliProtocolTest {
     private val json = Json { ignoreUnknownKeys = true }
 
     @Test
@@ -54,6 +58,59 @@ class BilibiliApiTest {
 
         assertTrue(error is BilibiliApiException)
         assertEquals("网络连接失败，请稍后重试", (error as BilibiliApiException).message)
+    }
+
+    @Test
+    fun `extracts wbi keys from hdslb image urls`() {
+        val img = WbiSigner.extractKeyFromUrl("https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png")
+        val sub = WbiSigner.extractKeyFromUrl("https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png")
+
+        assertEquals("7cd084941338484aae1ad9425b84077c", img)
+        assertEquals("4932caff0ff746eab6f01bf08b70ac45", sub)
+        assertEquals("ea1db124af3c7062474693fa704f4ff8", WbiSigner.mixinKey(img, sub))
+    }
+
+    @Test
+    fun `signs sorted query parameters filters special characters and appends w_rid`() {
+        val signer = WbiSigner(nowEpochSeconds = { 1700000000L })
+        val keys = WbiKeys(
+            imgKey = "7cd084941338484aae1ad9425b84077c",
+            subKey = "4932caff0ff746eab6f01bf08b70ac45",
+            fetchedAtEpochSeconds = 1700000000L,
+        )
+
+        val signed = signer.sign(
+            params = mapOf("z_key" to "val!()*'", "a_key" to "hello world"),
+            keys = keys,
+        )
+
+        assertEquals("1700000000", signed["wts"])
+        assertEquals("val", signed["z_key"])
+        assertEquals("hello world", signed["a_key"])
+        assertFalse(signed["w_rid"].isNullOrBlank())
+        assertEquals(32, signed["w_rid"]?.length)
+
+        val repeated = signer.sign(
+            params = mapOf("a_key" to "hello world", "z_key" to "val"),
+            keys = keys,
+        )
+        assertEquals(signed["w_rid"], repeated["w_rid"])
+    }
+
+    @Test
+    fun `cached wbi keys expire after ttl`() {
+        var now = 1_000L
+        val signer = WbiSigner(ttlSeconds = 60L, nowEpochSeconds = { now })
+        val nav = NavData(
+            wbiImgUrl = "https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png",
+            wbiSubUrl = "https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png",
+        )
+
+        assertNotNull(signer.updateFromNav(nav))
+        assertNotNull(signer.currentKeysOrNull())
+
+        now = 1_061L
+        assertNull(signer.currentKeysOrNull())
     }
 
     private fun apiReturning(body: String, status: Int = 200): BilibiliApi {

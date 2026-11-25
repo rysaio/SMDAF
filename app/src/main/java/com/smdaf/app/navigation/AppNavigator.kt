@@ -7,9 +7,21 @@ import kotlinx.coroutines.flow.asStateFlow
 sealed interface AppRoute {
     data object Following : AppRoute
     data object Search : AppRoute
+    data object Library : AppRoute
     data object Settings : AppRoute
     data object Login : AppRoute
-    data class Video(val bvid: String) : AppRoute
+    data class Video(
+        val bvid: String,
+        val blockedAuthorMid: Long? = null,
+        val initialCoverUrl: String = "",
+    ) : AppRoute
+
+    data class Author(
+        val mid: Long,
+        val initialName: String = "",
+        val initialAvatar: String = "",
+        val isSelf: Boolean = false,
+    ) : AppRoute
 }
 
 class AppNavigator {
@@ -20,7 +32,12 @@ class AppNavigator {
         get() = backStack.value.last()
 
     fun selectRoot(route: AppRoute) {
-        require(route == AppRoute.Following || route == AppRoute.Search || route == AppRoute.Settings)
+        require(
+            route == AppRoute.Following ||
+                route == AppRoute.Search ||
+                route == AppRoute.Library ||
+                route == AppRoute.Settings,
+        )
         backStack.value = listOf(route)
     }
 
@@ -28,10 +45,41 @@ class AppNavigator {
         backStack.value = backStack.value + route
     }
 
-    fun openVideo(bvid: String) {
-        if (current == AppRoute.Video(bvid)) return
-        push(AppRoute.Video(bvid))
+    fun openVideo(bvid: String, coverUrl: String = "") {
+        val active = current
+        if (active is AppRoute.Video && active.bvid == bvid) return
+        val parentAuthorMid = (active as? AppRoute.Author)?.mid
+        push(
+            AppRoute.Video(
+                bvid = bvid,
+                blockedAuthorMid = parentAuthorMid,
+                initialCoverUrl = coverUrl,
+            ),
+        )
     }
+
+    fun openAuthor(
+        mid: Long,
+        name: String = "",
+        avatar: String = "",
+        isSelf: Boolean = false,
+    ) {
+        if (mid <= 0L) return
+        val active = current
+        if (active is AppRoute.Author && active.mid == mid && active.isSelf == isSelf) return
+        if (!isSelf && blockedAuthorMidForCurrentVideo() == mid) return
+        push(
+            AppRoute.Author(
+                mid = mid,
+                initialName = name,
+                initialAvatar = avatar,
+                isSelf = isSelf,
+            ),
+        )
+    }
+
+    fun blockedAuthorMidForCurrentVideo(): Long? =
+        (current as? AppRoute.Video)?.blockedAuthorMid
 
     fun openLogin() {
         if (current == AppRoute.Login) return
@@ -44,14 +92,15 @@ class AppNavigator {
         return true
     }
 
-    fun routeLabel(): String = when (val route = current) {
+    fun routeLabel(): String = when (current) {
         AppRoute.Following -> "following"
         AppRoute.Search -> "search"
+        AppRoute.Library -> "library"
         AppRoute.Settings -> "settings"
         AppRoute.Login -> "login"
         is AppRoute.Video -> "video"
+        is AppRoute.Author -> "author"
     }
 
     fun currentVideoBvid(): String? = (current as? AppRoute.Video)?.bvid
 }
-

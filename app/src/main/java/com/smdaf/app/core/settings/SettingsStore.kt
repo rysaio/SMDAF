@@ -1,9 +1,11 @@
 package com.smdaf.app.core.settings
 
 import android.content.Context
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
+import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.SmdafSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -15,6 +17,11 @@ class SettingsStore(private val context: Context) {
         SmdafSettings(
             aiEndpoint = values[AI_ENDPOINT].orEmpty(),
             aiModel = values[AI_MODEL].orEmpty(),
+            fontScale = values[FONT_SCALE]?.toFloatOrNull()?.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE) ?: 1f,
+            notificationsEnabled = values[NOTIFICATIONS] ?: true,
+            backgroundPlayback = values[BACKGROUND_PLAYBACK] ?: false,
+            playerSingleLoop = values[PLAYER_SINGLE_LOOP] ?: false,
+            playerAspectMode = parseAspectMode(values[PLAYER_ASPECT_MODE]),
         )
     }
 
@@ -25,9 +32,58 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun saveAppearance(fontScale: Float, notificationsEnabled: Boolean, backgroundPlayback: Boolean) {
+        context.settingsDataStore.edit {
+            it[FONT_SCALE] = fontScale.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE).toString()
+            it[NOTIFICATIONS] = notificationsEnabled
+            it[BACKGROUND_PLAYBACK] = backgroundPlayback
+        }
+    }
+
+    suspend fun setFontScale(fontScale: Float) {
+        context.settingsDataStore.edit {
+            it[FONT_SCALE] = fontScale.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE).toString()
+        }
+    }
+
+    suspend fun setNotificationsEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[NOTIFICATIONS] = enabled
+        }
+    }
+
+    suspend fun setBackgroundPlayback(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[BACKGROUND_PLAYBACK] = enabled
+        }
+    }
+
+    suspend fun setPlayerSingleLoop(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[PLAYER_SINGLE_LOOP] = enabled
+        }
+    }
+
+    suspend fun setPlayerAspectMode(mode: PlayerAspectMode) {
+        context.settingsDataStore.edit {
+            it[PLAYER_ASPECT_MODE] = mode.name
+        }
+    }
+
+    private fun parseAspectMode(raw: String?): PlayerAspectMode =
+        PlayerAspectMode.entries.firstOrNull { it.name == raw } ?: PlayerAspectMode.FIT
+
     companion object {
+        const val MIN_FONT_SCALE = 0.85f
+        const val MAX_FONT_SCALE = 1.30f
+
         private val AI_ENDPOINT = stringPreferencesKey("ai_endpoint")
         private val AI_MODEL = stringPreferencesKey("ai_model")
+        private val FONT_SCALE = stringPreferencesKey("font_scale")
+        private val NOTIFICATIONS = booleanPreferencesKey("notifications_enabled")
+        private val BACKGROUND_PLAYBACK = booleanPreferencesKey("background_playback")
+        private val PLAYER_SINGLE_LOOP = booleanPreferencesKey("player_single_loop")
+        private val PLAYER_ASPECT_MODE = stringPreferencesKey("player_aspect_mode")
     }
 }
 

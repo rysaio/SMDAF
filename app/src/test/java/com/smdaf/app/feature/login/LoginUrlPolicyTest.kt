@@ -23,4 +23,13 @@ class LoginUrlPolicyTest {
         assertFalse(isTrustedBilibiliLoginUrl("https://passport.bilibili.com:8443/login"))
         assertFalse(isTrustedBilibiliLoginUrl("https://user@passport.bilibili.com/login"))
     }
+
+    @Test
+    fun `login flow policy blocks bilibili main recommendation pages`() {
+        assertTrue(isBilibiliLoginFlowUrl("https://passport.bilibili.com/login"))
+        assertTrue(isBilibiliLoginFlowUrl("https://account.bilibili.com/account/home"))
+        assertFalse(isBilibiliLoginFlowUrl("https://m.bilibili.com/"))
+        assertFalse(isBilibiliLoginFlowUrl("https://www.bilibili.com/"))
+        assertFalse(isBilibiliLoginFlowUrl("https://bilibili.com/"))
+    }
 }

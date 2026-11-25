@@ -2,11 +2,12 @@
 
 状态：ready  
 版本：0.1  
-来源：[需求规格](../requirements.md)、[用户旅程](../journeys.md)、[行为与数据工作包](../../delivery/roadmap-details/behavior-and-data.md)
+来源：[需求规格](../requirements.md)、[用户旅程](../journeys.md)
 
 ## 用户结果
 
 用户主动输入并提交关键词后看到视频搜索结果。输入本身不触发请求，结果中不出现联盟推广、热搜或相关推荐。
+提交完整 BV 号或 B 站视频链接时直接进入视频页。
 
 ## 覆盖需求
 

@@ -1,0 +1,63 @@
+package com.smdaf.app.navigation
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class AppNavigatorTest {
+    @Test
+    fun `openAuthor ignores non positive mid deduplicates top and pops cleanly`() {
+        val navigator = AppNavigator()
+
+        navigator.openAuthor(0L)
+        navigator.openAuthor(-10L)
+        assertEquals(AppRoute.Following, navigator.current)
+
+        navigator.openAuthor(10001L, name = "作者甲")
+        navigator.openAuthor(10001L, name = "作者甲")
+        assertEquals(2, navigator.routes.value.size)
+        assertEquals("author", navigator.routeLabel())
+
+        assertTrue(navigator.back())
+        assertEquals(AppRoute.Following, navigator.current)
+        assertFalse(navigator.back())
+    }
+
+    @Test
+    fun `video opened from author page blocks reentering same author but allows other authors`() {
+        val navigator = AppNavigator()
+        navigator.openAuthor(10001L, name = "作者甲")
+        navigator.openVideo("BV1TEST")
+
+        assertEquals(10001L, navigator.blockedAuthorMidForCurrentVideo())
+
+        navigator.openAuthor(10001L, name = "作者甲")
+        assertEquals(3, navigator.routes.value.size)
+        assertEquals("video", navigator.routeLabel())
+
+        navigator.openAuthor(20002L, name = "作者乙")
+        assertEquals(4, navigator.routes.value.size)
+        assertEquals("author", navigator.routeLabel())
+        assertNull(navigator.blockedAuthorMidForCurrentVideo())
+    }
+
+    @Test
+    fun `selects library root and preserves initial cover url when opening video`() {
+        val navigator = AppNavigator()
+        navigator.selectRoot(AppRoute.Library)
+        assertEquals(AppRoute.Library, navigator.current)
+        assertEquals("library", navigator.routeLabel())
+
+        navigator.openVideo("BV1COVER", coverUrl = "https://example.invalid/cover.jpg")
+        val route = navigator.current as AppRoute.Video
+        assertEquals("BV1COVER", route.bvid)
+        assertEquals("https://example.invalid/cover.jpg", route.initialCoverUrl)
+
+        navigator.openAuthor(999L, name = "我自己", isSelf = true)
+        val selfAuthor = navigator.current as AppRoute.Author
+        assertEquals(999L, selfAuthor.mid)
+        assertTrue(selfAuthor.isSelf)
+    }
+}

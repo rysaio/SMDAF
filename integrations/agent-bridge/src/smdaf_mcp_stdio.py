@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Line-delimited MCP stdio adapter for the loopback SMDAF gateway."""
+"""Line-delimited MCP stdio adapter for the dormant SMDAF gateway."""
 
 from __future__ import annotations
 

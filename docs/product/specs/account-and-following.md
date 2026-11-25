@@ -31,7 +31,7 @@
 - Given：应用未登录，设备可访问哔哩哔哩登录页。
 - When：用户完成 WebView 登录并返回首页。
 - Then：系统重新检查登录状态；首页显示账号名并刷新关注视频；密码不进入应用偏好或日志。
-- 证据：`LoginUrlPolicyTest`；真机 WebView 流程待验。
+- 证据：`LoginUrlPolicyTest`；模拟器 WebView 流程待验。
 
 ### AC-AF-02 只显示关注动态中的视频
 
@@ -41,7 +41,7 @@
 - Then：每个 BVID 最多出现一次；非视频和推荐字段不进入领域模型；不请求首页推荐、热门或直播端点。
 - 证据：`HomeViewModelTest.logged in account refreshes following feed`、
   `BilibiliMapperTest.keeps only unique videos in current and legacy following shapes`；
-  真机网络断言待验。
+  模拟器网络断言待验。
 
 ### AC-AF-03 空关注流与失败可解释
 

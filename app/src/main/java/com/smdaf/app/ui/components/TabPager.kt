@@ -1,0 +1,283 @@
+package com.smdaf.app.ui.components
+
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
+
+/**
+ * 紧凑型哔哩哔哩风格 Tab 栏：支持与 PagerState 联动的平滑粉条指示器，以及右侧附加控件区。
+ */
+@Composable
+fun CompactTabRow(
+    titles: List<String>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    pagerState: PagerState? = null,
+    fillWidth: Boolean = false,
+    trailingContent: (@Composable RowScope.() -> Unit)? = null,
+) {
+    val tabBounds = remember(titles.size) { mutableStateMapOf<Int, Pair<Float, Float>>() }
+    val density = LocalDensity.current
+    val indicatorWidthPx = with(density) { 22.dp.toPx() }
+    val scope = rememberCoroutineScope()
+    val activeIndex = pagerState?.targetPage ?: selectedIndex
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        modifier = modifier.fillMaxWidth(),
+    ) {
+        Column(Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(40.dp),
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = if (fillWidth) 8.dp else 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        modifier = if (trailingContent != null && !fillWidth) {
+                            Modifier.weight(1f)
+                        } else if (fillWidth) {
+                            Modifier.weight(1f)
+                        } else {
+                            Modifier.fillMaxWidth()
+                        },
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = if (fillWidth) {
+                            Arrangement.SpaceEvenly
+                        } else {
+                            Arrangement.spacedBy(20.dp)
+                        },
+                    ) {
+                        titles.forEachIndexed { index, title ->
+                            val selected = index == activeIndex
+                            Box(
+                                modifier = Modifier
+                                    .then(if (fillWidth) Modifier.weight(1f) else Modifier)
+                                    .height(40.dp)
+                                    .onGloballyPositioned { coords ->
+                                        val startX = coords.positionInParent().x
+                                        val center = startX + coords.size.width / 2f
+                                        tabBounds[index] = center to coords.size.width.toFloat()
+                                    }
+                                    .clickable(
+                                        interactionSource = remember { MutableInteractionSource() },
+                                        indication = null,
+                                    ) {
+                                        onSelect(index)
+                                        if (pagerState != null && index in 0 until pagerState.pageCount) {
+                                            scope.launch {
+                                                pagerState.animateScrollToPage(
+                                                    page = index,
+                                                    animationSpec = spring(
+                                                        dampingRatio = Spring.DampingRatioNoBouncy,
+                                                        stiffness = 520f,
+                                                    ),
+                                                )
+                                            }
+                                        }
+                                    }
+                                    .padding(horizontal = if (fillWidth) 4.dp else 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = title,
+                                    fontSize = 14.sp,
+                                    lineHeight = 18.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (selected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                    if (trailingContent != null) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            content = trailingContent,
+                        )
+                    }
+                }
+
+                val indicatorOffsetX = computeIndicatorOffsetX(
+                    tabCenters = tabBounds,
+                    selectedIndex = activeIndex,
+                    pagerState = pagerState,
+                    indicatorWidthPx = indicatorWidthPx,
+                    containerHorizontalPaddingPx = with(density) { (if (fillWidth) 8.dp else 12.dp).toPx() },
+                )
+                if (indicatorOffsetX != null) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomStart)
+                            .graphicsLayer { translationX = indicatorOffsetX }
+                            .padding(bottom = 2.dp)
+                            .width(22.dp)
+                            .height(2.5.dp)
+                            .clip(RoundedCornerShape(2.dp))
+                            .background(MaterialTheme.colorScheme.primary),
+                    )
+                }
+            }
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+            )
+        }
+    }
+}
+
+private fun computeIndicatorOffsetX(
+    tabCenters: Map<Int, Pair<Float, Float>>,
+    selectedIndex: Int,
+    pagerState: PagerState?,
+    indicatorWidthPx: Float,
+    containerHorizontalPaddingPx: Float,
+): Float? {
+    if (tabCenters.isEmpty()) return null
+    val baseCenter = if (pagerState != null) {
+        val current = pagerState.currentPage
+        val fraction = pagerState.currentPageOffsetFraction
+        val next = when {
+            fraction > 0f -> current + 1
+            fraction < 0f -> current - 1
+            else -> current
+        }
+        val currentCenter = tabCenters[current]?.first
+        val nextCenter = tabCenters[next]?.first
+        if (currentCenter != null && nextCenter != null) {
+            val t = kotlin.math.abs(fraction).coerceIn(0f, 1f)
+            currentCenter + (nextCenter - currentCenter) * t
+        } else {
+            tabCenters[selectedIndex]?.first
+        }
+    } else {
+        tabCenters[selectedIndex]?.first
+    } ?: return null
+    return containerHorizontalPaddingPx + baseCenter - indicatorWidthPx / 2f
+}
+
+/**
+ * 左右跟手滑动推入双栏容器：手势滑动落定后回调外部选中索引，外部点击 Tab 时支持立即抢占切换、无卡顿时间差。
+ */
+@Composable
+fun SlideTabPager(
+    pagerState: PagerState,
+    selectedIndex: Int,
+    onPageSettled: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+    pageContent: @Composable (Int) -> Unit,
+) {
+    val latestOnPageSettled by rememberUpdatedState(onPageSettled)
+    val latestSelectedIndex by rememberUpdatedState(selectedIndex)
+
+    LaunchedEffect(selectedIndex) {
+        if (selectedIndex in 0 until pagerState.pageCount &&
+            pagerState.targetPage != selectedIndex
+        ) {
+            pagerState.animateScrollToPage(
+                page = selectedIndex,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioNoBouncy,
+                    stiffness = 520f,
+                ),
+            )
+        }
+    }
+
+    LaunchedEffect(pagerState) {
+        snapshotFlow { pagerState.isScrollInProgress to pagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { (scrolling, settled) ->
+                if (!scrolling && settled != latestSelectedIndex) {
+                    latestOnPageSettled(settled)
+                }
+            }
+    }
+
+    val flingBehavior = PagerDefaults.flingBehavior(
+        state = pagerState,
+        snapPositionalThreshold = 0.26f,
+        snapAnimationSpec = spring(
+            dampingRatio = Spring.DampingRatioNoBouncy,
+            stiffness = 480f,
+        ),
+    )
+
+    HorizontalPager(
+        state = pagerState,
+        modifier = modifier.fillMaxSize(),
+        beyondViewportPageCount = 1,
+        flingBehavior = flingBehavior,
+    ) { page ->
+        pageContent(page)
+    }
+}
+
+/**
+ * 计算可折叠 Header 的垂直偏移增量，仅作用于 Y 轴滚动。
+ *
+ * @return Pair(newOffsetPx, consumedY)
+ */
+internal fun computeHeaderScrollDelta(
+    currentOffsetPx: Float,
+    deltaY: Float,
+    minOffsetPx: Float,
+): Pair<Float, Float> {
+    if (minOffsetPx >= 0f) return 0f to 0f
+    val target = (currentOffsetPx + deltaY).coerceIn(minOffsetPx, 0f)
+    val consumed = target - currentOffsetPx
+    return target to consumed
+}

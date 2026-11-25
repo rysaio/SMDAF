@@ -7,13 +7,14 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Test
 
 class PlaybackSelectorTest {
     @Test
-    fun `selects highest dash video and audio`() {
+    fun `keeps dash renditions and independent signed mirrors`() {
         val source = select(
             """
             {
@@ -30,26 +31,56 @@ class PlaybackSelectorTest {
                 ],
                 "audio": [
                   {"id": 1, "bandwidth": 128000, "baseUrl": "https://audio.invalid/128.m4s"},
-                  {"id": 2, "bandwidth": 320000, "base_url": "https://audio.invalid/320.m4s"}
+                  {
+                    "id": 2,
+                    "bandwidth": 320000,
+                    "base_url": "https://audio.invalid/320.m4s",
+                    "backup_url": ["https://backup.invalid/audio.m4s", "https://127.0.0.1/audio.m4s"]
+                  }
                 ]
               }
             }
             """,
         )
 
-        assertEquals("https://video.invalid/1080.m4s", source.videoUrl)
-        assertEquals("https://audio.invalid/320.m4s", source.audioUrl)
+        val dash = source as PlaybackSource.Dash
+        assertEquals(listOf(480, 1080, 720), dash.video.map { it.height })
+        assertEquals(listOf(128000, 320000), dash.audio.map { it.bandwidth })
+        assertEquals(listOf("https://audio.invalid/320.m4s", "https://backup.invalid/audio.m4s"), dash.audio.last().urls)
         assertEquals(
             listOf(
+                "https://video.invalid/1080.m4s",
                 "https://backup.invalid/1080-a.m4s",
                 "https://backup.invalid/1080-b.m4s",
             ),
-            source.fallbackVideoUrls,
+            dash.video[1].urls,
         )
-        assertEquals("1080p", source.qualityLabel)
+        assertEquals("1080p", dash.video[1].qualityLabel)
         assertEquals(BilibiliApi.USER_AGENT, source.headers["User-Agent"])
+        assertFalse(source.headers.getValue("User-Agent").contains("Mobile"))
         assertEquals("https://www.bilibili.com/", source.headers["Referer"])
         assertEquals("https://www.bilibili.com", source.headers["Origin"])
+    }
+
+    @Test
+    fun `keeps alternate codecs for device selection and decoder recovery`() {
+        val source = select(
+            """
+            {
+              "dash": {
+                "video": [
+                  {"height": 1080, "codecid": 12, "baseUrl": "https://video.invalid/hevc.m4s"},
+                  {"height": 2160, "codecid": 13, "baseUrl": "https://video.invalid/av1.m4s"},
+                  {"height": 480, "codecid": 7, "baseUrl": "https://video.invalid/480-avc.m4s"},
+                  {"height": 720, "codecs": "avc1.64001F", "baseUrl": "https://video.invalid/720-avc.m4s"}
+                ]
+              }
+            }
+            """,
+        )
+
+        val videos = (source as PlaybackSource.Dash).video
+        assertEquals(listOf("hev1", "av01", "avc1", "avc1.64001F"), videos.map { it.codec })
     }
 
     @Test
@@ -67,9 +98,10 @@ class PlaybackSelectorTest {
             """,
         )
 
-        assertEquals("https://video.invalid/720.m4s", source.videoUrl)
-        assertNull(source.audioUrl)
-        assertEquals("720p", source.qualityLabel)
+        val dash = source as PlaybackSource.Dash
+        assertEquals(listOf("https://video.invalid/720.m4s"), dash.video.single().urls)
+        assertEquals(emptyList<PlaybackTrack>(), dash.audio)
+        assertEquals("720p", dash.video.single().qualityLabel)
     }
 
     @Test
@@ -86,12 +118,12 @@ class PlaybackSelectorTest {
             """,
         )
 
-        assertEquals("https://video.invalid/progressive.m4s", source.videoUrl)
+        val progressive = source as PlaybackSource.Progressive
         assertEquals(
-            listOf("https://backup.invalid/progressive.m4s"),
-            source.fallbackVideoUrls,
+            listOf("https://video.invalid/progressive.m4s", "https://backup.invalid/progressive.m4s"),
+            progressive.parts.single().urls,
         )
-        assertEquals("1080P", source.qualityLabel)
+        assertEquals("1080P", progressive.qualityLabel)
     }
 
     @Test
@@ -111,14 +143,16 @@ class PlaybackSelectorTest {
             """,
         )
 
+        val progressive = source as PlaybackSource.Progressive
         assertEquals(
             listOf(
+                "https://video.invalid/progressive.m4s",
                 "https://backup.invalid/first.m4s",
                 "https://backup.invalid/second.m4s",
             ),
-            source.fallbackVideoUrls,
+            progressive.parts.single().urls,
         )
-        assertEquals("720P", source.qualityLabel)
+        assertEquals("720P", progressive.qualityLabel)
     }
 
     @Test
@@ -129,7 +163,7 @@ class PlaybackSelectorTest {
             """,
         )
 
-        assertEquals("1080P", source.qualityLabel)
+        assertEquals("1080P", (source as PlaybackSource.Dash).video.single().qualityLabel)
     }
 
     @Test
@@ -150,8 +184,36 @@ class PlaybackSelectorTest {
             """,
         )
 
-        assertEquals("https://video.invalid/720.m4s", source.videoUrl)
-        assertEquals("720p", source.qualityLabel)
+        val track = (source as PlaybackSource.Dash).video.single()
+        assertEquals(listOf("https://video.invalid/720.m4s"), track.urls)
+        assertEquals("720p", track.qualityLabel)
+    }
+
+    @Test
+    fun `reads inclusive index ranges and preserves signed backup when primary is unusable`() {
+        val url = "https://backup.invalid/track?sign=A%2fb+C&key=1&key=2"
+        val dash = select(
+            """{"timelength":12550,"dash":{"duration":13,"video":[
+                {"baseUrl":"https://localhost/a","backup_url":["$url"],"frame_rate":"30000/1001",
+                 "segment_base":{"initialization":"0-900","index_range":"901-1240"}},
+                {"url":"https://video.invalid/b","SegmentBase":{"Initialization":"0-10","indexRange":"1240-901"}}
+            ]}}""",
+        ) as PlaybackSource.Dash
+        assertEquals(12_550L, dash.durationMs)
+        assertEquals(listOf(url), dash.video.first().urls)
+        assertEquals(SegmentIndex(0L..900L, 901L..1240L), dash.video.first().index)
+        assertEquals(29.97f, dash.video.first().frameRate, 0.01f)
+        assertNull(dash.video.last().index)
+    }
+
+    @Test
+    fun `keeps progressive parts in playback order`() {
+        val source = select(
+            """{"durl":[{"length":2000,"url":"https://video.invalid/1"},
+                {"length":3000,"url":"https://video.invalid/2"}]}""",
+        ) as PlaybackSource.Progressive
+        assertEquals(listOf(2000L, 3000L), source.parts.map { it.durationMs })
+        assertEquals("https://video.invalid/2", source.parts.last().urls.first())
     }
 
     @Test
