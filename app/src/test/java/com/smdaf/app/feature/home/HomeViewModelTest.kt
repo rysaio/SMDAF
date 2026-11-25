@@ -2,10 +2,13 @@ package com.smdaf.app.feature.home
 
 import com.smdaf.app.data.bilibili.NavData
 import com.smdaf.app.data.feed.FollowingState
+import com.smdaf.app.domain.AuthorCollectionSummary
+import com.smdaf.app.domain.AuthorCollectionsPage
 import com.smdaf.app.domain.AuthorProfile
 import com.smdaf.app.domain.AuthorVideosPage
 import com.smdaf.app.domain.FollowedCreator
 import com.smdaf.app.domain.LibraryVideo
+import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.PlaylistSourceType
 import com.smdaf.app.domain.SearchVideo
 import com.smdaf.app.domain.SubscriptionVideo
@@ -20,6 +23,7 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -94,6 +98,8 @@ class HomeViewModelTest {
         assertFalse(viewModel.state.value.loggedIn)
         assertEquals("", viewModel.state.value.accountName)
         assertTrue(viewModel.state.value.videos.isEmpty())
+        assertNull(viewModel.state.value.selectedAuthorKey)
+        assertNull(viewModel.state.value.expandedCollection)
     }
 
     @Test
@@ -254,7 +260,7 @@ class HomeViewModelTest {
     }
 
     @Test
-    fun `groups videos by author ordered by latest publish timestamp`() = runTest {
+    fun `groups videos by author ordered by latest publish timestamp and auto selects first author`() = runTest {
         val feed = MutableStateFlow(
             FollowingState(
                 videos = listOf(
@@ -275,14 +281,17 @@ class HomeViewModelTest {
 
         val sections = viewModel.state.value.authorSections
         assertEquals(listOf(20L, 10L), sections.map { it.mid })
-        assertEquals(listOf("BV1NEW"), sections[0].videos.map { it.bvid })
-        assertEquals(listOf("BV1OLD2", "BV1OLD"), sections[1].videos.map { it.bvid })
-        assertFalse(sections[0].expanded)
-        assertFalse(sections[1].expanded)
+        assertEquals("mid:20", viewModel.state.value.selectedAuthorKey)
+        assertEquals(listOf("BV1NEW"), viewModel.state.value.selectedAuthorEntries.map { it.video.bvid })
+
+        viewModel.selectAuthor("mid:10")
+        advanceUntilIdle()
+        assertEquals("mid:10", viewModel.state.value.selectedAuthorKey)
+        assertEquals(listOf("BV1OLD2", "BV1OLD"), viewModel.state.value.selectedAuthorEntries.map { it.video.bvid })
     }
 
     @Test
-    fun `collapsed preview keeps latest feed video without extra request and expanded author loads all pages`() = runTest {
+    fun `selecting author loads newest videos and attaches native bilibili collections only where present`() = runTest {
         val feed = MutableStateFlow(
             FollowingState(
                 videos = listOf(
@@ -290,7 +299,27 @@ class HomeViewModelTest {
                 ),
             ),
         )
-        val requestedPages = mutableListOf<Int>()
+        val seasonCollection = AuthorCollectionSummary(
+            id = 801L,
+            mid = 10L,
+            title = "深度教程合集",
+            totalCount = 3,
+            isSeries = false,
+            previewVideos = listOf(
+                PlaylistItem("BV1LATEST", "最新视频", "作者甲", 10L, "https://example.invalid/1.jpg"),
+                PlaylistItem("BV1EP2", "第二集", "作者甲", 10L, "https://example.invalid/2.jpg"),
+            ),
+        )
+        val seriesCollection = AuthorCollectionSummary(
+            id = 901L,
+            mid = 10L,
+            title = "系列专栏",
+            totalCount = 2,
+            isSeries = true,
+            previewVideos = listOf(
+                PlaylistItem("BV1SERIES", "系列视频", "作者甲", 10L, "https://example.invalid/s1.jpg"),
+            ),
+        )
         val viewModel = HomeViewModel(
             readAccount = { NavData(isLogin = true, uname = "测试用户") },
             followingState = feed,
@@ -298,69 +327,70 @@ class HomeViewModelTest {
             clearFollowing = {},
             sessionCleared = MutableSharedFlow(),
             loadAuthorVideos = { mid, page, _ ->
-                requestedPages += page
-                when (page) {
-                    1 -> AuthorVideosPage(
+                if (page == 1) {
+                    AuthorVideosPage(
                         profile = AuthorProfile(mid, "作者甲", "", ""),
                         videos = listOf(
-                            searchVideo("BV1LATEST", mid, 500L),
-                            searchVideo("BV1SECOND", mid, 400L),
-                            searchVideo("BV1THIRD", mid, 300L),
+                            searchVideo("BV1LATEST", mid, 500L, seasonId = 801L, seasonTitle = "深度教程合集"),
+                            searchVideo("BV1SOLO", mid, 400L),
+                            searchVideo("BV1SERIES", mid, 300L),
                         ),
                         page = 1,
-                        totalCount = 5,
-                        hasMore = true,
-                    )
-                    2 -> AuthorVideosPage(
-                        profile = AuthorProfile(mid, "作者甲", "", ""),
-                        videos = listOf(
-                            searchVideo("BV1FOURTH", mid, 200L),
-                            searchVideo("BV1FIFTH", mid, 100L),
-                        ),
-                        page = 2,
-                        totalCount = 5,
+                        totalCount = 3,
                         hasMore = false,
                     )
-                    else -> error("unexpected page $page")
+                } else {
+                    AuthorVideosPage(AuthorProfile(mid, "作者甲", "", ""), emptyList(), page = page, hasMore = false)
+                }
+            },
+            loadAuthorCollections = { _, _ ->
+                AuthorCollectionsPage(
+                    collections = listOf(seasonCollection, seriesCollection),
+                    hasMore = false,
+                )
+            },
+            loadCollectionVideos = { _, colId, isSeries, _, _ ->
+                if (!isSeries && colId == 801L) {
+                    listOf(
+                        PlaylistItem("BV1LATEST", "最新视频", "作者甲", 10L, ""),
+                        PlaylistItem("BV1EP2", "第二集", "作者甲", 10L, ""),
+                        PlaylistItem("BV1EP3", "第三集", "作者甲", 10L, ""),
+                    )
+                } else {
+                    listOf(
+                        PlaylistItem("BV1SERIES", "系列视频", "作者甲", 10L, ""),
+                        PlaylistItem("BV1SERIES2", "系列二", "作者甲", 10L, ""),
+                    )
                 }
             },
         )
         advanceUntilIdle()
 
-        // 已有最新一条视频时，未展开态不再额外预拉作者投稿页
-        viewModel.ensureAuthorPreview(10L)
+        val entries = viewModel.state.value.selectedAuthorEntries
+        assertEquals(listOf("BV1LATEST", "BV1SOLO", "BV1SERIES"), entries.map { it.video.bvid })
+        assertEquals(801L, entries[0].collection?.id)
+        assertNull(entries[1].collection)
+        assertEquals(901L, entries[2].collection?.id)
+        assertTrue(entries[2].collection?.isSeries == true)
+
+        // 展开原生合集，自动补全完整集数并支持生成播放列表
+        val targetCollection = checkNotNull(entries[0].collection)
+        viewModel.openCollection(entries[0].video, targetCollection)
         advanceUntilIdle()
 
-        val collapsedSection = viewModel.state.value.authorSections.single()
-        assertFalse(collapsedSection.expanded)
-        assertNull(viewModel.state.value.expandedSectionKey)
-        assertEquals(listOf("BV1LATEST"), collapsedSection.videos.map { it.bvid })
-        assertTrue(requestedPages.isEmpty())
+        val expanded = viewModel.state.value.expandedCollection
+        assertNotNull(expanded)
+        assertEquals(listOf("BV1LATEST", "BV1EP2", "BV1EP3"), expanded?.videos?.map { it.bvid })
+        val playlist = viewModel.buildCollectionPlaylist(expanded!!, "BV1EP2")
+        assertEquals(PlaylistSourceType.AUTHOR_COLLECTION, playlist?.sourceType)
+        assertEquals(1, playlist?.currentIndex)
 
-        // 展开全屏后自动加载第 1 页并支持继续加载更早第 2 页直至全部加载完成
-        viewModel.expandAuthor("mid:10")
-        advanceUntilIdle()
-        val firstPageSection = viewModel.state.value.authorSections.single()
-        assertTrue(firstPageSection.expanded)
-        assertEquals("mid:10", viewModel.state.value.expandedSectionKey)
-        assertEquals(listOf(1), requestedPages)
-        assertEquals(listOf("BV1LATEST", "BV1SECOND", "BV1THIRD"), firstPageSection.videos.map { it.bvid })
-        assertTrue(firstPageSection.hasMore)
-
-        viewModel.loadMoreAuthorVideos(10L)
-        advanceUntilIdle()
-
-        val expandedSection = viewModel.state.value.authorSections.single()
-        assertEquals(listOf(1, 2), requestedPages)
-        assertEquals(
-            listOf("BV1LATEST", "BV1SECOND", "BV1THIRD", "BV1FOURTH", "BV1FIFTH"),
-            expandedSection.videos.map { it.bvid },
-        )
-        assertFalse(expandedSection.hasMore)
+        viewModel.closeCollection()
+        assertNull(viewModel.state.value.expandedCollection)
     }
 
     @Test
-    fun `expanding author without preview loads page 1 and preserves videos on page 2 failure`() = runTest {
+    fun `selected author supports pagination and preserves videos on page 2 failure`() = runTest {
         val sessionCleared = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
         val feed = MutableStateFlow(
             FollowingState(
@@ -387,9 +417,6 @@ class HomeViewModelTest {
                 }
             },
         )
-        advanceUntilIdle()
-
-        viewModel.toggleAuthorExpanded(10L)
         advanceUntilIdle()
         assertEquals(listOf("BV1NOW", "BV1OLDER"), viewModel.state.value.authorSections.single().videos.map { it.bvid })
 
@@ -428,41 +455,7 @@ class HomeViewModelTest {
     }
 
     @Test
-    fun `expanding another author collapses previous one and collapse clears fullscreen state`() = runTest {
-        val feed = MutableStateFlow(
-            FollowingState(
-                videos = listOf(
-                    video("BV1_A", creatorId = 10L, creatorName = "作者甲", publishedAt = 500L),
-                    video("BV1_B", creatorId = 20L, creatorName = "作者乙", publishedAt = 400L),
-                ),
-            ),
-        )
-        val viewModel = HomeViewModel(
-            readAccount = { NavData(isLogin = true, uname = "测试用户") },
-            followingState = feed,
-            refreshFollowing = {},
-            clearFollowing = {},
-            sessionCleared = MutableSharedFlow(),
-        )
-        advanceUntilIdle()
-
-        viewModel.expandAuthor("mid:10")
-        assertEquals("mid:10", viewModel.state.value.expandedSectionKey)
-        assertTrue(viewModel.state.value.authorSections.first { it.mid == 10L }.expanded)
-        assertFalse(viewModel.state.value.authorSections.first { it.mid == 20L }.expanded)
-
-        viewModel.expandAuthor("mid:20")
-        assertEquals("mid:20", viewModel.state.value.expandedSectionKey)
-        assertFalse(viewModel.state.value.authorSections.first { it.mid == 10L }.expanded)
-        assertTrue(viewModel.state.value.authorSections.first { it.mid == 20L }.expanded)
-
-        viewModel.collapseAuthor()
-        assertNull(viewModel.state.value.expandedSectionKey)
-        assertTrue(viewModel.state.value.authorSections.none { it.expanded })
-    }
-
-    @Test
-    fun `appends dormant followed creators after recent dynamic authors and loads archive preview`() = runTest {
+    fun `appends dormant followed creators and loads archive when selected`() = runTest {
         val feed = MutableStateFlow(
             FollowingState(
                 videos = listOf(
@@ -482,13 +475,23 @@ class HomeViewModelTest {
             clearFollowing = {},
             sessionCleared = MutableSharedFlow(),
             loadAuthorVideos = { mid, _, _ ->
-                AuthorVideosPage(
-                    profile = AuthorProfile(mid, "年更UP", "https://example.invalid/30.jpg", ""),
-                    videos = listOf(searchVideo("BV1OLDYEAR", mid, 1680000000L)),
-                    page = 1,
-                    totalCount = 1,
-                    hasMore = false,
-                )
+                if (mid == 30L) {
+                    AuthorVideosPage(
+                        profile = AuthorProfile(mid, "年更UP", "https://example.invalid/30.jpg", ""),
+                        videos = listOf(searchVideo("BV1OLDYEAR", mid, 1680000000L)),
+                        page = 1,
+                        totalCount = 1,
+                        hasMore = false,
+                    )
+                } else {
+                    AuthorVideosPage(
+                        profile = AuthorProfile(mid, "近期UP", "", ""),
+                        videos = listOf(searchVideo("BV1RECENT", mid, 900L)),
+                        page = 1,
+                        totalCount = 1,
+                        hasMore = false,
+                    )
+                }
             },
         )
         advanceUntilIdle()
@@ -496,12 +499,12 @@ class HomeViewModelTest {
         assertEquals(listOf(10L, 30L), viewModel.state.value.authorSections.map { it.mid })
         assertTrue(viewModel.state.value.authorSections[1].videos.isEmpty())
 
-        viewModel.ensureAuthorPreview(30L)
+        viewModel.selectAuthor("mid:30")
         advanceUntilIdle()
 
         val dormantSection = viewModel.state.value.authorSections[1]
         assertEquals(listOf("BV1OLDYEAR"), dormantSection.videos.map { it.bvid })
-        assertEquals(1680000000L, dormantSection.latestPublishedAtEpochSeconds)
+        assertEquals(listOf("BV1OLDYEAR"), viewModel.state.value.selectedAuthorEntries.map { it.video.bvid })
     }
 
     @Test
@@ -529,103 +532,13 @@ class HomeViewModelTest {
 
         viewModel.refresh()
         runCurrent()
-        // 二次刷新已知 mid，不等 nav 返回就已经并行触发了关注流刷新
         assertEquals(2, refreshCalls)
         accountGate.complete(NavData(isLogin = true, uname = "测试用户", mid = 999L, face = "https://example.invalid/face.jpg"))
         advanceUntilIdle()
     }
 
     @Test
-    fun `defers preview rebuild while list is scrolling and flushes on scroll settle`() = runTest {
-        val feed = MutableStateFlow(
-            FollowingState(
-                followedCreators = listOf(
-                    FollowedCreator(mid = 10L, name = "作者甲", avatarUrl = ""),
-                ),
-            ),
-        )
-        val viewModel = HomeViewModel(
-            readAccount = { NavData(isLogin = true, uname = "测试用户") },
-            followingState = feed,
-            refreshFollowing = {},
-            clearFollowing = {},
-            sessionCleared = MutableSharedFlow(),
-            loadAuthorVideos = { mid, page, _ ->
-                AuthorVideosPage(
-                    profile = AuthorProfile(mid, "作者甲", "", ""),
-                    videos = listOf(
-                        searchVideo("BV1NOW", mid, 500L),
-                        searchVideo("BV1SECOND", mid, 400L),
-                    ),
-                    page = page,
-                    totalCount = 2,
-                    hasMore = false,
-                )
-            },
-        )
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.authorSections.single().videos.isEmpty())
-
-        viewModel.setListScrolling(true)
-        viewModel.ensureAuthorPreview(10L)
-        advanceUntilIdle()
-
-        // 滚动期间冻结重排，列表保持原有引用，停滑后立即一次性刷新合并预览结果
-        assertTrue(viewModel.state.value.authorSections.single().videos.isEmpty())
-
-        viewModel.setListScrolling(false)
-        assertEquals(listOf("BV1NOW", "BV1SECOND"), viewModel.state.value.authorSections.single().videos.map { it.bvid })
-    }
-
-    @Test
-    fun `ensureAuthorPreview with card list threshold backfills multi video list once`() = runTest {
-        val feed = MutableStateFlow(
-            FollowingState(
-                videos = listOf(
-                    video("BV1LATEST", creatorId = 10L, creatorName = "作者甲", publishedAt = 500L),
-                ),
-            ),
-        )
-        var pageRequests = 0
-        val viewModel = HomeViewModel(
-            readAccount = { NavData(isLogin = true, uname = "测试用户") },
-            followingState = feed,
-            refreshFollowing = {},
-            clearFollowing = {},
-            sessionCleared = MutableSharedFlow(),
-            loadAuthorVideos = { mid, page, _ ->
-                pageRequests += 1
-                AuthorVideosPage(
-                    profile = AuthorProfile(mid, "作者甲", "", ""),
-                    videos = listOf(
-                        searchVideo("BV1LATEST", mid, 500L),
-                        searchVideo("BV1SECOND", mid, 400L),
-                        searchVideo("BV1THIRD", mid, 300L),
-                    ),
-                    page = page,
-                    totalCount = 3,
-                    hasMore = false,
-                )
-            },
-        )
-        advanceUntilIdle()
-
-        viewModel.ensureAuthorPreview(10L, minVideos = HomeViewModel.CARD_LIST_PREVIEW_COUNT)
-        advanceUntilIdle()
-
-        assertEquals(1, pageRequests)
-        assertEquals(
-            listOf("BV1LATEST", "BV1SECOND", "BV1THIRD"),
-            viewModel.state.value.authorSections.single().videos.map { it.bvid },
-        )
-
-        viewModel.ensureAuthorPreview(10L, minVideos = HomeViewModel.CARD_LIST_PREVIEW_COUNT)
-        advanceUntilIdle()
-        assertEquals(1, pageRequests)
-    }
-
-    @Test
-    fun `prioritizes frequently watched creators before publish timestamp and builds uploads playlist`() = runTest {
+    fun `prioritizes frequently watched creators before publish timestamp`() = runTest {
         val feed = MutableStateFlow(
             FollowingState(
                 videos = listOf(
@@ -656,13 +569,7 @@ class HomeViewModelTest {
         )
         advanceUntilIdle()
 
-        // 喜好主播(30L, affinity>=5) > 常看UP(10L, affinity>=1.5) > 未常看最新UP(20L)
         assertEquals(listOf(30L, 10L, 20L), viewModel.state.value.authorSections.map { it.mid })
-
-        val section = viewModel.state.value.authorSections.first { it.mid == 10L }
-        val playlist = viewModel.buildAuthorUploadsPlaylist(section, "BV1FREQUENT_OLD")
-        assertEquals(PlaylistSourceType.AUTHOR_UPLOADS, playlist?.sourceType)
-        assertEquals(listOf("BV1FREQUENT_OLD"), playlist?.items?.map { it.bvid })
     }
 
     private fun video(
@@ -680,7 +587,13 @@ class HomeViewModelTest {
         durationText = "01:00",
     )
 
-    private fun searchVideo(bvid: String, creatorId: Long, publishedAt: Long) = SearchVideo(
+    private fun searchVideo(
+        bvid: String,
+        creatorId: Long,
+        publishedAt: Long,
+        seasonId: Long = 0L,
+        seasonTitle: String = "",
+    ) = SearchVideo(
         bvid = bvid,
         title = "投稿 $bvid",
         creatorName = "作者甲",
@@ -689,5 +602,7 @@ class HomeViewModelTest {
         durationText = "03:00",
         publishedAtEpochSeconds = publishedAt,
         viewCount = 10L,
+        seasonId = seasonId,
+        seasonTitle = seasonTitle,
     )
 }

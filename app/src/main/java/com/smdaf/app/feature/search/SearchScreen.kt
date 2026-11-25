@@ -212,9 +212,13 @@ fun SearchScreen(
             Spacer(Modifier.height(12.dp))
         }
 
-        DiscoverRecommendLabCard(onClick = onOpenRecommendLab)
+        if (SHOW_RECOMMEND_LAB) {
+            DiscoverRecommendLabCard(onClick = onOpenRecommendLab)
+        }
     }
 }
+
+private const val SHOW_RECOMMEND_LAB = false
 
 @Composable
 private fun DiscoverRecommendLabCard(onClick: () -> Unit) {

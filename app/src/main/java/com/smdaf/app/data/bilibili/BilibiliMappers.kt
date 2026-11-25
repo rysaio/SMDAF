@@ -393,6 +393,7 @@ internal fun mapAuthorVideos(data: JsonObject, profile: AuthorProfile): AuthorVi
         val item = element as? JsonObject ?: return@mapNotNull null
         val bvid = item.string("bvid")
         if (bvid.isBlank()) return@mapNotNull null
+        val meta = item.obj("meta")
         SearchVideo(
             bvid = bvid,
             title = cleanHtml(item.string("title")),
@@ -402,6 +403,10 @@ internal fun mapAuthorVideos(data: JsonObject, profile: AuthorProfile): AuthorVi
             durationText = item.string("length"),
             publishedAtEpochSeconds = item.long("created"),
             viewCount = item.long("play"),
+            seasonId = meta?.long("id")?.takeIf { it > 0L } ?: 0L,
+            seasonTitle = meta?.string("title").orEmpty().trim(),
+            seasonCoverUrl = meta?.string("cover").orEmpty().let(::normalizeUrl),
+            seasonEpCount = meta?.int("ep_count")?.takeIf { it > 0 } ?: 0,
         )
     }
     val page = data.obj("page") ?: JsonObject(emptyMap())

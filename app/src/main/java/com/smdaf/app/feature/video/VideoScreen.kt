@@ -628,18 +628,22 @@ private fun VideoIntroPage(
             }
         }
 
-        item(key = "intro-recommendations") {
-            VideoRelatedRecommendSection(
-                batch = state.recommendations,
-                loading = state.recommendationsLoading,
-                error = state.recommendationsError,
-                onRetry = onRetryRecommendations,
-                onPlayMix = onPlayRecommendedMix,
-                onOpenVideo = onOpenRecommendedVideo,
-            )
+        if (SHOW_RELATED_RECOMMENDATIONS) {
+            item(key = "intro-recommendations") {
+                VideoRelatedRecommendSection(
+                    batch = state.recommendations,
+                    loading = state.recommendationsLoading,
+                    error = state.recommendationsError,
+                    onRetry = onRetryRecommendations,
+                    onPlayMix = onPlayRecommendedMix,
+                    onOpenVideo = onOpenRecommendedVideo,
+                )
+            }
         }
     }
 }
+
+private const val SHOW_RELATED_RECOMMENDATIONS = false
 
 @Composable
 private fun VideoCommentsPage(

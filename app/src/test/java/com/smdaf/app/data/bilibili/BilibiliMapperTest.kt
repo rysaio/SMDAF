@@ -95,7 +95,7 @@ class BilibiliMapperTest {
                 """
                 {
                   "list":{"vlist":[
-                    {"bvid":"BV1A","title":"&lt;测试&gt;","author":"作者甲","mid":10001,"pic":"//example.invalid/p.jpg","length":"05:10","created":1700000100,"play":"--"}
+                    {"bvid":"BV1A","title":"&lt;测试&gt;","author":"作者甲","mid":10001,"pic":"//example.invalid/p.jpg","length":"05:10","created":1700000100,"play":"--","meta":{"id":8801,"title":"原生合集","cover":"//example.invalid/season.jpg","ep_count":12}}
                   ]},
                   "page":{"pn":1,"ps":20,"count":25}
                 }
@@ -105,6 +105,10 @@ class BilibiliMapperTest {
         )
         assertEquals("<测试>", videosPage.videos.single().title)
         assertEquals(0L, videosPage.videos.single().viewCount)
+        assertEquals(8801L, videosPage.videos.single().seasonId)
+        assertEquals("原生合集", videosPage.videos.single().seasonTitle)
+        assertEquals("https://example.invalid/season.jpg", videosPage.videos.single().seasonCoverUrl)
+        assertEquals(12, videosPage.videos.single().seasonEpCount)
         assertTrue(videosPage.hasMore)
         assertEquals(25, videosPage.profile.videoCount)
 

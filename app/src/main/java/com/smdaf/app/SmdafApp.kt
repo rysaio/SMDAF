@@ -280,7 +280,7 @@ private fun RootContent(
     }
     val isHomeExpanded by remember(homeViewModel, selected) {
         homeViewModel.state
-            .map { selected == AppRoute.Following && it.expandedSectionKey != null }
+            .map { selected == AppRoute.Following && it.expandedCollection != null }
             .distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = false)
     val rootHazeState = rememberHazeState()

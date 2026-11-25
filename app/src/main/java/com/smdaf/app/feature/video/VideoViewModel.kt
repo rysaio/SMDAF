@@ -91,6 +91,7 @@ class VideoViewModel(
     private val toggleReverseOrderAction: () -> Unit = {},
     private val syncQueueOnOpen: (String) -> Unit = {},
     private val loadRecommendations: (suspend (VideoDetail, Boolean) -> RecommendationBatch)? = null,
+    private val autoLoadRecommendations: Boolean = true,
 ) : ViewModel() {
     constructor(
         bvid: String,
@@ -170,6 +171,7 @@ class VideoViewModel(
                 forceRefresh = force,
             )
         },
+        autoLoadRecommendations = false,
     )
 
     private val mutableState = MutableStateFlow(VideoUiState())
@@ -256,7 +258,7 @@ class VideoViewModel(
             launch {
                 runCatching { recordHistory(detail.toLibraryVideo(System.currentTimeMillis())) }
             }
-            if (loadRecommendations != null) {
+            if (autoLoadRecommendations && loadRecommendations != null) {
                 fetchRecommendations(detail, forceRefresh = false)
             }
             if (detail.creatorId > 0L) {

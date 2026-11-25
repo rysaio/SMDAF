@@ -6,6 +6,8 @@ import androidx.lifecycle.viewModelScope
 import com.smdaf.app.data.bilibili.NavData
 import com.smdaf.app.data.feed.FollowingState
 import com.smdaf.app.di.AppContainer
+import com.smdaf.app.domain.AuthorCollectionSummary
+import com.smdaf.app.domain.AuthorCollectionsPage
 import com.smdaf.app.domain.AuthorProfile
 import com.smdaf.app.domain.AuthorVideosPage
 import com.smdaf.app.domain.FollowedCreator
@@ -13,12 +15,10 @@ import com.smdaf.app.domain.LibraryVideo
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.PlaylistSourceType
-import com.smdaf.app.domain.RecommendationBatch
 import com.smdaf.app.domain.SubscriptionVideo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -27,10 +27,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Semaphore
-import kotlinx.coroutines.sync.withPermit
 
-/** 首页关注页单个 UP 主的卡片与全屏展开分页状态。 */
+/** 首页关注页单个 UP 主的列表项与分页状态。 */
 @Immutable
 data class FollowingAuthorSection(
     val mid: Long,
@@ -39,28 +37,46 @@ data class FollowingAuthorSection(
     val creatorAvatar: String,
     val latestPublishedAtEpochSeconds: Long,
     val videos: List<SubscriptionVideo>,
-    val expanded: Boolean = false,
-    val previewLoading: Boolean = false,
-    val previewLoaded: Boolean = false,
+    val initialLoading: Boolean = false,
     val loadingMore: Boolean = false,
     val hasMore: Boolean = true,
     val nextPage: Int = 1,
+    val error: String? = null,
+)
+
+/** 选中 UP 主的单个视频条目，以及可选关联的 B 站原生合集/系列。 */
+@Immutable
+data class HomeVideoEntry(
+    val video: SubscriptionVideo,
+    val collection: AuthorCollectionSummary? = null,
+    val collectionPreviewVideos: List<PlaylistItem> = emptyList(),
+) {
+    val playlistTransitionKey: String
+        get() = collection?.let { HomeViewModel.transitionKey(video.bvid, it) }.orEmpty()
+}
+
+/** 展开成大封面纵向浏览的 B 站原生视频合集/系列状态。 */
+@Immutable
+data class ExpandedHomeCollection(
+    val transitionKey: String,
+    val authorMid: Long,
+    val authorName: String,
+    val authorAvatar: String,
+    val collection: AuthorCollectionSummary,
+    val anchorBvid: String,
+    val videos: List<PlaylistItem>,
+    val loading: Boolean = false,
+    val loadingMore: Boolean = false,
+    val hasMore: Boolean = false,
+    val nextPage: Int = 2,
     val error: String? = null,
 )
 
 internal data class AuthorSectionCursor(
-    val previewLoading: Boolean = false,
-    val previewLoaded: Boolean = false,
+    val firstPageLoaded: Boolean = false,
     val loadingMore: Boolean = false,
     val hasMore: Boolean = true,
     val nextPage: Int = 1,
-    val error: String? = null,
-)
-
-@Immutable
-data class VideoRecommendationState(
-    val loading: Boolean = false,
-    val batch: RecommendationBatch? = null,
     val error: String? = null,
 )
 
@@ -74,14 +90,19 @@ data class HomeUiState(
     val videos: List<SubscriptionVideo> = emptyList(),
     val followedCreators: List<FollowedCreator> = emptyList(),
     val authorSections: List<FollowingAuthorSection> = emptyList(),
-    val expandedSectionKey: String? = null,
+    val selectedAuthorKey: String? = null,
+    val selectedAuthorEntries: List<HomeVideoEntry> = emptyList(),
+    val expandedCollection: ExpandedHomeCollection? = null,
     val refreshing: Boolean = false,
     val loadingMoreFollowing: Boolean = false,
     val followingHasMore: Boolean = false,
     val lastRefreshedEpochMillis: Long? = null,
     val error: String? = null,
-    val videoRecommendations: Map<String, VideoRecommendationState> = emptyMap(),
-)
+) {
+    val selectedAuthor: FollowingAuthorSection?
+        get() = authorSections.firstOrNull { it.sectionKey == selectedAuthorKey }
+            ?: authorSections.firstOrNull()
+}
 
 class HomeViewModel(
     private val readAccount: suspend () -> NavData,
@@ -99,7 +120,12 @@ class HomeViewModel(
     },
     private val hasSessionCookie: () -> Boolean = { false },
     private val loadAuthorVideosWithProfile: (suspend (Long, Int, Int, AuthorProfile?) -> AuthorVideosPage)? = null,
-    private val loadVideoRecommendations: (suspend (SubscriptionVideo) -> RecommendationBatch)? = null,
+    private val loadAuthorCollections: suspend (Long, String) -> AuthorCollectionsPage = { _, _ ->
+        AuthorCollectionsPage(emptyList(), hasMore = false)
+    },
+    private val loadCollectionVideos: suspend (Long, Long, Boolean, Int, String) -> List<PlaylistItem> = { _, _, _, _, _ ->
+        emptyList()
+    },
     private val creatorAffinitiesFlow: Flow<Map<Long, Float>> = emptyFlow(),
 ) : ViewModel() {
     constructor(
@@ -136,11 +162,16 @@ class HomeViewModel(
                 fallbackProfile = fallback,
             )
         },
-        loadVideoRecommendations = { video ->
-            container.recommendations.recommendForVideo(
-                bvid = video.bvid,
-                fallbackTitle = video.title,
-                fallbackCreatorMid = video.creatorId,
+        loadAuthorCollections = { mid, creatorName ->
+            container.authors.collections(mid = mid, creatorName = creatorName)
+        },
+        loadCollectionVideos = { mid, collectionId, isSeries, page, creatorName ->
+            container.authors.collectionVideos(
+                mid = mid,
+                collectionId = collectionId,
+                isSeries = isSeries,
+                page = page,
+                creatorName = creatorName,
             )
         },
         creatorAffinitiesFlow = combine(
@@ -171,16 +202,17 @@ class HomeViewModel(
     private var refreshGeneration = 0L
     private var refreshJob: Job? = null
     private var loadMoreFollowingJob: Job? = null
-    private var previewRebuildJob: Job? = null
-    private var listScrolling = false
-    private var hasPendingPreviewRebuild = false
-    private val previewSemaphore = Semaphore(4)
-    private val inFlightPreviews = HashSet<Long>()
-    private var previousSectionsByKey = emptyMap<String, FollowingAuthorSection>()
+    private var expandedCollectionJob: Job? = null
     private val authorJobs = mutableMapOf<Long, Job>()
+    private val authorCollectionJobs = mutableMapOf<Long, Job>()
+    private val collectionPreviewJobs = mutableMapOf<String, Job>()
     private val authorExtraVideos = mutableMapOf<Long, List<SubscriptionVideo>>()
     private val authorCursors = mutableMapOf<Long, AuthorSectionCursor>()
-    private var expandedSectionKey: String? = null
+    private val authorCollections = mutableMapOf<Long, List<AuthorCollectionSummary>>()
+    private val loadedCollectionMids = mutableSetOf<Long>()
+    private val collectionVideosByKey = mutableMapOf<String, List<PlaylistItem>>()
+    private val loadedCollectionFullKeys = mutableSetOf<String>()
+    private var selectedAuthorKey: String? = null
     private var latestCreatorAffinities: Map<Long, Float> = emptyMap()
 
     init {
@@ -192,7 +224,7 @@ class HomeViewModel(
         viewModelScope.launch {
             creatorAffinitiesFlow.collect { affinities ->
                 latestCreatorAffinities = affinities
-                if (mutableState.value.loggedIn && !listScrolling) {
+                if (mutableState.value.loggedIn) {
                     rebuildSections()
                 }
             }
@@ -247,7 +279,6 @@ class HomeViewModel(
                     currentUserMid = resolvedMid,
                     accountName = nav.uname,
                     accountAvatar = nav.face,
-                    expandedSectionKey = if (nav.isLogin) it.expandedSectionKey else null,
                 )
             }
             if (nav.isLogin) {
@@ -266,27 +297,22 @@ class HomeViewModel(
         }
     }
 
-    fun setListScrolling(scrolling: Boolean) {
-        if (listScrolling == scrolling) return
-        listScrolling = scrolling
-        if (!scrolling && hasPendingPreviewRebuild) {
-            hasPendingPreviewRebuild = false
-            previewRebuildJob?.cancel()
-            rebuildSections()
-        }
-    }
-
-    private suspend fun triggerFollowingRefresh(mid: Long) {
-        val refreshCall = containerFollowingRefresh
-        if (refreshCall != null) {
-            refreshCall(mid)
-        } else {
-            refreshFollowing()
-        }
-    }
-
     fun onLoginCompleted() {
         refresh()
+    }
+
+    fun selectAuthor(sectionKey: String) {
+        if (!mutableState.value.loggedIn) return
+        val target = mutableState.value.authorSections.firstOrNull { it.sectionKey == sectionKey } ?: return
+        if (selectedAuthorKey == target.sectionKey && mutableState.value.expandedCollection == null) {
+            ensureSelectedAuthorLoaded(target)
+            return
+        }
+        selectedAuthorKey = target.sectionKey
+        expandedCollectionJob?.cancel()
+        mutableState.update { it.copy(expandedCollection = null) }
+        rebuildSections()
+        ensureSelectedAuthorLoaded(target)
     }
 
     fun loadMoreFollowing() {
@@ -300,219 +326,13 @@ class HomeViewModel(
         }
     }
 
-    fun ensureAuthorPreview(
-        mid: Long,
-        minVideos: Int = COLLAPSED_PREVIEW_COUNT,
-    ) {
-        val stateSnapshot = mutableState.value
-        if (mid <= 0L || !stateSnapshot.loggedIn || mid == stateSnapshot.currentUserMid) return
-        val section = stateSnapshot.authorSections.firstOrNull { it.mid == mid } ?: return
-        val cursor = authorCursors[mid] ?: AuthorSectionCursor()
-        if (section.videos.size >= minVideos ||
-            cursor.previewLoaded ||
-            cursor.previewLoading ||
-            cursor.loadingMore ||
-            mid in inFlightPreviews ||
-            authorJobs[mid]?.isActive == true
-        ) {
-            return
-        }
-        val generation = refreshGeneration
-        inFlightPreviews.add(mid)
-        val fallbackProfile = AuthorProfile(
-            mid = mid,
-            name = section.creatorName,
-            avatarUrl = section.creatorAvatar,
-            sign = "",
-        )
-        authorJobs[mid] = viewModelScope.launch {
-            try {
-                previewSemaphore.withPermit {
-                    if (generation != refreshGeneration || !mutableState.value.loggedIn) return@withPermit
-                    try {
-                        val page = fetchAuthorVideos(mid, 1, AUTHOR_PAGE_SIZE, fallbackProfile)
-                        if (generation != refreshGeneration || !mutableState.value.loggedIn) return@withPermit
-                        mergeAuthorPage(mid, section.creatorName, section.creatorAvatar, page)
-                        authorCursors[mid] = (authorCursors[mid] ?: AuthorSectionCursor()).copy(
-                            previewLoading = false,
-                            previewLoaded = true,
-                            nextPage = 2,
-                            hasMore = page.hasMore && page.videos.isNotEmpty(),
-                            error = null,
-                        )
-                        schedulePreviewRebuild()
-                    } catch (error: CancellationException) {
-                        throw error
-                    } catch (_: Exception) {
-                        if (generation != refreshGeneration) return@withPermit
-                        authorCursors[mid] = (authorCursors[mid] ?: AuthorSectionCursor()).copy(
-                            previewLoading = false,
-                            previewLoaded = true,
-                        )
-                        schedulePreviewRebuild()
-                    }
-                }
-            } finally {
-                inFlightPreviews.remove(mid)
-            }
-        }
-    }
-
-    fun expandAuthor(sectionKey: String) {
-        if (!mutableState.value.loggedIn) return
-        val section = mutableState.value.authorSections.firstOrNull { it.sectionKey == sectionKey } ?: return
-        expandedSectionKey = section.sectionKey
-        if (section.mid > 0L) {
-            val current = authorCursors[section.mid] ?: AuthorSectionCursor()
-            authorCursors[section.mid] = current.copy(error = null)
-        }
-        rebuildSections()
-        if (section.mid > 0L) {
-            val cursor = authorCursors[section.mid] ?: AuthorSectionCursor()
-            if (cursor.nextPage == 1 && !cursor.loadingMore) {
-                loadMoreAuthorVideos(section.mid)
-            }
-        }
-    }
-
-    fun collapseAuthor() {
-        if (expandedSectionKey == null) return
-        expandedSectionKey = null
-        rebuildSections()
-    }
-
-    fun ensureVideoRecommendations(
-        video: SubscriptionVideo,
-        forceRefresh: Boolean = false,
-    ) {
-        val loader = loadVideoRecommendations ?: return
-        val current = mutableState.value.videoRecommendations[video.bvid]
-        if (!forceRefresh && (current?.loading == true || current?.batch != null)) return
-        val generation = refreshGeneration
-        mutableState.update { state ->
-            state.copy(
-                videoRecommendations = state.videoRecommendations + (
-                    video.bvid to VideoRecommendationState(loading = true, batch = current?.batch)
-                    ),
-            )
-        }
-        viewModelScope.launch {
-            try {
-                val batch = loader(video)
-                if (generation != refreshGeneration) return@launch
-                mutableState.update { state ->
-                    state.copy(
-                        videoRecommendations = state.videoRecommendations + (
-                            video.bvid to VideoRecommendationState(loading = false, batch = batch)
-                            ),
-                    )
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                if (generation != refreshGeneration) return@launch
-                mutableState.update { state ->
-                    state.copy(
-                        videoRecommendations = state.videoRecommendations + (
-                            video.bvid to VideoRecommendationState(
-                                loading = false,
-                                batch = current?.batch,
-                                error = error.message ?: "推荐加载失败",
-                            )
-                            ),
-                    )
-                }
-            }
-        }
-    }
-
-    fun buildAuthorUploadsPlaylist(
-        section: FollowingAuthorSection,
-        startBvid: String,
-    ): PlaybackPlaylist? {
-        if (section.videos.isEmpty()) return null
-        val items = section.videos.map { video ->
-            PlaylistItem(
-                bvid = video.bvid,
-                title = video.title,
-                creatorName = video.creatorName.ifBlank { section.creatorName },
-                creatorId = video.creatorId.takeIf { it > 0L } ?: section.mid,
-                coverUrl = video.coverUrl,
-                durationText = video.durationText,
-                publishedAtEpochSeconds = video.publishedAtEpochSeconds,
-            )
-        }
-        val startIndex = items.indexOfFirst { it.bvid == startBvid }.takeIf { it >= 0 } ?: 0
-        return PlaybackPlaylist(
-            id = "home-author-${section.sectionKey}",
-            title = "${section.creatorName} · 近期投稿",
-            subtitle = "UP 主顺序播放",
-            sourceType = PlaylistSourceType.AUTHOR_UPLOADS,
-            items = items,
-            currentIndex = startIndex,
-        )
-    }
-
-    fun buildRecommendedMixPlaylist(
-        seedVideo: SubscriptionVideo,
-        batch: RecommendationBatch,
-        startBvid: String = seedVideo.bvid,
-    ): PlaybackPlaylist? {
-        if (batch.items.isEmpty()) return null
-        val seedItem = PlaylistItem(
-            bvid = seedVideo.bvid,
-            title = seedVideo.title,
-            creatorName = seedVideo.creatorName,
-            creatorId = seedVideo.creatorId,
-            coverUrl = seedVideo.coverUrl,
-            durationText = seedVideo.durationText,
-            publishedAtEpochSeconds = seedVideo.publishedAtEpochSeconds,
-        )
-        val recItems = batch.items.map { rec ->
-            PlaylistItem(
-                bvid = rec.candidate.bvid,
-                title = rec.candidate.title,
-                creatorName = rec.candidate.creatorName,
-                creatorId = rec.candidate.creatorId,
-                coverUrl = rec.candidate.coverUrl,
-                durationText = rec.candidate.durationText,
-                publishedAtEpochSeconds = rec.candidate.publishedAtEpochSeconds,
-            )
-        }
-        val merged = (listOf(seedItem) + recItems).distinctBy { it.bvid }
-        val startIndex = merged.indexOfFirst { it.bvid == startBvid }.takeIf { it >= 0 } ?: 0
-        return PlaybackPlaylist(
-            id = "mix-${seedVideo.bvid}",
-            title = "推荐合集 · ${seedVideo.title.take(16)}",
-            subtitle = "个性化高质量连播 Mix",
-            sourceType = PlaylistSourceType.RECOMMENDED_MIX,
-            items = merged,
-            currentIndex = startIndex,
-        )
-    }
-
-    fun toggleAuthorExpanded(mid: Long) {
-        if (!mutableState.value.loggedIn) return
-        val section = mutableState.value.authorSections.firstOrNull { it.mid == mid } ?: return
-        if (expandedSectionKey == section.sectionKey) {
-            collapseAuthor()
-        } else {
-            expandAuthor(section.sectionKey)
-        }
-    }
-
     fun loadMoreAuthorVideos(mid: Long) {
         val stateSnapshot = mutableState.value
         if (mid <= 0L || !stateSnapshot.loggedIn || mid == stateSnapshot.currentUserMid) return
         val section = stateSnapshot.authorSections.firstOrNull { it.mid == mid } ?: return
         val cursor = authorCursors[mid] ?: AuthorSectionCursor()
         if (cursor.loadingMore || !cursor.hasMore) return
-
-        if (cursor.previewLoading || inFlightPreviews.remove(mid)) {
-            authorJobs[mid]?.cancel()
-        } else if (authorJobs[mid]?.isActive == true) {
-            return
-        }
+        if (authorJobs[mid]?.isActive == true) return
 
         val targetPage = cursor.nextPage.coerceAtLeast(1)
         val generation = refreshGeneration
@@ -522,7 +342,7 @@ class HomeViewModel(
             avatarUrl = section.creatorAvatar,
             sign = "",
         )
-        updateCursor(mid) { it.copy(previewLoading = false, loadingMore = true, error = null) }
+        updateCursor(mid) { it.copy(loadingMore = true, error = null) }
         authorJobs[mid] = viewModelScope.launch {
             try {
                 val page = fetchAuthorVideos(mid, targetPage, AUTHOR_PAGE_SIZE, fallbackProfile)
@@ -530,26 +350,272 @@ class HomeViewModel(
                 mergeAuthorPage(mid, section.creatorName, section.creatorAvatar, page)
                 updateCursor(mid) {
                     it.copy(
-                        previewLoading = false,
-                        previewLoaded = true,
+                        firstPageLoaded = true,
                         loadingMore = false,
                         nextPage = targetPage + 1,
                         hasMore = page.hasMore && page.videos.isNotEmpty(),
                         error = null,
                     )
                 }
+                prefetchMissingSeasonPreviews(mid)
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
                 if (generation != refreshGeneration) return@launch
                 updateCursor(mid) {
                     it.copy(
-                        previewLoading = false,
                         loadingMore = false,
-                        error = error.message ?: "更早视频加载失败",
+                        error = error.message ?: "视频加载失败",
                     )
                 }
             }
+        }
+    }
+
+    fun openCollection(
+        video: SubscriptionVideo,
+        collection: AuthorCollectionSummary,
+    ) {
+        val currentState = mutableState.value
+        if (!currentState.loggedIn) return
+        val author = currentState.selectedAuthor ?: return
+        val key = collectionKey(collection)
+        val cached = (collectionVideosByKey[key].orEmpty() + collection.previewVideos)
+            .distinctBy { it.bvid }
+            .ifEmpty { listOf(video.toPlaylistItem(author.creatorName, author.mid)) }
+        val fullLoaded = key in loadedCollectionFullKeys
+        val resolvedTotal = maxOf(collection.totalCount, cached.size)
+        val initialHasMore = resolvedTotal > cached.size
+        val expanded = ExpandedHomeCollection(
+            transitionKey = transitionKey(video.bvid, collection),
+            authorMid = collection.mid.takeIf { it > 0L } ?: author.mid,
+            authorName = author.creatorName,
+            authorAvatar = author.creatorAvatar,
+            collection = collection.copy(totalCount = resolvedTotal),
+            anchorBvid = video.bvid,
+            videos = cached,
+            loading = !fullLoaded && cached.size < resolvedTotal,
+            hasMore = initialHasMore,
+            nextPage = if (fullLoaded) 2 else 1,
+        )
+        mutableState.update { it.copy(expandedCollection = expanded) }
+        if (!fullLoaded && expanded.authorMid > 0L) {
+            fetchExpandedCollectionPage(expanded, page = 1)
+        }
+    }
+
+    fun loadMoreExpandedCollection() {
+        val expanded = mutableState.value.expandedCollection ?: return
+        if (expanded.loading || expanded.loadingMore || !expanded.hasMore || expanded.authorMid <= 0L) return
+        if (expandedCollectionJob?.isActive == true) return
+        fetchExpandedCollectionPage(expanded, page = expanded.nextPage.coerceAtLeast(2))
+    }
+
+    fun closeCollection() {
+        expandedCollectionJob?.cancel()
+        expandedCollectionJob = null
+        if (mutableState.value.expandedCollection == null) return
+        mutableState.update { it.copy(expandedCollection = null) }
+    }
+
+    fun buildCollectionPlaylist(
+        expanded: ExpandedHomeCollection,
+        startBvid: String,
+    ): PlaybackPlaylist? {
+        if (expanded.videos.isEmpty()) return null
+        val startIndex = expanded.videos.indexOfFirst { it.bvid == startBvid }.takeIf { it >= 0 } ?: 0
+        val sourceType = if (expanded.collection.isSeries) {
+            PlaylistSourceType.AUTHOR_SERIES
+        } else {
+            PlaylistSourceType.AUTHOR_COLLECTION
+        }
+        return PlaybackPlaylist(
+            id = collectionKey(expanded.collection),
+            title = expanded.collection.title,
+            subtitle = expanded.authorName,
+            sourceType = sourceType,
+            items = expanded.videos,
+            currentIndex = startIndex,
+        )
+    }
+
+    private fun ensureSelectedAuthorLoaded(section: FollowingAuthorSection) {
+        val mid = section.mid
+        if (mid <= 0L || mid == mutableState.value.currentUserMid) return
+        val cursor = authorCursors[mid] ?: AuthorSectionCursor()
+        if (!cursor.firstPageLoaded && !cursor.loadingMore && cursor.nextPage == 1) {
+            loadMoreAuthorVideos(mid)
+        }
+        ensureAuthorCollectionsLoaded(mid, section.creatorName)
+    }
+
+    private fun ensureAuthorCollectionsLoaded(
+        mid: Long,
+        creatorName: String,
+    ) {
+        if (mid <= 0L || mid in loadedCollectionMids || authorCollectionJobs[mid]?.isActive == true) return
+        val generation = refreshGeneration
+        authorCollectionJobs[mid] = viewModelScope.launch {
+            try {
+                val page = loadAuthorCollections(mid, creatorName)
+                if (generation != refreshGeneration || !mutableState.value.loggedIn) return@launch
+                authorCollections[mid] = page.collections
+                loadedCollectionMids.add(mid)
+                page.collections.forEach { col ->
+                    val key = collectionKey(col)
+                    if (col.previewVideos.isNotEmpty() && key !in collectionVideosByKey) {
+                        collectionVideosByKey[key] = col.previewVideos
+                    }
+                    if (col.totalCount in 1..col.previewVideos.size) {
+                        loadedCollectionFullKeys.add(key)
+                    }
+                }
+                rebuildSections()
+                prefetchMissingSeasonPreviews(mid)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (generation != refreshGeneration) return@launch
+                loadedCollectionMids.add(mid)
+            }
+        }
+    }
+
+    private fun prefetchMissingSeasonPreviews(mid: Long) {
+        val selected = mutableState.value.selectedAuthor
+        if (selected == null || selected.mid != mid) return
+        val generation = refreshGeneration
+        val missingCollections = mutableState.value.selectedAuthorEntries
+            .mapNotNull { entry ->
+                val col = entry.collection ?: return@mapNotNull null
+                val key = collectionKey(col)
+                val needsFetch = key !in loadedCollectionFullKeys &&
+                    entry.collectionPreviewVideos.size < 3 &&
+                    (col.totalCount == 0 || col.totalCount > entry.collectionPreviewVideos.size) &&
+                    collectionPreviewJobs[key]?.isActive != true
+                if (needsFetch) key to col else null
+            }
+            .distinctBy { it.first }
+            .take(MAX_PREVIEW_PREFETCH_COUNT)
+
+        missingCollections.forEach { (key, col) ->
+            val targetMid = col.mid.takeIf { it > 0L } ?: mid
+            collectionPreviewJobs[key] = viewModelScope.launch {
+                try {
+                    val fetched = loadCollectionVideos(
+                        targetMid,
+                        col.id,
+                        col.isSeries,
+                        1,
+                        selected.creatorName,
+                    )
+                    if (generation != refreshGeneration || !mutableState.value.loggedIn) return@launch
+                    if (fetched.isNotEmpty()) {
+                        val existing = collectionVideosByKey[key].orEmpty()
+                        collectionVideosByKey[key] = (fetched + existing).distinctBy { it.bvid }
+                        loadedCollectionFullKeys.add(key)
+                        rebuildSections()
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (_: Exception) {
+                    // 静默回退已有预览封面
+                }
+            }
+        }
+    }
+
+    private fun fetchExpandedCollectionPage(
+        target: ExpandedHomeCollection,
+        page: Int,
+    ) {
+        val key = collectionKey(target.collection)
+        val generation = refreshGeneration
+        val isFirst = page <= 1
+        mutableState.update { state ->
+            val current = state.expandedCollection
+            if (current == null || current.transitionKey != target.transitionKey) state
+            else state.copy(
+                expandedCollection = current.copy(
+                    loading = isFirst && current.videos.isEmpty(),
+                    loadingMore = !isFirst || current.videos.isNotEmpty(),
+                    error = null,
+                ),
+            )
+        }
+        expandedCollectionJob = viewModelScope.launch {
+            try {
+                val fetched = loadCollectionVideos(
+                    target.authorMid,
+                    target.collection.id,
+                    target.collection.isSeries,
+                    page,
+                    target.authorName,
+                )
+                if (generation != refreshGeneration || !mutableState.value.loggedIn) return@launch
+                val existing = if (isFirst) emptyList() else collectionVideosByKey[key].orEmpty()
+                val merged = if (isFirst) {
+                    (fetched + target.collection.previewVideos).distinctBy { it.bvid }
+                } else {
+                    (existing + fetched).distinctBy { it.bvid }
+                }
+                val resolvedVideos = merged.ifEmpty { target.videos }
+                if (resolvedVideos.isNotEmpty()) {
+                    collectionVideosByKey[key] = resolvedVideos
+                }
+                if (isFirst) {
+                    loadedCollectionFullKeys.add(key)
+                }
+                val expectedTotal = maxOf(target.collection.totalCount, resolvedVideos.size)
+                val addedNew = if (isFirst) fetched.isNotEmpty() else resolvedVideos.size > existing.size
+                val hasMore = addedNew && expectedTotal > resolvedVideos.size && fetched.size >= COLLECTION_PAGE_SIZE
+                mutableState.update { state ->
+                    val current = state.expandedCollection
+                    if (current == null || current.transitionKey != target.transitionKey) {
+                        state
+                    } else {
+                        state.copy(
+                            expandedCollection = current.copy(
+                                collection = current.collection.copy(totalCount = expectedTotal),
+                                videos = resolvedVideos,
+                                loading = false,
+                                loadingMore = false,
+                                hasMore = hasMore,
+                                nextPage = page + 1,
+                                error = null,
+                            ),
+                        )
+                    }
+                }
+                rebuildSections()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (generation != refreshGeneration) return@launch
+                mutableState.update { state ->
+                    val current = state.expandedCollection
+                    if (current == null || current.transitionKey != target.transitionKey) {
+                        state
+                    } else {
+                        state.copy(
+                            expandedCollection = current.copy(
+                                loading = false,
+                                loadingMore = false,
+                                error = error.message ?: "合集加载失败",
+                            ),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    private suspend fun triggerFollowingRefresh(mid: Long) {
+        val refreshCall = containerFollowingRefresh
+        if (refreshCall != null) {
+            refreshCall(mid)
+        } else {
+            refreshFollowing()
         }
     }
 
@@ -569,10 +635,14 @@ class HomeViewModel(
                 publishedAtEpochSeconds = video.publishedAtEpochSeconds,
                 durationText = video.durationText,
                 creatorAvatar = page.profile.avatarUrl.ifBlank { fallbackAvatar },
+                seasonId = video.seasonId,
+                seasonTitle = video.seasonTitle,
+                seasonCoverUrl = video.seasonCoverUrl,
+                seasonEpCount = video.seasonEpCount,
             )
         }
         val existing = authorExtraVideos[mid].orEmpty()
-        authorExtraVideos[mid] = (existing + converted).distinctBy { it.bvid }
+        authorExtraVideos[mid] = mergeDistinctVideos(converted, existing)
     }
 
     private suspend fun fetchAuthorVideos(
@@ -584,20 +654,6 @@ class HomeViewModel(
         loadAuthorVideosWithProfile?.invoke(mid, page, pageSize, fallbackProfile)
             ?: loadAuthorVideos(mid, page, pageSize)
 
-    private fun schedulePreviewRebuild() {
-        hasPendingPreviewRebuild = true
-        if (previewRebuildJob?.isActive == true) return
-        val generation = refreshGeneration
-        previewRebuildJob = viewModelScope.launch {
-            delay(90L)
-            if (generation != refreshGeneration) return@launch
-            if (!listScrolling && hasPendingPreviewRebuild) {
-                hasPendingPreviewRebuild = false
-                rebuildSections()
-            }
-        }
-    }
-
     private fun updateCursor(
         mid: Long,
         transform: (AuthorSectionCursor) -> AuthorSectionCursor,
@@ -607,98 +663,104 @@ class HomeViewModel(
         rebuildSections()
     }
 
-    private fun stabilizeSections(raw: List<FollowingAuthorSection>): List<FollowingAuthorSection> {
-        val stabilized = raw.map { candidate ->
-            val prev = previousSectionsByKey[candidate.sectionKey]
-            if (prev == candidate) prev else candidate
-        }
-        previousSectionsByKey = stabilized.associateBy { it.sectionKey }
-        return stabilized
-    }
-
     private fun rebuildSections() {
+        var autoSelectTarget: FollowingAuthorSection? = null
         mutableState.update { state ->
             if (!state.loggedIn) {
-                previousSectionsByKey = emptyMap()
-                expandedSectionKey = null
-                state.copy(authorSections = emptyList(), expandedSectionKey = null)
+                selectedAuthorKey = null
+                state.copy(
+                    authorSections = emptyList(),
+                    selectedAuthorKey = null,
+                    selectedAuthorEntries = emptyList(),
+                    expandedCollection = null,
+                )
             } else {
-                val raw = groupAuthorSections(
+                val sections = groupAuthorSections(
                     feedVideos = state.videos,
                     followedCreators = state.followedCreators,
                     extraVideos = authorExtraVideos,
                     cursors = authorCursors,
                     excludedMid = state.currentUserMid,
-                    expandedSectionKey = expandedSectionKey,
                     creatorAffinities = latestCreatorAffinities,
                 )
-                if (raw.isNotEmpty() && raw.none { it.sectionKey == expandedSectionKey }) {
-                    expandedSectionKey = null
+                val resolvedKey = resolveSelectedAuthorKey(sections, selectedAuthorKey)
+                val selectionChanged = resolvedKey != selectedAuthorKey
+                selectedAuthorKey = resolvedKey
+                val selected = sections.firstOrNull { it.sectionKey == resolvedKey }
+                if (selected != null && (selectionChanged || selected.mid !in loadedCollectionMids)) {
+                    autoSelectTarget = selected
                 }
-                val resolvedExpanded = expandedSectionKey
-                val adjusted = if (resolvedExpanded == null && raw.any { it.expanded }) {
-                    raw.map { if (it.expanded) it.copy(expanded = false) else it }
-                } else {
-                    raw
-                }
+                val entries = selected?.let { buildVideoEntries(it) }.orEmpty()
                 state.copy(
-                    authorSections = stabilizeSections(adjusted),
-                    expandedSectionKey = resolvedExpanded,
+                    authorSections = sections,
+                    selectedAuthorKey = resolvedKey,
+                    selectedAuthorEntries = entries,
                 )
             }
         }
+        autoSelectTarget?.let(::ensureSelectedAuthorLoaded)
     }
 
     private fun applyFeed(feed: FollowingState) {
-        mutableState.update {
-            if (it.loggedIn) {
-                val visibleFeedVideos = filterOwnVideos(feed.videos, it.currentUserMid)
-                val visibleCreators = filterOwnCreators(feed.followedCreators, it.currentUserMid)
-                val rawSections = groupAuthorSections(
+        var autoSelectTarget: FollowingAuthorSection? = null
+        mutableState.update { state ->
+            if (state.loggedIn) {
+                val visibleFeedVideos = filterOwnVideos(feed.videos, state.currentUserMid)
+                val visibleCreators = filterOwnCreators(feed.followedCreators, state.currentUserMid)
+                val sections = groupAuthorSections(
                     feedVideos = visibleFeedVideos,
                     followedCreators = visibleCreators,
                     extraVideos = authorExtraVideos,
                     cursors = authorCursors,
-                    excludedMid = it.currentUserMid,
-                    expandedSectionKey = expandedSectionKey,
+                    excludedMid = state.currentUserMid,
                     creatorAffinities = latestCreatorAffinities,
                 )
-                if (rawSections.isNotEmpty() && rawSections.none { sec -> sec.sectionKey == expandedSectionKey }) {
-                    expandedSectionKey = null
+                val resolvedKey = resolveSelectedAuthorKey(sections, selectedAuthorKey)
+                selectedAuthorKey = resolvedKey
+                val selected = sections.firstOrNull { it.sectionKey == resolvedKey }
+                if (selected != null) {
+                    autoSelectTarget = selected
                 }
-                val resolvedExpanded = expandedSectionKey
-                val adjustedSections = if (resolvedExpanded == null && rawSections.any { sec -> sec.expanded }) {
-                    rawSections.map { sec -> if (sec.expanded) sec.copy(expanded = false) else sec }
-                } else {
-                    rawSections
-                }
-                it.copy(
+                val entries = selected?.let { buildVideoEntries(it) }.orEmpty()
+                state.copy(
                     videos = visibleFeedVideos,
                     followedCreators = visibleCreators,
-                    authorSections = stabilizeSections(adjustedSections),
-                    expandedSectionKey = resolvedExpanded,
+                    authorSections = sections,
+                    selectedAuthorKey = resolvedKey,
+                    selectedAuthorEntries = entries,
                     refreshing = feed.loading,
                     loadingMoreFollowing = feed.loadingMore,
                     followingHasMore = feed.hasMore,
                     lastRefreshedEpochMillis = feed.lastRefreshedEpochMillis,
-                    error = feed.error ?: it.error.takeUnless { current ->
+                    error = feed.error ?: state.error.takeUnless { current ->
                         current?.contains("关注更新") == true
                     },
                 )
             } else {
-                previousSectionsByKey = emptyMap()
-                expandedSectionKey = null
-                it.copy(
+                selectedAuthorKey = null
+                state.copy(
                     videos = emptyList(),
                     followedCreators = emptyList(),
                     authorSections = emptyList(),
-                    expandedSectionKey = null,
+                    selectedAuthorKey = null,
+                    selectedAuthorEntries = emptyList(),
+                    expandedCollection = null,
                     refreshing = false,
                     loadingMoreFollowing = false,
                     followingHasMore = false,
                 )
             }
         }
+        autoSelectTarget?.let(::ensureSelectedAuthorLoaded)
+    }
+
+    private fun buildVideoEntries(section: FollowingAuthorSection): List<HomeVideoEntry> {
+        val collections = authorCollections[section.mid].orEmpty()
+        return resolveVideoEntries(
+            section = section,
+            collections = collections,
+            collectionVideosByKey = collectionVideosByKey,
+        )
     }
 
     private fun resetSessionState() {
@@ -707,10 +769,8 @@ class HomeViewModel(
         refreshJob = null
         loadMoreFollowingJob?.cancel()
         loadMoreFollowingJob = null
-        previewRebuildJob?.cancel()
-        previewRebuildJob = null
-        hasPendingPreviewRebuild = false
-        listScrolling = false
+        expandedCollectionJob?.cancel()
+        expandedCollectionJob = null
         clearAuthorMemory()
         mutableState.value = HomeUiState(checkingAccount = false)
     }
@@ -718,17 +778,29 @@ class HomeViewModel(
     private fun clearAuthorMemory() {
         authorJobs.values.forEach { it.cancel() }
         authorJobs.clear()
-        inFlightPreviews.clear()
-        previousSectionsByKey = emptyMap()
+        authorCollectionJobs.values.forEach { it.cancel() }
+        authorCollectionJobs.clear()
+        collectionPreviewJobs.values.forEach { it.cancel() }
+        collectionPreviewJobs.clear()
         authorExtraVideos.clear()
         authorCursors.clear()
-        expandedSectionKey = null
+        authorCollections.clear()
+        loadedCollectionMids.clear()
+        collectionVideosByKey.clear()
+        loadedCollectionFullKeys.clear()
+        selectedAuthorKey = null
     }
 
     companion object {
-        const val COLLAPSED_PREVIEW_COUNT = 1
-        const val CARD_LIST_PREVIEW_COUNT = 3
         const val AUTHOR_PAGE_SIZE = 20
+        private const val COLLECTION_PAGE_SIZE = 30
+        private const val MAX_PREVIEW_PREFETCH_COUNT = 4
+
+        fun collectionKey(collection: AuthorCollectionSummary): String =
+            "${if (collection.isSeries) "series" else "season"}:${collection.id}"
+
+        fun transitionKey(bvid: String, collection: AuthorCollectionSummary): String =
+            "$bvid:${collectionKey(collection)}"
 
         internal fun filterOwnVideos(
             videos: List<SubscriptionVideo>,
@@ -772,13 +844,92 @@ class HomeViewModel(
             else -> 0
         }
 
+        internal fun resolveSelectedAuthorKey(
+            sections: List<FollowingAuthorSection>,
+            currentKey: String?,
+        ): String? = when {
+            sections.isEmpty() -> null
+            currentKey != null && sections.any { it.sectionKey == currentKey } -> currentKey
+            else -> sections.first().sectionKey
+        }
+
+        internal fun mergeDistinctVideos(
+            first: List<SubscriptionVideo>,
+            second: List<SubscriptionVideo>,
+        ): List<SubscriptionVideo> {
+            val merged = linkedMapOf<String, SubscriptionVideo>()
+            (first + second).forEach { candidate ->
+                val existing = merged[candidate.bvid]
+                merged[candidate.bvid] = if (existing == null) {
+                    candidate
+                } else {
+                    existing.copy(
+                        creatorAvatar = existing.creatorAvatar.ifBlank { candidate.creatorAvatar },
+                        durationText = existing.durationText.ifBlank { candidate.durationText },
+                        coverUrl = existing.coverUrl.ifBlank { candidate.coverUrl },
+                        seasonId = existing.seasonId.takeIf { it > 0L } ?: candidate.seasonId,
+                        seasonTitle = existing.seasonTitle.ifBlank { candidate.seasonTitle },
+                        seasonCoverUrl = existing.seasonCoverUrl.ifBlank { candidate.seasonCoverUrl },
+                        seasonEpCount = existing.seasonEpCount.takeIf { it > 0 } ?: candidate.seasonEpCount,
+                    )
+                }
+            }
+            return merged.values.sortedByDescending { it.publishedAtEpochSeconds }
+        }
+
+        internal fun resolveVideoEntries(
+            section: FollowingAuthorSection,
+            collections: List<AuthorCollectionSummary>,
+            collectionVideosByKey: Map<String, List<PlaylistItem>>,
+        ): List<HomeVideoEntry> {
+            val seasonsById = collections
+                .filterNot { it.isSeries }
+                .associateBy { it.id }
+            val collectionByBvid = linkedMapOf<String, AuthorCollectionSummary>()
+            collections.forEach { col ->
+                val key = collectionKey(col)
+                val knownItems = (collectionVideosByKey[key].orEmpty() + col.previewVideos)
+                knownItems.forEach { item ->
+                    collectionByBvid.putIfAbsent(item.bvid, col)
+                }
+            }
+
+            return section.videos.map { video ->
+                val matched = when {
+                    video.seasonId > 0L -> seasonsById[video.seasonId] ?: AuthorCollectionSummary(
+                        id = video.seasonId,
+                        mid = section.mid,
+                        title = video.seasonTitle.ifBlank { video.title },
+                        coverUrl = video.seasonCoverUrl.ifBlank { video.coverUrl },
+                        totalCount = video.seasonEpCount,
+                        isSeries = false,
+                        previewVideos = listOf(video.toPlaylistItem(section.creatorName, section.mid)),
+                    )
+                    else -> collectionByBvid[video.bvid]
+                }
+                if (matched == null) {
+                    HomeVideoEntry(video = video)
+                } else {
+                    val key = collectionKey(matched)
+                    val previewItems = (collectionVideosByKey[key].orEmpty() + matched.previewVideos)
+                        .distinctBy { it.bvid }
+                        .ifEmpty { listOf(video.toPlaylistItem(section.creatorName, section.mid)) }
+                    val resolvedTotal = maxOf(matched.totalCount, previewItems.size)
+                    HomeVideoEntry(
+                        video = video,
+                        collection = matched.copy(totalCount = resolvedTotal),
+                        collectionPreviewVideos = previewItems,
+                    )
+                }
+            }
+        }
+
         internal fun groupAuthorSections(
             feedVideos: List<SubscriptionVideo>,
             followedCreators: List<FollowedCreator> = emptyList(),
             extraVideos: Map<Long, List<SubscriptionVideo>>,
             cursors: Map<Long, AuthorSectionCursor>,
             excludedMid: Long = 0L,
-            expandedSectionKey: String? = null,
             creatorAffinities: Map<Long, Float> = emptyMap(),
         ): List<FollowingAuthorSection> {
             val visibleFeed = filterOwnVideos(feedVideos, excludedMid)
@@ -795,9 +946,7 @@ class HomeViewModel(
                 val mid = first.creatorId
                 val cursor = if (mid > 0L) cursors[mid] ?: AuthorSectionCursor() else AuthorSectionCursor()
                 val extra = if (mid > 0L) extraVideos[mid].orEmpty() else emptyList()
-                val merged = (feedList + extra)
-                    .distinctBy { it.bvid }
-                    .sortedByDescending { it.publishedAtEpochSeconds }
+                val merged = mergeDistinctVideos(feedList, extra)
                 val latestTs = merged.maxOfOrNull { it.publishedAtEpochSeconds } ?: 0L
                 val avatar = merged.firstOrNull { it.creatorAvatar.isNotBlank() }?.creatorAvatar.orEmpty()
                 val name = merged.firstOrNull { it.creatorName.isNotBlank() }?.creatorName ?: "UP 主"
@@ -808,9 +957,7 @@ class HomeViewModel(
                     creatorAvatar = avatar,
                     latestPublishedAtEpochSeconds = latestTs,
                     videos = merged,
-                    expanded = key == expandedSectionKey,
-                    previewLoading = cursor.previewLoading,
-                    previewLoaded = cursor.previewLoaded,
+                    initialLoading = !cursor.firstPageLoaded && cursor.loadingMore && merged.isEmpty(),
                     loadingMore = cursor.loadingMore,
                     hasMore = if (mid > 0L) cursor.hasMore else false,
                     nextPage = cursor.nextPage,
@@ -839,9 +986,7 @@ class HomeViewModel(
                         creatorAvatar = creator.avatarUrl,
                         latestPublishedAtEpochSeconds = latestTs,
                         videos = videos,
-                        expanded = sectionKey == expandedSectionKey,
-                        previewLoading = cursor.previewLoading,
-                        previewLoaded = cursor.previewLoaded,
+                        initialLoading = !cursor.firstPageLoaded && cursor.loadingMore && videos.isEmpty(),
                         loadingMore = cursor.loadingMore,
                         hasMore = cursor.hasMore,
                         nextPage = cursor.nextPage,
@@ -860,3 +1005,16 @@ class HomeViewModel(
         }
     }
 }
+
+private fun SubscriptionVideo.toPlaylistItem(
+    fallbackCreatorName: String,
+    fallbackMid: Long,
+): PlaylistItem = PlaylistItem(
+    bvid = bvid,
+    title = title,
+    creatorName = creatorName.ifBlank { fallbackCreatorName },
+    creatorId = creatorId.takeIf { it > 0L } ?: fallbackMid,
+    coverUrl = coverUrl,
+    durationText = durationText,
+    publishedAtEpochSeconds = publishedAtEpochSeconds,
+)

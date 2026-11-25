@@ -9,6 +9,10 @@ data class SubscriptionVideo(
     val publishedAtEpochSeconds: Long,
     val durationText: String,
     val creatorAvatar: String = "",
+    val seasonId: Long = 0L,
+    val seasonTitle: String = "",
+    val seasonCoverUrl: String = "",
+    val seasonEpCount: Int = 0,
 )
 
 data class SearchVideo(
@@ -20,6 +24,10 @@ data class SearchVideo(
     val durationText: String,
     val publishedAtEpochSeconds: Long,
     val viewCount: Long,
+    val seasonId: Long = 0L,
+    val seasonTitle: String = "",
+    val seasonCoverUrl: String = "",
+    val seasonEpCount: Int = 0,
 )
 
 @kotlinx.serialization.Serializable
