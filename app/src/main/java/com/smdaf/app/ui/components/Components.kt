@@ -93,7 +93,7 @@ fun SizedAsyncImage(
             .size(widthPx, heightPx)
             .memoryCacheKey(thumbUrl)
             .diskCacheKey(thumbUrl)
-            .crossfade(false)
+            .crossfade(140)
             .build()
     }
     AsyncImage(
@@ -148,8 +148,8 @@ fun VideoDurationBadge(
     Text(
         text = text,
         modifier = modifier
-            .clip(RoundedCornerShape(if (compact) 4.dp else 5.dp))
-            .background(Color.Black.copy(alpha = 0.68f))
+            .clip(RoundedCornerShape(5.dp))
+            .background(Color.Black.copy(alpha = 0.58f))
             .padding(
                 horizontal = if (compact) 4.dp else 6.dp,
                 vertical = if (compact) 1.5.dp else 2.5.dp,

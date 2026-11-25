@@ -5,6 +5,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -33,13 +34,12 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
@@ -48,7 +48,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -57,10 +59,16 @@ import androidx.compose.ui.zIndex
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.ui.components.EmptyCanvas
 import com.smdaf.app.ui.components.MessagePanel
+import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
+import com.smdaf.app.ui.designsystem.SmdafFrostedTopBar
+import com.smdaf.app.ui.designsystem.SmdafMotion
+import com.smdaf.app.ui.designsystem.SmdafPullToRefreshBox
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalSharedTransitionApi::class)
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun FollowingScreen(
     viewModel: HomeViewModel,
@@ -74,8 +82,12 @@ fun FollowingScreen(
     val listState = rememberLazyListState()
     val latestState by rememberUpdatedState(state)
     var lastTriggeredSectionCount by remember(state.lastRefreshedEpochMillis) { mutableIntStateOf(-1) }
-    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
-    val heroCoverWidth = (screenWidth - 48.dp).coerceAtLeast(180.dp)
+    val tokens = LocalSmdafDesignTokens.current
+    val density = LocalDensity.current
+    val containerWidthPx = LocalWindowInfo.current.containerSize.width
+    val screenWidth = with(density) { containerWidthPx.toDp() }
+    val horizontalInsets = tokens.spacing.pageHorizontal * 2 + tokens.spacing.cardInnerHorizontal * 2
+    val heroCoverWidth = (screenWidth - horizontalInsets).coerceAtLeast(180.dp)
     val heroCoverHeight = heroCoverWidth * 9f / 16f
 
     BackHandler(enabled = state.expandedSectionKey != null) {
@@ -119,22 +131,22 @@ fun FollowingScreen(
             contentKey = { it ?: "__wallet_stack__" },
             transitionSpec = {
                 if (targetState != null) {
-                    val enter = fadeIn(tween(280, easing = FastOutSlowInEasing))
-                    val exit = fadeOut(tween(210, easing = FastOutSlowInEasing)) +
+                    val enter = fadeIn(tween(SmdafMotion.StandardFadeInMillis, easing = FastOutSlowInEasing))
+                    val exit = fadeOut(tween(SmdafMotion.StandardFadeOutMillis, easing = FastOutSlowInEasing)) +
                         scaleOut(
-                            targetScale = 0.96f,
-                            animationSpec = tween(260, easing = FastOutSlowInEasing),
+                            targetScale = 0.975f,
+                            animationSpec = tween(SmdafMotion.StandardFadeInMillis, easing = FastOutSlowInEasing),
                         )
                     enter.togetherWith(exit).apply {
                         targetContentZIndex = 2f
                     }
                 } else {
-                    val enter = fadeIn(tween(260, easing = FastOutSlowInEasing)) +
+                    val enter = fadeIn(tween(SmdafMotion.StandardFadeInMillis, easing = FastOutSlowInEasing)) +
                         scaleIn(
-                            initialScale = 0.96f,
-                            animationSpec = tween(280, easing = FastOutSlowInEasing),
+                            initialScale = 0.975f,
+                            animationSpec = tween(SmdafMotion.StandardFadeInMillis, easing = FastOutSlowInEasing),
                         )
-                    val exit = fadeOut(tween(190, easing = FastOutSlowInEasing))
+                    val exit = fadeOut(tween(SmdafMotion.StandardFadeOutMillis, easing = FastOutSlowInEasing))
                     enter.togetherWith(exit).apply {
                         targetContentZIndex = 0f
                     }
@@ -143,47 +155,88 @@ fun FollowingScreen(
             label = "following-author-expand",
         ) { expandedKey ->
             if (expandedKey == null) {
+                val stackHazeState = rememberHazeState()
+                val statusBarTop = WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
+                    .asPaddingValues()
+                    .calculateTopPadding()
                 val bottomSafeInset = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
                     .asPaddingValues()
                     .calculateBottomPadding()
+                var topBarHeightPx by remember { mutableIntStateOf(0) }
+                val topBarHeightDp = if (topBarHeightPx > 0) {
+                    with(density) { topBarHeightPx.toDp() }
+                } else {
+                    statusBarTop + 48.dp
+                }
+                val headerFrostedFractionTarget by remember {
+                    derivedStateOf {
+                        if (listState.firstVisibleItemIndex > 0) 1f
+                        else (listState.firstVisibleItemScrollOffset / 36f).coerceIn(0f, 1f)
+                    }
+                }
+                val headerFrostedFraction by animateFloatAsState(
+                    targetValue = headerFrostedFractionTarget,
+                    animationSpec = tween(durationMillis = SmdafMotion.QuickFadeMillis),
+                    label = "following-header-frosted",
+                )
 
-                PullToRefreshBox(
-                    isRefreshing = state.refreshing && state.authorSections.isNotEmpty(),
-                    onRefresh = {
-                        lastTriggeredSectionCount = -1
-                        viewModel.refresh()
-                    },
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .windowInsetsPadding(
-                            WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-                        ),
-                ) {
-                    WalletAuthorFeedList(
-                        state = state,
-                        listState = listState,
-                        bottomPadding = contentPadding.calculateBottomPadding() + bottomSafeInset + 20.dp,
-                        onLogin = onLogin,
+                Box(modifier = Modifier.fillMaxSize()) {
+                    SmdafPullToRefreshBox(
+                        isRefreshing = state.refreshing && state.authorSections.isNotEmpty(),
                         onRefresh = {
                             lastTriggeredSectionCount = -1
                             viewModel.refresh()
                         },
-                        onLoadMoreFollowing = viewModel::loadMoreFollowing,
-                        walletCard = { section, hasNextCard ->
-                            FollowingAuthorWalletCard(
-                                sharedTransitionScope = this@SharedTransitionLayout,
-                                animatedVisibilityScope = this@AnimatedContent,
-                                section = section,
-                                heroCoverWidth = heroCoverWidth,
-                                heroCoverHeight = heroCoverHeight,
-                                hasNextCard = hasNextCard,
-                                isListScrolling = { listState.isScrollInProgress },
-                                onExpandAuthor = { viewModel.expandAuthor(section.sectionKey) },
-                                onOpenVideo = onOpenVideo,
-                                onEnsurePreview = { viewModel.ensureAuthorPreview(section.mid) },
-                            )
-                        },
-                    )
+                        hazeState = stackHazeState,
+                        topIndicatorPadding = topBarHeightDp,
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+                    ) {
+                        WalletAuthorFeedList(
+                            state = state,
+                            listState = listState,
+                            topPadding = topBarHeightDp + 8.dp,
+                            bottomPadding = contentPadding.calculateBottomPadding() + bottomSafeInset + 20.dp,
+                            horizontalPadding = tokens.spacing.pageHorizontal,
+                            onLogin = onLogin,
+                            onRefresh = {
+                                lastTriggeredSectionCount = -1
+                                viewModel.refresh()
+                            },
+                            onLoadMoreFollowing = viewModel::loadMoreFollowing,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .hazeSource(state = stackHazeState),
+                            walletCard = { section, cardKey, hasPreviousCard, hasNextCard ->
+                                FollowingAuthorWalletCard(
+                                    sharedTransitionScope = this@SharedTransitionLayout,
+                                    animatedVisibilityScope = this@AnimatedContent,
+                                    section = section,
+                                    listState = listState,
+                                    itemKey = cardKey,
+                                    heroCoverWidth = heroCoverWidth,
+                                    heroCoverHeight = heroCoverHeight,
+                                    hasPreviousCard = hasPreviousCard,
+                                    hasNextCard = hasNextCard,
+                                    isListScrolling = { listState.isScrollInProgress },
+                                    onExpandAuthor = { viewModel.expandAuthor(section.sectionKey) },
+                                    onOpenVideo = onOpenVideo,
+                                    onEnsurePreview = { viewModel.ensureAuthorPreview(section.mid) },
+                                )
+                            },
+                        )
+                    }
+
+                    SmdafFrostedTopBar(
+                        hazeState = stackHazeState,
+                        frostedFraction = headerFrostedFraction,
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .onSizeChanged { topBarHeightPx = it.height },
+                    ) {
+                        FollowingHeader()
+                    }
                 }
             } else {
                 val expandedSection = state.authorSections.firstOrNull { it.sectionKey == expandedKey }
@@ -221,29 +274,27 @@ fun FollowingScreen(
 private fun WalletAuthorFeedList(
     state: HomeUiState,
     listState: LazyListState,
+    topPadding: Dp,
     bottomPadding: Dp,
+    horizontalPadding: Dp,
     onLogin: () -> Unit,
     onRefresh: () -> Unit,
     onLoadMoreFollowing: () -> Unit,
-    walletCard: @Composable (FollowingAuthorSection, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+    walletCard: @Composable (FollowingAuthorSection, String, Boolean, Boolean) -> Unit,
 ) {
     LazyColumn(
         state = listState,
-        modifier = Modifier.fillMaxSize(),
+        modifier = modifier,
         contentPadding = PaddingValues(
-            start = 12.dp,
-            end = 12.dp,
-            top = 10.dp,
+            start = horizontalPadding,
+            end = horizontalPadding,
+            top = topPadding,
             bottom = bottomPadding,
         ),
         verticalArrangement = Arrangement.spacedBy(0.dp),
         flingBehavior = ScrollableDefaults.flingBehavior(),
     ) {
-        item(key = "following-header", contentType = "header") {
-            FollowingHeader()
-            Spacer(Modifier.height(6.dp))
-        }
-
         if (state.error != null) {
             item(key = "following-error", contentType = "error") {
                 MessagePanel(
@@ -294,6 +345,7 @@ private fun WalletAuthorFeedList(
                     contentType = { _, _ -> "author-card" },
                 ) { authorIndex, section ->
                     val cardKey = "author-card-${section.sectionKey}"
+                    val hasPreviousCard = authorIndex > 0
                     val hasNextCard = authorIndex < state.authorSections.lastIndex
                     Box(
                         modifier = Modifier
@@ -302,7 +354,7 @@ private fun WalletAuthorFeedList(
                             .walletCardOverlap(overlapDp = WALLET_CARD_OVERLAP, enabled = hasNextCard)
                             .walletBookmarkMotion(listState = listState, itemKey = cardKey),
                     ) {
-                        walletCard(section, hasNextCard)
+                        walletCard(section, cardKey, hasPreviousCard, hasNextCard)
                     }
                 }
 
@@ -342,7 +394,7 @@ private fun FollowingHeader() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

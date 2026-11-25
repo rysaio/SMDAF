@@ -1,8 +1,11 @@
 package com.smdaf.app.ui
 
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
+import com.smdaf.app.ui.designsystem.SmdafMotion
+import com.smdaf.app.ui.designsystem.computeWalletCardTransform
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** UI 基础设施回归测试：高刷显示模式协商与可折叠头部偏移计算。 */
@@ -90,5 +93,78 @@ class UiCoreTest {
             "https://example.invalid/cover.jpg",
             biliThumbnailUrl("https://example.invalid/cover.jpg", 360, 202),
         )
+    }
+
+    @Test
+    fun `smoothStep clamps boundaries and progresses monotonically`() {
+        assertEquals(0f, SmdafMotion.smoothStep(-0.5f), 0.0001f)
+        assertEquals(0f, SmdafMotion.smoothStep(0f), 0.0001f)
+        assertEquals(0.5f, SmdafMotion.smoothStep(0.5f), 0.0001f)
+        assertEquals(1f, SmdafMotion.smoothStep(1f), 0.0001f)
+        assertEquals(1f, SmdafMotion.smoothStep(1.5f), 0.0001f)
+
+        var previous = 0f
+        for (step in 1..20) {
+            val current = SmdafMotion.smoothStep(step / 20f)
+            assertTrue("smoothStep must stay monotonic at step $step", current >= previous)
+            previous = current
+        }
+    }
+
+    @Test
+    fun `wallet card transform stays neutral inside viewport and transitions continuously at edges`() {
+        val resting = computeWalletCardTransform(
+            itemOffset = 120,
+            itemSize = 600,
+            viewportEnd = 2000,
+            densityPx = 3f,
+        )
+        assertEquals(1f, resting.scale, 0.0001f)
+        assertEquals(0f, resting.translationY, 0.0001f)
+        assertEquals(0f, resting.dimAlpha, 0.0001f)
+
+        // 顶部刚离开视口边界连续性（offset = 0 与 -1 之间无阶跃）
+        val atTopEdge = computeWalletCardTransform(
+            itemOffset = 0,
+            itemSize = 600,
+            viewportEnd = 2000,
+            densityPx = 3f,
+        )
+        val slightlyAbove = computeWalletCardTransform(
+            itemOffset = -1,
+            itemSize = 600,
+            viewportEnd = 2000,
+            densityPx = 3f,
+        )
+        assertTrue(kotlin.math.abs(slightlyAbove.scale - atTopEdge.scale) < 0.001f)
+        assertTrue(kotlin.math.abs(slightlyAbove.translationY - atTopEdge.translationY) < 1f)
+
+        // 顶部深退让收敛
+        val halfAbove = computeWalletCardTransform(
+            itemOffset = -300,
+            itemSize = 600,
+            viewportEnd = 2000,
+            densityPx = 3f,
+        )
+        val fullAbove = computeWalletCardTransform(
+            itemOffset = -900,
+            itemSize = 600,
+            viewportEnd = 2000,
+            densityPx = 3f,
+        )
+        assertTrue(halfAbove.scale < 1f && fullAbove.scale < halfAbove.scale)
+        assertEquals(0.962f, fullAbove.scale, 0.001f)
+        assertEquals(0.055f, fullAbove.dimAlpha, 0.001f)
+
+        // 底部进入温和上托且数值有限不越界
+        val enteringBottom = computeWalletCardTransform(
+            itemOffset = 1950,
+            itemSize = 600,
+            viewportEnd = 2000,
+            densityPx = 3f,
+        )
+        assertTrue(enteringBottom.scale in 0.98f..1f)
+        assertTrue(enteringBottom.translationY > 0f && enteringBottom.translationY <= 18f)
+        assertEquals(0f, enteringBottom.dimAlpha, 0.0001f)
     }
 }

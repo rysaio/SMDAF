@@ -67,9 +67,10 @@ fun NativeVideoPlayer(
     onOpenPlayerSettings: () -> Unit = {},
     isLoading: Boolean = false,
     onRetry: (() -> Unit)? = null,
+    playbackRuntime: PlaybackRuntime? = null,
 ) {
     val context = LocalContext.current.applicationContext
-    val session = remember(context) { PlaybackSession(context) }
+    val session = remember(context, playbackRuntime) { PlaybackSession(context, playbackRuntime) }
     val player = session.player
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(session) { onDispose(session::release) }
@@ -89,6 +90,9 @@ fun NativeVideoPlayer(
     }
     LaunchedEffect(session, backgroundPlayback) {
         session.allowBackgroundPlayback = backgroundPlayback
+    }
+    LaunchedEffect(session, onRetry) {
+        session.onExpiredUrlRefresh = onRetry
     }
     LaunchedEffect(session, source, revision) {
         if (source != null) session.open(source)

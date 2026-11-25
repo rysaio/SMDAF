@@ -1,17 +1,12 @@
 package com.smdaf.app.feature.home
 
 import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,7 +26,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -39,7 +33,6 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.layout
@@ -52,20 +45,16 @@ import com.smdaf.app.domain.SubscriptionVideo
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.components.VideoDurationBadge
+import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
+import com.smdaf.app.ui.designsystem.SmdafFlatCard
+import com.smdaf.app.ui.designsystem.SmdafMotion
+import com.smdaf.app.ui.designsystem.SmdafShimmerBox
+import com.smdaf.app.ui.designsystem.computeWalletCardTransform
 import com.smdaf.app.ui.relativePublishedTime
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 
-internal val WALLET_CARD_OVERLAP = 24.dp
-
-@OptIn(ExperimentalSharedTransitionApi::class)
-internal val AuthorCardBoundsTransform = BoundsTransform { _, _ ->
-    spring(
-        dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 340f,
-        visibilityThreshold = Rect.VisibilityThreshold,
-    )
-}
+internal val WALLET_CARD_OVERLAP = 20.dp
 
 internal fun sectionSubtitle(section: FollowingAuthorSection): String = when {
     section.latestPublishedAtEpochSeconds > 0L -> "${relativePublishedTime(section.latestPublishedAtEpochSeconds)}更新"
@@ -75,8 +64,7 @@ internal fun sectionSubtitle(section: FollowingAuthorSection): String = when {
 }
 
 /**
- * 通过缩减向 LazyColumn 上报的槽位高度，让下一张高 zIndex 卡片向上覆盖本卡底部留白，
- * 形成 Apple Pay / Wallet 式叠卡遮挡，同时不影响前后其他元素间距。
+ * 通过缩减向 LazyColumn 上报的槽位高度，让下一张高 zIndex 扁平卡片柔和叠盖前卡底缘留白。
  */
 internal fun Modifier.walletCardOverlap(
     overlapDp: Dp,
@@ -95,7 +83,7 @@ internal fun Modifier.walletCardOverlap(
 }
 
 /**
- * 悬浮书签滚动动效：在 graphicsLayer 绘制阶段读取滚动位移，零重组实现 120Hz 顺滑叠压与浮现。
+ * C1 连续书签滚动变换：在 graphicsLayer 绘制阶段运算缩放与轻柔位移，不改外部 alpha 以杜绝透底闪烁。
  */
 internal fun Modifier.walletBookmarkMotion(
     listState: LazyListState,
@@ -103,18 +91,17 @@ internal fun Modifier.walletBookmarkMotion(
 ): Modifier = graphicsLayer {
     val layoutInfo = listState.layoutInfo
     val item = layoutInfo.visibleItemsInfo.firstOrNull { it.key == itemKey } ?: return@graphicsLayer
-    val itemSize = item.size.coerceAtLeast(1).toFloat()
-    val topProgress = (-item.offset.toFloat() / itemSize).coerceIn(0f, 1f)
     val viewportEnd = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
-    val bottomReveal = ((viewportEnd - item.offset).toFloat() / (itemSize * 0.6f)).coerceIn(0f, 1f)
-    val enterFactor = 1f - bottomReveal
-
-    val scale = (1f - 0.055f * topProgress) * (1f - 0.025f * enterFactor)
+    val transform = computeWalletCardTransform(
+        itemOffset = item.offset,
+        itemSize = item.size,
+        viewportEnd = viewportEnd,
+        densityPx = density,
+    )
     transformOrigin = TransformOrigin(0.5f, 0f)
-    scaleX = scale
-    scaleY = scale
-    translationY = if (topProgress > 0f) -item.offset * 0.24f else enterFactor * 14.dp.toPx()
-    alpha = (1f - 0.30f * topProgress) * (1f - 0.14f * enterFactor)
+    scaleX = transform.scale
+    scaleY = transform.scale
+    translationY = transform.translationY
 }
 
 @OptIn(ExperimentalSharedTransitionApi::class)
@@ -123,8 +110,11 @@ internal fun FollowingAuthorWalletCard(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
     section: FollowingAuthorSection,
+    listState: LazyListState,
+    itemKey: String,
     heroCoverWidth: Dp,
     heroCoverHeight: Dp,
+    hasPreviousCard: Boolean,
     hasNextCard: Boolean,
     isListScrolling: () -> Boolean,
     onExpandAuthor: () -> Unit,
@@ -140,61 +130,70 @@ internal fun FollowingAuthorWalletCard(
         }
     }
 
-    val cardShape = RoundedCornerShape(20.dp)
+    val tokens = LocalSmdafDesignTokens.current
+    val cardShape = RoundedCornerShape(tokens.radius.card)
     val cardModifier = with(sharedTransitionScope) {
         modifier
             .fillMaxWidth()
             .sharedBounds(
                 sharedContentState = rememberSharedContentState("author-card-${section.sectionKey}"),
                 animatedVisibilityScope = animatedVisibilityScope,
-                enter = fadeIn(tween(220, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
-                boundsTransform = AuthorCardBoundsTransform,
+                enter = fadeIn(tween(SmdafMotion.StandardFadeInMillis, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(SmdafMotion.StandardFadeOutMillis, easing = FastOutSlowInEasing)),
+                boundsTransform = SmdafMotion.SharedBoundsTransform,
                 resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
             )
     }
 
-    Surface(
-        shape = cardShape,
-        color = MaterialTheme.colorScheme.surface,
-        shadowElevation = 6.dp,
-        tonalElevation = 1.dp,
-        border = BorderStroke(
-            width = 0.75.dp,
-            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
-        ),
+    SmdafFlatCard(
         modifier = cardModifier,
+        shape = cardShape,
+        cornerRadius = tokens.radius.card,
+        showSoftTopShadow = hasPreviousCard,
+        dimOverlayAlpha = {
+            val layoutInfo = listState.layoutInfo
+            val item = layoutInfo.visibleItemsInfo.firstOrNull { it.key == itemKey }
+            if (item == null) {
+                0f
+            } else {
+                val viewportEnd = layoutInfo.viewportEndOffset - layoutInfo.afterContentPadding
+                computeWalletCardTransform(
+                    itemOffset = item.offset,
+                    itemSize = item.size,
+                    viewportEnd = viewportEnd,
+                    densityPx = 1f,
+                ).dimAlpha
+            }
+        },
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            WalletAuthorHeaderBar(
+        WalletAuthorHeaderBar(
+            sharedTransitionScope = sharedTransitionScope,
+            animatedVisibilityScope = animatedVisibilityScope,
+            section = section,
+            onClick = onExpandAuthor,
+        )
+
+        val latest = section.videos.firstOrNull()
+        when {
+            latest != null -> LatestHeroVideoContent(
                 sharedTransitionScope = sharedTransitionScope,
                 animatedVisibilityScope = animatedVisibilityScope,
-                section = section,
-                onClick = onExpandAuthor,
+                sectionKey = section.sectionKey,
+                video = latest,
+                coverWidth = heroCoverWidth,
+                coverHeight = heroCoverHeight,
+                onClick = { onOpenVideo(latest.bvid, latest.coverUrl) },
             )
-
-            val latest = section.videos.firstOrNull()
-            when {
-                latest != null -> LatestHeroVideoContent(
-                    sharedTransitionScope = sharedTransitionScope,
-                    animatedVisibilityScope = animatedVisibilityScope,
-                    sectionKey = section.sectionKey,
-                    video = latest,
-                    coverWidth = heroCoverWidth,
-                    coverHeight = heroCoverHeight,
-                    onClick = { onOpenVideo(latest.bvid, latest.coverUrl) },
-                )
-                !section.previewLoaded && section.mid > 0L -> LatestVideoPlaceholder()
-                else -> Text(
-                    text = "该 UP 主暂无视频投稿",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                )
-            }
-
-            Spacer(Modifier.height(if (hasNextCard) 34.dp else 16.dp))
+            !section.previewLoaded && section.mid > 0L -> LatestVideoPlaceholder()
+            else -> Text(
+                text = "该 UP 主暂无视频投稿",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            )
         }
+
+        Spacer(Modifier.height(if (hasNextCard) 30.dp else 16.dp))
     }
 }
 
@@ -212,11 +211,11 @@ private fun WalletAuthorHeaderBar(
             .sharedBounds(
                 sharedContentState = rememberSharedContentState("author-header-${section.sectionKey}"),
                 animatedVisibilityScope = animatedVisibilityScope,
-                boundsTransform = AuthorCardBoundsTransform,
+                boundsTransform = SmdafMotion.SharedBoundsTransform,
                 resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
             )
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 11.dp)
+            .padding(horizontal = 12.dp, vertical = 10.dp)
     }
 
     Row(
@@ -224,7 +223,7 @@ private fun WalletAuthorHeaderBar(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        AuthorAvatar(avatarUrl = section.creatorAvatar, size = 34.dp)
+        AuthorAvatar(avatarUrl = section.creatorAvatar, size = 32.dp)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = section.creatorName,
@@ -242,29 +241,12 @@ private fun WalletAuthorHeaderBar(
                 maxLines = 1,
             )
         }
-        Surface(
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-            shape = RoundedCornerShape(999.dp),
-        ) {
-            Row(
-                modifier = Modifier.padding(start = 9.dp, end = 5.dp, top = 4.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "全部",
-                    fontSize = 11.5.sp,
-                    lineHeight = 14.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                    contentDescription = "展开作者全部视频",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(15.dp),
-                )
-            }
-        }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = "展开作者全部视频",
+            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
+            modifier = Modifier.size(18.dp),
+        )
     }
 }
 
@@ -279,11 +261,13 @@ private fun LatestHeroVideoContent(
     coverHeight: Dp,
     onClick: () -> Unit,
 ) {
+    val tokens = LocalSmdafDesignTokens.current
+    val mediaShape = RoundedCornerShape(tokens.radius.media)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp)
-            .clip(RoundedCornerShape(14.dp))
+            .padding(horizontal = tokens.spacing.cardInnerHorizontal)
+            .clip(mediaShape)
             .clickable(onClick = onClick),
     ) {
         val coverBoxModifier = with(sharedTransitionScope) {
@@ -293,9 +277,9 @@ private fun LatestHeroVideoContent(
                 .sharedElement(
                     sharedContentState = rememberSharedContentState("author-latest-cover-$sectionKey"),
                     animatedVisibilityScope = animatedVisibilityScope,
-                    boundsTransform = AuthorCardBoundsTransform,
+                    boundsTransform = SmdafMotion.SharedBoundsTransform,
                 )
-                .clip(RoundedCornerShape(14.dp))
+                .clip(mediaShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         }
         Box(modifier = coverBoxModifier) {
@@ -313,11 +297,11 @@ private fun LatestHeroVideoContent(
                     .padding(8.dp),
             )
         }
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(9.dp))
         Text(
             text = video.title,
             fontSize = 15.sp,
-            lineHeight = 21.sp,
+            lineHeight = 20.5.sp,
             fontWeight = FontWeight.SemiBold,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
@@ -328,33 +312,32 @@ private fun LatestHeroVideoContent(
 
 @Composable
 private fun LatestVideoPlaceholder() {
+    val tokens = LocalSmdafDesignTokens.current
+    val mediaShape = RoundedCornerShape(tokens.radius.media)
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = tokens.spacing.cardInnerHorizontal),
     ) {
-        Box(
+        SmdafShimmerBox(
+            shape = mediaShape,
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(14.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)),
+                .aspectRatio(16f / 9f),
         )
-        Spacer(Modifier.height(10.dp))
-        Box(
+        Spacer(Modifier.height(9.dp))
+        SmdafShimmerBox(
+            shape = RoundedCornerShape(6.dp),
             modifier = Modifier
-                .fillMaxWidth(0.76f)
-                .height(16.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.48f)),
+                .fillMaxWidth(0.78f)
+                .height(17.dp),
         )
         Spacer(Modifier.height(6.dp))
-        Box(
+        SmdafShimmerBox(
+            shape = RoundedCornerShape(6.dp),
             modifier = Modifier
-                .fillMaxWidth(0.45f)
-                .height(14.dp)
-                .clip(RoundedCornerShape(6.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.36f)),
+                .fillMaxWidth(0.46f)
+                .height(15.dp),
         )
     }
 }

@@ -78,6 +78,7 @@ class VideoViewModel(
     },
     private val assignFavoriteCategoryAction: suspend (String, String) -> Unit = { _, _ -> },
     private val createCategoryAction: suspend (String) -> Unit = {},
+    private val refreshPlayback: suspend (VideoDetail) -> PlaybackSource = loadPlayback,
 ) : ViewModel() {
     constructor(
         bvid: String,
@@ -142,6 +143,9 @@ class VideoViewModel(
         saveFavoriteWithCategory = container.library::setFavorite,
         assignFavoriteCategoryAction = container.library::assignFavoriteCategory,
         createCategoryAction = container.library::createCategory,
+        refreshPlayback = { detail ->
+            container.playbackResolver.resolve(detail.bvid, detail.cid, forceRefresh = true)
+        },
     )
 
     private val mutableState = MutableStateFlow(VideoUiState())
@@ -380,13 +384,13 @@ class VideoViewModel(
         val detail = mutableState.value.detail ?: return
         loadJob = viewModelScope.launch {
             mutableState.update { it.copy(loading = true, playback = null, playbackError = null) }
-            resolvePlayback(detail)
+            resolvePlayback(detail, forceRefresh = true)
         }
     }
 
-    private suspend fun resolvePlayback(detail: VideoDetail) {
+    private suspend fun resolvePlayback(detail: VideoDetail, forceRefresh: Boolean = false) {
         try {
-            val source = loadPlayback(detail)
+            val source = if (forceRefresh) refreshPlayback(detail) else loadPlayback(detail)
             mutableState.update {
                 it.copy(loading = false, playback = source, playbackError = null, playbackRevision = it.playbackRevision + 1)
             }

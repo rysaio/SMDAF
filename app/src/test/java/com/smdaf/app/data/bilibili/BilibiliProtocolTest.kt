@@ -113,6 +113,56 @@ class BilibiliProtocolTest {
         assertNull(signer.currentKeysOrNull())
     }
 
+    @Test
+    fun `video detail caches within ttl and clears on session reset`() = runTest {
+        var now = 10_000L
+        var networkCalls = 0
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                networkCalls += 1
+                val body = """
+                    {
+                      "code": 0,
+                      "data": {
+                        "bvid": "BV1DETAIL",
+                        "aid": 100,
+                        "cid": 200,
+                        "title": "缓存测试 #$networkCalls",
+                        "desc": "",
+                        "pic": "",
+                        "pubdate": 0,
+                        "duration": 90,
+                        "owner": {"mid": 1, "name": "作者", "face": ""}
+                      }
+                    }
+                """.trimIndent()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val api = BilibiliApi(client, json, nowMs = { now })
+
+        val first = api.videoDetail("BV1DETAIL")
+        val second = api.videoDetail("BV1DETAIL")
+        assertEquals(1, networkCalls)
+        assertEquals(first, second)
+
+        api.clearSessionHints()
+        val third = api.videoDetail("BV1DETAIL")
+        assertEquals(2, networkCalls)
+        assertEquals("缓存测试 #2", third.title)
+
+        now += 6 * 60_000L
+        val fourth = api.videoDetail("BV1DETAIL")
+        assertEquals(3, networkCalls)
+        assertEquals("缓存测试 #3", fourth.title)
+    }
+
     private fun apiReturning(body: String, status: Int = 200): BilibiliApi {
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->

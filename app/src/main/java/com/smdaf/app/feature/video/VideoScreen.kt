@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.view.WindowCompat
 import com.smdaf.app.feature.video.player.NativeVideoPlayer
+import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.feature.video.player.PlayerFullscreen
 import com.smdaf.app.feature.video.player.PlayerSettingsIcon
 import com.smdaf.app.feature.video.player.PlayerSettingsSheet
@@ -80,6 +81,7 @@ import com.smdaf.app.ui.relativePublishedTime
 @Composable
 fun VideoScreen(
     viewModel: VideoViewModel,
+    playbackRuntime: PlaybackRuntime? = null,
     blockedAuthorMid: Long? = null,
     initialCoverUrl: String = "",
     onBack: () -> Unit,
@@ -150,6 +152,7 @@ fun VideoScreen(
                     onOpenPlayerSettings = { playerSettingsVisible = true },
                     isLoading = state.loading,
                     onRetry = if (state.detail != null && !state.loading) viewModel::retryPlayback else null,
+                    playbackRuntime = playbackRuntime,
                     modifier = Modifier.fillMaxWidth().height(playerHeight),
                 )
                 if (!fullscreen) {

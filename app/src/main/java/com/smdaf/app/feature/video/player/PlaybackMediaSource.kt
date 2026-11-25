@@ -7,6 +7,7 @@ import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
@@ -30,38 +31,60 @@ import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackTrack
 
 @OptIn(UnstableApi::class)
-internal class PlaybackMediaSource(private val source: PlaybackSource) {
+internal class PlaybackMediaSource(
+    private val source: PlaybackSource,
+    runtime: PlaybackRuntime? = null,
+) {
     private val urlGroups = when (source) {
         is PlaybackSource.Dash -> (source.video + source.audio).map { it.urls }
         is PlaybackSource.Progressive -> source.parts.map { it.urls }
     }
-    private val routes = CdnRoutes(urlGroups)
-    private val http = DefaultHttpDataSource.Factory()
-        .setDefaultRequestProperties(source.headers)
-        .setConnectTimeoutMs(6_000)
-        .setReadTimeoutMs(10_000)
-    private val data = ResolvingDataSource.Factory(http) { spec ->
+    private val routes = CdnRoutes(
+        groups = urlGroups,
+        onHostFailed = { host, status -> runtime?.cdnHealth?.recordFailure(host, status) },
+    )
+    private val http: DataSource.Factory = if (runtime != null) {
+        OkHttpMediaDataSource.Factory(
+            callFactory = runtime.mediaHttpClient,
+            onHostSuccess = runtime.cdnHealth::recordSuccess,
+            onHostFailure = runtime.cdnHealth::recordFailure,
+        ).setDefaultRequestProperties(source.headers)
+    } else {
+        DefaultHttpDataSource.Factory()
+            .setDefaultRequestProperties(source.headers)
+            .setConnectTimeoutMs(4_000)
+            .setReadTimeoutMs(8_000)
+    }
+    private val resolving: DataSource.Factory = ResolvingDataSource.Factory(http) { spec ->
         val primary = spec.uri.toString()
         val current = routes.current(primary)
         if (current == primary) spec else spec.withUri(current.toUri())
     }
+    private val data: DataSource.Factory = runtime?.mediaCache?.wrapUpstream(resolving) ?: resolving
     private val policy = object : DefaultLoadErrorHandlingPolicy(
-        maxOf(DEFAULT_MIN_LOADABLE_RETRY_COUNT, urlGroups.maxOf { it.size }),
+        maxOf(DEFAULT_MIN_LOADABLE_RETRY_COUNT, (urlGroups.maxOfOrNull { it.size } ?: 1) + 1),
     ) {
         override fun getFallbackSelectionFor(options: FallbackOptions, info: LoadErrorInfo): FallbackSelection? =
             if (routes.hasBackup(info.loadEventInfo.dataSpec.uri.toString())) null
             else super.getFallbackSelectionFor(options, info)
 
         override fun getRetryDelayMsFor(info: LoadErrorInfo): Long {
-            val error = info.exception as? HttpDataSource.HttpDataSourceException
+            val error = generateSequence<Throwable>(info.exception) { it.cause }
+                .filterIsInstance<HttpDataSource.HttpDataSourceException>()
+                .firstOrNull()
                 ?: return super.getRetryDelayMsFor(info)
             val status = (error as? HttpDataSource.InvalidResponseCodeException)?.responseCode
-            if (status == 429) return C.TIME_UNSET
-            val reroutable = status == null || status in listOf(403, 404, 408, 410, 416) || status >= 500
-            if (reroutable && routes.advance(info.loadEventInfo.dataSpec.uri.toString(), error.dataSpec.uri.toString())) {
+            val reroutable = status == null || status in REROUTABLE_HTTP_STATUSES || status >= 500
+            if (reroutable && routes.advance(
+                    primary = info.loadEventInfo.dataSpec.uri.toString(),
+                    failed = error.dataSpec.uri.toString(),
+                    statusCode = status,
+                )
+            ) {
                 return 0
             }
-            return if (status != null && status in 400..499) C.TIME_UNSET else super.getRetryDelayMsFor(info)
+            if (status == 429 || (status != null && status in 400..499)) return C.TIME_UNSET
+            return super.getRetryDelayMsFor(info)
         }
     }
     private val progressive = ProgressiveMediaSource.Factory(data).setLoadErrorHandlingPolicy(policy)
@@ -124,6 +147,10 @@ internal class PlaybackMediaSource(private val source: PlaybackSource) {
         }
         if (representations.isEmpty()) return null
         return AdaptationSet(type.toLong(), type, representations, emptyList(), emptyList(), emptyList())
+    }
+
+    companion object {
+        private val REROUTABLE_HTTP_STATUSES = setOf(403, 404, 408, 410, 416, 429)
     }
 }
 

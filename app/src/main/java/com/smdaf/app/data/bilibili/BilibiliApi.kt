@@ -30,13 +30,19 @@ class BilibiliApi(
     private val client: OkHttpClient,
     private val json: Json,
     private val wbiSigner: WbiSigner = WbiSigner(),
+    nowMs: () -> Long = System::currentTimeMillis,
 ) {
     @Volatile
     private var buvidChecked = false
+    private val videoDetailCache = TtlLruCache<String, VideoDetail>(
+        maxEntries = VIDEO_DETAIL_CACHE_MAX_ENTRIES,
+        nowMs = nowMs,
+    )
 
     fun clearSessionHints() {
         wbiSigner.clear()
         buvidChecked = false
+        videoDetailCache.clear()
     }
 
     fun hasSessionCookie(): Boolean = runCatching {
@@ -255,11 +261,15 @@ class BilibiliApi(
     }
 
     suspend fun videoDetail(bvid: String): VideoDetail = withContext(Dispatchers.IO) {
+        val key = bvid.trim()
+        videoDetailCache.get(key)?.let { return@withContext it }
         val data = getDataObject(
             "x/web-interface/view",
-            mapOf("bvid" to bvid),
+            mapOf("bvid" to key),
         )
-        mapVideoView(data)
+        mapVideoView(data).also { detail ->
+            videoDetailCache.put(key, detail, VIDEO_DETAIL_CACHE_TTL_MS)
+        }
     }
 
     suspend fun playUrl(bvid: String, cid: Long): JsonObject = withContext(Dispatchers.IO) {
@@ -411,6 +421,8 @@ class BilibiliApi(
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
         private const val DEFAULT_REFERER = "https://www.bilibili.com/"
+        private const val VIDEO_DETAIL_CACHE_MAX_ENTRIES = 48
+        private const val VIDEO_DETAIL_CACHE_TTL_MS = 5 * 60_000L
         private val BILIBILI_API_BASE = "https://api.bilibili.com/".toHttpUrl()
     }
 }

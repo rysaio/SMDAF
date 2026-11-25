@@ -47,12 +47,17 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -64,7 +69,14 @@ import com.smdaf.app.ui.components.EmptyCanvas
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.components.VideoDurationBadge
+import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
+import com.smdaf.app.ui.designsystem.SmdafGlassStyle
+import com.smdaf.app.ui.designsystem.SmdafMotion
+import com.smdaf.app.ui.designsystem.smdafGlassSurface
 import com.smdaf.app.ui.relativePublishedTime
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 
@@ -83,12 +95,27 @@ internal fun ExpandedAuthorSheet(
 ) {
     val gridState = rememberLazyGridState()
     val latestSection by rememberUpdatedState(section)
-    val screenWidth = LocalConfiguration.current.screenWidthDp.dp
-    val gridCoverWidth = ((screenWidth - 24.dp - 10.dp) / 2f).coerceAtLeast(120.dp)
+    val sheetHazeState = rememberHazeState()
+    val tokens = LocalSmdafDesignTokens.current
+    val density = LocalDensity.current
+    val containerWidthPx = LocalWindowInfo.current.containerSize.width
+    val screenWidth = with(density) { containerWidthPx.toDp() }
+    val gridCoverWidth = ((screenWidth - tokens.spacing.pageHorizontal * 2 - tokens.spacing.gridGap) / 2f)
+        .coerceAtLeast(120.dp)
     val gridCoverHeight = gridCoverWidth * 9f / 16f
+
+    val statusBarTop = WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
+        .asPaddingValues()
+        .calculateTopPadding()
     val bottomSafeInset = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
         .asPaddingValues()
         .calculateBottomPadding()
+    var topBarHeightPx by remember { mutableIntStateOf(0) }
+    val topBarHeightDp = if (topBarHeightPx > 0) {
+        with(density) { topBarHeightPx.toDp() }
+    } else {
+        statusBarTop + 56.dp
+    }
 
     LaunchedEffect(
         gridState,
@@ -120,9 +147,9 @@ internal fun ExpandedAuthorSheet(
             .sharedBounds(
                 sharedContentState = rememberSharedContentState("author-card-${section.sectionKey}"),
                 animatedVisibilityScope = animatedVisibilityScope,
-                enter = fadeIn(tween(240, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(180, easing = FastOutSlowInEasing)),
-                boundsTransform = AuthorCardBoundsTransform,
+                enter = fadeIn(tween(SmdafMotion.StandardFadeInMillis, easing = FastOutSlowInEasing)),
+                exit = fadeOut(tween(SmdafMotion.StandardFadeOutMillis, easing = FastOutSlowInEasing)),
+                boundsTransform = SmdafMotion.SharedBoundsTransform,
                 resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
             )
     }
@@ -131,28 +158,20 @@ internal fun ExpandedAuthorSheet(
         color = MaterialTheme.colorScheme.background,
         modifier = containerModifier,
     ) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            ExpandedAuthorTopBar(
-                sharedTransitionScope = sharedTransitionScope,
-                animatedVisibilityScope = animatedVisibilityScope,
-                section = section,
-                onCollapse = onCollapse,
-                onOpenAuthor = onOpenAuthor,
-            )
-
+        Box(modifier = Modifier.fillMaxSize()) {
             LazyVerticalGrid(
                 columns = GridCells.Fixed(2),
                 state = gridState,
                 modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
+                    .fillMaxSize()
+                    .hazeSource(state = sheetHazeState),
                 contentPadding = PaddingValues(
-                    start = 12.dp,
-                    end = 12.dp,
-                    top = 12.dp,
+                    start = tokens.spacing.pageHorizontal,
+                    end = tokens.spacing.pageHorizontal,
+                    top = topBarHeightDp + 10.dp,
                     bottom = bottomSafeInset + 24.dp,
                 ),
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                horizontalArrangement = Arrangement.spacedBy(tokens.spacing.gridGap),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 when {
@@ -212,7 +231,10 @@ internal fun ExpandedAuthorSheet(
                                     Modifier
                                 } else {
                                     Modifier.animateItem(
-                                        fadeInSpec = tween(240, easing = FastOutSlowInEasing),
+                                        fadeInSpec = tween(
+                                            SmdafMotion.StandardFadeInMillis,
+                                            easing = FastOutSlowInEasing,
+                                        ),
                                     )
                                 },
                             )
@@ -231,6 +253,18 @@ internal fun ExpandedAuthorSheet(
                     }
                 }
             }
+
+            ExpandedAuthorTopBar(
+                sharedTransitionScope = sharedTransitionScope,
+                animatedVisibilityScope = animatedVisibilityScope,
+                hazeState = sheetHazeState,
+                section = section,
+                onCollapse = onCollapse,
+                onOpenAuthor = onOpenAuthor,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .onSizeChanged { topBarHeightPx = it.height },
+            )
         }
     }
 }
@@ -240,93 +274,84 @@ internal fun ExpandedAuthorSheet(
 private fun ExpandedAuthorTopBar(
     sharedTransitionScope: SharedTransitionScope,
     animatedVisibilityScope: AnimatedVisibilityScope,
+    hazeState: HazeState,
     section: FollowingAuthorSection,
     onCollapse: () -> Unit,
     onOpenAuthor: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 0.dp,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .windowInsetsPadding(
-                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-                ),
-        ) {
-            val headerModifier = with(sharedTransitionScope) {
-                Modifier
-                    .fillMaxWidth()
-                    .sharedBounds(
-                        sharedContentState = rememberSharedContentState("author-header-${section.sectionKey}"),
-                        animatedVisibilityScope = animatedVisibilityScope,
-                        boundsTransform = AuthorCardBoundsTransform,
-                        resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
-                    )
-                    .padding(start = 4.dp, end = 12.dp, top = 6.dp, bottom = 8.dp)
-            }
-
-            Row(
-                modifier = headerModifier,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                IconButton(onClick = onCollapse) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = "返回关注列表",
-                    )
-                }
-                AuthorAvatar(avatarUrl = section.creatorAvatar, size = 34.dp)
-                Spacer(Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = section.creatorName,
-                        fontSize = 15.5.sp,
-                        lineHeight = 20.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    val subtitle = when {
-                        section.videos.isNotEmpty() && !section.hasMore -> "共 ${section.videos.size} 个视频"
-                        section.videos.isNotEmpty() -> "已加载 ${section.videos.size} 个视频 · ${sectionSubtitle(section)}"
-                        else -> sectionSubtitle(section)
-                    }
-                    Text(
-                        text = subtitle,
-                        fontSize = 11.5.sp,
-                        lineHeight = 15.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (section.mid > 0L) {
-                    Spacer(Modifier.width(8.dp))
-                    Surface(
-                        color = MaterialTheme.colorScheme.primaryContainer,
-                        shape = RoundedCornerShape(999.dp),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(999.dp))
-                            .clickable(onClick = onOpenAuthor),
-                    ) {
-                        Text(
-                            text = "主页",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onPrimaryContainer,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
-                        )
-                    }
-                }
-            }
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .smdafGlassSurface(
+                hazeState = hazeState,
+                style = SmdafGlassStyle.ProgressiveTop,
             )
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+            ),
+    ) {
+        val headerModifier = with(sharedTransitionScope) {
+            Modifier
+                .fillMaxWidth()
+                .sharedBounds(
+                    sharedContentState = rememberSharedContentState("author-header-${section.sectionKey}"),
+                    animatedVisibilityScope = animatedVisibilityScope,
+                    boundsTransform = SmdafMotion.SharedBoundsTransform,
+                    resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
+                )
+                .padding(start = 4.dp, end = 8.dp, top = 4.dp, bottom = 6.dp)
         }
+
+        Row(
+            modifier = headerModifier,
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(onClick = onCollapse) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = "返回关注列表",
+                )
+            }
+            AuthorAvatar(avatarUrl = section.creatorAvatar, size = 32.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = section.creatorName,
+                    fontSize = 15.5.sp,
+                    lineHeight = 20.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                val subtitle = when {
+                    section.videos.isNotEmpty() && !section.hasMore -> "共 ${section.videos.size} 个视频"
+                    section.videos.isNotEmpty() -> "已加载 ${section.videos.size} 个视频 · ${sectionSubtitle(section)}"
+                    else -> sectionSubtitle(section)
+                }
+                Text(
+                    text = subtitle,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (section.mid > 0L) {
+                TextButton(onClick = onOpenAuthor) {
+                    Text(
+                        text = "主页",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                    )
+                }
+            }
+        }
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
+        )
     }
 }
 
@@ -343,10 +368,11 @@ private fun ExpandedAuthorVideoTile(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    val mediaShape = RoundedCornerShape(LocalSmdafDesignTokens.current.radius.media)
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
+            .clip(mediaShape)
             .clickable(onClick = onClick),
     ) {
         val coverBoxModifier = if (isSharedLatest) {
@@ -357,16 +383,16 @@ private fun ExpandedAuthorVideoTile(
                     .sharedElement(
                         sharedContentState = rememberSharedContentState("author-latest-cover-$sectionKey"),
                         animatedVisibilityScope = animatedVisibilityScope,
-                        boundsTransform = AuthorCardBoundsTransform,
+                        boundsTransform = SmdafMotion.SharedBoundsTransform,
                     )
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(mediaShape)
                     .background(MaterialTheme.colorScheme.surfaceVariant)
             }
         } else {
             Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(10.dp))
+                .clip(mediaShape)
                 .background(MaterialTheme.colorScheme.surfaceVariant)
         }
 

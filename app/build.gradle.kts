@@ -75,6 +75,9 @@ dependencies {
     implementation(libs.compose.foundation)
     implementation(libs.compose.material3)
     implementation(libs.compose.material.icons)
+    implementation(libs.haze)
+    implementation(libs.haze.materials)
+    implementation(libs.compose.shimmer)
     debugImplementation(libs.compose.ui.tooling)
 
     implementation(libs.okhttp)

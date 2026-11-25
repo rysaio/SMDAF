@@ -78,6 +78,11 @@ import com.smdaf.app.feature.settings.SettingsViewModel
 import com.smdaf.app.feature.settings.rememberSettingsViewModel
 import com.smdaf.app.feature.video.VideoEntry
 import com.smdaf.app.navigation.AppRoute
+import com.smdaf.app.ui.designsystem.SmdafGlassStyle
+import com.smdaf.app.ui.designsystem.SmdafMotion
+import com.smdaf.app.ui.designsystem.smdafGlassSurface
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 
 private data class RouteSnapshot(
     val route: AppRoute,
@@ -237,82 +242,82 @@ private fun RootContent(
             .map { selected == AppRoute.Following && it.expandedSectionKey != null }
             .distinctUntilChanged()
     }.collectAsStateWithLifecycle(initialValue = false)
+    val rootHazeState = rememberHazeState()
 
     Box(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        if (selected == AppRoute.Following) {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = MaterialTheme.colorScheme.background,
-            ) {
-                HomeEntry(
-                    viewModel = homeViewModel,
-                    contentPadding = PaddingValues(bottom = 55.dp),
-                    onOpenVideo = container.navigator::openVideo,
-                    onOpenAuthor = { mid, name, avatar ->
-                        container.navigator.openAuthor(mid, name, avatar)
-                    },
-                    onLogin = container.navigator::openLogin,
-                    onSettings = openSettings,
-                )
-            }
-        } else {
-            Surface(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(
-                        WindowInsets.safeDrawing.only(
-                            WindowInsetsSides.Top + WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,
-                        ),
-                    )
-                    .padding(bottom = 54.5.dp),
-                color = MaterialTheme.colorScheme.background,
-            ) {
-                when (selected) {
-                    AppRoute.Search -> SearchEntry(
-                        viewModel = searchViewModel,
-                        contentPadding = PaddingValues(0.dp),
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .hazeSource(state = rootHazeState),
+        ) {
+            if (selected == AppRoute.Following) {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
+                    HomeEntry(
+                        viewModel = homeViewModel,
+                        contentPadding = PaddingValues(bottom = 55.dp),
                         onOpenVideo = container.navigator::openVideo,
                         onOpenAuthor = { mid, name, avatar ->
                             container.navigator.openAuthor(mid, name, avatar)
                         },
-                    )
-                    else -> LibraryEntry(
-                        viewModel = libraryViewModel,
-                        contentPadding = PaddingValues(0.dp),
-                        onOpenVideo = container.navigator::openVideo,
-                        onOpenAuthor = container.navigator::openAuthor,
                         onLogin = container.navigator::openLogin,
                         onSettings = openSettings,
                     )
+                }
+            } else {
+                Surface(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(
+                                WindowInsetsSides.Top + WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom,
+                            ),
+                        )
+                        .padding(bottom = 54.5.dp),
+                    color = MaterialTheme.colorScheme.background,
+                ) {
+                    when (selected) {
+                        AppRoute.Search -> SearchEntry(
+                            viewModel = searchViewModel,
+                            contentPadding = PaddingValues(0.dp),
+                            onOpenVideo = container.navigator::openVideo,
+                            onOpenAuthor = { mid, name, avatar ->
+                                container.navigator.openAuthor(mid, name, avatar)
+                            },
+                        )
+                        else -> LibraryEntry(
+                            viewModel = libraryViewModel,
+                            contentPadding = PaddingValues(0.dp),
+                            onOpenVideo = container.navigator::openVideo,
+                            onOpenAuthor = container.navigator::openAuthor,
+                            onLogin = container.navigator::openLogin,
+                            onSettings = openSettings,
+                        )
+                    }
                 }
             }
         }
 
         AnimatedVisibility(
             visible = !isHomeExpanded,
-            enter = fadeIn(tween(240, delayMillis = 60, easing = FastOutSlowInEasing)) +
+            enter = fadeIn(tween(SmdafMotion.StandardFadeInMillis, delayMillis = 50, easing = FastOutSlowInEasing)) +
                 slideInVertically(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = 380f,
-                        visibilityThreshold = IntOffset.VisibilityThreshold,
-                    ),
+                    animationSpec = SmdafMotion.spatialSpring(IntOffset.VisibilityThreshold),
                 ) { it / 2 },
-            exit = fadeOut(tween(170, easing = FastOutSlowInEasing)) +
+            exit = fadeOut(tween(SmdafMotion.QuickFadeMillis, easing = FastOutSlowInEasing)) +
                 slideOutVertically(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = 420f,
-                        visibilityThreshold = IntOffset.VisibilityThreshold,
-                    ),
+                    animationSpec = SmdafMotion.quickSpatialSpring(IntOffset.VisibilityThreshold),
                 ) { it / 2 },
             modifier = Modifier.align(Alignment.BottomCenter),
         ) {
             RootBottomBar(
+                hazeState = rootHazeState,
                 selected = selected,
                 onSelectFollowing = { container.navigator.selectRoot(AppRoute.Following) },
                 onSelectSearch = {
@@ -327,51 +332,51 @@ private fun RootContent(
 
 @Composable
 private fun RootBottomBar(
+    hazeState: dev.chrisbanes.haze.HazeState,
     selected: AppRoute,
     onSelectFollowing: () -> Unit,
     onSelectSearch: () -> Unit,
     onSelectLibrary: () -> Unit,
 ) {
-    Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 0.dp,
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .smdafGlassSurface(
+                hazeState = hazeState,
+                style = SmdafGlassStyle.ProgressiveBottom,
+            )
+            .windowInsetsPadding(
+                WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+            ),
     ) {
-        Column(
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
+        )
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(
-                    WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
-                ),
+                .height(54.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+            CompactBottomNavItem(
+                selected = selected == AppRoute.Following,
+                icon = Icons.Default.Home,
+                label = "关注",
+                onClick = onSelectFollowing,
             )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(54.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                CompactBottomNavItem(
-                    selected = selected == AppRoute.Following,
-                    icon = Icons.Default.Home,
-                    label = "关注",
-                    onClick = onSelectFollowing,
-                )
-                CompactBottomNavItem(
-                    selected = selected == AppRoute.Search,
-                    icon = Icons.Default.Search,
-                    label = "搜索",
-                    onClick = onSelectSearch,
-                )
-                CompactBottomNavItem(
-                    selected = selected == AppRoute.Library,
-                    icon = Icons.Default.Person,
-                    label = "我的",
-                    onClick = onSelectLibrary,
-                )
-            }
+            CompactBottomNavItem(
+                selected = selected == AppRoute.Search,
+                icon = Icons.Default.Search,
+                label = "搜索",
+                onClick = onSelectSearch,
+            )
+            CompactBottomNavItem(
+                selected = selected == AppRoute.Library,
+                icon = Icons.Default.Person,
+                label = "我的",
+                onClick = onSelectLibrary,
+            )
         }
     }
 }

@@ -436,6 +436,44 @@ class VideoViewModelTest {
         assertEquals("教程", viewModel.state.value.favoriteCategory)
     }
 
+    @Test
+    fun `retry playback invokes dedicated refresh path instead of cached loader`() = runTest {
+        var cachedLoads = 0
+        var forcedRefreshes = 0
+        val freshSource = PlaybackSource.Progressive(
+            parts = listOf(PlaybackPart(listOf("https://upos-sz-mirrorcos.bilivideo.com/fresh.m4s"), 60_000)),
+            qualityLabel = "1080p",
+        )
+        val viewModel = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = {
+                cachedLoads += 1
+                SOURCE
+            },
+            loadFilteredComments = { emptyComments() },
+            summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, follow -> follow },
+            refreshPlayback = {
+                forcedRefreshes += 1
+                freshSource
+            },
+        )
+        advanceUntilIdle()
+        assertEquals(1, cachedLoads)
+        assertEquals(0, forcedRefreshes)
+        assertEquals(SOURCE, viewModel.state.value.playback)
+
+        viewModel.retryPlayback()
+        advanceUntilIdle()
+
+        assertEquals(1, cachedLoads)
+        assertEquals(1, forcedRefreshes)
+        assertEquals(freshSource, viewModel.state.value.playback)
+    }
+
     private fun viewModel(
         loadDetail: suspend (String) -> VideoDetail = { DETAIL },
         loadPlayback: suspend (VideoDetail) -> PlaybackSource = { SOURCE },

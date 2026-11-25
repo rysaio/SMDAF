@@ -22,3 +22,10 @@
 - 使用中文 Markdown，先给结论，再给必要依据。
 - 审查、概览、计划和说明区分开。
 - 直接描述事实。删去防御性铺垫、重复解释和无关过程。
+
+## Git 提交
+
+- 完成改动并通过所属 `Scope` 验证（单测及收尾要求的 `-Lint -Apk`）后，自动执行 `git add`、`git commit` 与 `git push`；仅当用户明确要求暂不提交或验证未通过时跳过。
+- 提交前检查 `git status`：禁止提交 `.tmp/`、构建产物与密钥/敏感配置；若工作区存在与当前任务无关的未提交改动，仅精确暂存本次任务涉及文件，除非用户要求全部一起提交。
+- 提交信息采用 Conventional Commits：`<type>(<scope>): <summary>`（`type` 取 `feat` / `fix` / `perf` / `refactor` / `test` / `docs` / `chore`，`scope` 对齐 `CODEBASE_MAP.md` 域名称），简明直述变更事实。
+- 禁止 `git push --force`、禁止 `--no-verify` 跳过钩子、禁止改写已推送历史；若推送因网络或 SSH 鉴权失败，保留本地提交并直接汇报原因。

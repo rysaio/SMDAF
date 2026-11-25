@@ -13,6 +13,7 @@ import com.smdaf.app.data.comments.CommentQualityFilter
 import com.smdaf.app.data.comments.DiscussionService
 import com.smdaf.app.data.library.LibraryStore
 import com.smdaf.app.data.feed.FollowingRepository
+import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.navigation.AppNavigator
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -48,7 +49,12 @@ class AppContainer(context: Context) {
         .callTimeout(45, TimeUnit.SECONDS)
         .build()
     val bilibiliApi = BilibiliApi(httpClient, json)
-    val playbackResolver = PlaybackResolver(bilibiliApi)
+    val playbackRuntime = PlaybackRuntime(context)
+    val playbackResolver = PlaybackResolver(
+        api = bilibiliApi,
+        cdnOptimizer = playbackRuntime.cdnOptimizer,
+        onPrepareCache = playbackRuntime.mediaCache::ensureReady,
+    )
     val following = FollowingRepository(bilibiliApi)
     val authors = AuthorRepository(bilibiliApi)
     val commentFilter = CommentQualityFilter()
@@ -63,6 +69,7 @@ class AppContainer(context: Context) {
         cookieManager.removeAllCookies(null)
         cookieManager.flush()
         bilibiliApi.clearSessionHints()
+        playbackResolver.clearCache()
         following.clear()
         authors.clear()
         mutableSessionCleared.tryEmit(Unit)
@@ -70,6 +77,8 @@ class AppContainer(context: Context) {
 
     fun finishLogin() {
         cookieManager.flush()
+        bilibiliApi.clearSessionHints()
+        playbackResolver.clearCache()
     }
 }
 

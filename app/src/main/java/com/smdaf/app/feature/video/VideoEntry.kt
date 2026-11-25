@@ -26,6 +26,7 @@ fun VideoEntry(
     )
     VideoScreen(
         viewModel = videoViewModel,
+        playbackRuntime = container.playbackRuntime,
         blockedAuthorMid = blockedAuthorMid,
         initialCoverUrl = initialCoverUrl,
         onBack = onBack,

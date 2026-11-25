@@ -14,6 +14,8 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
 import com.smdaf.app.core.settings.SettingsStore
+import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
+import com.smdaf.app.ui.designsystem.SmdafDesignTokens
 
 private val LightColors = lightColorScheme(
     primary = BiliPink,
@@ -74,6 +76,7 @@ fun SmdafTheme(
             density = baseDensity.density,
             fontScale = baseDensity.fontScale * clampedScale,
         ),
+        LocalSmdafDesignTokens provides SmdafDesignTokens(),
     ) {
         MaterialTheme(
             colorScheme = colors,

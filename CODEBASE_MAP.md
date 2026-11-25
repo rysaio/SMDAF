@@ -40,6 +40,7 @@
 ## 4. 共享展示与隔离区
 
 - **共享 UI（`ui`）**：[Components.kt](app/src/main/java/com/smdaf/app/ui/components/Components.kt)、[TabPager.kt](app/src/main/java/com/smdaf/app/ui/components/TabPager.kt)、[DisplayRefreshRate.kt](app/src/main/java/com/smdaf/app/ui/DisplayRefreshRate.kt)、[Formatting.kt](app/src/main/java/com/smdaf/app/ui/Formatting.kt)、[Theme.kt](app/src/main/java/com/smdaf/app/ui/theme/Theme.kt) · `UiCoreTest` · `AppNavigatorTest`。
+- **设计系统（`ui/designsystem`）**：[SmdafTokens.kt](app/src/main/java/com/smdaf/app/ui/designsystem/SmdafTokens.kt)、[SmdafMotion.kt](app/src/main/java/com/smdaf/app/ui/designsystem/SmdafMotion.kt)、[SmdafGlass.kt](app/src/main/java/com/smdaf/app/ui/designsystem/SmdafGlass.kt)、[SmdafSurfaces.kt](app/src/main/java/com/smdaf/app/ui/designsystem/SmdafSurfaces.kt) · [design-system.md](docs/design/design-system.md)。
 - **架构守卫（`boundary`）**：`AgentBoundaryTest`。
 - **休眠 Agent（`agent`）**：[AgentGateway.kt](app/src/main/java/com/smdaf/app/agent/gateway/AgentGateway.kt)、[AgentToolProvider.kt](app/src/main/java/com/smdaf/app/agent/tools/AgentToolProvider.kt)、[integrations/agent-bridge](integrations/agent-bridge/README.md) · `AgentGatewayTest`。
 

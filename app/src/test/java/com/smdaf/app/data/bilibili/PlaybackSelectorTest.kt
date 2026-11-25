@@ -3,13 +3,21 @@
  */
 package com.smdaf.app.data.bilibili
 
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class PlaybackSelectorTest {
@@ -240,6 +248,241 @@ class PlaybackSelectorTest {
         }
 
         assertEquals("当前视频没有可用的公开播放流", error.message)
+    }
+
+    @Test
+    fun `classifies official upos cdns ahead of pcdn and extracts deadline`() {
+        val ali = "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/1/2/123456-1-30080.m4s?deadline=1700007200&os=alibv"
+        val tx = "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/1/2/123456-1-30080.m4s?e=1700003600&os=cosbv"
+        val hw = "https://upos-sz-mirrorhw.bilivideo.com/upgcxcode/1/2/123456-1-30080.m4s"
+        val ws = "https://upos-sz-mirrorws.bilivideo.com/upgcxcode/1/2/123456-1-30080.m4s"
+        val bda2 = "https://upos-sz-mirrorbd.bilivideo.com/upgcxcode/1/2/123456-1-30080.m4s"
+        val mcdn = "https://xy1x2x3x4xy.mcdn.bilivideo.cn:4483/v1/resource/123456-1-30080.m4s?mcdnid=88"
+        val standard = "https://cdn.example.com/123456-1-30080.m4s"
+
+        assertEquals(CdnTier.PREFERRED, CdnClassifier.classify(ali))
+        assertEquals("ali", CdnClassifier.vendorTag(ali))
+        assertEquals(CdnTier.PREFERRED, CdnClassifier.classify(tx))
+        assertEquals("tx", CdnClassifier.vendorTag(tx))
+        assertEquals(CdnTier.PREFERRED, CdnClassifier.classify(hw))
+        assertEquals("hw", CdnClassifier.vendorTag(hw))
+        assertEquals(CdnTier.PREFERRED, CdnClassifier.classify(ws))
+        assertEquals("ws", CdnClassifier.vendorTag(ws))
+        assertEquals(CdnTier.PREFERRED, CdnClassifier.classify(bda2))
+        assertEquals("bda2", CdnClassifier.vendorTag(bda2))
+        assertEquals(CdnTier.PCDN, CdnClassifier.classify(mcdn))
+        assertEquals("pcdn", CdnClassifier.vendorTag(mcdn))
+        assertEquals(CdnTier.STANDARD, CdnClassifier.classify(standard))
+
+        assertEquals(1700007200L, CdnClassifier.extractDeadlineEpochSeconds(ali))
+        assertEquals(1700003600L, CdnClassifier.extractDeadlineEpochSeconds(tx))
+        assertNull(CdnClassifier.extractDeadlineEpochSeconds(hw))
+    }
+
+    @Test
+    fun `cdn health tracker ranks by cooldown tier ewma latency and recovers after ttl`() {
+        var now = 1_000L
+        val tracker = CdnHealthTracker(
+            nowMs = { now },
+            probeTtlMs = 60_000L,
+            baseCooldownMs = 30_000L,
+            maxCooldownMs = 300_000L,
+        )
+        val mcdn = "https://xy1.mcdn.bilivideo.cn/v1/resource/12345-1-30080.m4s"
+        val ali = "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12345-1-30080.m4s"
+        val cos = "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12345-1-30080.m4s"
+
+        tracker.recordSuccess("upos-sz-mirrorali.bilivideo.com", 120L)
+        tracker.recordSuccess("upos-sz-mirrorcos.bilivideo.com", 40L)
+        assertEquals(listOf(cos, ali, mcdn), tracker.rankUrls(listOf(mcdn, ali, cos)))
+        assertTrue(tracker.isFresh("upos-sz-mirrorcos.bilivideo.com"))
+
+        // Penalize faster host on failure -> demoted below healthy hosts
+        tracker.recordFailure("upos-sz-mirrorcos.bilivideo.com", 503)
+        assertTrue(tracker.isCoolingDown("upos-sz-mirrorcos.bilivideo.com"))
+        assertEquals(listOf(ali, mcdn, cos), tracker.rankUrls(listOf(mcdn, ali, cos)))
+
+        // Exponential backoff after cooldown expiry + second failure (429 doubles cooldown)
+        now += 31_000L
+        assertFalse(tracker.isCoolingDown("upos-sz-mirrorcos.bilivideo.com"))
+        tracker.recordFailure("upos-sz-mirrorcos.bilivideo.com", 429)
+        now += 100_000L
+        assertTrue(tracker.isCoolingDown("upos-sz-mirrorcos.bilivideo.com"))
+
+        // Freshness expires after TTL
+        assertFalse(tracker.isFresh("upos-sz-mirrorali.bilivideo.com"))
+    }
+
+    @Test
+    fun `cdn route optimizer probes concurrently settles early and skips fresh hosts`() = runTest {
+        var now = 10_000L
+        val health = CdnHealthTracker(nowMs = { now }, probeTtlMs = 120_000L)
+        val probedHosts = mutableListOf<String>()
+        val optimizer = CdnRouteOptimizer(
+            health = health,
+            probe = CdnUrlProbe { url, _ ->
+                val host = CdnClassifier.hostOf(url)
+                probedHosts += host
+                when {
+                    host.contains("mirrorcos") -> {
+                        delay(30)
+                        CdnProbeResult.Success(30)
+                    }
+                    host.contains("mirrorali") -> {
+                        delay(80)
+                        CdnProbeResult.Success(80)
+                    }
+                    host.contains("mirrorhw") -> {
+                        delay(900)
+                        CdnProbeResult.Success(900)
+                    }
+                    else -> CdnProbeResult.Failure(503)
+                }
+            },
+            settleWindowMs = 120L,
+            maxWaitMs = 1_000L,
+        )
+
+        val mcdn = "https://xy1.mcdn.bilivideo.cn/v1/resource/12345-1-30080.m4s"
+        val hw = "https://upos-sz-mirrorhw.bilivideo.com/upgcxcode/12345-1-30080.m4s"
+        val ali = "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12345-1-30080.m4s"
+        val cos = "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12345-1-30080.m4s"
+        val source = PlaybackSource.Dash(
+            video = listOf(
+                PlaybackTrack(listOf(mcdn, hw, ali, cos), "1080p", "avc1", 2_000_000, 1920, 1080, 30f, null),
+            ),
+            audio = listOf(
+                PlaybackTrack(
+                    listOf(
+                        "https://upos-sz-mirrorhw.bilivideo.com/upgcxcode/12345-1-30280.m4s",
+                        "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12345-1-30280.m4s",
+                        "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12345-1-30280.m4s",
+                    ),
+                    "自动",
+                    "mp4a.40.2",
+                    128_000,
+                    0,
+                    0,
+                    0f,
+                    null,
+                ),
+            ),
+            durationMs = 60_000L,
+        )
+
+        val optimized = optimizer.optimize(source) as PlaybackSource.Dash
+
+        // Settled early after cos + ali finished; slow hw cancelled without being marked failed; PCDN not probed
+        assertEquals(listOf(cos, ali, hw, mcdn), optimized.video.single().urls)
+        assertEquals(
+            "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12345-1-30280.m4s",
+            optimized.audio.single().urls.first(),
+        )
+        assertFalse(health.isCoolingDown("upos-sz-mirrorhw.bilivideo.com"))
+        assertFalse(probedHosts.any { it.contains("mcdn") })
+
+        // Fresh hosts (cos, ali) are not re-probed on immediate second optimize; only unmeasured hw is probed
+        probedHosts.clear()
+        now += 1_000L
+        optimizer.optimize(source)
+        assertEquals(listOf("upos-sz-mirrorhw.bilivideo.com"), probedHosts)
+    }
+
+    @Test
+    fun `okhttp cdn probe falls back from head 405 to single-byte range get`() = runTest {
+        val methods = mutableListOf<Pair<String, String?>>()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                methods += req.method to req.header("Range")
+                val code = if (req.method == "HEAD") 405 else 206
+                Response.Builder()
+                    .request(req)
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("OK")
+                    .body("x".toResponseBody("application/octet-stream".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val probe = OkHttpCdnUrlProbe(client)
+        val result = probe.probe(
+            "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12345-1-30080.m4s",
+            mapOf("Referer" to "https://www.bilibili.com/"),
+        )
+
+        assertTrue(result is CdnProbeResult.Success)
+        assertEquals(listOf("HEAD" to null, "GET" to "bytes=0-0"), methods)
+    }
+
+    @Test
+    fun `playback resolver caches resolved source respects deadline and supports force refresh`() = runTest {
+        var now = 1_700_000_000_000L
+        var apiCalls = 0
+        val deadlineSeconds = 1_700_000_300L
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                apiCalls += 1
+                val payload = """
+                    {
+                      "code": 0,
+                      "data": {
+                        "dash": {
+                          "duration": 60,
+                          "video": [{
+                            "id": 80,
+                            "height": 1080,
+                            "baseUrl": "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12345-1-30080.m4s?deadline=$deadlineSeconds&v=$apiCalls",
+                            "backupUrl": ["https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12345-1-30080.m4s?deadline=$deadlineSeconds&v=$apiCalls"]
+                          }]
+                        }
+                      }
+                    }
+                """.trimIndent()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(payload.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val api = BilibiliApi(client, Json { ignoreUnknownKeys = true })
+        val health = CdnHealthTracker(nowMs = { now })
+        val optimizer = CdnRouteOptimizer(
+            health = health,
+            probe = CdnUrlProbe { _, _ -> CdnProbeResult.Success(25) },
+        )
+        var cacheWarmed = 0
+        val resolver = PlaybackResolver(
+            api = api,
+            cdnOptimizer = optimizer,
+            nowMs = { now },
+            onPrepareCache = { cacheWarmed += 1 },
+        )
+
+        val first = resolver.resolve("BV1CACHE", 12345L) as PlaybackSource.Dash
+        assertEquals(1, apiCalls)
+        assertEquals(1, cacheWarmed)
+
+        // Runtime failure on ali causes cached hit to re-order to cos without hitting playurl API
+        health.recordFailure("upos-sz-mirrorali.bilivideo.com", 503)
+        val cached = resolver.resolve("BV1CACHE", 12345L) as PlaybackSource.Dash
+        assertEquals(1, apiCalls)
+        assertTrue(cached.video.single().urls.first().contains("mirrorcos"))
+        assertTrue(first.video.single().urls.first().contains("v=1"))
+
+        // Force refresh bypasses cache
+        val refreshed = resolver.resolve("BV1CACHE", 12345L, forceRefresh = true) as PlaybackSource.Dash
+        assertEquals(2, apiCalls)
+        assertTrue(refreshed.video.single().urls.first().contains("v=2"))
+
+        // Expires once within 120s safety margin before signed URL deadline (300 - 120 = 180s)
+        now += 181_000L
+        resolver.resolve("BV1CACHE", 12345L)
+        assertEquals(3, apiCalls)
     }
 
     private fun select(raw: String): PlaybackSource =

@@ -21,13 +21,25 @@ import androidx.media3.exoplayer.ExoPlayer
 import com.smdaf.app.data.bilibili.PlaybackSource
 
 @OptIn(UnstableApi::class)
-internal class PlaybackSession(context: Context) : Player.Listener {
+internal class PlaybackSession(
+    context: Context,
+    private val runtime: PlaybackRuntime? = null,
+) : Player.Listener {
     val player: ExoPlayer = ExoPlayer.Builder(context)
         .setRenderersFactory(DefaultRenderersFactory(context).setEnableDecoderFallback(true))
-        .setLoadControl(DefaultLoadControl.Builder().setBufferDurationsMsForStreaming(
-            DefaultLoadControl.DEFAULT_MIN_BUFFER_MS, DefaultLoadControl.DEFAULT_MAX_BUFFER_MS,
-            600, DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
-        ).build())
+        .apply { runtime?.bandwidthMeter?.let(::setBandwidthMeter) }
+        .setLoadControl(
+            DefaultLoadControl.Builder()
+                .setBufferDurationsMsForStreaming(
+                    MIN_BUFFER_MS,
+                    MAX_BUFFER_MS,
+                    BUFFER_FOR_PLAYBACK_MS,
+                    BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+                )
+                .setBackBuffer(BACK_BUFFER_MS, true)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build(),
+        )
         .setAudioAttributes(AudioAttributes.DEFAULT, true)
         .setSeekBackIncrementMs(10_000)
         .setSeekForwardIncrementMs(10_000)
@@ -45,15 +57,17 @@ internal class PlaybackSession(context: Context) : Player.Listener {
     var isActivelyShowingVideo by mutableStateOf(false)
         private set
     var allowBackgroundPlayback: Boolean = false
+    var onExpiredUrlRefresh: (() -> Unit)? = null
 
     private var source: PlaybackSource? = null
     private lateinit var media: PlaybackMediaSource
     private val excludedCodecs = mutableSetOf<String>()
     private var resumeOnStart = false
+    private var expiredRefreshAttempted = false
 
     fun open(source: PlaybackSource) {
         this.source = source
-        media = PlaybackMediaSource(source)
+        media = PlaybackMediaSource(source, runtime)
         excludedCodecs.clear()
         failure = null
         hasRenderedFirstFrame = false
@@ -63,6 +77,7 @@ internal class PlaybackSession(context: Context) : Player.Listener {
 
     override fun onRenderedFirstFrame() {
         hasRenderedFirstFrame = true
+        expiredRefreshAttempted = false
         refreshShowingVideoState()
     }
 
@@ -101,9 +116,15 @@ internal class PlaybackSession(context: Context) : Player.Listener {
             excludedCodecs.add(mime) && dash.video.any { it.videoMimeType !in excludedCodecs }
         ) {
             prepareAtCurrentPosition()
-        } else {
-            failure = error.playbackMessage()
+            return
         }
+        val refresh = onExpiredUrlRefresh
+        if (error.isExpiredMediaUrlError && !expiredRefreshAttempted && refresh != null) {
+            expiredRefreshAttempted = true
+            refresh()
+            return
+        }
+        failure = error.playbackMessage()
     }
 
     override fun onTracksChanged(tracks: Tracks) {
@@ -164,7 +185,22 @@ internal class PlaybackSession(context: Context) : Player.Listener {
         player.removeListener(this)
         player.release()
     }
+
+    companion object {
+        private const val MIN_BUFFER_MS = 20_000
+        private const val MAX_BUFFER_MS = 50_000
+        private const val BUFFER_FOR_PLAYBACK_MS = 500
+        private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 1_500
+        private const val BACK_BUFFER_MS = 15_000
+    }
 }
+
+private val PlaybackException.isExpiredMediaUrlError: Boolean
+    @OptIn(UnstableApi::class)
+    get() = generateSequence(cause) { it.cause }
+        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+        .firstOrNull()
+        ?.responseCode in setOf(403, 404, 410)
 
 private val PlaybackException.isDecoderFailure: Boolean get() = when (errorCode) {
     PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
