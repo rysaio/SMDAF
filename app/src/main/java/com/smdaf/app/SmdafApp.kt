@@ -36,10 +36,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -79,6 +75,7 @@ import com.smdaf.app.feature.settings.rememberSettingsViewModel
 import com.smdaf.app.feature.video.VideoEntry
 import com.smdaf.app.navigation.AppRoute
 import com.smdaf.app.ui.designsystem.SmdafGlassStyle
+import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafMotion
 import com.smdaf.app.ui.designsystem.smdafGlassSurface
 import dev.chrisbanes.haze.hazeSource
@@ -361,19 +358,19 @@ private fun RootBottomBar(
         ) {
             CompactBottomNavItem(
                 selected = selected == AppRoute.Following,
-                icon = Icons.Default.Home,
+                icon = SmdafIcons.Home,
                 label = "关注",
                 onClick = onSelectFollowing,
             )
             CompactBottomNavItem(
                 selected = selected == AppRoute.Search,
-                icon = Icons.Default.Search,
+                icon = SmdafIcons.Search,
                 label = "搜索",
                 onClick = onSelectSearch,
             )
             CompactBottomNavItem(
                 selected = selected == AppRoute.Library,
-                icon = Icons.Default.Person,
+                icon = SmdafIcons.Profile,
                 label = "我的",
                 onClick = onSelectLibrary,
             )

@@ -15,6 +15,8 @@ serialization = "1.9.0"
 junit = "4.13.2"
 haze = "1.7.1"
 composeShimmer = "1.3.3"
+lucideIcons = "2.2.1"
+lottieCompose = "6.7.1"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -42,6 +44,8 @@ junit = { module = "junit:junit", version.ref = "junit" }
 haze = { module = "dev.chrisbanes.haze:haze", version.ref = "haze" }
 haze-materials = { module = "dev.chrisbanes.haze:haze-materials", version.ref = "haze" }
 compose-shimmer = { module = "com.valentinilk.shimmer:compose-shimmer", version.ref = "composeShimmer" }
+lucide-icons = { module = "com.composables:icons-lucide-cmp", version.ref = "lucideIcons" }
+lottie-compose = { module = "com.airbnb.android:lottie-compose", version.ref = "lottieCompose" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

@@ -10,6 +10,8 @@ SMDAF 前端设计系统优先复用业界成熟的 Jetpack Compose 开源生态
 | 共享元素与空间过渡 | `androidx.compose.animation`（`SharedTransitionLayout` / `AnimatedContent`） | 官方声明式物理弹簧过渡，用于作者卡片向全屏双纵列视图的无缝衔接 |
 | 实时毛玻璃与渐进模糊 | `dev.chrisbanes.haze:haze` + `haze-materials` | `1.7.1`；Android 12+（API 31+）基于 `RenderEffect` 硬件加速模糊，低版本自动降级柔和半透明材质 |
 | 骨架屏微光动效 | `com.valentinilk.shimmer:compose-shimmer` | `1.3.3`；标准 Compose Shimmer 渲染管线，承载异步视频卡片首帧占位 |
+| 细线条扁平矢量图标 | `com.composables:icons-lucide-cmp` | `2.2.1`；业界成熟的 Lucide 细线条矢量图标库，贴近 Apple / YouTube 视觉气质 |
+| 矢量微动效运行时 | `com.airbnb.android:lottie-compose` | `6.7.1`；业界标准矢量动画引擎，承载空态与状态微动效 |
 | 图像加载与柔和淡入 | `io.coil-kt:coil-compose` | `2.7.0`；配合 WebP 尺寸后缀实现内存命中 0ms 瞬显、冷解码 `140ms` 淡入 |
 
 ## 2. 模块组织与文件职责
@@ -20,6 +22,8 @@ SMDAF 前端设计系统优先复用业界成熟的 Jetpack Compose 开源生态
 - [SmdafMotion.kt](../../app/src/main/java/com/smdaf/app/ui/designsystem/SmdafMotion.kt)：封装临界阻尼物理弹簧（`SmdafMotion.spatialSpring` / `quickSpatialSpring`）、`SharedBoundsTransform`、三次 Hermite `smoothStep` 连续插值与书签叠卡几何计算函数 `computeWalletCardTransform`。
 - [SmdafGlass.kt](../../app/src/main/java/com/smdaf/app/ui/designsystem/SmdafGlass.kt)：封装 `Modifier.smdafGlassSurface`、`Modifier.smdafSoftTopShadow` 与 `SmdafFrostedTopBar`。
 - [SmdafSurfaces.kt](../../app/src/main/java/com/smdaf/app/ui/designsystem/SmdafSurfaces.kt)：提供无框扁平卡片 `SmdafFlatCard`、微光占位 `SmdafShimmerBox` 与带毛玻璃胶囊及轻触觉的 `SmdafPullToRefreshBox`。
+- [SmdafIcons.kt](../../app/src/main/java/com/smdaf/app/ui/designsystem/SmdafIcons.kt)：统一导出 `SmdafIcons` 语义图标映射（基于 Lucide Compose Icons），收口外部图标库依赖。
+- [SmdafLottie.kt](../../app/src/main/java/com/smdaf/app/ui/designsystem/SmdafLottie.kt)：封装 `SmdafLottieAnimation`，统一 Lottie 组合加载与柔和淡入展示。
 
 ## 3. 核心视觉与抗闪烁准则
 
@@ -40,3 +44,10 @@ SMDAF 前端设计系统优先复用业界成熟的 Jetpack Compose 开源生态
 - 新建吸顶栏/悬浮条：滚动容器挂 `Modifier.hazeSource(hazeState)`，浮层使用 `SmdafFrostedTopBar` 或 `Modifier.smdafGlassSurface(...)`。
 - 新建异步占位：直接使用 `SmdafShimmerBox`，保持与真实内容相同尺寸约束。
 - 新增页面过渡或展开动效：统一使用 `SmdafMotion` 弹簧与淡入淡出时长，避免独立硬编码动画参数。
+- 新增矢量图标与微动效：优先通过 `SmdafIcons` 与 `SmdafLottieAnimation` 接入，避免业务模块直接依赖第三方图标/动画细节。
+
+## 5. 组件库优先开发原则
+
+1. **工具链稳定基线**：保持 `compileSdk = 36` / `AGP 8.13.2` 工具链不变，所有引入的第三方组件库必须原生兼容该基线，不因单库升级破坏离线构建与模拟器验收。
+2. **设计系统优先复用**：后续新功能与既有页面（搜索、作者主页、片库、设置）改造一律优先复用 `ui/designsystem/` 既有封装及既定成熟 SDK（Material 3、Compose Animation、Haze、Compose Shimmer、Lucide Icons、Lottie Compose、Coil），禁止在 `feature/*` 内重造毛玻璃、骨架屏、外框投影或零散动画曲线。
+

@@ -25,9 +25,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -58,6 +55,7 @@ import com.smdaf.app.domain.SearchCreator
 import com.smdaf.app.domain.SearchVideo
 import com.smdaf.app.domain.SubscriptionVideo
 import com.smdaf.app.ui.biliThumbnailUrl
+import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
 import kotlinx.coroutines.delay
@@ -119,7 +117,7 @@ fun AuthorAvatar(
             contentAlignment = Alignment.Center,
         ) {
             Icon(
-                imageVector = Icons.Default.Person,
+                imageVector = SmdafIcons.Profile,
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(size * 0.56f),
@@ -277,7 +275,7 @@ fun SearchVideoRow(
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            imageVector = SmdafIcons.ChevronRight,
                             contentDescription = "进入作者主页",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(14.dp),
@@ -360,7 +358,7 @@ fun SearchCreatorRow(
             }
         }
         Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            imageVector = SmdafIcons.ChevronRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
         )

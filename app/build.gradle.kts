@@ -78,6 +78,8 @@ dependencies {
     implementation(libs.haze)
     implementation(libs.haze.materials)
     implementation(libs.compose.shimmer)
+    implementation(libs.lucide.icons)
+    implementation(libs.lottie.compose)
     debugImplementation(libs.compose.ui.tooling)
 
     implementation(libs.okhttp)

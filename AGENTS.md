@@ -4,6 +4,7 @@
 
 - 修改代码前先查阅 [CODEBASE_MAP.md](CODEBASE_MAP.md) 锁定目标 `Scope` 入口；只读、只改该 `Scope` 的源码与归口测试，不读取、不修改、不删除无关模块的历史代码。
 - 保持实现简单、职责集中；每个 `feature/*` 通过 `*Entry.kt` 暴露统一入口。单一代码文件行数有限。
+- 前端 UI、图标、毛玻璃、骨架屏与动效开发优先复用 `ui/designsystem/`（`SmdafTokens`、`SmdafMotion`、`SmdafGlass`、`SmdafSurfaces`、`SmdafIcons`、`SmdafLottie`）及既定成熟 SDK（Material 3 / Compose Animation / Haze / Compose Shimmer / Lucide Icons / Lottie Compose / Coil），禁止在业务模块手写重造模糊、阴影边框、骨架屏或零散动画曲线。
 - 接口紧凑精简，不要写超大函数，结构承载面清晰分散。
 - 错误处理，优先将报错、处置部分外置，业务部分减少防御考虑。架构避免过分预测未来，习惯设置通用疏通道路。
 - 流程阶段清晰，少混合编辑和运行步骤，明确自己在做什么。

@@ -1,6 +1,7 @@
 package com.smdaf.app.ui
 
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
+import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafMotion
 import com.smdaf.app.ui.designsystem.computeWalletCardTransform
 import org.junit.Assert.assertEquals
@@ -166,5 +167,24 @@ class UiCoreTest {
         assertTrue(enteringBottom.scale in 0.98f..1f)
         assertTrue(enteringBottom.translationY > 0f && enteringBottom.translationY <= 18f)
         assertEquals(0f, enteringBottom.dimAlpha, 0.0001f)
+    }
+
+    @Test
+    fun `design system icons expose valid vector viewports`() {
+        val icons = listOf(
+            SmdafIcons.Home,
+            SmdafIcons.Search,
+            SmdafIcons.Profile,
+            SmdafIcons.ChevronRight,
+            SmdafIcons.Back,
+            SmdafIcons.Settings,
+            SmdafIcons.Play,
+            SmdafIcons.Check,
+            SmdafIcons.Refresh,
+        )
+        icons.forEach { icon ->
+            assertTrue("Icon ${icon.name} should have positive defaultWidth", icon.defaultWidth.value > 0f)
+            assertTrue("Icon ${icon.name} should have positive defaultHeight", icon.defaultHeight.value > 0f)
+        }
     }
 }
