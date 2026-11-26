@@ -48,6 +48,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -75,6 +76,7 @@ import com.smdaf.app.feature.video.player.PlayerSettingsIcon
 import com.smdaf.app.feature.video.player.PlayerSettingsSheet
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.CompactTabRow
+import com.smdaf.app.ui.components.LocalIsTopRoute
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SlideTabPager
 import com.smdaf.app.ui.relativePublishedTime
@@ -90,9 +92,11 @@ fun VideoScreen(
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
     onLogin: () -> Unit = {},
     onSwitchVideo: (String, String) -> Unit = { _, _ -> },
+    onOpenVideo: (String, String) -> Unit = onSwitchVideo,
     onOpenPlaylist: ((PlaybackPlaylist, Int) -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val isTopRoute = LocalIsTopRoute.current
     var fullscreenPortrait by remember(viewModel) { mutableStateOf<Boolean?>(null) }
     var playerSettingsVisible by remember(viewModel) { mutableStateOf(false) }
     var categorySheetVisible by remember(viewModel) { mutableStateOf(false) }
@@ -102,6 +106,11 @@ fun VideoScreen(
     val fullscreen = fullscreenPortrait != null
     val introScroll = rememberLazyListState()
     val commentScroll = rememberLazyListState()
+    LaunchedEffect(viewModel, isTopRoute) {
+        if (isTopRoute) {
+            viewModel.syncActivePlaylistForCurrentVideo()
+        }
+    }
     PlayerFullscreen(fullscreenPortrait) { fullscreenPortrait = null }
     val activity = LocalActivity.current
     val view = LocalView.current
@@ -275,13 +284,12 @@ fun VideoScreen(
                                             }
                                         },
                                         onStartSeasonPlaylist = {
-                                            val seasonPlaylist = viewModel.buildSeasonPlaylist()
-                                            if (seasonPlaylist != null && onOpenPlaylist != null) {
-                                                onOpenPlaylist(seasonPlaylist, seasonPlaylist.currentIndex)
+                                            if (viewModel.activateSeasonPlaylist() != null) {
+                                                playlistSheetVisible = true
                                             }
                                         },
                                         onRetryRecommendations = viewModel::retryRecommendations,
-                                        onOpenRecommendedVideo = onSwitchVideo,
+                                        onOpenRecommendedVideo = onOpenVideo,
                                     )
                                 } else {
                                     VideoCommentsPage(

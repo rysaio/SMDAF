@@ -52,6 +52,7 @@ import coil.compose.AsyncImage
 import com.smdaf.app.R
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.ui.components.LocalIsTopRoute
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -78,7 +79,13 @@ fun NativeVideoPlayer(
     val session = remember(context, playbackRuntime) { PlaybackSession(context, playbackRuntime) }
     val player = session.player
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val isTopRoute = LocalIsTopRoute.current
     DisposableEffect(session) { onDispose(session::release) }
+    LaunchedEffect(session, isTopRoute) {
+        if (!isTopRoute) {
+            session.pauseForCover()
+        }
+    }
     DisposableEffect(session, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {

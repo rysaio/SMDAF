@@ -101,4 +101,22 @@ class AppNavigatorTest {
         assertTrue(navigator.back())
         assertEquals(AppRoute.Search, navigator.current)
     }
+
+    @Test
+    fun `opening related video pushes on top of current video and back returns step by step`() {
+        val navigator = AppNavigator()
+        navigator.openVideo("BV1FIRST", coverUrl = "https://example.invalid/1.jpg")
+        navigator.openVideo("BV1RELATED", coverUrl = "https://example.invalid/2.jpg")
+        navigator.openVideo("BV1RELATED", coverUrl = "https://example.invalid/2.jpg")
+
+        assertEquals(3, navigator.routes.value.size)
+        assertEquals("BV1RELATED", navigator.currentVideoBvid())
+
+        assertTrue(navigator.back())
+        assertEquals(2, navigator.routes.value.size)
+        assertEquals("BV1FIRST", navigator.currentVideoBvid())
+
+        assertTrue(navigator.back())
+        assertEquals(AppRoute.Following, navigator.current)
+    }
 }

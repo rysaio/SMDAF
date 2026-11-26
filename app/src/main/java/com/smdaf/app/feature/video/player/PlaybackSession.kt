@@ -193,6 +193,13 @@ internal class PlaybackSession(
         resumeOnStart = false
     }
 
+    fun pauseForCover() {
+        resumeOnStart = false
+        if (player.playWhenReady) {
+            player.pause()
+        }
+    }
+
     fun release() {
         player.removeListener(this)
         player.release()

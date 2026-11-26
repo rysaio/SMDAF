@@ -19,6 +19,7 @@ fun VideoEntry(
     onOpenSettings: () -> Unit,
     onLogin: () -> Unit = {},
     onSwitchVideo: (String, String) -> Unit = { _, _ -> },
+    onOpenVideo: (String, String) -> Unit = onSwitchVideo,
     onOpenPlaylist: ((PlaybackPlaylist, Int) -> Unit)? = null,
 ) {
     val videoViewModel: VideoViewModel = viewModel(
@@ -36,6 +37,7 @@ fun VideoEntry(
         onOpenSettings = onOpenSettings,
         onOpenAuthor = onOpenAuthor,
         onLogin = onLogin,
+        onOpenVideo = onOpenVideo,
         onSwitchVideo = onSwitchVideo,
         onOpenPlaylist = onOpenPlaylist,
     )

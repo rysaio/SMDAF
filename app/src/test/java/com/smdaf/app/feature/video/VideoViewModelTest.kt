@@ -647,6 +647,60 @@ class VideoViewModelTest {
         )
     }
 
+    @Test
+    fun `activateSeasonPlaylist activates queue immediately and sync clears unrelated playlist on return`() = runTest {
+        val queueStore = PlaybackQueueStore()
+        val seasonDetail = DETAIL.copy(
+            ugcSeason = VideoSeasonInfo(
+                seasonId = 77L,
+                mid = 3L,
+                title = "系列合集",
+                episodes = listOf(
+                    PlaylistItem("BV1EP1", "第一集", "作者", 3L, ""),
+                    PlaylistItem("BV1TEST", "测试视频", "作者", 3L, ""),
+                ),
+            ),
+        )
+        val viewModel = VideoViewModel(
+            bvid = "BV1TEST",
+            loadVideoDetail = { seasonDetail },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() },
+            summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            activePlaylistFlow = queueStore.activePlaylist,
+            startPlaylistAction = { playlist, startIndex ->
+                queueStore.startPlaylist(playlist, startIndex = startIndex)
+            },
+            syncQueueOnOpen = queueStore::syncStandaloneOpen,
+        )
+        advanceUntilIdle()
+        assertNull(viewModel.state.value.activePlaylist)
+
+        val activated = viewModel.activateSeasonPlaylist()
+        assertEquals("season-77", activated?.id)
+        assertEquals(1, activated?.currentIndex)
+        assertEquals("season-77", viewModel.state.value.activePlaylist?.id)
+        assertEquals("season-77", queueStore.activePlaylist.value?.id)
+
+        // 模拟跳到相关推荐视频并打开了另一个合集后返回原视频，校准应清掉无关队列
+        queueStore.startPlaylist(
+            PlaybackPlaylist(
+                id = "other-season",
+                title = "其他合集",
+                sourceType = PlaylistSourceType.AUTHOR_COLLECTION,
+                items = listOf(PlaylistItem("BV1OTHER", "其他视频", "其他UP", 88L, "")),
+            ),
+        )
+        advanceUntilIdle()
+        viewModel.syncActivePlaylistForCurrentVideo()
+        advanceUntilIdle()
+        assertNull(queueStore.activePlaylist.value)
+        assertNull(viewModel.state.value.activePlaylist)
+    }
+
     private fun viewModel(
         loadDetail: suspend (String) -> VideoDetail = { DETAIL },
         loadPlayback: suspend (VideoDetail) -> PlaybackSource = { SOURCE },

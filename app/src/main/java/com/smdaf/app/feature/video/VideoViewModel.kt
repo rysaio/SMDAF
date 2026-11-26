@@ -88,6 +88,7 @@ class VideoViewModel(
     private val createCategoryAction: suspend (String) -> Unit = {},
     private val refreshPlayback: suspend (VideoDetail) -> PlaybackSource = loadPlayback,
     private val activePlaylistFlow: Flow<PlaybackPlaylist?> = emptyFlow(),
+    private val startPlaylistAction: (PlaybackPlaylist, Int) -> Unit = { _, _ -> },
     private val toggleReverseOrderAction: () -> Unit = {},
     private val syncQueueOnOpen: (String) -> Unit = {},
     private val loadRecommendations: (suspend (VideoDetail, Boolean) -> RecommendationBatch)? = null,
@@ -160,6 +161,9 @@ class VideoViewModel(
             container.playbackResolver.resolve(detail.bvid, detail.cid, forceRefresh = true)
         },
         activePlaylistFlow = container.playbackQueue.activePlaylist,
+        startPlaylistAction = { playlist, startIndex ->
+            container.playbackQueue.startPlaylist(playlist, startIndex = startIndex)
+        },
         toggleReverseOrderAction = container.playbackQueue::toggleReverseOrder,
         syncQueueOnOpen = container.playbackQueue::syncStandaloneOpen,
         loadRecommendations = { detail, force ->
@@ -501,6 +505,17 @@ class VideoViewModel(
 
     fun togglePlaylistReverse() {
         toggleReverseOrderAction()
+    }
+
+    fun syncActivePlaylistForCurrentVideo() {
+        syncQueueOnOpen(bvid)
+    }
+
+    fun activateSeasonPlaylist(): PlaybackPlaylist? {
+        val seasonPlaylist = buildSeasonPlaylist() ?: return null
+        startPlaylistAction(seasonPlaylist, seasonPlaylist.currentIndex)
+        mutableState.update { it.copy(activePlaylist = seasonPlaylist) }
+        return seasonPlaylist
     }
 
     fun retryRecommendations() {

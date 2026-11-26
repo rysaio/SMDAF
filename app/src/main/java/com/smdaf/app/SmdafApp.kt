@@ -136,6 +136,7 @@ fun SmdafApp(container: AppContainer) {
                 },
                 onOpenSettings = { container.navigator.push(AppRoute.Settings) },
                 onLogin = container.navigator::openLogin,
+                onOpenVideo = container.navigator::openVideo,
                 onSwitchVideo = container.navigator::replaceTopVideo,
                 onOpenPlaylist = openPlaylist,
             )
