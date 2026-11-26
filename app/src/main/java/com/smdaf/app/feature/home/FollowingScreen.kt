@@ -57,6 +57,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -91,6 +92,7 @@ import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.components.SmdafHorizontalPager
 import com.smdaf.app.ui.components.VideoDurationBadge
+import com.smdaf.app.ui.components.shouldEmitPagerSettledPage
 import com.smdaf.app.ui.components.slideToPage
 import com.smdaf.app.ui.designsystem.SmdafFrostedTopBar
 import com.smdaf.app.ui.designsystem.SmdafIcons
@@ -175,6 +177,8 @@ internal fun FollowingScreenContent(
         initialPage = selectedAuthorIndex,
         pageCount = { state.authorSections.size.coerceAtLeast(1) },
     )
+    var programmaticTargetPage by remember { mutableStateOf<Int?>(null) }
+    var authorTapSeq by remember { mutableIntStateOf(0) }
 
     BackHandler(enabled = LocalIsTopRoute.current && state.expandedCollection != null) {
         onCloseCollection()
@@ -184,18 +188,30 @@ internal fun FollowingScreenContent(
         if (state.authorSections.isNotEmpty() &&
             selectedAuthorIndex in 0 until authorPagerState.pageCount &&
             authorPagerState.currentPage != selectedAuthorIndex &&
-            !authorPagerState.isScrollInProgress
+            !authorPagerState.isScrollInProgress &&
+            programmaticTargetPage == null
         ) {
             authorPagerState.scrollToPage(selectedAuthorIndex)
         }
     }
 
-    LaunchedEffect(state.selectedAuthorKey) {
+    LaunchedEffect(state.selectedAuthorKey, authorTapSeq) {
         val targetIndex = authorKeys.indexOf(state.selectedAuthorKey)
         if (targetIndex in 0 until authorPagerState.pageCount &&
-            authorPagerState.targetPage != targetIndex
+            (authorPagerState.targetPage != targetIndex ||
+                authorPagerState.currentPage != targetIndex ||
+                authorPagerState.isScrollInProgress)
         ) {
-            authorPagerState.slideToPage(targetIndex)
+            programmaticTargetPage = targetIndex
+            try {
+                authorPagerState.slideToPage(targetIndex)
+            } finally {
+                if (programmaticTargetPage == targetIndex) {
+                    programmaticTargetPage = null
+                }
+            }
+        } else if (programmaticTargetPage == targetIndex) {
+            programmaticTargetPage = null
         }
     }
 
@@ -203,7 +219,15 @@ internal fun FollowingScreenContent(
         snapshotFlow { authorPagerState.isScrollInProgress to authorPagerState.settledPage }
             .distinctUntilChanged()
             .collect { (scrolling, settled) ->
-                if (!scrolling) {
+                val currentSelectedIndex = latestState.authorSections
+                    .indexOfFirst { it.sectionKey == latestState.selectedAuthorKey }
+                if (shouldEmitPagerSettledPage(
+                        isScrollInProgress = scrolling,
+                        settledPage = settled,
+                        selectedIndex = currentSelectedIndex,
+                        programmaticTargetPage = programmaticTargetPage,
+                    )
+                ) {
                     val settledAuthor = latestState.authorSections.getOrNull(settled)
                     if (settledAuthor != null && settledAuthor.sectionKey != latestState.selectedAuthorKey) {
                         latestOnSelectAuthor(settledAuthor.sectionKey)
@@ -291,6 +315,7 @@ internal fun FollowingScreenContent(
                     state = state,
                     authorRowState = authorRowState,
                     authorPagerState = authorPagerState,
+                    programmaticTargetPage = programmaticTargetPage,
                     contentPadding = contentPadding,
                     coverWidth = coverWidth,
                     coverHeight = coverHeight,
@@ -298,7 +323,14 @@ internal fun FollowingScreenContent(
                         lastTriggeredAuthorCount = -1
                         onRefresh()
                     },
-                    onSelectAuthor = onSelectAuthor,
+                    onSelectAuthor = { sectionKey ->
+                        val tappedIndex = authorKeys.indexOf(sectionKey)
+                        if (tappedIndex in authorKeys.indices) {
+                            programmaticTargetPage = tappedIndex
+                        }
+                        authorTapSeq += 1
+                        onSelectAuthor(sectionKey)
+                    },
                     onLoadMoreAuthorVideos = onLoadMoreAuthorVideos,
                     onOpenVideo = onOpenVideo,
                     onOpenCollection = onOpenCollection,
@@ -328,6 +360,7 @@ private fun HomeFeedContent(
     state: HomeUiState,
     authorRowState: LazyListState,
     authorPagerState: PagerState,
+    programmaticTargetPage: Int?,
     contentPadding: PaddingValues,
     coverWidth: Dp,
     coverHeight: Dp,
@@ -356,25 +389,29 @@ private fun HomeFeedContent(
     }
 
     val activeAuthorIndex = if (state.authorSections.isNotEmpty()) {
-        authorPagerState.targetPage.coerceIn(0, state.authorSections.lastIndex)
+        (programmaticTargetPage ?: authorPagerState.targetPage)
+            .coerceIn(0, state.authorSections.lastIndex)
     } else {
         -1
     }
     val activeAuthor = state.authorSections.getOrNull(activeAuthorIndex) ?: state.selectedAuthor
     val activeAuthorKey = activeAuthor?.sectionKey
 
-    LaunchedEffect(activeAuthorIndex, state.authorSections.size) {
-        if (activeAuthorIndex !in state.authorSections.indices) return@LaunchedEffect
+    LaunchedEffect(state.selectedAuthorKey) {
+        val targetIndex = state.authorSections.indexOfFirst { it.sectionKey == state.selectedAuthorKey }
+        if (targetIndex !in state.authorSections.indices || authorRowState.isScrollInProgress) {
+            return@LaunchedEffect
+        }
         val info = authorRowState.layoutInfo
         val viewportStart = info.viewportStartOffset
         val viewportEnd = info.viewportEndOffset
-        val visible = info.visibleItemsInfo.firstOrNull { it.index == activeAuthorIndex }
+        val visible = info.visibleItemsInfo.firstOrNull { it.index == targetIndex }
         val needsScroll = visible == null ||
             visible.offset < viewportStart + 16 ||
             visible.offset + visible.size > viewportEnd - 16
         if (needsScroll) {
             val leadOffset = -((viewportEnd - viewportStart) / 3).coerceAtLeast(0)
-            authorRowState.animateScrollToItem(activeAuthorIndex, scrollOffset = leadOffset)
+            authorRowState.animateScrollToItem(targetIndex, scrollOffset = leadOffset)
         }
     }
 
@@ -685,8 +722,8 @@ private fun AuthorAvatarStrip(
         modifier = Modifier
             .fillMaxWidth()
             .nestedScroll(consumeHorizontalOverscroll),
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
+        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
         verticalAlignment = Alignment.Top,
     ) {
         items(
@@ -739,7 +776,7 @@ private fun AuthorAvatarItem(
 
     Column(
         modifier = Modifier
-            .width(58.dp)
+            .width(68.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,

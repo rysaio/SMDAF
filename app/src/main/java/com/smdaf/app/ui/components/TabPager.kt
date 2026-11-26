@@ -32,9 +32,11 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -330,12 +332,20 @@ fun SlideTabPager(
 ) {
     val latestOnPageSettled by rememberUpdatedState(onPageSettled)
     val latestSelectedIndex by rememberUpdatedState(selectedIndex)
+    var programmaticTargetPage by remember(pagerState) { mutableStateOf<Int?>(null) }
 
     LaunchedEffect(selectedIndex) {
         if (selectedIndex in 0 until pagerState.pageCount &&
             pagerState.targetPage != selectedIndex
         ) {
-            pagerState.slideToPage(selectedIndex)
+            programmaticTargetPage = selectedIndex
+            try {
+                pagerState.slideToPage(selectedIndex)
+            } finally {
+                if (programmaticTargetPage == selectedIndex) {
+                    programmaticTargetPage = null
+                }
+            }
         }
     }
 
@@ -343,7 +353,13 @@ fun SlideTabPager(
         snapshotFlow { pagerState.isScrollInProgress to pagerState.settledPage }
             .distinctUntilChanged()
             .collect { (scrolling, settled) ->
-                if (!scrolling && settled != latestSelectedIndex) {
+                if (shouldEmitPagerSettledPage(
+                        isScrollInProgress = scrolling,
+                        settledPage = settled,
+                        selectedIndex = latestSelectedIndex,
+                        programmaticTargetPage = programmaticTargetPage,
+                    )
+                ) {
                     latestOnPageSettled(settled)
                 }
             }
@@ -431,6 +447,22 @@ internal fun resolvePagerSlideHopIndex(
     val delta = targetPage - currentPage
     if (abs(delta) <= 2) return null
     return (targetPage - delta.sign).coerceIn(0, pageCount - 1)
+}
+
+/**
+ * 判定 Pager 落定事件是否应同步回外部选中态：
+ * 仅在 Pager 停止滚动、落定页与外部选中页不同，且未处于程序化预跳页中间态时才回调，
+ * 避免 `slideToPage` 的 `scrollToPage(hopIndex)` 中间态把选中项回写到相邻上一位。
+ */
+internal fun shouldEmitPagerSettledPage(
+    isScrollInProgress: Boolean,
+    settledPage: Int,
+    selectedIndex: Int,
+    programmaticTargetPage: Int?,
+): Boolean {
+    if (isScrollInProgress) return false
+    if (programmaticTargetPage != null && settledPage != programmaticTargetPage) return false
+    return settledPage != selectedIndex
 }
 
 /**

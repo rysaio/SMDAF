@@ -11,6 +11,7 @@ import com.smdaf.app.ui.components.computeHeaderScrollDelta
 import com.smdaf.app.ui.components.isPagerSettlingNearRest
 import com.smdaf.app.ui.components.resolvePagerAxisLock
 import com.smdaf.app.ui.components.resolvePagerSlideHopIndex
+import com.smdaf.app.ui.components.shouldEmitPagerSettledPage
 import org.junit.Assert.assertFalse
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafMotion
@@ -426,6 +427,46 @@ class UiCoreTest {
                 currentPage = 0,
                 targetPage = 0,
                 currentPageOffsetFraction = 0.06f,
+            ),
+        )
+    }
+
+    @Test
+    fun `pager settled sync ignores intermediate slideToPage hop index and only emits genuine page settles`() {
+        // slideToPage(4) 预跳到 hopIndex = 3 时短暂结束滚动，不得误回调 selected = 3（左侧一位）
+        assertFalse(
+            shouldEmitPagerSettledPage(
+                isScrollInProgress = false,
+                settledPage = 3,
+                selectedIndex = 4,
+                programmaticTargetPage = 4,
+            ),
+        )
+        // 仍在滚动中不回调
+        assertFalse(
+            shouldEmitPagerSettledPage(
+                isScrollInProgress = true,
+                settledPage = 2,
+                selectedIndex = 0,
+                programmaticTargetPage = null,
+            ),
+        )
+        // 落定页与当前选中一致时不重复回调
+        assertFalse(
+            shouldEmitPagerSettledPage(
+                isScrollInProgress = false,
+                settledPage = 4,
+                selectedIndex = 4,
+                programmaticTargetPage = 4,
+            ),
+        )
+        // 用户手势翻页正常落定到新页时回调同步
+        assertTrue(
+            shouldEmitPagerSettledPage(
+                isScrollInProgress = false,
+                settledPage = 2,
+                selectedIndex = 1,
+                programmaticTargetPage = null,
             ),
         )
     }
