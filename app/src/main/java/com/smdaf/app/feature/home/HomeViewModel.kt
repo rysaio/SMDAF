@@ -92,6 +92,7 @@ data class HomeUiState(
     val authorSections: List<FollowingAuthorSection> = emptyList(),
     val selectedAuthorKey: String? = null,
     val selectedAuthorEntries: List<HomeVideoEntry> = emptyList(),
+    val entriesByAuthorKey: Map<String, List<HomeVideoEntry>> = emptyMap(),
     val expandedCollection: ExpandedHomeCollection? = null,
     val refreshing: Boolean = false,
     val loadingMoreFollowing: Boolean = false,
@@ -672,6 +673,7 @@ class HomeViewModel(
                     authorSections = emptyList(),
                     selectedAuthorKey = null,
                     selectedAuthorEntries = emptyList(),
+                    entriesByAuthorKey = emptyMap(),
                     expandedCollection = null,
                 )
             } else {
@@ -690,11 +692,13 @@ class HomeViewModel(
                 if (selected != null && (selectionChanged || selected.mid !in loadedCollectionMids)) {
                     autoSelectTarget = selected
                 }
-                val entries = selected?.let { buildVideoEntries(it) }.orEmpty()
+                val entriesByKey = sections.associate { it.sectionKey to buildVideoEntries(it) }
+                val entries = resolvedKey?.let { entriesByKey[it] }.orEmpty()
                 state.copy(
                     authorSections = sections,
                     selectedAuthorKey = resolvedKey,
                     selectedAuthorEntries = entries,
+                    entriesByAuthorKey = entriesByKey,
                 )
             }
         }
@@ -721,13 +725,15 @@ class HomeViewModel(
                 if (selected != null) {
                     autoSelectTarget = selected
                 }
-                val entries = selected?.let { buildVideoEntries(it) }.orEmpty()
+                val entriesByKey = sections.associate { it.sectionKey to buildVideoEntries(it) }
+                val entries = resolvedKey?.let { entriesByKey[it] }.orEmpty()
                 state.copy(
                     videos = visibleFeedVideos,
                     followedCreators = visibleCreators,
                     authorSections = sections,
                     selectedAuthorKey = resolvedKey,
                     selectedAuthorEntries = entries,
+                    entriesByAuthorKey = entriesByKey,
                     refreshing = feed.loading,
                     loadingMoreFollowing = feed.loadingMore,
                     followingHasMore = feed.hasMore,
@@ -744,6 +750,7 @@ class HomeViewModel(
                     authorSections = emptyList(),
                     selectedAuthorKey = null,
                     selectedAuthorEntries = emptyList(),
+                    entriesByAuthorKey = emptyMap(),
                     expandedCollection = null,
                     refreshing = false,
                     loadingMoreFollowing = false,

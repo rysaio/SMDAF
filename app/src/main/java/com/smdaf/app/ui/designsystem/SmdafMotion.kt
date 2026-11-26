@@ -32,11 +32,40 @@ data class WalletCarouselCardTransform(
     val innerParallaxX: Float,
 )
 
+/** 推入/退出双页视差几何变换结果。 */
+@Immutable
+data class PushPopParallaxTransform(
+    val topOffsetX: Float,
+    val underOffsetX: Float,
+    val underScrimAlpha: Float,
+    val topEdgeShadowAlpha: Float,
+)
+
 /** SMDAF 统一物理动效曲线与过渡时长规范。 */
 object SmdafMotion {
     const val StandardFadeInMillis = 260
     const val StandardFadeOutMillis = 200
     const val QuickFadeMillis = 160
+    const val NAV_PARALLAX_RATIO = 0.28f
+    const val NAV_SCRIM_MAX_ALPHA = 0.14f
+
+    fun <T> navPushPopSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = 380f,
+        visibilityThreshold = visibilityThreshold,
+    )
+
+    fun <T> tabPagerSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = 460f,
+        visibilityThreshold = visibilityThreshold,
+    )
+
+    fun <T> tabFlingSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = 440f,
+        visibilityThreshold = visibilityThreshold,
+    )
 
     fun <T> spatialSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
@@ -159,4 +188,38 @@ fun computeWalletCardTransform(
         translationY = translationY,
         dimAlpha = dimAlpha,
     )
+}
+
+/**
+ * 计算页面推入/退出过渡的双层视差几何变换。
+ *
+ * - 退出（isPop = true）：右侧原页面从 0 -> +W，左侧外面页从 -0.28W -> 0；
+ *   两页同向向右移动，且外面页速率恒为原页面的 0.28 倍（显著更慢）并同步落位。
+ * - 推入（isPop = false）：右侧新页面从 +W -> 0，左侧外面页从 0 -> -0.28W。
+ */
+fun computePushPopParallaxTransform(
+    progress: Float,
+    isPop: Boolean,
+    widthPx: Float,
+): PushPopParallaxTransform {
+    val p = progress.coerceIn(0f, 1f)
+    val safeWidth = widthPx.coerceAtLeast(0f)
+    val edgeShadowAlpha = SmdafMotion.smoothStep((p / 0.08f).coerceIn(0f, 1f)) *
+        SmdafMotion.smoothStep(((1f - p) / 0.12f).coerceIn(0f, 1f))
+
+    return if (isPop) {
+        PushPopParallaxTransform(
+            topOffsetX = safeWidth * p,
+            underOffsetX = -safeWidth * SmdafMotion.NAV_PARALLAX_RATIO * (1f - p),
+            underScrimAlpha = SmdafMotion.NAV_SCRIM_MAX_ALPHA * (1f - p),
+            topEdgeShadowAlpha = edgeShadowAlpha,
+        )
+    } else {
+        PushPopParallaxTransform(
+            topOffsetX = safeWidth * (1f - p),
+            underOffsetX = -safeWidth * SmdafMotion.NAV_PARALLAX_RATIO * p,
+            underScrimAlpha = SmdafMotion.NAV_SCRIM_MAX_ALPHA * p,
+            topEdgeShadowAlpha = edgeShadowAlpha,
+        )
+    }
 }

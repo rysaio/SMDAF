@@ -6,9 +6,11 @@ import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
+import com.smdaf.app.ui.components.resolvePagerSlideHopIndex
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafMotion
 import com.smdaf.app.ui.designsystem.SmdafSquircleShape
+import com.smdaf.app.ui.designsystem.computePushPopParallaxTransform
 import com.smdaf.app.ui.designsystem.computeWalletCardTransform
 import com.smdaf.app.ui.designsystem.computeWalletCarouselTransform
 import com.smdaf.app.ui.designsystem.computeWalletStackOverlapDp
@@ -258,5 +260,67 @@ class UiCoreTest {
 
         assertTrue(top0 < top1 && top1 < top2 && top2 < deep3)
         assertEquals(deep3, deep8, 0.0001f)
+    }
+
+    @Test
+    fun `pop parallax moves both pages rightward with outer page strictly slower than exiting page`() {
+        val width = 1080f
+        val start = computePushPopParallaxTransform(progress = 0f, isPop = true, widthPx = width)
+        val mid = computePushPopParallaxTransform(progress = 0.5f, isPop = true, widthPx = width)
+        val end = computePushPopParallaxTransform(progress = 1f, isPop = true, widthPx = width)
+
+        assertEquals(0f, start.topOffsetX, 0.01f)
+        assertEquals(-width * SmdafMotion.NAV_PARALLAX_RATIO, start.underOffsetX, 0.01f)
+        assertEquals(SmdafMotion.NAV_SCRIM_MAX_ALPHA, start.underScrimAlpha, 0.0001f)
+        assertEquals(0f, start.topEdgeShadowAlpha, 0.0001f)
+
+        assertEquals(width, end.topOffsetX, 0.01f)
+        assertEquals(0f, end.underOffsetX, 0.01f)
+        assertEquals(0f, end.underScrimAlpha, 0.0001f)
+        assertEquals(0f, end.topEdgeShadowAlpha, 0.0001f)
+        assertTrue(mid.topEdgeShadowAlpha > 0.9f)
+
+        var previous = start
+        for (step in 1..10) {
+            val current = computePushPopParallaxTransform(progress = step / 10f, isPop = true, widthPx = width)
+            val topDelta = current.topOffsetX - previous.topOffsetX
+            val underDelta = current.underOffsetX - previous.underOffsetX
+            assertTrue("Exiting page must move rightward at step $step", topDelta > 0f)
+            assertTrue("Outer page must move rightward at step $step", underDelta > 0f)
+            assertTrue("Outer page must move slower than exiting page at step $step", underDelta < topDelta)
+            assertEquals(SmdafMotion.NAV_PARALLAX_RATIO, underDelta / topDelta, 0.001f)
+            previous = current
+        }
+    }
+
+    @Test
+    fun `push parallax slides new page from right and recedes outer page slowly to left`() {
+        val width = 1080f
+        val start = computePushPopParallaxTransform(progress = 0f, isPop = false, widthPx = width)
+        val mid = computePushPopParallaxTransform(progress = 0.5f, isPop = false, widthPx = width)
+        val end = computePushPopParallaxTransform(progress = 1f, isPop = false, widthPx = width)
+
+        assertEquals(width, start.topOffsetX, 0.01f)
+        assertEquals(0f, start.underOffsetX, 0.01f)
+        assertEquals(0f, start.underScrimAlpha, 0.0001f)
+
+        assertEquals(0f, end.topOffsetX, 0.01f)
+        assertEquals(-width * SmdafMotion.NAV_PARALLAX_RATIO, end.underOffsetX, 0.01f)
+        assertEquals(SmdafMotion.NAV_SCRIM_MAX_ALPHA, end.underScrimAlpha, 0.0001f)
+
+        val topTravel = start.topOffsetX - mid.topOffsetX
+        val underTravel = start.underOffsetX - mid.underOffsetX
+        assertTrue(topTravel > 0f && underTravel > 0f)
+        assertEquals(SmdafMotion.NAV_PARALLAX_RATIO, underTravel / topTravel, 0.001f)
+    }
+
+    @Test
+    fun `pager slide hop compresses distant jumps to single adjacent slide while keeping nearby slides direct`() {
+        assertNull(resolvePagerSlideHopIndex(currentPage = 0, targetPage = 1, pageCount = 10))
+        assertNull(resolvePagerSlideHopIndex(currentPage = 0, targetPage = 2, pageCount = 10))
+        assertNull(resolvePagerSlideHopIndex(currentPage = 3, targetPage = 1, pageCount = 10))
+        assertEquals(5, resolvePagerSlideHopIndex(currentPage = 0, targetPage = 6, pageCount = 10))
+        assertEquals(2, resolvePagerSlideHopIndex(currentPage = 8, targetPage = 1, pageCount = 10))
+        assertNull(resolvePagerSlideHopIndex(currentPage = 0, targetPage = 12, pageCount = 10))
     }
 }

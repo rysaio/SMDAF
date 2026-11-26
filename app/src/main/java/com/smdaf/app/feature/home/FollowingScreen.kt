@@ -42,6 +42,10 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.PagerDefaults
+import androidx.compose.foundation.pager.PagerState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -49,10 +53,12 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
@@ -60,8 +66,12 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -69,6 +79,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -77,9 +88,11 @@ import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.EmptyCanvas
+import com.smdaf.app.ui.components.LocalIsTopRoute
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.components.VideoDurationBadge
+import com.smdaf.app.ui.components.slideToPage
 import com.smdaf.app.ui.designsystem.SmdafFrostedTopBar
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafMotion
@@ -91,6 +104,8 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+
+internal const val UNSELECTED_AUTHOR_ALPHA = 0.95f
 
 @Composable
 fun FollowingScreen(
@@ -144,6 +159,8 @@ internal fun FollowingScreenContent(
 ) {
     val authorRowState = rememberLazyListState()
     val latestState by rememberUpdatedState(state)
+    val latestOnSelectAuthor by rememberUpdatedState(onSelectAuthor)
+    val latestOnLoadMoreAuthorVideos by rememberUpdatedState(onLoadMoreAuthorVideos)
     var lastTriggeredAuthorCount by remember(state.lastRefreshedEpochMillis) { mutableIntStateOf(-1) }
     val density = LocalDensity.current
     val containerWidthPx = LocalWindowInfo.current.containerSize.width
@@ -151,11 +168,69 @@ internal fun FollowingScreenContent(
     val coverWidth = (screenWidth - 32.dp).coerceAtLeast(180.dp)
     val coverHeight = coverWidth * 9f / 16f
 
-    BackHandler(enabled = state.expandedCollection != null) {
+    val authorKeys = remember(state.authorSections) { state.authorSections.map { it.sectionKey } }
+    val selectedAuthorIndex = remember(authorKeys, state.selectedAuthorKey) {
+        authorKeys.indexOf(state.selectedAuthorKey).takeIf { it >= 0 } ?: 0
+    }
+    val authorPagerState = rememberPagerState(
+        initialPage = selectedAuthorIndex,
+        pageCount = { state.authorSections.size.coerceAtLeast(1) },
+    )
+
+    BackHandler(enabled = LocalIsTopRoute.current && state.expandedCollection != null) {
         onCloseCollection()
     }
 
-    LaunchedEffect(authorRowState, state.loggedIn, state.lastRefreshedEpochMillis) {
+    LaunchedEffect(authorKeys) {
+        if (state.authorSections.isNotEmpty() &&
+            selectedAuthorIndex in 0 until authorPagerState.pageCount &&
+            authorPagerState.currentPage != selectedAuthorIndex &&
+            !authorPagerState.isScrollInProgress
+        ) {
+            authorPagerState.scrollToPage(selectedAuthorIndex)
+        }
+    }
+
+    LaunchedEffect(state.selectedAuthorKey) {
+        val targetIndex = authorKeys.indexOf(state.selectedAuthorKey)
+        if (targetIndex in 0 until authorPagerState.pageCount &&
+            authorPagerState.targetPage != targetIndex
+        ) {
+            authorPagerState.slideToPage(targetIndex)
+        }
+    }
+
+    LaunchedEffect(authorPagerState) {
+        snapshotFlow { authorPagerState.isScrollInProgress to authorPagerState.settledPage }
+            .distinctUntilChanged()
+            .collect { (scrolling, settled) ->
+                if (!scrolling) {
+                    val settledAuthor = latestState.authorSections.getOrNull(settled)
+                    if (settledAuthor != null && settledAuthor.sectionKey != latestState.selectedAuthorKey) {
+                        latestOnSelectAuthor(settledAuthor.sectionKey)
+                    }
+                }
+            }
+    }
+
+    LaunchedEffect(authorPagerState) {
+        snapshotFlow { authorPagerState.targetPage }
+            .distinctUntilChanged()
+            .collect { targetPage ->
+                val targetAuthor = latestState.authorSections.getOrNull(targetPage) ?: return@collect
+                if (targetAuthor.mid > 0L &&
+                    targetAuthor.videos.isEmpty() &&
+                    targetAuthor.hasMore &&
+                    !targetAuthor.loadingMore &&
+                    targetAuthor.nextPage == 1 &&
+                    targetAuthor.error == null
+                ) {
+                    latestOnLoadMoreAuthorVideos(targetAuthor.mid)
+                }
+            }
+    }
+
+    LaunchedEffect(authorRowState, authorPagerState, state.loggedIn, state.lastRefreshedEpochMillis) {
         if (!state.loggedIn) return@LaunchedEffect
         snapshotFlow {
             val info = authorRowState.layoutInfo
@@ -163,12 +238,13 @@ internal fun FollowingScreenContent(
             val total = info.totalItemsCount
             val current = latestState
             val count = current.authorSections.size
+            val nearStripEnd = total > 0 && lastVisible >= total - 4
+            val nearPagerEnd = count > 0 && authorPagerState.currentPage >= count - 4
             val shouldTrigger = current.loggedIn &&
                 current.followingHasMore &&
                 !current.loadingMoreFollowing &&
                 !current.refreshing &&
-                total > 0 &&
-                lastVisible >= total - 4 &&
+                (nearStripEnd || nearPagerEnd) &&
                 count != lastTriggeredAuthorCount
             if (shouldTrigger) count else -1
         }
@@ -215,6 +291,7 @@ internal fun FollowingScreenContent(
                     animatedVisibilityScope = this@AnimatedContent,
                     state = state,
                     authorRowState = authorRowState,
+                    authorPagerState = authorPagerState,
                     contentPadding = contentPadding,
                     coverWidth = coverWidth,
                     coverHeight = coverHeight,
@@ -251,6 +328,7 @@ private fun HomeFeedContent(
     animatedVisibilityScope: AnimatedVisibilityScope,
     state: HomeUiState,
     authorRowState: LazyListState,
+    authorPagerState: PagerState,
     contentPadding: PaddingValues,
     coverWidth: Dp,
     coverHeight: Dp,
@@ -269,8 +347,7 @@ private fun HomeFeedContent(
     val bottomSafeInset = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
         .asPaddingValues()
         .calculateBottomPadding()
-    val selectedAuthor = state.selectedAuthor
-    val videoListState = rememberLazyListState()
+    val pageListStates = remember { mutableStateMapOf<String, LazyListState>() }
     var topBarHeightPx by remember { mutableIntStateOf(0) }
     val showAuthorStrip = state.loggedIn && state.authorSections.isNotEmpty()
     val topBarHeightDp = when {
@@ -279,43 +356,46 @@ private fun HomeFeedContent(
         else -> statusBarTop + 88.dp
     }
 
-    LaunchedEffect(selectedAuthor?.sectionKey) {
-        if (videoListState.firstVisibleItemIndex != 0 || videoListState.firstVisibleItemScrollOffset != 0) {
-            videoListState.scrollToItem(0)
+    val activeAuthorIndex = if (state.authorSections.isNotEmpty()) {
+        authorPagerState.targetPage.coerceIn(0, state.authorSections.lastIndex)
+    } else {
+        -1
+    }
+    val activeAuthor = state.authorSections.getOrNull(activeAuthorIndex) ?: state.selectedAuthor
+    val activeAuthorKey = activeAuthor?.sectionKey
+
+    LaunchedEffect(activeAuthorIndex, state.authorSections.size) {
+        if (activeAuthorIndex !in state.authorSections.indices) return@LaunchedEffect
+        val info = authorRowState.layoutInfo
+        val viewportStart = info.viewportStartOffset
+        val viewportEnd = info.viewportEndOffset
+        val visible = info.visibleItemsInfo.firstOrNull { it.index == activeAuthorIndex }
+        val needsScroll = visible == null ||
+            visible.offset < viewportStart + 16 ||
+            visible.offset + visible.size > viewportEnd - 16
+        if (needsScroll) {
+            val leadOffset = -((viewportEnd - viewportStart) / 3).coerceAtLeast(0)
+            authorRowState.animateScrollToItem(activeAuthorIndex, scrollOffset = leadOffset)
         }
     }
 
-    val latestAuthor by rememberUpdatedState(selectedAuthor)
-    LaunchedEffect(videoListState, selectedAuthor?.sectionKey) {
-        snapshotFlow {
-            val author = latestAuthor ?: return@snapshotFlow false
-            val info = videoListState.layoutInfo
-            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            val total = info.totalItemsCount
-            author.mid > 0L &&
-                author.hasMore &&
-                !author.loadingMore &&
-                author.error == null &&
-                total > 0 &&
-                lastVisible >= total - 4
-        }
-            .distinctUntilChanged()
-            .filter { it }
-            .collect {
-                latestAuthor?.let { onLoadMoreAuthorVideos(it.mid) }
-            }
-    }
-
-    val headerFrostedTarget by remember(videoListState) {
+    val headerFrostedTarget by remember(activeAuthorKey) {
         derivedStateOf {
-            if (videoListState.firstVisibleItemIndex > 0) 1f
-            else (videoListState.firstVisibleItemScrollOffset / 32f).coerceIn(0f, 1f)
+            val listState = activeAuthorKey?.let { pageListStates[it] } ?: return@derivedStateOf 0f
+            if (listState.firstVisibleItemIndex > 0) 1f
+            else (listState.firstVisibleItemScrollOffset / 32f).coerceIn(0f, 1f)
         }
     }
     val headerFrosted by animateFloatAsState(
         targetValue = headerFrostedTarget,
         animationSpec = tween(durationMillis = SmdafMotion.QuickFadeMillis),
         label = "home-top-frosted",
+    )
+
+    val pagerFlingBehavior = PagerDefaults.flingBehavior(
+        state = authorPagerState,
+        snapPositionalThreshold = 0.24f,
+        snapAnimationSpec = SmdafMotion.tabFlingSpring(),
     )
 
     Box(
@@ -383,89 +463,48 @@ private fun HomeFeedContent(
                         }
                     }
                 }
-                selectedAuthor != null -> {
-                    LazyColumn(
-                        state = videoListState,
+                else -> {
+                    HorizontalPager(
+                        state = authorPagerState,
                         modifier = Modifier
                             .fillMaxSize()
                             .hazeSource(state = hazeState),
-                        contentPadding = PaddingValues(
-                            top = topBarHeightDp + 12.dp,
-                            bottom = bottomPadding,
-                        ),
-                        verticalArrangement = Arrangement.spacedBy(28.dp),
-                    ) {
-                        if (state.error != null) {
-                            item(key = "home-error", contentType = "error") {
-                                MessagePanel(
-                                    title = "同步失败",
-                                    detail = state.error,
-                                    actionLabel = "重试",
-                                    onAction = onRefresh,
-                                    modifier = Modifier.padding(horizontal = 16.dp),
-                                )
+                        beyondViewportPageCount = 1,
+                        flingBehavior = pagerFlingBehavior,
+                        key = { index ->
+                            state.authorSections.getOrNull(index)?.sectionKey ?: "empty-$index"
+                        },
+                    ) { page ->
+                        val author = state.authorSections.getOrNull(page) ?: return@HorizontalPager
+                        val entries = state.entriesByAuthorKey[author.sectionKey]
+                            ?: if (author.sectionKey == state.selectedAuthorKey) {
+                                state.selectedAuthorEntries
+                            } else {
+                                author.videos.map { HomeVideoEntry(video = it) }
                             }
-                        }
-
-                        when {
-                            state.selectedAuthorEntries.isEmpty() &&
-                                (selectedAuthor.initialLoading || selectedAuthor.loadingMore) -> {
-                                items(count = 2, key = { idx -> "video-skeleton-$idx" }) {
-                                    FramelessVideoSkeleton(modifier = Modifier.padding(horizontal = 16.dp))
+                        AuthorVideosPage(
+                            sharedTransitionScope = sharedTransitionScope,
+                            animatedVisibilityScope = animatedVisibilityScope,
+                            author = author,
+                            entries = entries,
+                            homeError = state.error,
+                            topPadding = topBarHeightDp + 12.dp,
+                            bottomPadding = bottomPadding,
+                            coverWidth = coverWidth,
+                            coverHeight = coverHeight,
+                            onRegisterListState = { listState ->
+                                pageListStates[author.sectionKey] = listState
+                            },
+                            onUnregisterListState = { listState ->
+                                if (pageListStates[author.sectionKey] === listState) {
+                                    pageListStates.remove(author.sectionKey)
                                 }
-                            }
-                            state.selectedAuthorEntries.isEmpty() && selectedAuthor.error != null -> {
-                                item(key = "author-error", contentType = "error") {
-                                    MessagePanel(
-                                        title = "加载失败",
-                                        detail = selectedAuthor.error,
-                                        actionLabel = "重试",
-                                        onAction = { onLoadMoreAuthorVideos(selectedAuthor.mid) },
-                                        modifier = Modifier.padding(horizontal = 16.dp),
-                                    )
-                                }
-                            }
-                            state.selectedAuthorEntries.isEmpty() -> {
-                                item(key = "author-empty", contentType = "empty") {
-                                    EmptyCanvas(title = "暂无投稿")
-                                }
-                            }
-                            else -> {
-                                items(
-                                    items = state.selectedAuthorEntries,
-                                    key = { entry -> "${selectedAuthor.sectionKey}:${entry.video.bvid}" },
-                                    contentType = { entry ->
-                                        if (entry.collection != null) "video-with-collection" else "video-only"
-                                    },
-                                ) { entry ->
-                                    AuthorVideoEntryBlock(
-                                        sharedTransitionScope = sharedTransitionScope,
-                                        animatedVisibilityScope = animatedVisibilityScope,
-                                        entry = entry,
-                                        coverWidth = coverWidth,
-                                        coverHeight = coverHeight,
-                                        onOpenVideo = { onOpenVideo(entry.video.bvid, entry.video.coverUrl) },
-                                        onOpenCollection = { col -> onOpenCollection(entry.video, col) },
-                                    )
-                                }
-
-                                if (selectedAuthor.loadingMore) {
-                                    item(key = "author-loading-more", contentType = "loading-more") {
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(vertical = 8.dp),
-                                            contentAlignment = Alignment.Center,
-                                        ) {
-                                            CircularProgressIndicator(
-                                                modifier = Modifier.size(18.dp),
-                                                strokeWidth = 2.dp,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                            },
+                            onRefresh = onRefresh,
+                            onLoadMoreAuthorVideos = onLoadMoreAuthorVideos,
+                            onOpenVideo = onOpenVideo,
+                            onOpenCollection = onOpenCollection,
+                        )
                     }
                 }
             }
@@ -481,11 +520,145 @@ private fun HomeFeedContent(
             ) {
                 AuthorAvatarStrip(
                     authors = state.authorSections,
-                    selectedKey = selectedAuthor?.sectionKey,
+                    selectedKey = activeAuthorKey,
                     listState = authorRowState,
                     loadingMore = state.loadingMoreFollowing,
                     onSelect = onSelectAuthor,
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+private fun AuthorVideosPage(
+    sharedTransitionScope: SharedTransitionScope,
+    animatedVisibilityScope: AnimatedVisibilityScope,
+    author: FollowingAuthorSection,
+    entries: List<HomeVideoEntry>,
+    homeError: String?,
+    topPadding: Dp,
+    bottomPadding: Dp,
+    coverWidth: Dp,
+    coverHeight: Dp,
+    onRegisterListState: (LazyListState) -> Unit,
+    onUnregisterListState: (LazyListState) -> Unit,
+    onRefresh: () -> Unit,
+    onLoadMoreAuthorVideos: (Long) -> Unit,
+    onOpenVideo: (String, String) -> Unit,
+    onOpenCollection: (com.smdaf.app.domain.SubscriptionVideo, AuthorCollectionSummary) -> Unit,
+) {
+    val videoListState = rememberLazyListState()
+    val latestAuthor by rememberUpdatedState(author)
+
+    DisposableEffect(author.sectionKey, videoListState) {
+        onRegisterListState(videoListState)
+        onDispose { onUnregisterListState(videoListState) }
+    }
+
+    LaunchedEffect(videoListState, author.sectionKey) {
+        snapshotFlow {
+            val current = latestAuthor
+            val info = videoListState.layoutInfo
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val total = info.totalItemsCount
+            current.mid > 0L &&
+                current.hasMore &&
+                !current.loadingMore &&
+                current.error == null &&
+                total > 0 &&
+                lastVisible >= total - 4
+        }
+            .distinctUntilChanged()
+            .filter { it }
+            .collect {
+                onLoadMoreAuthorVideos(latestAuthor.mid)
+            }
+    }
+
+    val awaitingInitialFetch = author.mid > 0L &&
+        author.hasMore &&
+        author.nextPage == 1 &&
+        author.error == null
+
+    LazyColumn(
+        state = videoListState,
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(
+            top = topPadding,
+            bottom = bottomPadding,
+        ),
+        verticalArrangement = Arrangement.spacedBy(28.dp),
+    ) {
+        if (homeError != null) {
+            item(key = "home-error", contentType = "error") {
+                MessagePanel(
+                    title = "同步失败",
+                    detail = homeError,
+                    actionLabel = "重试",
+                    onAction = onRefresh,
+                    modifier = Modifier.padding(horizontal = 16.dp),
+                )
+            }
+        }
+
+        when {
+            entries.isEmpty() && (author.initialLoading || author.loadingMore || awaitingInitialFetch) -> {
+                items(count = 2, key = { idx -> "video-skeleton-$idx" }) {
+                    FramelessVideoSkeleton(modifier = Modifier.padding(horizontal = 16.dp))
+                }
+            }
+            entries.isEmpty() && author.error != null -> {
+                item(key = "author-error", contentType = "error") {
+                    MessagePanel(
+                        title = "加载失败",
+                        detail = author.error,
+                        actionLabel = "重试",
+                        onAction = { onLoadMoreAuthorVideos(author.mid) },
+                        modifier = Modifier.padding(horizontal = 16.dp),
+                    )
+                }
+            }
+            entries.isEmpty() -> {
+                item(key = "author-empty", contentType = "empty") {
+                    EmptyCanvas(title = "暂无投稿")
+                }
+            }
+            else -> {
+                items(
+                    items = entries,
+                    key = { entry -> "${author.sectionKey}:${entry.video.bvid}" },
+                    contentType = { entry ->
+                        if (entry.collection != null) "video-with-collection" else "video-only"
+                    },
+                ) { entry ->
+                    AuthorVideoEntryBlock(
+                        sharedTransitionScope = sharedTransitionScope,
+                        animatedVisibilityScope = animatedVisibilityScope,
+                        entry = entry,
+                        coverWidth = coverWidth,
+                        coverHeight = coverHeight,
+                        onOpenVideo = { onOpenVideo(entry.video.bvid, entry.video.coverUrl) },
+                        onOpenCollection = { col -> onOpenCollection(entry.video, col) },
+                    )
+                }
+
+                if (author.loadingMore) {
+                    item(key = "author-loading-more", contentType = "loading-more") {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 8.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                            )
+                        }
+                    }
+                }
             }
         }
     }
@@ -499,9 +672,27 @@ private fun AuthorAvatarStrip(
     loadingMore: Boolean,
     onSelect: (String) -> Unit,
 ) {
+    // 消费头像栏横向边界残余滑动，防止快速划动头像条时误切外层主页 Tab
+    val consumeHorizontalOverscroll = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(
+                consumed: Offset,
+                available: Offset,
+                source: NestedScrollSource,
+            ): Offset = Offset(available.x, 0f)
+
+            override suspend fun onPostFling(
+                consumed: Velocity,
+                available: Velocity,
+            ): Velocity = Velocity(available.x, 0f)
+        }
+    }
+
     LazyRow(
         state = listState,
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .nestedScroll(consumeHorizontalOverscroll),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp),
         verticalAlignment = Alignment.Top,
@@ -543,12 +734,12 @@ private fun AuthorAvatarItem(
     onClick: () -> Unit,
 ) {
     val scale by animateFloatAsState(
-        targetValue = if (selected) 1.05f else 0.97f,
+        targetValue = if (selected) 1.05f else 0.98f,
         animationSpec = SmdafMotion.quickSpatialSpring(),
         label = "avatar-scale",
     )
     val contentAlpha by animateFloatAsState(
-        targetValue = if (selected) 1f else 0.82f,
+        targetValue = if (selected) 1f else UNSELECTED_AUTHOR_ALPHA,
         animationSpec = tween(durationMillis = SmdafMotion.QuickFadeMillis),
         label = "avatar-alpha",
     )

@@ -572,6 +572,36 @@ class HomeViewModelTest {
         assertEquals(listOf(30L, 10L, 20L), viewModel.state.value.authorSections.map { it.mid })
     }
 
+    @Test
+    fun `populates entriesByAuthorKey for all authors so horizontal swipe shows each creator videos immediately`() = runTest {
+        val feed = MutableStateFlow(
+            FollowingState(
+                videos = listOf(
+                    video("BV1A1", creatorId = 10L, creatorName = "UP甲", publishedAt = 500L),
+                    video("BV1B1", creatorId = 20L, creatorName = "UP乙", publishedAt = 300L),
+                    video("BV1B2", creatorId = 20L, creatorName = "UP乙", publishedAt = 200L),
+                ),
+            ),
+        )
+        val viewModel = HomeViewModel(
+            readAccount = { NavData(isLogin = true, uname = "测试用户") },
+            followingState = feed,
+            refreshFollowing = {},
+            clearFollowing = {},
+            sessionCleared = MutableSharedFlow(),
+        )
+        advanceUntilIdle()
+
+        val state = viewModel.state.value
+        assertEquals("mid:10", state.selectedAuthorKey)
+        assertEquals(listOf("BV1A1"), state.entriesByAuthorKey["mid:10"]?.map { it.video.bvid })
+        assertEquals(listOf("BV1B1", "BV1B2"), state.entriesByAuthorKey["mid:20"]?.map { it.video.bvid })
+        assertTrue(
+            "Unselected author avatar opacity should stay crisp without appearing washed out",
+            UNSELECTED_AUTHOR_ALPHA in 0.92f..0.98f,
+        )
+    }
+
     private fun video(
         bvid: String,
         creatorId: Long = 1L,

@@ -76,6 +76,7 @@ private fun HomeInteractivePreviewHost(
         authorSections = sampleData.authors,
         selectedAuthorKey = selectedAuthor.sectionKey,
         selectedAuthorEntries = entries,
+        entriesByAuthorKey = sampleData.entriesByAuthorKey,
         expandedCollection = expanded,
     )
 

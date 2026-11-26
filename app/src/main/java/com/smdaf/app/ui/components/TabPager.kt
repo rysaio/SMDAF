@@ -1,7 +1,5 @@
 package com.smdaf.app.ui.components
 
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -42,8 +40,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.smdaf.app.ui.designsystem.SmdafMotion
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
+import kotlin.math.abs
+import kotlin.math.sign
 
 /**
  * 紧凑型哔哩哔哩风格 Tab 栏：支持与 PagerState 联动的平滑粉条指示器，以及右侧附加控件区。
@@ -113,13 +114,7 @@ fun CompactTabRow(
                                         onSelect(index)
                                         if (pagerState != null && index in 0 until pagerState.pageCount) {
                                             scope.launch {
-                                                pagerState.animateScrollToPage(
-                                                    page = index,
-                                                    animationSpec = spring(
-                                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                                        stiffness = 520f,
-                                                    ),
-                                                )
+                                                pagerState.slideToPage(index)
                                             }
                                         }
                                     }
@@ -210,7 +205,7 @@ private fun computeIndicatorOffsetX(
 }
 
 /**
- * 左右跟手滑动推入双栏容器：手势滑动落定后回调外部选中索引，外部点击 Tab 时支持立即抢占切换、无卡顿时间差。
+ * 左右跟手滑动推入容器：手势滑动落定后回调外部选中索引，外部点击 Tab 时支持平滑推入切换。
  */
 @Composable
 fun SlideTabPager(
@@ -218,6 +213,9 @@ fun SlideTabPager(
     selectedIndex: Int,
     onPageSettled: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    userScrollEnabled: Boolean = true,
+    beyondViewportPageCount: Int = 1,
+    key: ((index: Int) -> Any)? = null,
     pageContent: @Composable (Int) -> Unit,
 ) {
     val latestOnPageSettled by rememberUpdatedState(onPageSettled)
@@ -227,13 +225,7 @@ fun SlideTabPager(
         if (selectedIndex in 0 until pagerState.pageCount &&
             pagerState.targetPage != selectedIndex
         ) {
-            pagerState.animateScrollToPage(
-                page = selectedIndex,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = 520f,
-                ),
-            )
+            pagerState.slideToPage(selectedIndex)
         }
     }
 
@@ -250,20 +242,47 @@ fun SlideTabPager(
     val flingBehavior = PagerDefaults.flingBehavior(
         state = pagerState,
         snapPositionalThreshold = 0.26f,
-        snapAnimationSpec = spring(
-            dampingRatio = Spring.DampingRatioNoBouncy,
-            stiffness = 480f,
-        ),
+        snapAnimationSpec = SmdafMotion.tabFlingSpring(),
     )
 
     HorizontalPager(
         state = pagerState,
         modifier = modifier.fillMaxSize(),
-        beyondViewportPageCount = 1,
+        userScrollEnabled = userScrollEnabled,
+        beyondViewportPageCount = beyondViewportPageCount,
         flingBehavior = flingBehavior,
+        key = key,
     ) { page ->
         pageContent(page)
     }
+}
+
+/**
+ * 计算长距离点击切换 Pager 时的预跳页索引：
+ * 相隔 <= 2 页直接连续推入；跨越 >= 3 页先瞬移至目标相邻页再平滑推入，避免掠过多张无关页面。
+ */
+internal fun resolvePagerSlideHopIndex(
+    currentPage: Int,
+    targetPage: Int,
+    pageCount: Int,
+): Int? {
+    if (pageCount <= 1 || targetPage !in 0 until pageCount) return null
+    val delta = targetPage - currentPage
+    if (abs(delta) <= 2) return null
+    return (targetPage - delta.sign).coerceIn(0, pageCount - 1)
+}
+
+/** 以统一物理弹簧平滑推入目标页（远距离点击自动压缩为单页方向性推入）。 */
+suspend fun PagerState.slideToPage(targetPage: Int) {
+    if (targetPage !in 0 until pageCount) return
+    val hopIndex = resolvePagerSlideHopIndex(currentPage, targetPage, pageCount)
+    if (hopIndex != null) {
+        scrollToPage(hopIndex)
+    }
+    animateScrollToPage(
+        page = targetPage,
+        animationSpec = SmdafMotion.tabPagerSpring(),
+    )
 }
 
 /**

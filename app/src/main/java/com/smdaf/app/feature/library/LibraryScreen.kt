@@ -1,6 +1,5 @@
 package com.smdaf.app.feature.library
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -56,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.smdaf.app.domain.LibraryVideo
 import com.smdaf.app.ui.components.AuthorAvatar
+import com.smdaf.app.ui.components.SmdafPushPopHost
 import com.smdaf.app.ui.components.VideoDurationBadge
 
 @Composable
@@ -74,48 +74,58 @@ fun LibraryScreen(
         viewModel.refreshAccount()
     }
 
-    val activeSubPage = state.activeSubPage
-    if (activeSubPage != null) {
-        BackHandler(enabled = true) { viewModel.closeSubPage() }
-        LibrarySubPageView(
-            page = activeSubPage,
-            state = state,
-            contentPadding = contentPadding,
-            onBack = viewModel::closeSubPage,
-            onOpenVideo = onOpenVideo,
-            onOpenAuthor = { mid, name, avatar -> onOpenAuthor(mid, name, avatar, false) },
-            onLogin = onLogin,
-            onRemoveHistory = viewModel::removeHistory,
-            onClearHistory = viewModel::clearHistory,
-            onRemoveFavorite = viewModel::removeFavorite,
-            onClearFavorites = viewModel::clearFavorites,
-            onSelectCategory = viewModel::selectCategory,
-            onAssignCategory = viewModel::assignFavoriteCategory,
-            onCreateCategory = { showCreateCategoryDialog = true },
-            onDeleteCategory = viewModel::deleteCategory,
-            onRemoveLiked = viewModel::removeLiked,
-            onClearLiked = viewModel::clearLiked,
-            onFollowingsFilterChange = viewModel::onFollowingsFilterChange,
-            onLoadMoreFollowings = { viewModel.loadFollowings(reset = false) },
-            onRetryFollowings = { viewModel.loadFollowings(reset = true) },
-        )
-    } else {
-        LibraryHomeContent(
-            state = state,
-            contentPadding = contentPadding,
-            onOpenSelfProfile = {
-                if (state.loggedIn && state.currentUserMid > 0L) {
-                    onOpenAuthor(state.currentUserMid, state.accountName, state.accountAvatar, true)
-                } else {
-                    onLogin()
-                }
-            },
-            onOpenSubPage = viewModel::openSubPage,
-            onSelectCategory = viewModel::selectCategory,
-            onCreateCategory = { showCreateCategoryDialog = true },
-            onOpenVideo = onOpenVideo,
-            onSettings = onSettings,
-        )
+    val subPageStack = remember(state.activeSubPage) {
+        val activeSubPage = state.activeSubPage
+        if (activeSubPage != null) listOf(null, activeSubPage) else listOf(null)
+    }
+
+    SmdafPushPopHost(
+        backStack = subPageStack,
+        entryKey = { page -> page?.name ?: "library-home" },
+        onPop = viewModel::closeSubPage,
+        modifier = Modifier.fillMaxSize(),
+    ) { page ->
+        if (page != null) {
+            LibrarySubPageView(
+                page = page,
+                state = state,
+                contentPadding = contentPadding,
+                onBack = viewModel::closeSubPage,
+                onOpenVideo = onOpenVideo,
+                onOpenAuthor = { mid, name, avatar -> onOpenAuthor(mid, name, avatar, false) },
+                onLogin = onLogin,
+                onRemoveHistory = viewModel::removeHistory,
+                onClearHistory = viewModel::clearHistory,
+                onRemoveFavorite = viewModel::removeFavorite,
+                onClearFavorites = viewModel::clearFavorites,
+                onSelectCategory = viewModel::selectCategory,
+                onAssignCategory = viewModel::assignFavoriteCategory,
+                onCreateCategory = { showCreateCategoryDialog = true },
+                onDeleteCategory = viewModel::deleteCategory,
+                onRemoveLiked = viewModel::removeLiked,
+                onClearLiked = viewModel::clearLiked,
+                onFollowingsFilterChange = viewModel::onFollowingsFilterChange,
+                onLoadMoreFollowings = { viewModel.loadFollowings(reset = false) },
+                onRetryFollowings = { viewModel.loadFollowings(reset = true) },
+            )
+        } else {
+            LibraryHomeContent(
+                state = state,
+                contentPadding = contentPadding,
+                onOpenSelfProfile = {
+                    if (state.loggedIn && state.currentUserMid > 0L) {
+                        onOpenAuthor(state.currentUserMid, state.accountName, state.accountAvatar, true)
+                    } else {
+                        onLogin()
+                    }
+                },
+                onOpenSubPage = viewModel::openSubPage,
+                onSelectCategory = viewModel::selectCategory,
+                onCreateCategory = { showCreateCategoryDialog = true },
+                onOpenVideo = onOpenVideo,
+                onSettings = onSettings,
+            )
+        }
     }
 
     if (showCreateCategoryDialog) {
