@@ -5,8 +5,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,7 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -41,17 +38,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
-import com.smdaf.app.domain.RecommendationBatch
-import com.smdaf.app.domain.RecommendedVideo
 import com.smdaf.app.domain.VideoSeasonInfo
-import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.components.VideoDurationBadge
-import com.smdaf.app.ui.designsystem.SmdafFlatCard
 import com.smdaf.app.ui.designsystem.SmdafIcons
-import com.smdaf.app.ui.designsystem.SmdafShimmerBox
-import com.smdaf.app.ui.designsystem.SmdafSquircleShape
-import com.smdaf.app.ui.formatViewCount
 
 /** 播放器下方 YouTube 风格紧凑播放列表入口条。 */
 @Composable
@@ -344,203 +334,6 @@ internal fun VideoPlaylistModalSheet(
                                     fontSize = 11.sp,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     maxLines = 1,
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** 视频简介页下方个性化相关推荐与 Mix 合集连播区块。 */
-@Composable
-internal fun VideoRelatedRecommendSection(
-    batch: RecommendationBatch?,
-    loading: Boolean,
-    error: String?,
-    onRetry: () -> Unit,
-    onPlayMix: () -> Unit,
-    onOpenVideo: (String, String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Icon(
-                imageVector = SmdafIcons.Sparkles,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(16.dp),
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = "相关推荐",
-                fontSize = 14.5.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-            )
-            if (batch != null && batch.items.isNotEmpty()) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f),
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .clickable(onClick = onPlayMix),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        Icon(
-                            imageVector = SmdafIcons.ListVideo,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(13.dp),
-                        )
-                        Text(
-                            text = "合集连播",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                }
-            }
-        }
-
-        when {
-            loading && batch == null -> repeat(3) {
-                SmdafShimmerBox(
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(74.dp),
-                )
-            }
-            error != null && batch == null -> MessagePanel(
-                title = "相关推荐加载未完成",
-                detail = error,
-                actionLabel = "重试",
-                onAction = onRetry,
-            )
-            batch != null && batch.items.isEmpty() -> Text(
-                text = "暂无符合高质量条件的差异化推荐",
-                fontSize = 12.5.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-            batch != null -> batch.items.forEach { rec ->
-                RecommendedVideoCard(
-                    item = rec,
-                    onClick = { onOpenVideo(rec.candidate.bvid, rec.candidate.coverUrl) },
-                )
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-internal fun RecommendedVideoCard(
-    item: RecommendedVideo,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val video = item.candidate
-    SmdafFlatCard(
-        shape = SmdafSquircleShape(14.dp),
-        cornerRadius = 14.dp,
-        modifier = modifier.clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(10.dp),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            Box(
-                modifier = Modifier
-                    .width(128.dp)
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(9.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-            ) {
-                SizedAsyncImage(
-                    url = video.coverUrl,
-                    widthDp = 128.dp,
-                    heightDp = 72.dp,
-                    modifier = Modifier.fillMaxSize(),
-                )
-                VideoDurationBadge(
-                    text = video.durationText,
-                    compact = true,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(4.dp),
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = video.title,
-                    fontSize = 13.5.sp,
-                    lineHeight = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                Spacer(Modifier.height(4.dp))
-                val meta = buildString {
-                    if (video.creatorName.isNotBlank()) append(video.creatorName)
-                    if (video.stat.view > 0L) {
-                        if (isNotEmpty()) append(" · ")
-                        append("${formatViewCount(video.stat.view)}播放")
-                    }
-                }
-                if (meta.isNotEmpty()) {
-                    Text(
-                        text = meta,
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                if (item.badges.isNotEmpty()) {
-                    Spacer(Modifier.height(5.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(4.dp),
-                    ) {
-                        item.badges.forEach { badge ->
-                            val highlight = badge == "官方账号" || badge == "喜好主播"
-                            Surface(
-                                shape = RoundedCornerShape(6.dp),
-                                color = if (highlight) {
-                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
-                                } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f)
-                                },
-                            ) {
-                                Text(
-                                    text = badge,
-                                    fontSize = 10.sp,
-                                    fontWeight = if (highlight) FontWeight.SemiBold else FontWeight.Normal,
-                                    color = if (highlight) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
                                 )
                             }
                         }

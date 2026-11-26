@@ -55,11 +55,12 @@ class RecommendationRepository(
         val snapshot = collectBehaviorSnapshot(config)
         val batch = coroutineScope {
             val detailDeferred = async { runCatching { api.videoDetail(bvid) }.getOrNull() }
-            val relatedDeferred = async { runCatching { api.relatedVideos(bvid) }.getOrDefault(emptyList()) }
+            val relatedDeferred = async { runCatching { api.relatedVideos(bvid) } }
             val tagsDeferred = async { runCatching { api.videoTags(bvid) }.getOrDefault(emptyList()) }
 
             val detail = detailDeferred.await()
-            val related = relatedDeferred.await()
+            val relatedResult = relatedDeferred.await()
+            val related = relatedResult.getOrDefault(emptyList())
             val tags = tagsDeferred.await()
 
             val seedTitle = detail?.title ?: fallbackTitle
@@ -134,20 +135,45 @@ class RecommendationRepository(
             }
 
             val extraCandidates = extraCalls.awaitAll().flatten()
+            val allCandidates = related + extraCandidates
+            if (allCandidates.isEmpty() && relatedResult.isFailure) {
+                throw relatedResult.exceptionOrNull()!!
+            }
             val recentShown = synchronized(sessionLock) { sessionShownBvids.toSet() }
-            val result = RecommendationEngine.rankAndDiversify(
+            val ranked = RecommendationEngine.rankAndDiversify(
                 seedBvid = bvid,
                 seedTitle = seedTitle,
                 seedDurationSeconds = seedDuration,
                 seedTags = tags,
-                candidates = related + extraCandidates,
+                candidates = allCandidates,
                 profile = profile,
                 config = config,
                 recentlyShownBvids = recentShown,
-                limit = 8,
+                limit = VIDEO_RECOMMEND_LIMIT,
             )
+            val result = if (config.filterShortsAndClips && ranked.items.size < MIN_RELATED_ITEMS) {
+                val relaxed = RecommendationEngine.rankAndDiversify(
+                    seedBvid = bvid,
+                    seedTitle = seedTitle,
+                    seedDurationSeconds = seedDuration,
+                    seedTags = tags,
+                    candidates = allCandidates,
+                    profile = profile,
+                    config = config.copy(filterShortsAndClips = false),
+                    recentlyShownBvids = recentShown,
+                    limit = VIDEO_RECOMMEND_LIMIT,
+                )
+                val existingBvids = ranked.items.mapTo(HashSet()) { it.candidate.bvid }
+                val merged = (ranked.items + relaxed.items.filterNot { it.candidate.bvid in existingBvids })
+                    .take(VIDEO_RECOMMEND_LIMIT)
+                ranked.copy(items = merged)
+            } else {
+                ranked
+            }
             recordShown(result.items.map { it.candidate.bvid })
-            cache[cacheKey] = result
+            if (result.items.isNotEmpty()) {
+                cache[cacheKey] = result
+            }
             result
         }
         return batch
@@ -319,5 +345,7 @@ class RecommendationRepository(
 
     private companion object {
         const val MAX_SESSION_SHOWN = 48
+        const val VIDEO_RECOMMEND_LIMIT = 20
+        const val MIN_RELATED_ITEMS = 6
     }
 }

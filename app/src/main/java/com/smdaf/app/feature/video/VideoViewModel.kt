@@ -171,7 +171,6 @@ class VideoViewModel(
                 forceRefresh = force,
             )
         },
-        autoLoadRecommendations = false,
     )
 
     private val mutableState = MutableStateFlow(VideoUiState())
@@ -505,6 +504,7 @@ class VideoViewModel(
     }
 
     fun retryRecommendations() {
+        if (mutableState.value.recommendationsLoading) return
         val detail = mutableState.value.detail ?: return
         if (loadRecommendations == null) return
         fetchRecommendations(detail, forceRefresh = true)
@@ -564,8 +564,8 @@ class VideoViewModel(
     private fun fetchRecommendations(detail: VideoDetail, forceRefresh: Boolean) {
         val loader = loadRecommendations ?: return
         recommendJob?.cancel()
+        mutableState.update { it.copy(recommendationsLoading = true, recommendationsError = null) }
         recommendJob = viewModelScope.launch {
-            mutableState.update { it.copy(recommendationsLoading = true, recommendationsError = null) }
             try {
                 val batch = loader(detail, forceRefresh)
                 mutableState.update {

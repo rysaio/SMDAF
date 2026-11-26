@@ -570,6 +570,83 @@ class VideoViewModelTest {
         assertEquals(listOf("BV1TEST", "BV1REC1"), mixQueue?.items?.map { it.bvid })
     }
 
+    @Test
+    fun `failed recommendations remain retryable and deduplicate concurrent retries`() = runTest {
+        var calls = 0
+        var lastForceRefresh = false
+        val retryDeferred = CompletableDeferred<RecommendationBatch>()
+        val recCandidate = RecommendationCandidate(
+            bvid = "BV1REC2",
+            title = "重试后推荐视频",
+            creatorName = "其他UP",
+            creatorId = 100L,
+        )
+        val viewModel = VideoViewModel(
+            bvid = "BV1TEST",
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() },
+            summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadRecommendations = { _, force ->
+                calls += 1
+                lastForceRefresh = force
+                if (calls == 1) throw IOException("推荐服务不可用")
+                retryDeferred.await()
+            },
+        )
+        advanceUntilIdle()
+
+        assertEquals(1, calls)
+        assertFalse(lastForceRefresh)
+        assertEquals("推荐服务不可用", viewModel.state.value.recommendationsError)
+        assertFalse(viewModel.state.value.recommendationsLoading)
+
+        viewModel.retryRecommendations()
+        viewModel.retryRecommendations()
+        runCurrent()
+
+        assertEquals(2, calls)
+        assertTrue(lastForceRefresh)
+        assertTrue(viewModel.state.value.recommendationsLoading)
+        assertNull(viewModel.state.value.recommendationsError)
+
+        retryDeferred.complete(
+            RecommendationBatch(
+                seedBvid = "BV1TEST",
+                items = listOf(
+                    RecommendedVideo(
+                        candidate = recCandidate,
+                        totalScore = 82f,
+                        qualityScore = 80f,
+                        affinityScore = 84f,
+                        badges = emptyList(),
+                        bucket = RecommendationBucket.DISCOVERY,
+                    ),
+                ),
+            ),
+        )
+        advanceUntilIdle()
+
+        assertFalse(viewModel.state.value.recommendationsLoading)
+        assertNull(viewModel.state.value.recommendationsError)
+        assertEquals(listOf("BV1REC2"), viewModel.state.value.recommendations?.items?.map { it.candidate.bvid })
+    }
+
+    @Test
+    fun `formatRelatedVideoMeta omits missing fields cleanly`() {
+        assertEquals("1.2万 播放", formatRelatedVideoMeta(viewCount = 12_000L, publishedAtEpochSeconds = 0L))
+        assertEquals("", formatRelatedVideoMeta(viewCount = 0L, publishedAtEpochSeconds = 0L))
+        assertTrue(
+            formatRelatedVideoMeta(
+                viewCount = 500L,
+                publishedAtEpochSeconds = 1_700_000_000L,
+            ).startsWith("500 播放 · "),
+        )
+    }
+
     private fun viewModel(
         loadDetail: suspend (String) -> VideoDetail = { DETAIL },
         loadPlayback: suspend (VideoDetail) -> PlaybackSource = { SOURCE },

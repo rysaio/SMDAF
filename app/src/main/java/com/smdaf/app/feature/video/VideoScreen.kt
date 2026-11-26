@@ -281,20 +281,7 @@ fun VideoScreen(
                                             }
                                         },
                                         onRetryRecommendations = viewModel::retryRecommendations,
-                                        onPlayRecommendedMix = {
-                                            val mix = viewModel.buildRecommendedMixPlaylist()
-                                            if (mix != null && onOpenPlaylist != null) {
-                                                onOpenPlaylist(mix, 0)
-                                            }
-                                        },
-                                        onOpenRecommendedVideo = { targetBvid, coverUrl ->
-                                            val mix = viewModel.buildRecommendedMixPlaylist(targetBvid)
-                                            if (mix != null && onOpenPlaylist != null) {
-                                                onOpenPlaylist(mix, mix.currentIndex)
-                                            } else {
-                                                onSwitchVideo(targetBvid, coverUrl)
-                                            }
-                                        },
+                                        onOpenRecommendedVideo = onSwitchVideo,
                                     )
                                 } else {
                                     VideoCommentsPage(
@@ -373,7 +360,6 @@ private fun VideoIntroPage(
     onStepPlaylist: (Int) -> Unit,
     onStartSeasonPlaylist: () -> Unit,
     onRetryRecommendations: () -> Unit,
-    onPlayRecommendedMix: () -> Unit,
     onOpenRecommendedVideo: (String, String) -> Unit,
 ) {
     val detail = state.detail ?: return
@@ -628,22 +614,15 @@ private fun VideoIntroPage(
             }
         }
 
-        if (SHOW_RELATED_RECOMMENDATIONS) {
-            item(key = "intro-recommendations") {
-                VideoRelatedRecommendSection(
-                    batch = state.recommendations,
-                    loading = state.recommendationsLoading,
-                    error = state.recommendationsError,
-                    onRetry = onRetryRecommendations,
-                    onPlayMix = onPlayRecommendedMix,
-                    onOpenVideo = onOpenRecommendedVideo,
-                )
-            }
-        }
+        relatedVideoItems(
+            batch = state.recommendations,
+            loading = state.recommendationsLoading,
+            error = state.recommendationsError,
+            onRetry = onRetryRecommendations,
+            onOpenVideo = onOpenRecommendedVideo,
+        )
     }
 }
-
-private const val SHOW_RELATED_RECOMMENDATIONS = false
 
 @Composable
 private fun VideoCommentsPage(
