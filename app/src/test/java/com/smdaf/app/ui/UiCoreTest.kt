@@ -5,7 +5,10 @@ import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
+import com.smdaf.app.ui.components.HORIZONTAL_PAGER_TOUCH_SLOP_RATIO
+import com.smdaf.app.ui.components.PagerAxisLock
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
+import com.smdaf.app.ui.components.resolvePagerAxisLock
 import com.smdaf.app.ui.components.resolvePagerSlideHopIndex
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafMotion
@@ -322,5 +325,45 @@ class UiCoreTest {
         assertEquals(5, resolvePagerSlideHopIndex(currentPage = 0, targetPage = 6, pageCount = 10))
         assertEquals(2, resolvePagerSlideHopIndex(currentPage = 8, targetPage = 1, pageCount = 10))
         assertNull(resolvePagerSlideHopIndex(currentPage = 0, targetPage = 12, pageCount = 10))
+    }
+
+    @Test
+    fun `pager axis lock favors vertical scroll over diagonal swipes and requires clear horizontal dominance`() {
+        val verticalSlop = 24f
+
+        assertTrue(HORIZONTAL_PAGER_TOUCH_SLOP_RATIO >= 2.0f)
+
+        // 未越过阈值时保持未判定，不误抢点击或微抖动
+        assertEquals(
+            PagerAxisLock.UNDECIDED,
+            resolvePagerAxisLock(dx = 16f, dy = 12f, verticalSlopPx = verticalSlop),
+        )
+        // 仅越过 1x 垂直阈值但未达 2.2x 水平门槛的轻度横向偏移，仍保持未判定
+        assertEquals(
+            PagerAxisLock.UNDECIDED,
+            resolvePagerAxisLock(dx = 36f, dy = 8f, verticalSlopPx = verticalSlop),
+        )
+        // 纯上下滑动及带明显水平弧度的斜向滑动（甚至 dx > dy）仍优先锁死垂直滚动
+        assertEquals(
+            PagerAxisLock.VERTICAL,
+            resolvePagerAxisLock(dx = 0f, dy = 26f, verticalSlopPx = verticalSlop),
+        )
+        assertEquals(
+            PagerAxisLock.VERTICAL,
+            resolvePagerAxisLock(dx = 35f, dy = 26f, verticalSlopPx = verticalSlop),
+        )
+        assertEquals(
+            PagerAxisLock.VERTICAL,
+            resolvePagerAxisLock(dx = -54f, dy = -30f, verticalSlopPx = verticalSlop),
+        )
+        // 明确偏向横向且越过水平门槛时解锁水平切页
+        assertEquals(
+            PagerAxisLock.HORIZONTAL,
+            resolvePagerAxisLock(dx = 56f, dy = 16f, verticalSlopPx = verticalSlop),
+        )
+        assertEquals(
+            PagerAxisLock.HORIZONTAL,
+            resolvePagerAxisLock(dx = -60f, dy = 20f, verticalSlopPx = verticalSlop),
+        )
     }
 }

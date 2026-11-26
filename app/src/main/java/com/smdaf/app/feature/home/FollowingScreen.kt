@@ -42,8 +42,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.pager.HorizontalPager
-import androidx.compose.foundation.pager.PagerDefaults
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
@@ -91,6 +89,7 @@ import com.smdaf.app.ui.components.EmptyCanvas
 import com.smdaf.app.ui.components.LocalIsTopRoute
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SizedAsyncImage
+import com.smdaf.app.ui.components.SmdafHorizontalPager
 import com.smdaf.app.ui.components.VideoDurationBadge
 import com.smdaf.app.ui.components.slideToPage
 import com.smdaf.app.ui.designsystem.SmdafFrostedTopBar
@@ -392,12 +391,6 @@ private fun HomeFeedContent(
         label = "home-top-frosted",
     )
 
-    val pagerFlingBehavior = PagerDefaults.flingBehavior(
-        state = authorPagerState,
-        snapPositionalThreshold = 0.24f,
-        snapAnimationSpec = SmdafMotion.tabFlingSpring(),
-    )
-
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -464,18 +457,17 @@ private fun HomeFeedContent(
                     }
                 }
                 else -> {
-                    HorizontalPager(
+                    SmdafHorizontalPager(
                         state = authorPagerState,
                         modifier = Modifier
                             .fillMaxSize()
                             .hazeSource(state = hazeState),
                         beyondViewportPageCount = 1,
-                        flingBehavior = pagerFlingBehavior,
                         key = { index ->
                             state.authorSections.getOrNull(index)?.sectionKey ?: "empty-$index"
                         },
                     ) { page ->
-                        val author = state.authorSections.getOrNull(page) ?: return@HorizontalPager
+                        val author = state.authorSections.getOrNull(page) ?: return@SmdafHorizontalPager
                         val entries = state.entriesByAuthorKey[author.sectionKey]
                             ?: if (author.sectionKey == state.selectedAuthorKey) {
                                 state.selectedAuthorEntries

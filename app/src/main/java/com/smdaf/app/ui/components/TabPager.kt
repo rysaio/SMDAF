@@ -2,6 +2,9 @@ package com.smdaf.app.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.TargetedFlingBehavior
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +25,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
@@ -33,9 +37,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
+import androidx.compose.ui.platform.ViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -45,6 +54,14 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
 import kotlin.math.abs
 import kotlin.math.sign
+
+/**
+ * 水平翻页与垂直滚动的触发阈值比例（水平触发门槛为垂直的 2.2 倍）：
+ * 页面内垂直滚动维持系统 1.0x 灵敏度，左右切页要求水平位移与倾角显著偏向横向，
+ * 避免单手拇指带弧度上下滑动时误触发左右切页。
+ */
+internal const val HORIZONTAL_PAGER_TOUCH_SLOP_RATIO = 2.2f
+internal const val HORIZONTAL_PAGER_SNAP_THRESHOLD = 0.32f
 
 /**
  * 紧凑型哔哩哔哩风格 Tab 栏：支持与 PagerState 联动的平滑粉条指示器，以及右侧附加控件区。
@@ -205,6 +222,64 @@ private fun computeIndicatorOffsetX(
 }
 
 /**
+ * 统一调整横纵滑动灵敏度比例的 HorizontalPager：
+ * - 对 Pager 自身抬高水平 touchSlop（默认 2.2 倍）与切页落位阈值，并在页内还原原始 ViewConfiguration，
+ *   保持上下列表 1.0x 原生灵敏度；
+ * - 在页内挂接垂直优先方向锁，避免斜向或非滚动区上下拖动途中被横向翻页抢占。
+ */
+@Composable
+fun SmdafHorizontalPager(
+    state: PagerState,
+    modifier: Modifier = Modifier,
+    userScrollEnabled: Boolean = true,
+    beyondViewportPageCount: Int = 1,
+    flingBehavior: TargetedFlingBehavior = PagerDefaults.flingBehavior(
+        state = state,
+        snapPositionalThreshold = HORIZONTAL_PAGER_SNAP_THRESHOLD,
+        snapAnimationSpec = SmdafMotion.tabFlingSpring(),
+    ),
+    horizontalToVerticalRatio: Float = HORIZONTAL_PAGER_TOUCH_SLOP_RATIO,
+    key: ((index: Int) -> Any)? = null,
+    pageContent: @Composable (Int) -> Unit,
+) {
+    val baseViewConfig = LocalViewConfiguration.current
+    val ratio = horizontalToVerticalRatio.coerceAtLeast(1f)
+    val pagerViewConfig = remember(baseViewConfig, ratio) {
+        object : ViewConfiguration by baseViewConfig {
+            override val touchSlop: Float
+                get() = baseViewConfig.touchSlop * ratio
+        }
+    }
+
+    CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
+        HorizontalPager(
+            state = state,
+            modifier = modifier,
+            userScrollEnabled = userScrollEnabled,
+            beyondViewportPageCount = beyondViewportPageCount,
+            flingBehavior = flingBehavior,
+            key = key,
+        ) { page ->
+            CompositionLocalProvider(LocalViewConfiguration provides baseViewConfig) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(
+                            if (userScrollEnabled) {
+                                Modifier.verticalPriorityPagerGuard(ratio)
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    pageContent(page)
+                }
+            }
+        }
+    }
+}
+
+/**
  * 左右跟手滑动推入容器：手势滑动落定后回调外部选中索引，外部点击 Tab 时支持平滑推入切换。
  */
 @Composable
@@ -239,21 +314,72 @@ fun SlideTabPager(
             }
     }
 
-    val flingBehavior = PagerDefaults.flingBehavior(
-        state = pagerState,
-        snapPositionalThreshold = 0.26f,
-        snapAnimationSpec = SmdafMotion.tabFlingSpring(),
-    )
-
-    HorizontalPager(
+    SmdafHorizontalPager(
         state = pagerState,
         modifier = modifier.fillMaxSize(),
         userScrollEnabled = userScrollEnabled,
         beyondViewportPageCount = beyondViewportPageCount,
-        flingBehavior = flingBehavior,
         key = key,
-    ) { page ->
-        pageContent(page)
+        pageContent = pageContent,
+    )
+}
+
+internal enum class PagerAxisLock {
+    UNDECIDED,
+    VERTICAL,
+    HORIZONTAL,
+}
+
+/**
+ * 根据横纵位移与垂直优先比例判定手势锁定轴向：
+ * 只要垂直位移先越过基础阈值且横向比例未达到 horizontalToVerticalRatio，即优先锁定垂直滚动。
+ */
+internal fun resolvePagerAxisLock(
+    dx: Float,
+    dy: Float,
+    verticalSlopPx: Float,
+    horizontalToVerticalRatio: Float = HORIZONTAL_PAGER_TOUCH_SLOP_RATIO,
+): PagerAxisLock {
+    val absX = abs(dx)
+    val absY = abs(dy)
+    val safeRatio = horizontalToVerticalRatio.coerceAtLeast(1f)
+    val horizontalSlopPx = verticalSlopPx * safeRatio
+    return when {
+        absY >= verticalSlopPx && absX < absY * safeRatio -> PagerAxisLock.VERTICAL
+        absX >= horizontalSlopPx && absX >= absY * safeRatio -> PagerAxisLock.HORIZONTAL
+        else -> PagerAxisLock.UNDECIDED
+    }
+}
+
+private fun Modifier.verticalPriorityPagerGuard(
+    horizontalToVerticalRatio: Float = HORIZONTAL_PAGER_TOUCH_SLOP_RATIO,
+): Modifier = pointerInput(horizontalToVerticalRatio) {
+    val verticalSlopPx = viewConfiguration.touchSlop
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
+        val pointerId = down.id
+        var lock = PagerAxisLock.UNDECIDED
+        while (true) {
+            val event = awaitPointerEvent(pass = PointerEventPass.Main)
+            val change = event.changes.firstOrNull { it.id == pointerId } ?: break
+            if (!change.pressed || change.changedToUpIgnoreConsumed() || change.isConsumed) {
+                break
+            }
+            if (lock == PagerAxisLock.UNDECIDED) {
+                val total = change.position - down.position
+                lock = resolvePagerAxisLock(
+                    dx = total.x,
+                    dy = total.y,
+                    verticalSlopPx = verticalSlopPx,
+                    horizontalToVerticalRatio = horizontalToVerticalRatio,
+                )
+            }
+            when (lock) {
+                PagerAxisLock.VERTICAL -> change.consume()
+                PagerAxisLock.HORIZONTAL -> break
+                PagerAxisLock.UNDECIDED -> Unit
+            }
+        }
     }
 }
 
