@@ -92,7 +92,6 @@ import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 fun FollowingScreen(
     viewModel: HomeViewModel,
@@ -104,6 +103,45 @@ fun FollowingScreen(
     @Suppress("UNUSED_PARAMETER") onSettings: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    FollowingScreenContent(
+        state = state,
+        contentPadding = contentPadding,
+        onRefresh = viewModel::refresh,
+        onSelectAuthor = viewModel::selectAuthor,
+        onLoadMoreFollowing = viewModel::loadMoreFollowing,
+        onLoadMoreAuthorVideos = viewModel::loadMoreAuthorVideos,
+        onOpenVideo = onOpenVideo,
+        onOpenCollection = viewModel::openCollection,
+        onCloseCollection = viewModel::closeCollection,
+        onLoadMoreExpandedCollection = viewModel::loadMoreExpandedCollection,
+        onOpenExpandedItem = { expanded, item ->
+            val playlist = viewModel.buildCollectionPlaylist(expanded, item.bvid)
+            if (playlist != null && onOpenPlaylist != null) {
+                onOpenPlaylist(playlist, playlist.currentIndex)
+            } else {
+                onOpenVideo(item.bvid, item.coverUrl)
+            }
+        },
+        onLogin = onLogin,
+    )
+}
+
+@OptIn(ExperimentalSharedTransitionApi::class)
+@Composable
+internal fun FollowingScreenContent(
+    state: HomeUiState,
+    contentPadding: PaddingValues,
+    onRefresh: () -> Unit,
+    onSelectAuthor: (String) -> Unit,
+    onLoadMoreFollowing: () -> Unit,
+    onLoadMoreAuthorVideos: (Long) -> Unit,
+    onOpenVideo: (String, String) -> Unit,
+    onOpenCollection: (com.smdaf.app.domain.SubscriptionVideo, AuthorCollectionSummary) -> Unit,
+    onCloseCollection: () -> Unit,
+    onLoadMoreExpandedCollection: () -> Unit,
+    onOpenExpandedItem: (ExpandedHomeCollection, PlaylistItem) -> Unit,
+    onLogin: () -> Unit,
+) {
     val authorRowState = rememberLazyListState()
     val latestState by rememberUpdatedState(state)
     var lastTriggeredAuthorCount by remember(state.lastRefreshedEpochMillis) { mutableIntStateOf(-1) }
@@ -114,7 +152,7 @@ fun FollowingScreen(
     val coverHeight = coverWidth * 9f / 16f
 
     BackHandler(enabled = state.expandedCollection != null) {
-        viewModel.closeCollection()
+        onCloseCollection()
     }
 
     LaunchedEffect(authorRowState, state.loggedIn, state.lastRefreshedEpochMillis) {
@@ -138,7 +176,7 @@ fun FollowingScreen(
             .filter { it >= 0 }
             .collect { count ->
                 lastTriggeredAuthorCount = count
-                viewModel.loadMoreFollowing()
+                onLoadMoreFollowing()
             }
     }
 
@@ -182,12 +220,12 @@ fun FollowingScreen(
                     coverHeight = coverHeight,
                     onRefresh = {
                         lastTriggeredAuthorCount = -1
-                        viewModel.refresh()
+                        onRefresh()
                     },
-                    onSelectAuthor = viewModel::selectAuthor,
-                    onLoadMoreAuthorVideos = viewModel::loadMoreAuthorVideos,
+                    onSelectAuthor = onSelectAuthor,
+                    onLoadMoreAuthorVideos = onLoadMoreAuthorVideos,
                     onOpenVideo = onOpenVideo,
-                    onOpenCollection = viewModel::openCollection,
+                    onOpenCollection = onOpenCollection,
                     onLogin = onLogin,
                 )
             } else {
@@ -197,16 +235,9 @@ fun FollowingScreen(
                     expanded = expanded,
                     coverWidth = coverWidth,
                     coverHeight = coverHeight,
-                    onClose = viewModel::closeCollection,
-                    onLoadMore = viewModel::loadMoreExpandedCollection,
-                    onOpenItem = { item ->
-                        val playlist = viewModel.buildCollectionPlaylist(expanded, item.bvid)
-                        if (playlist != null && onOpenPlaylist != null) {
-                            onOpenPlaylist(playlist, playlist.currentIndex)
-                        } else {
-                            onOpenVideo(item.bvid, item.coverUrl)
-                        }
-                    },
+                    onClose = onCloseCollection,
+                    onLoadMore = onLoadMoreExpandedCollection,
+                    onOpenItem = { item -> onOpenExpandedItem(expanded, item) },
                 )
             }
         }
