@@ -328,42 +328,42 @@ class UiCoreTest {
     }
 
     @Test
-    fun `pager axis lock favors vertical scroll over diagonal swipes and requires clear horizontal dominance`() {
+    fun `pager axis lock favors vertical scroll over diagonal swipes while keeping natural horizontal swipes responsive`() {
         val verticalSlop = 24f
 
-        assertTrue(HORIZONTAL_PAGER_TOUCH_SLOP_RATIO >= 2.0f)
+        assertTrue(HORIZONTAL_PAGER_TOUCH_SLOP_RATIO in 1.3f..1.6f)
 
         // 未越过阈值时保持未判定，不误抢点击或微抖动
         assertEquals(
             PagerAxisLock.UNDECIDED,
             resolvePagerAxisLock(dx = 16f, dy = 12f, verticalSlopPx = verticalSlop),
         )
-        // 仅越过 1x 垂直阈值但未达 2.2x 水平门槛的轻度横向偏移，仍保持未判定
+        // 仅略超 1x 垂直阈值但未达 1.45x 水平门槛的轻度横向偏移，仍保持未判定
         assertEquals(
             PagerAxisLock.UNDECIDED,
-            resolvePagerAxisLock(dx = 36f, dy = 8f, verticalSlopPx = verticalSlop),
+            resolvePagerAxisLock(dx = 30f, dy = 8f, verticalSlopPx = verticalSlop),
         )
-        // 纯上下滑动及带明显水平弧度的斜向滑动（甚至 dx > dy）仍优先锁死垂直滚动
+        // 纯上下滑动及 45°~53° 斜向滑动仍优先锁死垂直滚动
         assertEquals(
             PagerAxisLock.VERTICAL,
             resolvePagerAxisLock(dx = 0f, dy = 26f, verticalSlopPx = verticalSlop),
         )
         assertEquals(
             PagerAxisLock.VERTICAL,
-            resolvePagerAxisLock(dx = 35f, dy = 26f, verticalSlopPx = verticalSlop),
+            resolvePagerAxisLock(dx = 26f, dy = 26f, verticalSlopPx = verticalSlop),
         )
         assertEquals(
             PagerAxisLock.VERTICAL,
-            resolvePagerAxisLock(dx = -54f, dy = -30f, verticalSlopPx = verticalSlop),
+            resolvePagerAxisLock(dx = -34f, dy = -26f, verticalSlopPx = verticalSlop),
         )
-        // 明确偏向横向且越过水平门槛时解锁水平切页
+        // 自然带轻微弧度（约 25°~32°）的横向滑动即可顺畅触发水平切页
         assertEquals(
             PagerAxisLock.HORIZONTAL,
-            resolvePagerAxisLock(dx = 56f, dy = 16f, verticalSlopPx = verticalSlop),
+            resolvePagerAxisLock(dx = 38f, dy = 18f, verticalSlopPx = verticalSlop),
         )
         assertEquals(
             PagerAxisLock.HORIZONTAL,
-            resolvePagerAxisLock(dx = -60f, dy = 20f, verticalSlopPx = verticalSlop),
+            resolvePagerAxisLock(dx = -44f, dy = 22f, verticalSlopPx = verticalSlop),
         )
     }
 }

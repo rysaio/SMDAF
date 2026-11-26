@@ -56,12 +56,12 @@ import kotlin.math.abs
 import kotlin.math.sign
 
 /**
- * 水平翻页与垂直滚动的触发阈值比例（水平触发门槛为垂直的 2.2 倍）：
- * 页面内垂直滚动维持系统 1.0x 灵敏度，左右切页要求水平位移与倾角显著偏向横向，
- * 避免单手拇指带弧度上下滑动时误触发左右切页。
+ * 水平翻页与垂直滚动的触发阈值比例（水平触发门槛为垂直的 1.45 倍）：
+ * 页面内垂直滚动维持系统 1.0x 灵敏度，垂直拥有约 ±55° 优先区防止斜滑误切，
+ * 同时为自然带弧度的横向切页保留约 ±35° 触发角，避免左右切页发沉。
  */
-internal const val HORIZONTAL_PAGER_TOUCH_SLOP_RATIO = 2.2f
-internal const val HORIZONTAL_PAGER_SNAP_THRESHOLD = 0.32f
+internal const val HORIZONTAL_PAGER_TOUCH_SLOP_RATIO = 1.45f
+internal const val HORIZONTAL_PAGER_SNAP_THRESHOLD = 0.27f
 
 /**
  * 紧凑型哔哩哔哩风格 Tab 栏：支持与 PagerState 联动的平滑粉条指示器，以及右侧附加控件区。
@@ -223,7 +223,7 @@ private fun computeIndicatorOffsetX(
 
 /**
  * 统一调整横纵滑动灵敏度比例的 HorizontalPager：
- * - 对 Pager 自身抬高水平 touchSlop（默认 2.2 倍）与切页落位阈值，并在页内还原原始 ViewConfiguration，
+ * - 对 Pager 自身适度抬高水平 touchSlop（默认 1.45 倍），并在页内还原原始 ViewConfiguration，
  *   保持上下列表 1.0x 原生灵敏度；
  * - 在页内挂接垂直优先方向锁，避免斜向或非滚动区上下拖动途中被横向翻页抢占。
  */
