@@ -512,12 +512,12 @@ private fun AuthorAvatarItem(
     onClick: () -> Unit,
 ) {
     val scale by animateFloatAsState(
-        targetValue = if (selected) 1.05f else 0.95f,
+        targetValue = if (selected) 1.05f else 0.97f,
         animationSpec = SmdafMotion.quickSpatialSpring(),
         label = "avatar-scale",
     )
     val contentAlpha by animateFloatAsState(
-        targetValue = if (selected) 1f else 0.56f,
+        targetValue = if (selected) 1f else 0.82f,
         animationSpec = tween(durationMillis = SmdafMotion.QuickFadeMillis),
         label = "avatar-alpha",
     )
