@@ -57,13 +57,13 @@ object SmdafMotion {
 
     fun <T> tabPagerSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 460f,
+        stiffness = 620f,
         visibilityThreshold = visibilityThreshold,
     )
 
     fun <T> tabFlingSpring(visibilityThreshold: T? = null): SpringSpec<T> = spring(
         dampingRatio = Spring.DampingRatioNoBouncy,
-        stiffness = 440f,
+        stiffness = 700f,
         visibilityThreshold = visibilityThreshold,
     )
 

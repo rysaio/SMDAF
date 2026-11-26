@@ -8,8 +8,10 @@ import androidx.compose.ui.unit.dp
 import com.smdaf.app.ui.components.HORIZONTAL_PAGER_TOUCH_SLOP_RATIO
 import com.smdaf.app.ui.components.PagerAxisLock
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
+import com.smdaf.app.ui.components.isPagerSettlingNearRest
 import com.smdaf.app.ui.components.resolvePagerAxisLock
 import com.smdaf.app.ui.components.resolvePagerSlideHopIndex
+import org.junit.Assert.assertFalse
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafMotion
 import com.smdaf.app.ui.designsystem.SmdafSquircleShape
@@ -364,6 +366,67 @@ class UiCoreTest {
         assertEquals(
             PagerAxisLock.HORIZONTAL,
             resolvePagerAxisLock(dx = -44f, dy = 22f, verticalSlopPx = verticalSlop),
+        )
+    }
+
+    @Test
+    fun `pager settling unlock only triggers during final coast near target page`() {
+        // 静止或用户手指仍在拖动时绝不解锁屏蔽
+        assertFalse(
+            isPagerSettlingNearRest(
+                isScrollInProgress = false,
+                isDragged = false,
+                currentPage = 1,
+                targetPage = 1,
+                currentPageOffsetFraction = 0f,
+            ),
+        )
+        assertFalse(
+            isPagerSettlingNearRest(
+                isScrollInProgress = true,
+                isDragged = true,
+                currentPage = 1,
+                targetPage = 1,
+                currentPageOffsetFraction = 0.02f,
+            ),
+        )
+        // 跨页途中或剩余偏移仍较大时保持可连续横滑接管
+        assertFalse(
+            isPagerSettlingNearRest(
+                isScrollInProgress = true,
+                isDragged = false,
+                currentPage = 0,
+                targetPage = 1,
+                currentPageOffsetFraction = 0.04f,
+            ),
+        )
+        assertFalse(
+            isPagerSettlingNearRest(
+                isScrollInProgress = true,
+                isDragged = false,
+                currentPage = 1,
+                targetPage = 1,
+                currentPageOffsetFraction = -0.18f,
+            ),
+        )
+        // 脱手后已到目标页且仅剩末端微偏移时放行，避免抢占紧随其后的竖滑
+        assertTrue(
+            isPagerSettlingNearRest(
+                isScrollInProgress = true,
+                isDragged = false,
+                currentPage = 1,
+                targetPage = 1,
+                currentPageOffsetFraction = -0.04f,
+            ),
+        )
+        assertTrue(
+            isPagerSettlingNearRest(
+                isScrollInProgress = true,
+                isDragged = false,
+                currentPage = 0,
+                targetPage = 0,
+                currentPageOffsetFraction = 0.06f,
+            ),
         )
     }
 }

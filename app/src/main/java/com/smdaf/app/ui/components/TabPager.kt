@@ -1,11 +1,13 @@
 package com.smdaf.app.ui.components
 
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.TargetedFlingBehavior
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,6 +29,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
@@ -62,6 +65,9 @@ import kotlin.math.sign
  */
 internal const val HORIZONTAL_PAGER_TOUCH_SLOP_RATIO = 1.45f
 internal const val HORIZONTAL_PAGER_SNAP_THRESHOLD = 0.27f
+internal const val PAGER_SETTLE_UNLOCK_FRACTION = 0.06f
+private val PAGER_SNAP_VISIBILITY_THRESHOLD_DP = 2.5.dp
+private const val DEFAULT_PAGER_SNAP_VISIBILITY_THRESHOLD_PX = 6f
 
 /**
  * 紧凑型哔哩哔哩风格 Tab 栏：支持与 PagerState 联动的平滑粉条指示器，以及右侧附加控件区。
@@ -222,10 +228,12 @@ private fun computeIndicatorOffsetX(
 }
 
 /**
- * 统一调整横纵滑动灵敏度比例的 HorizontalPager：
- * - 对 Pager 自身适度抬高水平 touchSlop（默认 1.45 倍），并在页内还原原始 ViewConfiguration，
- *   保持上下列表 1.0x 原生灵敏度；
- * - 在页内挂接垂直优先方向锁，避免斜向或非滚动区上下拖动途中被横向翻页抢占。
+ * 统一调整横纵滑动灵敏度比例并消除横滑收尾抢占的 HorizontalPager：
+ * - 对 Pager 自身适度抬高水平 touchSlop（默认 1.45 倍）并关闭边界横向拉伸回弹，
+ *   同时在页内还原原始 ViewConfiguration 与 Overscroll，保持上下列表 1.0x 原生灵敏度；
+ * - 为翻页落位弹簧显式提供像素级 visibilityThreshold，避免亚像素尾振长时维持
+ *   `isScrollInProgress = true` 导致下一次竖滑被 `startDragImmediately` 零门槛抢占；
+ * - 脱手收尾接近落位时临时放行手势，确保刚横滑完立即竖直滑动跟手无阻。
  */
 @Composable
 fun SmdafHorizontalPager(
@@ -233,16 +241,24 @@ fun SmdafHorizontalPager(
     modifier: Modifier = Modifier,
     userScrollEnabled: Boolean = true,
     beyondViewportPageCount: Int = 1,
-    flingBehavior: TargetedFlingBehavior = PagerDefaults.flingBehavior(
-        state = state,
-        snapPositionalThreshold = HORIZONTAL_PAGER_SNAP_THRESHOLD,
-        snapAnimationSpec = SmdafMotion.tabFlingSpring(),
-    ),
+    flingBehavior: TargetedFlingBehavior? = null,
     horizontalToVerticalRatio: Float = HORIZONTAL_PAGER_TOUCH_SLOP_RATIO,
     key: ((index: Int) -> Any)? = null,
     pageContent: @Composable (Int) -> Unit,
 ) {
     val baseViewConfig = LocalViewConfiguration.current
+    val baseOverscrollFactory = LocalOverscrollFactory.current
+    val density = LocalDensity.current
+    val snapVisibilityThresholdPx = remember(density) {
+        with(density) { PAGER_SNAP_VISIBILITY_THRESHOLD_DP.toPx() }
+    }
+    val resolvedFlingBehavior = flingBehavior ?: PagerDefaults.flingBehavior(
+        state = state,
+        snapPositionalThreshold = HORIZONTAL_PAGER_SNAP_THRESHOLD,
+        snapAnimationSpec = SmdafMotion.tabFlingSpring(
+            visibilityThreshold = snapVisibilityThresholdPx,
+        ),
+    )
     val ratio = horizontalToVerticalRatio.coerceAtLeast(1f)
     val pagerViewConfig = remember(baseViewConfig, ratio) {
         object : ViewConfiguration by baseViewConfig {
@@ -250,17 +266,36 @@ fun SmdafHorizontalPager(
                 get() = baseViewConfig.touchSlop * ratio
         }
     }
+    val isDraggedState = state.interactionSource.collectIsDraggedAsState()
+    val isSettlingNearRest by remember(state, isDraggedState) {
+        derivedStateOf {
+            isPagerSettlingNearRest(
+                isScrollInProgress = state.isScrollInProgress,
+                isDragged = isDraggedState.value,
+                currentPage = state.currentPage,
+                targetPage = state.targetPage,
+                currentPageOffsetFraction = state.currentPageOffsetFraction,
+            )
+        }
+    }
+    val effectiveUserScrollEnabled = userScrollEnabled && !isSettlingNearRest
 
-    CompositionLocalProvider(LocalViewConfiguration provides pagerViewConfig) {
+    CompositionLocalProvider(
+        LocalViewConfiguration provides pagerViewConfig,
+        LocalOverscrollFactory provides null,
+    ) {
         HorizontalPager(
             state = state,
             modifier = modifier,
-            userScrollEnabled = userScrollEnabled,
+            userScrollEnabled = effectiveUserScrollEnabled,
             beyondViewportPageCount = beyondViewportPageCount,
-            flingBehavior = flingBehavior,
+            flingBehavior = resolvedFlingBehavior,
             key = key,
         ) { page ->
-            CompositionLocalProvider(LocalViewConfiguration provides baseViewConfig) {
+            CompositionLocalProvider(
+                LocalViewConfiguration provides baseViewConfig,
+                LocalOverscrollFactory provides baseOverscrollFactory,
+            ) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -398,8 +433,28 @@ internal fun resolvePagerSlideHopIndex(
     return (targetPage - delta.sign).coerceIn(0, pageCount - 1)
 }
 
+/**
+ * 判定 Pager 是否处于脱手后的末端收尾期（已越过目标页边界且仅剩极小落位偏移）：
+ * 该阶段临时解除 HorizontalPager 的 `startDragImmediately` 即时抢占，
+ * 避免用户刚横滑完立即竖直滑动时首帧无响应或被误读成轻微横滑。
+ */
+internal fun isPagerSettlingNearRest(
+    isScrollInProgress: Boolean,
+    isDragged: Boolean,
+    currentPage: Int,
+    targetPage: Int,
+    currentPageOffsetFraction: Float,
+    unlockFraction: Float = PAGER_SETTLE_UNLOCK_FRACTION,
+): Boolean = isScrollInProgress &&
+    !isDragged &&
+    currentPage == targetPage &&
+    abs(currentPageOffsetFraction) <= unlockFraction
+
 /** 以统一物理弹簧平滑推入目标页（远距离点击自动压缩为单页方向性推入）。 */
-suspend fun PagerState.slideToPage(targetPage: Int) {
+suspend fun PagerState.slideToPage(
+    targetPage: Int,
+    visibilityThresholdPx: Float = DEFAULT_PAGER_SNAP_VISIBILITY_THRESHOLD_PX,
+) {
     if (targetPage !in 0 until pageCount) return
     val hopIndex = resolvePagerSlideHopIndex(currentPage, targetPage, pageCount)
     if (hopIndex != null) {
@@ -407,7 +462,9 @@ suspend fun PagerState.slideToPage(targetPage: Int) {
     }
     animateScrollToPage(
         page = targetPage,
-        animationSpec = SmdafMotion.tabPagerSpring(),
+        animationSpec = SmdafMotion.tabPagerSpring(
+            visibilityThreshold = visibilityThresholdPx,
+        ),
     )
 }
 
