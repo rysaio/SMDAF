@@ -1,5 +1,6 @@
 package com.smdaf.app.navigation
 
+import com.smdaf.app.isRootPagerSwipeEnabled
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -118,5 +119,41 @@ class AppNavigatorTest {
 
         assertTrue(navigator.back())
         assertEquals(AppRoute.Following, navigator.current)
+    }
+
+    @Test
+    fun `root pager swipe is disabled on following page and enabled on discover or library`() {
+        assertFalse(
+            isRootPagerSwipeEnabled(
+                selectedRoute = AppRoute.Following,
+                settledPage = 0,
+                isHomeExpanded = false,
+                isLibrarySubPageOpen = false,
+            ),
+        )
+        assertTrue(
+            isRootPagerSwipeEnabled(
+                selectedRoute = AppRoute.Search,
+                settledPage = 1,
+                isHomeExpanded = false,
+                isLibrarySubPageOpen = false,
+            ),
+        )
+        assertTrue(
+            isRootPagerSwipeEnabled(
+                selectedRoute = AppRoute.Library,
+                settledPage = 2,
+                isHomeExpanded = false,
+                isLibrarySubPageOpen = false,
+            ),
+        )
+        assertFalse(
+            isRootPagerSwipeEnabled(
+                selectedRoute = AppRoute.Library,
+                settledPage = 2,
+                isHomeExpanded = false,
+                isLibrarySubPageOpen = true,
+            ),
+        )
     }
 }

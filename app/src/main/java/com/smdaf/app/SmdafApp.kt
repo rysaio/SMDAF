@@ -208,6 +208,18 @@ private fun routeAnimationKey(route: AppRoute): String = when (route) {
     is AppRoute.Author -> "author-${route.mid}-${route.isSelf}"
 }
 
+/** 首页关注页自带 UP 主横向翻页，禁用根容器横滑以免左滑误切至发现页。 */
+internal fun isRootPagerSwipeEnabled(
+    selectedRoute: AppRoute,
+    settledPage: Int,
+    isHomeExpanded: Boolean,
+    isLibrarySubPageOpen: Boolean,
+): Boolean {
+    if (selectedRoute == AppRoute.Following || settledPage == 0) return false
+    if (isHomeExpanded || isLibrarySubPageOpen) return false
+    return true
+}
+
 @Composable
 private fun RootContent(
     selected: AppRoute,
@@ -273,7 +285,12 @@ private fun RootContent(
                         container.navigator.selectRoot(target)
                     }
                 },
-                userScrollEnabled = !isHomeExpanded && !isLibrarySubPageOpen,
+                userScrollEnabled = isRootPagerSwipeEnabled(
+                    selectedRoute = selected,
+                    settledPage = pagerState.settledPage,
+                    isHomeExpanded = isHomeExpanded,
+                    isLibrarySubPageOpen = isLibrarySubPageOpen,
+                ),
                 beyondViewportPageCount = 1,
                 key = { page -> ROOT_TABS[page]::class.simpleName ?: page },
                 modifier = Modifier.fillMaxSize(),
