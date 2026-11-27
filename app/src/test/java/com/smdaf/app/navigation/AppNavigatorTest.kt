@@ -1,6 +1,10 @@
 package com.smdaf.app.navigation
 
 import com.smdaf.app.isRootPagerSwipeEnabled
+import com.smdaf.app.ui.components.buildIndexedNavStack
+import com.smdaf.app.ui.components.parseIndexedNavDepth
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -155,5 +159,52 @@ class AppNavigatorTest {
                 isLibrarySubPageOpen = true,
             ),
         )
+    }
+
+    @Test
+    fun `app routes serialize cleanly as navigation3 NavKey values`() {
+        val routes: List<AppRoute> = listOf(
+            AppRoute.Following,
+            AppRoute.Search,
+            AppRoute.SearchResults("Kotlin"),
+            AppRoute.RecommendLab,
+            AppRoute.Library,
+            AppRoute.Settings,
+            AppRoute.Login,
+            AppRoute.Video(bvid = "BV1NAV3", blockedAuthorMid = 42L, initialCoverUrl = "https://example.invalid/a.jpg", autoPlay = true),
+            AppRoute.Author(mid = 42L, initialName = "UP", initialAvatar = "https://example.invalid/u.jpg", isSelf = false),
+        )
+
+        routes.forEach { route ->
+            val encoded = Json.encodeToString<AppRoute>(route)
+            val decoded = Json.decodeFromString<AppRoute>(encoded)
+            assertEquals(route, decoded)
+        }
+    }
+
+    @Test
+    fun `indexed nav stack disambiguates repeated routes by depth and keeps root key stable`() {
+        val stack = listOf(
+            AppRoute.Following,
+            AppRoute.Video("BV1A"),
+            AppRoute.Video("BV1B"),
+            AppRoute.Video("BV1A"),
+        )
+        val keyOf: (AppRoute) -> Any = { route ->
+            when (route) {
+                AppRoute.Following, AppRoute.Search, AppRoute.Library -> "root"
+                is AppRoute.Video -> "video-${route.bvid}"
+                else -> route.toString()
+            }
+        }
+        val keyed = buildIndexedNavStack(stack, keyOf)
+        assertEquals(listOf("1:root", "2:video-BV1A", "3:video-BV1B", "4:video-BV1A"), keyed.map { it.contentKey })
+        assertEquals(4, keyed.map { it.contentKey }.toSet().size)
+        assertEquals(1, parseIndexedNavDepth(keyed.first().contentKey))
+        assertEquals(4, parseIndexedNavDepth(keyed.last().contentKey))
+        assertNull(parseIndexedNavDepth("malformed"))
+
+        val searchRoot = buildIndexedNavStack(listOf(AppRoute.Search), keyOf)
+        assertEquals(keyed.first(), searchRoot.first())
     }
 }

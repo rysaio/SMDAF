@@ -1,17 +1,35 @@
 package com.smdaf.app.navigation
 
+import androidx.navigation3.runtime.NavKey
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.Serializable
 
-sealed interface AppRoute {
+@Serializable
+sealed interface AppRoute : NavKey {
+    @Serializable
     data object Following : AppRoute
+
+    @Serializable
     data object Search : AppRoute
+
+    @Serializable
     data class SearchResults(val query: String) : AppRoute
+
+    @Serializable
     data object RecommendLab : AppRoute
+
+    @Serializable
     data object Library : AppRoute
+
+    @Serializable
     data object Settings : AppRoute
+
+    @Serializable
     data object Login : AppRoute
+
+    @Serializable
     data class Video(
         val bvid: String,
         val blockedAuthorMid: Long? = null,
@@ -19,6 +37,7 @@ sealed interface AppRoute {
         val autoPlay: Boolean = false,
     ) : AppRoute
 
+    @Serializable
     data class Author(
         val mid: Long,
         val initialName: String = "",

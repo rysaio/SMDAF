@@ -48,7 +48,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.LibraryVideo
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.SizedAsyncImage
-import com.smdaf.app.ui.components.SmdafPushPopHost
+import com.smdaf.app.ui.components.SmdafNavHost
 import com.smdaf.app.ui.components.VideoDurationBadge
 import com.smdaf.app.ui.designsystem.SmdafIcons
 
@@ -73,7 +73,7 @@ fun LibraryScreen(
         if (activeSubPage != null) listOf(null, activeSubPage) else listOf(null)
     }
 
-    SmdafPushPopHost(
+    SmdafNavHost(
         backStack = subPageStack,
         entryKey = { page -> page?.name ?: "library-home" },
         onPop = viewModel::closeSubPage,

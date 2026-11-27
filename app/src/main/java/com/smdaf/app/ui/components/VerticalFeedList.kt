@@ -36,7 +36,7 @@ internal fun shouldTriggerFeedLoadMore(
 /**
  * 应用内统一的竖向滚动列表组件：
  * 直接复用 Jetpack Compose 原生 `LazyColumn` 的触控、惯性减速与弹性越界回弹，
- * 不叠加 `hazeSource` 离屏层或位移 `graphicsLayer`；
+ * 不叠加离屏模糊层或位移 `graphicsLayer`；
  * 下拉刷新通过标准 Material 3 `PullToRefreshBox` 挂在单页列表自身（不包外层 Pager），
  * 触底续载通过统一 `snapshotFlow` 监听触发。
  */

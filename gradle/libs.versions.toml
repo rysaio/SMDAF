@@ -15,7 +15,7 @@ coil = "2.7.0"
 coroutines = "1.10.2"
 serialization = "1.9.0"
 junit = "4.13.2"
-haze = "1.7.1"
+navigation3 = "1.0.1"
 composeShimmer = "1.3.3"
 lucideIcons = "2.2.1"
 
@@ -44,8 +44,8 @@ kotlinx-coroutines-android = { module = "org.jetbrains.kotlinx:kotlinx-coroutine
 kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "coroutines" }
 kotlinx-serialization-json = { module = "org.jetbrains.kotlinx:kotlinx-serialization-json", version.ref = "serialization" }
 junit = { module = "junit:junit", version.ref = "junit" }
-haze = { module = "dev.chrisbanes.haze:haze", version.ref = "haze" }
-haze-materials = { module = "dev.chrisbanes.haze:haze-materials", version.ref = "haze" }
+androidx-navigation3-runtime = { module = "androidx.navigation3:navigation3-runtime", version.ref = "navigation3" }
+androidx-navigation3-ui = { module = "androidx.navigation3:navigation3-ui", version.ref = "navigation3" }
 compose-shimmer = { module = "com.valentinilk.shimmer:compose-shimmer", version.ref = "composeShimmer" }
 lucide-icons = { module = "com.composables:icons-lucide-cmp", version.ref = "lucideIcons" }
 

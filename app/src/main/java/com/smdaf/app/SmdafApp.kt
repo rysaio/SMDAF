@@ -78,7 +78,7 @@ import com.smdaf.app.feature.video.VideoEntry
 import com.smdaf.app.navigation.AppRoute
 import com.smdaf.app.ui.components.LocalIsTopRoute
 import com.smdaf.app.ui.components.SlideTabPager
-import com.smdaf.app.ui.components.SmdafPushPopHost
+import com.smdaf.app.ui.components.SmdafNavHost
 import com.smdaf.app.ui.components.switchToPage
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
@@ -120,7 +120,7 @@ fun SmdafApp(container: AppContainer) {
         if (current == AppRoute.Settings) settingsViewModel.refreshAccount()
     }
 
-    SmdafPushPopHost(
+    SmdafNavHost(
         backStack = routes,
         entryKey = ::routeAnimationKey,
         onPop = { container.navigator.back() },
