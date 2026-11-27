@@ -7,10 +7,13 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import com.smdaf.app.ui.components.HORIZONTAL_PAGER_TOUCH_SLOP_RATIO
 import com.smdaf.app.ui.components.PagerAxisLock
+import com.smdaf.app.ui.components.PushPopLayerRole
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
 import com.smdaf.app.ui.components.isPagerSettlingNearRest
+import com.smdaf.app.ui.components.isPagerUserScrollAllowed
 import com.smdaf.app.ui.components.resolvePagerAxisLock
 import com.smdaf.app.ui.components.resolvePagerSlideHopIndex
+import com.smdaf.app.ui.components.resolvePushPopMountedLayers
 import com.smdaf.app.ui.components.shouldEmitPagerSettledPage
 import org.junit.Assert.assertFalse
 import com.smdaf.app.ui.designsystem.SmdafIcons
@@ -468,6 +471,108 @@ class UiCoreTest {
                 selectedIndex = 1,
                 programmaticTargetPage = null,
             ),
+        )
+    }
+
+    @Test
+    fun `pager user scroll gate blocks accidental feed drag during programmatic slideToPage`() {
+        assertTrue(
+            isPagerUserScrollAllowed(
+                userScrollEnabled = true,
+                isSettlingNearRest = false,
+                isProgrammaticScroll = false,
+            ),
+        )
+        assertFalse(
+            isPagerUserScrollAllowed(
+                userScrollEnabled = true,
+                isSettlingNearRest = false,
+                isProgrammaticScroll = true,
+            ),
+        )
+        assertFalse(
+            isPagerUserScrollAllowed(
+                userScrollEnabled = true,
+                isSettlingNearRest = true,
+                isProgrammaticScroll = false,
+            ),
+        )
+        assertFalse(
+            isPagerUserScrollAllowed(
+                userScrollEnabled = false,
+                isSettlingNearRest = false,
+                isProgrammaticScroll = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `push pop mounted layers keep root warm while occluded without duplicating active layers`() {
+        val idleAtRoot = resolvePushPopMountedLayers(
+            rootEntry = "root",
+            rootKey = "1:root",
+            idleEntry = "root",
+            idleKey = "1:root",
+            underEntry = null,
+            underKey = null,
+            topEntry = null,
+            topKey = null,
+        )
+        assertEquals(listOf("1:root" to PushPopLayerRole.IDLE), idleAtRoot.map { it.key to it.role })
+
+        val idleAtVideo = resolvePushPopMountedLayers(
+            rootEntry = "root",
+            rootKey = "1:root",
+            idleEntry = "video-1",
+            idleKey = "2:video-1",
+            underEntry = null,
+            underKey = null,
+            topEntry = null,
+            topKey = null,
+        )
+        assertEquals(
+            listOf(
+                "1:root" to PushPopLayerRole.OCCLUDED_ROOT,
+                "2:video-1" to PushPopLayerRole.IDLE,
+            ),
+            idleAtVideo.map { it.key to it.role },
+        )
+
+        val poppingVideoToRoot = resolvePushPopMountedLayers(
+            rootEntry = "root",
+            rootKey = "1:root",
+            idleEntry = "root",
+            idleKey = "1:root",
+            underEntry = "root",
+            underKey = "1:root",
+            topEntry = "video-1",
+            topKey = "2:video-1",
+        )
+        assertEquals(
+            listOf(
+                "1:root" to PushPopLayerRole.UNDER,
+                "2:video-1" to PushPopLayerRole.TOP,
+            ),
+            poppingVideoToRoot.map { it.key to it.role },
+        )
+
+        val poppingNestedVideoToSearch = resolvePushPopMountedLayers(
+            rootEntry = "root",
+            rootKey = "1:root",
+            idleEntry = "search-results",
+            idleKey = "2:search-results",
+            underEntry = "search-results",
+            underKey = "2:search-results",
+            topEntry = "video-2",
+            topKey = "3:video-2",
+        )
+        assertEquals(
+            listOf(
+                "1:root" to PushPopLayerRole.OCCLUDED_ROOT,
+                "2:search-results" to PushPopLayerRole.UNDER,
+                "3:video-2" to PushPopLayerRole.TOP,
+            ),
+            poppingNestedVideoToSearch.map { it.key to it.role },
         )
     }
 }

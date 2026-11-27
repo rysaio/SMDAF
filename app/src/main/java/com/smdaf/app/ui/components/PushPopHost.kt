@@ -21,6 +21,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -48,6 +49,19 @@ private data class StackLayer<T>(
     val key: Any,
 )
 
+internal enum class PushPopLayerRole {
+    OCCLUDED_ROOT,
+    UNDER,
+    TOP,
+    IDLE,
+}
+
+internal data class PlannedLayer<T>(
+    val entry: T,
+    val key: Any,
+    val role: PushPopLayerRole,
+)
+
 private data class ActivePushPopTransition<T>(
     val under: StackLayer<T>,
     val top: StackLayer<T>,
@@ -63,6 +77,38 @@ private fun <T> stackLayerOf(
     entry = entry,
     key = "$depth:${entryKey(entry)}",
 )
+
+/**
+ * 规划当前需要挂载的路由层：
+ * 始终保持深度 1 的根页面（首页/发现/我的）热态挂载；当被上层页面完全遮挡时标记为 OCCLUDED_ROOT（alpha = 0），
+ * 退出视频页或搜索结果页返回根页面时零冷重建、零毛玻璃与高度重测闪烁。
+ */
+internal fun <T> resolvePushPopMountedLayers(
+    rootEntry: T,
+    rootKey: Any,
+    idleEntry: T,
+    idleKey: Any,
+    underEntry: T?,
+    underKey: Any?,
+    topEntry: T?,
+    topKey: Any?,
+): List<PlannedLayer<T>> {
+    if (underEntry != null && underKey != null && topEntry != null && topKey != null) {
+        return buildList {
+            if (rootKey != underKey && rootKey != topKey) {
+                add(PlannedLayer(rootEntry, rootKey, PushPopLayerRole.OCCLUDED_ROOT))
+            }
+            add(PlannedLayer(underEntry, underKey, PushPopLayerRole.UNDER))
+            add(PlannedLayer(topEntry, topKey, PushPopLayerRole.TOP))
+        }
+    }
+    return buildList {
+        if (rootKey != idleKey) {
+            add(PlannedLayer(rootEntry, rootKey, PushPopLayerRole.OCCLUDED_ROOT))
+        }
+        add(PlannedLayer(idleEntry, idleKey, PushPopLayerRole.IDLE))
+    }
+}
 
 /**
  * 统一视差推入/退出路由容器：
@@ -166,17 +212,23 @@ fun <T> SmdafPushPopHost(
         val nextTop = stackLayerOf(backStack.last(), backStack.size, entryKey)
 
         if (predictiveCommittedTopKey != null && predictiveCommittedTopKey == nextTop.key) {
-            predictiveCommittedTopKey = null
-            renderedStack = backStack
-            activeTransition = null
+            Snapshot.withMutableSnapshot {
+                predictiveCommittedTopKey = null
+                renderedStack = backStack
+                activeTransition = null
+            }
             progress.snapTo(0f)
             return@LaunchedEffect
         }
 
         if (backStack.size == prevStack.size) {
-            renderedStack = backStack
+            Snapshot.withMutableSnapshot {
+                renderedStack = backStack
+                if (nextTop.key != prevTop.key) {
+                    activeTransition = null
+                }
+            }
             if (nextTop.key != prevTop.key) {
-                activeTransition = null
                 progress.snapTo(0f)
             }
             return@LaunchedEffect
@@ -200,21 +252,22 @@ fun <T> SmdafPushPopHost(
         }
 
         reboundJob?.cancel()
-        predictiveCommittedTopKey = null
-        renderedStack = backStack
+        // 先将进度归零，再原子切换 renderedStack 与 activeTransition，
+        // 避免 snapTo 挂起期间先渲染一帧 activeTransition == null 造成目标页全屏闪现。
         progress.snapTo(0f)
-        activeTransition = transition
+        Snapshot.withMutableSnapshot {
+            predictiveCommittedTopKey = null
+            renderedStack = backStack
+            activeTransition = transition
+        }
 
-        try {
-            withFrameNanos { }
-            progress.animateTo(
-                targetValue = 1f,
-                animationSpec = SmdafMotion.navPushPopSpring(visibilityThreshold = 0.0005f),
-            )
-        } finally {
-            if (activeTransition === transition) {
-                activeTransition = null
-            }
+        withFrameNanos { }
+        progress.animateTo(
+            targetValue = 1f,
+            animationSpec = SmdafMotion.navPushPopSpring(visibilityThreshold = 0.0005f),
+        )
+        if (activeTransition === transition) {
+            activeTransition = null
         }
     }
 
@@ -265,11 +318,19 @@ fun <T> SmdafPushPopHost(
         )
     }
 
-    val visibleLayers = if (active == null) {
-        listOf(idleLayer)
-    } else {
-        listOf(active.under, active.top)
+    val rootLayer = remember(renderedStack) {
+        stackLayerOf(renderedStack.first(), 1, entryKey)
     }
+    val mountedLayers = resolvePushPopMountedLayers(
+        rootEntry = rootLayer.entry,
+        rootKey = rootLayer.key,
+        idleEntry = idleLayer.entry,
+        idleKey = idleLayer.key,
+        underEntry = active?.under?.entry,
+        underKey = active?.under?.key,
+        topEntry = active?.top?.entry,
+        topKey = active?.top?.key,
+    )
 
     Box(
         modifier = modifier
@@ -278,17 +339,25 @@ fun <T> SmdafPushPopHost(
             .clipToBounds()
             .onSizeChanged { containerWidthPx = it.width },
     ) {
-        visibleLayers.forEach { layer ->
-            val isUnder = active != null && layer.key == active.under.key
-            val isTopLayer = active == null || layer.key == active.top.key
+        mountedLayers.forEach { layer ->
+            val isOccluded = layer.role == PushPopLayerRole.OCCLUDED_ROOT
+            val isUnder = layer.role == PushPopLayerRole.UNDER
+            val isTopLayer = layer.role == PushPopLayerRole.IDLE || layer.role == PushPopLayerRole.TOP
             key(layer.key) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .zIndex(if (isUnder) 0f else 1f)
+                        .zIndex(
+                            when (layer.role) {
+                                PushPopLayerRole.OCCLUDED_ROOT -> -1f
+                                PushPopLayerRole.UNDER -> 0f
+                                PushPopLayerRole.TOP, PushPopLayerRole.IDLE -> 1f
+                            },
+                        )
                         .graphicsLayer {
+                            alpha = if (isOccluded) 0f else 1f
                             val currentTransition = active
-                            translationX = if (currentTransition == null) {
+                            translationX = if (currentTransition == null || isOccluded) {
                                 0f
                             } else {
                                 val transform = computePushPopParallaxTransform(
@@ -301,6 +370,7 @@ fun <T> SmdafPushPopHost(
                         }
                         .background(backgroundColor)
                         .drawWithContent {
+                            if (isOccluded) return@drawWithContent
                             drawContent()
                             val currentTransition = active
                             if (currentTransition != null && isUnder) {
@@ -320,7 +390,7 @@ fun <T> SmdafPushPopHost(
                             content(layer.entry)
                         }
                     }
-                    val blockInput = active != null && (isUnder || !active.interactive)
+                    val blockInput = isOccluded || (active != null && (isUnder || !active.interactive))
                     if (blockInput) {
                         Box(
                             modifier = Modifier

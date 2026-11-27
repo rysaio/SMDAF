@@ -1,6 +1,7 @@
 package com.smdaf.app.ui.components
 
 import androidx.compose.foundation.LocalOverscrollFactory
+import androidx.compose.foundation.MutatePriority
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.TargetedFlingBehavior
@@ -242,6 +243,7 @@ fun SmdafHorizontalPager(
     state: PagerState,
     modifier: Modifier = Modifier,
     userScrollEnabled: Boolean = true,
+    isProgrammaticScroll: Boolean = false,
     beyondViewportPageCount: Int = 1,
     flingBehavior: TargetedFlingBehavior? = null,
     horizontalToVerticalRatio: Float = HORIZONTAL_PAGER_TOUCH_SLOP_RATIO,
@@ -280,7 +282,11 @@ fun SmdafHorizontalPager(
             )
         }
     }
-    val effectiveUserScrollEnabled = userScrollEnabled && !isSettlingNearRest
+    val effectiveUserScrollEnabled = isPagerUserScrollAllowed(
+        userScrollEnabled = userScrollEnabled,
+        isSettlingNearRest = isSettlingNearRest,
+        isProgrammaticScroll = isProgrammaticScroll,
+    )
 
     CompositionLocalProvider(
         LocalViewConfiguration provides pagerViewConfig,
@@ -336,7 +342,9 @@ fun SlideTabPager(
 
     LaunchedEffect(selectedIndex) {
         if (selectedIndex in 0 until pagerState.pageCount &&
-            pagerState.targetPage != selectedIndex
+            (pagerState.targetPage != selectedIndex ||
+                pagerState.currentPage != selectedIndex ||
+                pagerState.isScrollInProgress)
         ) {
             programmaticTargetPage = selectedIndex
             try {
@@ -369,6 +377,7 @@ fun SlideTabPager(
         state = pagerState,
         modifier = modifier.fillMaxSize(),
         userScrollEnabled = userScrollEnabled,
+        isProgrammaticScroll = programmaticTargetPage != null,
         beyondViewportPageCount = beyondViewportPageCount,
         key = key,
         pageContent = pageContent,
@@ -482,12 +491,27 @@ internal fun isPagerSettlingNearRest(
     currentPage == targetPage &&
     abs(currentPageOffsetFraction) <= unlockFraction
 
-/** 以统一物理弹簧平滑推入目标页（远距离点击自动压缩为单页方向性推入）。 */
+/**
+ * 判定 Pager 当前是否允许手势水平拖拽：
+ * 外部禁用、末端惯性落位期，或程序化点击切页推入期间均临时屏蔽水平手势抢占，
+ * 避免点击头像/Tab 推入目标页时触碰下方列表把 `animateScrollToPage` 打断并弹回上一页。
+ */
+internal fun isPagerUserScrollAllowed(
+    userScrollEnabled: Boolean,
+    isSettlingNearRest: Boolean,
+    isProgrammaticScroll: Boolean,
+): Boolean = userScrollEnabled && !isSettlingNearRest && !isProgrammaticScroll
+
+/** 以统一物理弹簧平滑推入目标页（远距离点击自动压缩为单页方向性推入，并主动抢断残余手势拖动）。 */
 suspend fun PagerState.slideToPage(
     targetPage: Int,
     visibilityThresholdPx: Float = DEFAULT_PAGER_SNAP_VISIBILITY_THRESHOLD_PX,
+    preemptUserInput: Boolean = true,
 ) {
     if (targetPage !in 0 until pageCount) return
+    if (preemptUserInput && isScrollInProgress) {
+        scroll(MutatePriority.UserInput) {}
+    }
     val hopIndex = resolvePagerSlideHopIndex(currentPage, targetPage, pageCount)
     if (hopIndex != null) {
         scrollToPage(hopIndex)

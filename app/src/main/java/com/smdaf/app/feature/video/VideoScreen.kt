@@ -49,7 +49,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +58,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -115,11 +115,17 @@ fun VideoScreen(
     val activity = LocalActivity.current
     val view = LocalView.current
     val controller = activity?.let { WindowCompat.getInsetsController(it.window, view) }
-    DisposableEffect(activity, view) {
-        val originalLightStatusBars = controller?.isAppearanceLightStatusBars ?: false
-        onDispose { controller?.isAppearanceLightStatusBars = originalLightStatusBars }
+    val isLightTheme = MaterialTheme.colorScheme.background.luminance() >= 0.5f
+    DisposableEffect(activity, view, isTopRoute, isLightTheme) {
+        if (isTopRoute) {
+            controller?.isAppearanceLightStatusBars = false
+        }
+        onDispose {
+            if (isTopRoute) {
+                controller?.isAppearanceLightStatusBars = isLightTheme
+            }
+        }
     }
-    SideEffect { controller?.isAppearanceLightStatusBars = false }
 
     val activeCoverUrl = initialCoverUrl.ifBlank { state.detail?.coverUrl.orEmpty() }
 

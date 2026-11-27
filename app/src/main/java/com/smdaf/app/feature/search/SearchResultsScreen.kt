@@ -28,6 +28,7 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -67,7 +68,7 @@ internal fun SearchResultsScreen(
     val bottomSafeInset = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
         .asPaddingValues()
         .calculateBottomPadding()
-    var topBarHeightPx by remember { mutableIntStateOf(0) }
+    var topBarHeightPx by rememberSaveable { mutableIntStateOf(0) }
     val topBarHeightDp = if (topBarHeightPx > 0) {
         with(density) { topBarHeightPx.toDp() }
     } else {

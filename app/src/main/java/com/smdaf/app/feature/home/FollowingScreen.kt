@@ -14,6 +14,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -51,6 +52,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -60,6 +62,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -178,7 +181,9 @@ internal fun FollowingScreenContent(
         pageCount = { state.authorSections.size.coerceAtLeast(1) },
     )
     var programmaticTargetPage by remember { mutableStateOf<Int?>(null) }
+    var pendingTapAuthorKey by remember { mutableStateOf<String?>(null) }
     var authorTapSeq by remember { mutableIntStateOf(0) }
+    val desiredAuthorKey = pendingTapAuthorKey ?: state.selectedAuthorKey
 
     BackHandler(enabled = LocalIsTopRoute.current && state.expandedCollection != null) {
         onCloseCollection()
@@ -195,8 +200,8 @@ internal fun FollowingScreenContent(
         }
     }
 
-    LaunchedEffect(state.selectedAuthorKey, authorTapSeq) {
-        val targetIndex = authorKeys.indexOf(state.selectedAuthorKey)
+    LaunchedEffect(desiredAuthorKey, authorTapSeq) {
+        val targetIndex = authorKeys.indexOf(desiredAuthorKey)
         if (targetIndex in 0 until authorPagerState.pageCount &&
             (authorPagerState.targetPage != targetIndex ||
                 authorPagerState.currentPage != targetIndex ||
@@ -209,9 +214,17 @@ internal fun FollowingScreenContent(
                 if (programmaticTargetPage == targetIndex) {
                     programmaticTargetPage = null
                 }
+                if (pendingTapAuthorKey == desiredAuthorKey) {
+                    pendingTapAuthorKey = null
+                }
             }
-        } else if (programmaticTargetPage == targetIndex) {
-            programmaticTargetPage = null
+        } else {
+            if (programmaticTargetPage == targetIndex) {
+                programmaticTargetPage = null
+            }
+            if (pendingTapAuthorKey == desiredAuthorKey) {
+                pendingTapAuthorKey = null
+            }
         }
     }
 
@@ -324,10 +337,11 @@ internal fun FollowingScreenContent(
                         onRefresh()
                     },
                     onSelectAuthor = { sectionKey ->
-                        val tappedIndex = authorKeys.indexOf(sectionKey)
-                        if (tappedIndex in authorKeys.indices) {
+                        val tappedIndex = latestState.authorSections.indexOfFirst { it.sectionKey == sectionKey }
+                        if (tappedIndex >= 0) {
                             programmaticTargetPage = tappedIndex
                         }
+                        pendingTapAuthorKey = sectionKey
                         authorTapSeq += 1
                         onSelectAuthor(sectionKey)
                     },
@@ -380,7 +394,7 @@ private fun HomeFeedContent(
         .asPaddingValues()
         .calculateBottomPadding()
     val pageListStates = remember { mutableStateMapOf<String, LazyListState>() }
-    var topBarHeightPx by remember { mutableIntStateOf(0) }
+    var topBarHeightPx by rememberSaveable { mutableIntStateOf(0) }
     val showAuthorStrip = state.loggedIn && state.authorSections.isNotEmpty()
     val topBarHeightDp = when {
         !showAuthorStrip -> statusBarTop
@@ -499,6 +513,7 @@ private fun HomeFeedContent(
                         modifier = Modifier
                             .fillMaxSize()
                             .hazeSource(state = hazeState),
+                        isProgrammaticScroll = programmaticTargetPage != null,
                         beyondViewportPageCount = 1,
                         key = { index ->
                             state.authorSections.getOrNull(index)?.sectionKey ?: "empty-$index"
@@ -717,39 +732,42 @@ private fun AuthorAvatarStrip(
         }
     }
 
-    LazyRow(
-        state = listState,
-        modifier = Modifier
-            .fillMaxWidth()
-            .nestedScroll(consumeHorizontalOverscroll),
-        contentPadding = PaddingValues(horizontal = 11.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        items(
-            items = authors,
-            key = { it.sectionKey },
-            contentType = { "author-avatar" },
-        ) { author ->
-            val selected = author.sectionKey == selectedKey
-            AuthorAvatarItem(
-                author = author,
-                selected = selected,
-                onClick = { onSelect(author.sectionKey) },
-            )
-        }
-        if (loadingMore) {
-            item(key = "authors-loading-more") {
-                Box(
-                    modifier = Modifier
-                        .height(54.dp)
-                        .padding(horizontal = 8.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    CircularProgressIndicator(
-                        modifier = Modifier.size(16.dp),
-                        strokeWidth = 1.8.dp,
-                    )
+    // 关闭 Android 12+ StretchOverscrollEffect，避免横向边界拉伸导致头像绘制与命中区域错位
+    CompositionLocalProvider(LocalOverscrollFactory provides null) {
+        LazyRow(
+            state = listState,
+            modifier = Modifier
+                .fillMaxWidth()
+                .nestedScroll(consumeHorizontalOverscroll),
+            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+            horizontalArrangement = Arrangement.Start,
+            verticalAlignment = Alignment.Top,
+        ) {
+            items(
+                items = authors,
+                key = { it.sectionKey },
+                contentType = { "author-avatar" },
+            ) { author ->
+                val selected = author.sectionKey == selectedKey
+                AuthorAvatarItem(
+                    author = author,
+                    selected = selected,
+                    onClick = { onSelect(author.sectionKey) },
+                )
+            }
+            if (loadingMore) {
+                item(key = "authors-loading-more") {
+                    Box(
+                        modifier = Modifier
+                            .height(54.dp)
+                            .padding(horizontal = 8.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 1.8.dp,
+                        )
+                    }
                 }
             }
         }
@@ -776,12 +794,13 @@ private fun AuthorAvatarItem(
 
     Column(
         modifier = Modifier
-            .width(68.dp)
+            .width(74.dp)
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
             )
+            .padding(horizontal = 3.dp)
             .graphicsLayer {
                 scaleX = scale
                 scaleY = scale
