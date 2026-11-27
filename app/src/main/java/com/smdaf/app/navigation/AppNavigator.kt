@@ -16,6 +16,7 @@ sealed interface AppRoute {
         val bvid: String,
         val blockedAuthorMid: Long? = null,
         val initialCoverUrl: String = "",
+        val autoPlay: Boolean = false,
     ) : AppRoute
 
     data class Author(
@@ -48,6 +49,14 @@ class AppNavigator {
     }
 
     fun openVideo(bvid: String, coverUrl: String = "") {
+        openVideo(bvid = bvid, coverUrl = coverUrl, autoPlay = false)
+    }
+
+    fun openVideo(
+        bvid: String,
+        coverUrl: String,
+        autoPlay: Boolean,
+    ) {
         val active = current
         if (active is AppRoute.Video && active.bvid == bvid) return
         val parentAuthorMid = (active as? AppRoute.Author)?.mid
@@ -56,6 +65,7 @@ class AppNavigator {
                 bvid = bvid,
                 blockedAuthorMid = parentAuthorMid,
                 initialCoverUrl = coverUrl,
+                autoPlay = autoPlay,
             ),
         )
     }
@@ -94,6 +104,14 @@ class AppNavigator {
     }
 
     fun replaceTopVideo(bvid: String, coverUrl: String = "") {
+        replaceTopVideo(bvid = bvid, coverUrl = coverUrl, autoPlay = false)
+    }
+
+    fun replaceTopVideo(
+        bvid: String,
+        coverUrl: String,
+        autoPlay: Boolean,
+    ) {
         val active = current
         if (active is AppRoute.Video) {
             if (active.bvid == bvid) return
@@ -101,9 +119,10 @@ class AppNavigator {
                 bvid = bvid,
                 blockedAuthorMid = active.blockedAuthorMid,
                 initialCoverUrl = coverUrl,
+                autoPlay = autoPlay,
             )
         } else {
-            openVideo(bvid, coverUrl)
+            openVideo(bvid, coverUrl, autoPlay = autoPlay)
         }
     }
 

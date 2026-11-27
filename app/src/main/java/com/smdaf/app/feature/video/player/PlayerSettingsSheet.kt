@@ -13,9 +13,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -36,15 +33,18 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.ui.designsystem.SmdafIcons
 
 /** 类比哔哩哔哩播放器设置的底部面板，所有选项均对接全局设置模块。 */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun PlayerSettingsSheet(
     singleLoop: Boolean,
+    autoPlayPlaylistSwitch: Boolean,
     backgroundPlayback: Boolean,
     aspectMode: PlayerAspectMode,
     onSingleLoopChange: (Boolean) -> Unit,
+    onAutoPlayPlaylistSwitchChange: (Boolean) -> Unit,
     onBackgroundPlaybackChange: (Boolean) -> Unit,
     onAspectModeChange: (PlayerAspectMode) -> Unit,
     onOpenGlobalSettings: () -> Unit,
@@ -140,6 +140,31 @@ internal fun PlayerSettingsSheet(
                             onCheckedChange = onBackgroundPlaybackChange,
                         )
                     }
+
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "合集切集自动播放",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "切换合集内其他视频时自动播放",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = autoPlayPlaylistSwitch,
+                            onCheckedChange = onAutoPlayPlaylistSwitchChange,
+                        )
+                    }
                 }
             }
 
@@ -181,18 +206,18 @@ internal fun PlayerSettingsSheet(
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Settings,
+                        imageVector = SmdafIcons.Settings,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp),
                     )
                     Text(
-                        text = "更多应用设置（字号、通知等）",
+                        text = "更多设置",
                         style = MaterialTheme.typography.bodyMedium,
                         modifier = Modifier.weight(1f),
                     )
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        imageVector = SmdafIcons.ChevronRight,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )

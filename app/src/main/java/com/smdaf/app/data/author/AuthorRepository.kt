@@ -1,6 +1,7 @@
 package com.smdaf.app.data.author
 
 import com.smdaf.app.data.bilibili.BilibiliApi
+import com.smdaf.app.data.bilibili.TtlLruCache
 import com.smdaf.app.domain.AuthorCollectionsPage
 import com.smdaf.app.domain.AuthorDynamicsPage
 import com.smdaf.app.domain.AuthorProfile
@@ -10,22 +11,39 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import java.util.concurrent.ConcurrentHashMap
 
 /** UP 主资料、投稿列表、合集系列、动态及关注关系的内存仓库。 */
 class AuthorRepository(
     private val api: BilibiliApi,
+    nowMs: () -> Long = System::currentTimeMillis,
+    profileCacheMaxEntries: Int = DEFAULT_PROFILE_CACHE_MAX_ENTRIES,
+    firstPageCacheMaxEntries: Int = DEFAULT_FIRST_PAGE_CACHE_MAX_ENTRIES,
+    collectionsCacheMaxEntries: Int = DEFAULT_COLLECTIONS_CACHE_MAX_ENTRIES,
+    collectionVideosCacheMaxEntries: Int = DEFAULT_COLLECTION_VIDEOS_CACHE_MAX_ENTRIES,
+    private val cacheTtlMs: Long = DEFAULT_CACHE_TTL_MS,
 ) {
-    private val profileCache = ConcurrentHashMap<Long, AuthorProfile>()
-    private val firstPageCache = ConcurrentHashMap<Long, AuthorVideosPage>()
-    private val collectionsCache = ConcurrentHashMap<Long, AuthorCollectionsPage>()
-    private val collectionVideosCache = ConcurrentHashMap<String, List<PlaylistItem>>()
+    private val profileCache = TtlLruCache<Long, AuthorProfile>(
+        maxEntries = profileCacheMaxEntries,
+        nowMs = nowMs,
+    )
+    private val firstPageCache = TtlLruCache<Long, AuthorVideosPage>(
+        maxEntries = firstPageCacheMaxEntries,
+        nowMs = nowMs,
+    )
+    private val collectionsCache = TtlLruCache<Long, AuthorCollectionsPage>(
+        maxEntries = collectionsCacheMaxEntries,
+        nowMs = nowMs,
+    )
+    private val collectionVideosCache = TtlLruCache<String, List<PlaylistItem>>(
+        maxEntries = collectionVideosCacheMaxEntries,
+        nowMs = nowMs,
+    )
     private val mutableFollowStates = MutableStateFlow<Map<Long, Boolean>>(emptyMap())
     val followStates: StateFlow<Map<Long, Boolean>> = mutableFollowStates.asStateFlow()
 
     suspend fun profile(mid: Long, forceRefresh: Boolean = false): AuthorProfile {
         if (!forceRefresh) {
-            profileCache[mid]?.let { cached ->
+            profileCache.get(mid)?.let { cached ->
                 val followed = mutableFollowStates.value[mid] ?: cached.isFollowed
                 return cached.copy(isFollowed = followed)
             }
@@ -33,7 +51,7 @@ class AuthorRepository(
         val loaded = api.authorProfile(mid)
         val followed = runCatching { api.relationFollowed(mid) }.getOrElse { loaded.isFollowed }
         val resolved = loaded.copy(isFollowed = followed)
-        profileCache[mid] = resolved
+        profileCache.put(mid, resolved, cacheTtlMs)
         mutableFollowStates.update { it + (mid to followed) }
         return resolved
     }
@@ -41,11 +59,11 @@ class AuthorRepository(
     suspend fun loadFollowState(mid: Long): Boolean {
         if (mid <= 0L) return false
         val followed = runCatching { api.relationFollowed(mid) }.getOrElse {
-            return mutableFollowStates.value[mid] ?: profileCache[mid]?.isFollowed ?: false
+            return mutableFollowStates.value[mid] ?: profileCache.get(mid)?.isFollowed ?: false
         }
         mutableFollowStates.update { it + (mid to followed) }
-        profileCache[mid]?.let { current ->
-            profileCache[mid] = current.copy(isFollowed = followed)
+        profileCache.get(mid)?.let { current ->
+            profileCache.put(mid, current.copy(isFollowed = followed), cacheTtlMs)
         }
         return followed
     }
@@ -53,16 +71,20 @@ class AuthorRepository(
     suspend fun setFollowing(mid: Long, follow: Boolean): Boolean {
         api.modifyRelation(mid = mid, follow = follow)
         mutableFollowStates.update { it + (mid to follow) }
-        profileCache[mid]?.let { current ->
+        profileCache.get(mid)?.let { current ->
             val delta = when {
                 !current.isFollowed && follow -> 1L
                 current.isFollowed && !follow -> -1L
                 else -> 0L
             }
             val updatedFollowers = current.followerCount?.let { (it + delta).coerceAtLeast(0L) }
-            profileCache[mid] = current.copy(
-                isFollowed = follow,
-                followerCount = updatedFollowers,
+            profileCache.put(
+                mid,
+                current.copy(
+                    isFollowed = follow,
+                    followerCount = updatedFollowers,
+                ),
+                cacheTtlMs,
             )
         }
         return follow
@@ -76,9 +98,9 @@ class AuthorRepository(
         forceRefresh: Boolean = false,
     ): AuthorVideosPage {
         if (page == 1 && !forceRefresh) {
-            firstPageCache[mid]?.let { return it }
+            firstPageCache.get(mid)?.let { return it }
         }
-        val knownProfile = profileCache[mid] ?: fallbackProfile
+        val knownProfile = profileCache.get(mid) ?: fallbackProfile
         val loaded = api.authorVideos(
             mid = mid,
             page = page,
@@ -86,21 +108,18 @@ class AuthorRepository(
             cachedProfile = knownProfile,
         )
         if (page == 1) {
-            firstPageCache[mid] = loaded
+            firstPageCache.put(mid, loaded, cacheTtlMs)
         }
-        if (profileCache[mid] == null && loaded.profile.name.isNotBlank()) {
-            profileCache[mid] = loaded.profile
-        } else {
-            profileCache[mid]?.let { current ->
-                if (loaded.totalCount > 0 && current.videoCount == null) {
-                    profileCache[mid] = current.copy(videoCount = loaded.totalCount)
-                }
-            }
+        val cachedProfile = profileCache.get(mid)
+        if (cachedProfile == null && loaded.profile.name.isNotBlank()) {
+            profileCache.put(mid, loaded.profile, cacheTtlMs)
+        } else if (cachedProfile != null && loaded.totalCount > 0 && cachedProfile.videoCount == null) {
+            profileCache.put(mid, cachedProfile.copy(videoCount = loaded.totalCount), cacheTtlMs)
         }
         return loaded
     }
 
-    fun cachedFirstVideosPage(mid: Long): AuthorVideosPage? = firstPageCache[mid]
+    fun cachedFirstVideosPage(mid: Long): AuthorVideosPage? = firstPageCache.get(mid)
 
     suspend fun dynamicsPage(mid: Long, offset: String = ""): AuthorDynamicsPage =
         api.authorDynamics(mid = mid, offset = offset)
@@ -111,10 +130,10 @@ class AuthorRepository(
         forceRefresh: Boolean = false,
     ): AuthorCollectionsPage {
         if (!forceRefresh) {
-            collectionsCache[mid]?.let { return it }
+            collectionsCache.get(mid)?.let { return it }
         }
         val loaded = api.authorCollections(mid = mid, page = 1, pageSize = 20, creatorName = creatorName)
-        collectionsCache[mid] = loaded
+        collectionsCache.put(mid, loaded, cacheTtlMs)
         return loaded
     }
 
@@ -128,14 +147,14 @@ class AuthorRepository(
     ): List<PlaylistItem> {
         val key = "${if (isSeries) "series" else "season"}:$mid:$collectionId:$page"
         if (!forceRefresh) {
-            collectionVideosCache[key]?.let { return it }
+            collectionVideosCache.get(key)?.let { return it }
         }
         val loaded = if (isSeries) {
             api.seriesVideos(mid = mid, seriesId = collectionId, page = page, creatorName = creatorName)
         } else {
             api.seasonVideos(mid = mid, seasonId = collectionId, page = page, creatorName = creatorName)
         }
-        collectionVideosCache[key] = loaded
+        collectionVideosCache.put(key, loaded, cacheTtlMs)
         return loaded
     }
 
@@ -145,5 +164,13 @@ class AuthorRepository(
         collectionsCache.clear()
         collectionVideosCache.clear()
         mutableFollowStates.value = emptyMap()
+    }
+
+    private companion object {
+        const val DEFAULT_PROFILE_CACHE_MAX_ENTRIES = 128
+        const val DEFAULT_FIRST_PAGE_CACHE_MAX_ENTRIES = 64
+        const val DEFAULT_COLLECTIONS_CACHE_MAX_ENTRIES = 64
+        const val DEFAULT_COLLECTION_VIDEOS_CACHE_MAX_ENTRIES = 128
+        const val DEFAULT_CACHE_TTL_MS = 10L * 60L * 1000L
     }
 }

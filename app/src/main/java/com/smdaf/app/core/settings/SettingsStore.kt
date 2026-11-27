@@ -1,8 +1,10 @@
 package com.smdaf.app.core.settings
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.smdaf.app.domain.PlayerAspectMode
@@ -10,7 +12,10 @@ import com.smdaf.app.domain.SmdafSettings
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
-private val Context.settingsDataStore by preferencesDataStore(name = "smdaf_settings")
+private val Context.settingsDataStore by preferencesDataStore(
+    name = "smdaf_settings",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 class SettingsStore(private val context: Context) {
     val settings: Flow<SmdafSettings> = context.settingsDataStore.data.map { values ->
@@ -21,6 +26,7 @@ class SettingsStore(private val context: Context) {
             notificationsEnabled = values[NOTIFICATIONS] ?: true,
             backgroundPlayback = values[BACKGROUND_PLAYBACK] ?: false,
             playerSingleLoop = values[PLAYER_SINGLE_LOOP] ?: false,
+            autoPlayPlaylistSwitch = values[AUTO_PLAY_PLAYLIST_SWITCH] ?: true,
             playerAspectMode = parseAspectMode(values[PLAYER_ASPECT_MODE]),
         )
     }
@@ -64,6 +70,12 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setAutoPlayPlaylistSwitch(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[AUTO_PLAY_PLAYLIST_SWITCH] = enabled
+        }
+    }
+
     suspend fun setPlayerAspectMode(mode: PlayerAspectMode) {
         context.settingsDataStore.edit {
             it[PLAYER_ASPECT_MODE] = mode.name
@@ -83,6 +95,7 @@ class SettingsStore(private val context: Context) {
         private val NOTIFICATIONS = booleanPreferencesKey("notifications_enabled")
         private val BACKGROUND_PLAYBACK = booleanPreferencesKey("background_playback")
         private val PLAYER_SINGLE_LOOP = booleanPreferencesKey("player_single_loop")
+        private val AUTO_PLAY_PLAYLIST_SWITCH = booleanPreferencesKey("auto_play_playlist_switch")
         private val PLAYER_ASPECT_MODE = stringPreferencesKey("player_aspect_mode")
     }
 }

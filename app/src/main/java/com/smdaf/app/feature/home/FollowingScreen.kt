@@ -2,10 +2,6 @@ package com.smdaf.app.feature.home
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -14,10 +10,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.LocalOverscrollFactory
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,7 +23,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -38,50 +33,41 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateMapOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
-import androidx.compose.ui.input.nestedscroll.NestedScrollSource
-import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -93,23 +79,57 @@ import com.smdaf.app.ui.components.EmptyCanvas
 import com.smdaf.app.ui.components.LocalIsTopRoute
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SizedAsyncImage
-import com.smdaf.app.ui.components.SmdafHorizontalPager
+import com.smdaf.app.ui.components.SlideTabPager
+import com.smdaf.app.ui.components.SmdafVerticalFeedList
 import com.smdaf.app.ui.components.VideoDurationBadge
-import com.smdaf.app.ui.components.shouldEmitPagerSettledPage
-import com.smdaf.app.ui.components.slideToPage
-import com.smdaf.app.ui.designsystem.SmdafFrostedTopBar
+import com.smdaf.app.ui.components.switchToPage
+import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
-import com.smdaf.app.ui.designsystem.SmdafMotion
-import com.smdaf.app.ui.designsystem.SmdafPullToRefreshBox
 import com.smdaf.app.ui.designsystem.SmdafShimmerBox
-import com.smdaf.app.ui.designsystem.SmdafSquircleShape
 import com.smdaf.app.ui.relativePublishedTime
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.launch
 
 internal const val UNSELECTED_AUTHOR_ALPHA = 0.95f
+
+internal enum class StripRevealMode {
+    NONE,
+    SCROLL_BY,
+    ANIMATE_TO_ITEM,
+}
+
+internal data class StripRevealAction(
+    val mode: StripRevealMode,
+    val deltaPx: Float = 0f,
+)
+
+/**
+ * 计算头像条滚入视口的动作：
+ * - 已完整位于视口内时不滚动，避免连点头像时触发 `LazyRow` 滚动动画吞掉下一次点击；
+ * - 仅边缘被裁切时同步按最小差值补齐，避免惯性动画阻断连续点击；
+ * - 完全不在视口内（如横滑切页后）时平滑滚入。
+ */
+internal fun computeStripRevealAction(
+    itemOffset: Int?,
+    itemSize: Int,
+    viewportStart: Int,
+    viewportEnd: Int,
+): StripRevealAction {
+    if (itemOffset == null) return StripRevealAction(StripRevealMode.ANIMATE_TO_ITEM)
+    val itemEnd = itemOffset + itemSize
+    return when {
+        itemOffset < viewportStart -> StripRevealAction(
+            mode = StripRevealMode.SCROLL_BY,
+            deltaPx = (itemOffset - viewportStart).toFloat(),
+        )
+        itemEnd > viewportEnd -> StripRevealAction(
+            mode = StripRevealMode.SCROLL_BY,
+            deltaPx = (itemEnd - viewportEnd).toFloat(),
+        )
+        else -> StripRevealAction(StripRevealMode.NONE)
+    }
+}
 
 @Composable
 fun FollowingScreen(
@@ -145,7 +165,6 @@ fun FollowingScreen(
     )
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 internal fun FollowingScreenContent(
     state: HomeUiState,
@@ -180,10 +199,6 @@ internal fun FollowingScreenContent(
         initialPage = selectedAuthorIndex,
         pageCount = { state.authorSections.size.coerceAtLeast(1) },
     )
-    var programmaticTargetPage by remember { mutableStateOf<Int?>(null) }
-    var pendingTapAuthorKey by remember { mutableStateOf<String?>(null) }
-    var authorTapSeq by remember { mutableIntStateOf(0) }
-    val desiredAuthorKey = pendingTapAuthorKey ?: state.selectedAuthorKey
 
     BackHandler(enabled = LocalIsTopRoute.current && state.expandedCollection != null) {
         onCloseCollection()
@@ -193,60 +208,10 @@ internal fun FollowingScreenContent(
         if (state.authorSections.isNotEmpty() &&
             selectedAuthorIndex in 0 until authorPagerState.pageCount &&
             authorPagerState.currentPage != selectedAuthorIndex &&
-            !authorPagerState.isScrollInProgress &&
-            programmaticTargetPage == null
+            !authorPagerState.isScrollInProgress
         ) {
             authorPagerState.scrollToPage(selectedAuthorIndex)
         }
-    }
-
-    LaunchedEffect(desiredAuthorKey, authorTapSeq) {
-        val targetIndex = authorKeys.indexOf(desiredAuthorKey)
-        if (targetIndex in 0 until authorPagerState.pageCount &&
-            (authorPagerState.targetPage != targetIndex ||
-                authorPagerState.currentPage != targetIndex ||
-                authorPagerState.isScrollInProgress)
-        ) {
-            programmaticTargetPage = targetIndex
-            try {
-                authorPagerState.slideToPage(targetIndex)
-            } finally {
-                if (programmaticTargetPage == targetIndex) {
-                    programmaticTargetPage = null
-                }
-                if (pendingTapAuthorKey == desiredAuthorKey) {
-                    pendingTapAuthorKey = null
-                }
-            }
-        } else {
-            if (programmaticTargetPage == targetIndex) {
-                programmaticTargetPage = null
-            }
-            if (pendingTapAuthorKey == desiredAuthorKey) {
-                pendingTapAuthorKey = null
-            }
-        }
-    }
-
-    LaunchedEffect(authorPagerState) {
-        snapshotFlow { authorPagerState.isScrollInProgress to authorPagerState.settledPage }
-            .distinctUntilChanged()
-            .collect { (scrolling, settled) ->
-                val currentSelectedIndex = latestState.authorSections
-                    .indexOfFirst { it.sectionKey == latestState.selectedAuthorKey }
-                if (shouldEmitPagerSettledPage(
-                        isScrollInProgress = scrolling,
-                        settledPage = settled,
-                        selectedIndex = currentSelectedIndex,
-                        programmaticTargetPage = programmaticTargetPage,
-                    )
-                ) {
-                    val settledAuthor = latestState.authorSections.getOrNull(settled)
-                    if (settledAuthor != null && settledAuthor.sectionKey != latestState.selectedAuthorKey) {
-                        latestOnSelectAuthor(settledAuthor.sectionKey)
-                    }
-                }
-            }
     }
 
     LaunchedEffect(authorPagerState) {
@@ -292,178 +257,179 @@ internal fun FollowingScreenContent(
             }
     }
 
-    SharedTransitionLayout(modifier = Modifier.fillMaxSize()) {
-        AnimatedContent(
-            targetState = state.expandedCollection,
-            contentKey = { it?.transitionKey ?: "__home_feed__" },
-            transitionSpec = {
-                if (targetState != null) {
-                    val enter = fadeIn(tween(SmdafMotion.StandardFadeInMillis, easing = FastOutSlowInEasing))
-                    val exit = fadeOut(tween(SmdafMotion.StandardFadeOutMillis, easing = FastOutSlowInEasing)) +
-                        scaleOut(
-                            targetScale = 0.98f,
-                            animationSpec = tween(SmdafMotion.StandardFadeInMillis, easing = FastOutSlowInEasing),
-                        )
-                    enter.togetherWith(exit).apply {
-                        targetContentZIndex = 2f
-                    }
-                } else {
-                    val enter = fadeIn(tween(SmdafMotion.StandardFadeInMillis, easing = FastOutSlowInEasing)) +
-                        scaleIn(
-                            initialScale = 0.98f,
-                            animationSpec = tween(SmdafMotion.StandardFadeInMillis, easing = FastOutSlowInEasing),
-                        )
-                    val exit = fadeOut(tween(SmdafMotion.StandardFadeOutMillis, easing = FastOutSlowInEasing))
-                    enter.togetherWith(exit).apply {
-                        targetContentZIndex = 0f
-                    }
+    val motion = LocalSmdafDesignTokens.current.motion
+
+    AnimatedContent(
+        targetState = state.expandedCollection,
+        contentKey = { it?.transitionKey ?: "__home_feed__" },
+        transitionSpec = {
+            if (targetState != null) {
+                val enter = fadeIn(tween(motion.standardFadeInMillis, easing = FastOutSlowInEasing))
+                val exit = fadeOut(tween(motion.standardFadeOutMillis, easing = FastOutSlowInEasing)) +
+                    scaleOut(
+                        targetScale = 0.98f,
+                        animationSpec = tween(motion.standardFadeInMillis, easing = FastOutSlowInEasing),
+                    )
+                enter.togetherWith(exit).apply {
+                    targetContentZIndex = 2f
                 }
-            },
-            label = "home-collection-expand",
-        ) { expanded ->
-            if (expanded == null) {
-                HomeFeedContent(
-                    sharedTransitionScope = this@SharedTransitionLayout,
-                    animatedVisibilityScope = this@AnimatedContent,
-                    state = state,
-                    authorRowState = authorRowState,
-                    authorPagerState = authorPagerState,
-                    programmaticTargetPage = programmaticTargetPage,
-                    contentPadding = contentPadding,
-                    coverWidth = coverWidth,
-                    coverHeight = coverHeight,
-                    onRefresh = {
-                        lastTriggeredAuthorCount = -1
-                        onRefresh()
-                    },
-                    onSelectAuthor = { sectionKey ->
-                        val tappedIndex = latestState.authorSections.indexOfFirst { it.sectionKey == sectionKey }
-                        if (tappedIndex >= 0) {
-                            programmaticTargetPage = tappedIndex
-                        }
-                        pendingTapAuthorKey = sectionKey
-                        authorTapSeq += 1
-                        onSelectAuthor(sectionKey)
-                    },
-                    onLoadMoreAuthorVideos = onLoadMoreAuthorVideos,
-                    onOpenVideo = onOpenVideo,
-                    onOpenCollection = onOpenCollection,
-                    onLogin = onLogin,
-                )
             } else {
-                HomeCollectionOverlay(
-                    sharedTransitionScope = this@SharedTransitionLayout,
-                    animatedVisibilityScope = this@AnimatedContent,
-                    expanded = expanded,
-                    coverWidth = coverWidth,
-                    coverHeight = coverHeight,
-                    onClose = onCloseCollection,
-                    onLoadMore = onLoadMoreExpandedCollection,
-                    onOpenItem = { item -> onOpenExpandedItem(expanded, item) },
-                )
+                val enter = fadeIn(tween(motion.standardFadeInMillis, easing = FastOutSlowInEasing)) +
+                    scaleIn(
+                        initialScale = 0.98f,
+                        animationSpec = tween(motion.standardFadeInMillis, easing = FastOutSlowInEasing),
+                    )
+                val exit = fadeOut(tween(motion.standardFadeOutMillis, easing = FastOutSlowInEasing))
+                enter.togetherWith(exit).apply {
+                    targetContentZIndex = 0f
+                }
             }
+        },
+        modifier = Modifier.fillMaxSize(),
+        label = "home-collection-expand",
+    ) { expanded ->
+        if (expanded == null) {
+            HomeFeedContent(
+                state = state,
+                authorRowState = authorRowState,
+                authorPagerState = authorPagerState,
+                contentPadding = contentPadding,
+                coverWidth = coverWidth,
+                coverHeight = coverHeight,
+                onRefresh = {
+                    lastTriggeredAuthorCount = -1
+                    onRefresh()
+                },
+                onSelectAuthor = onSelectAuthor,
+                onPageSettled = { settled ->
+                    val settledAuthor = latestState.authorSections.getOrNull(settled)
+                    if (settledAuthor != null && settledAuthor.sectionKey != latestState.selectedAuthorKey) {
+                        latestOnSelectAuthor(settledAuthor.sectionKey)
+                    }
+                },
+                onLoadMoreAuthorVideos = onLoadMoreAuthorVideos,
+                onOpenVideo = onOpenVideo,
+                onOpenCollection = onOpenCollection,
+                onLogin = onLogin,
+            )
+        } else {
+            HomeCollectionOverlay(
+                expanded = expanded,
+                coverWidth = coverWidth,
+                coverHeight = coverHeight,
+                onClose = onCloseCollection,
+                onLoadMore = onLoadMoreExpandedCollection,
+                onOpenItem = { item -> onOpenExpandedItem(expanded, item) },
+            )
         }
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun HomeFeedContent(
-    sharedTransitionScope: SharedTransitionScope,
-    animatedVisibilityScope: AnimatedVisibilityScope,
     state: HomeUiState,
     authorRowState: LazyListState,
     authorPagerState: PagerState,
-    programmaticTargetPage: Int?,
     contentPadding: PaddingValues,
     coverWidth: Dp,
     coverHeight: Dp,
     onRefresh: () -> Unit,
     onSelectAuthor: (String) -> Unit,
+    onPageSettled: (Int) -> Unit,
     onLoadMoreAuthorVideos: (Long) -> Unit,
     onOpenVideo: (String, String) -> Unit,
     onOpenCollection: (com.smdaf.app.domain.SubscriptionVideo, AuthorCollectionSummary) -> Unit,
     onLogin: () -> Unit,
 ) {
-    val hazeState = rememberHazeState()
-    val density = LocalDensity.current
-    val statusBarTop = WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
-        .asPaddingValues()
-        .calculateTopPadding()
-    val bottomSafeInset = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
-        .asPaddingValues()
-        .calculateBottomPadding()
-    val pageListStates = remember { mutableStateMapOf<String, LazyListState>() }
-    var topBarHeightPx by rememberSaveable { mutableIntStateOf(0) }
+    val scope = rememberCoroutineScope()
     val showAuthorStrip = state.loggedIn && state.authorSections.isNotEmpty()
-    val topBarHeightDp = when {
-        !showAuthorStrip -> statusBarTop
-        topBarHeightPx > 0 -> with(density) { topBarHeightPx.toDp() }
-        else -> statusBarTop + 88.dp
-    }
-
     val activeAuthorIndex = if (state.authorSections.isNotEmpty()) {
-        (programmaticTargetPage ?: authorPagerState.targetPage)
-            .coerceIn(0, state.authorSections.lastIndex)
+        authorPagerState.targetPage.coerceIn(0, state.authorSections.lastIndex)
     } else {
         -1
     }
     val activeAuthor = state.authorSections.getOrNull(activeAuthorIndex) ?: state.selectedAuthor
     val activeAuthorKey = activeAuthor?.sectionKey
 
-    LaunchedEffect(state.selectedAuthorKey) {
-        val targetIndex = state.authorSections.indexOfFirst { it.sectionKey == state.selectedAuthorKey }
-        if (targetIndex !in state.authorSections.indices || authorRowState.isScrollInProgress) {
+    LaunchedEffect(activeAuthorIndex) {
+        if (activeAuthorIndex !in state.authorSections.indices || authorRowState.isScrollInProgress) {
             return@LaunchedEffect
         }
         val info = authorRowState.layoutInfo
-        val viewportStart = info.viewportStartOffset
-        val viewportEnd = info.viewportEndOffset
-        val visible = info.visibleItemsInfo.firstOrNull { it.index == targetIndex }
-        val needsScroll = visible == null ||
-            visible.offset < viewportStart + 16 ||
-            visible.offset + visible.size > viewportEnd - 16
-        if (needsScroll) {
-            val leadOffset = -((viewportEnd - viewportStart) / 3).coerceAtLeast(0)
-            authorRowState.animateScrollToItem(targetIndex, scrollOffset = leadOffset)
+        if (info.totalItemsCount == 0 || info.visibleItemsInfo.isEmpty()) {
+            return@LaunchedEffect
+        }
+        val visible = info.visibleItemsInfo.firstOrNull { it.index == activeAuthorIndex }
+        val action = computeStripRevealAction(
+            itemOffset = visible?.offset,
+            itemSize = visible?.size ?: 0,
+            viewportStart = info.viewportStartOffset,
+            viewportEnd = info.viewportEndOffset,
+        )
+        when (action.mode) {
+            StripRevealMode.NONE -> Unit
+            StripRevealMode.SCROLL_BY -> authorRowState.scrollBy(action.deltaPx)
+            StripRevealMode.ANIMATE_TO_ITEM -> authorRowState.animateScrollToItem(activeAuthorIndex)
         }
     }
 
-    val headerFrostedTarget by remember(activeAuthorKey) {
-        derivedStateOf {
-            val listState = activeAuthorKey?.let { pageListStates[it] } ?: return@derivedStateOf 0f
-            if (listState.firstVisibleItemIndex > 0) 1f
-            else (listState.firstVisibleItemScrollOffset / 32f).coerceIn(0f, 1f)
-        }
-    }
-    val headerFrosted by animateFloatAsState(
-        targetValue = headerFrostedTarget,
-        animationSpec = tween(durationMillis = SmdafMotion.QuickFadeMillis),
-        label = "home-top-frosted",
-    )
+    val bottomPadding = contentPadding.calculateBottomPadding() + 28.dp
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
-        SmdafPullToRefreshBox(
-            isRefreshing = state.refreshing && state.authorSections.isNotEmpty(),
-            onRefresh = onRefresh,
-            hazeState = hazeState,
-            topIndicatorPadding = topBarHeightDp,
+        if (showAuthorStrip) {
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .windowInsetsPadding(
+                            WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                        ),
+                ) {
+                    AuthorAvatarStrip(
+                        authors = state.authorSections,
+                        selectedKey = activeAuthorKey,
+                        listState = authorRowState,
+                        loadingMore = state.loadingMoreFollowing,
+                        onSelect = { index, sectionKey ->
+                            onSelectAuthor(sectionKey)
+                            scope.launch {
+                                authorPagerState.switchToPage(index)
+                            }
+                        },
+                    )
+                    HorizontalDivider(
+                        thickness = 0.5.dp,
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                    )
+                }
+            }
+        }
+
+        val contentInsets = if (showAuthorStrip) {
+            WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)
+        } else {
+            WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+        }
+
+        Box(
             modifier = Modifier
-                .fillMaxSize()
-                .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
+                .weight(1f)
+                .fillMaxWidth()
+                .windowInsetsPadding(contentInsets),
         ) {
-            val bottomPadding = contentPadding.calculateBottomPadding() + bottomSafeInset + 28.dp
             when {
                 state.checkingAccount || (state.authorSections.isEmpty() && state.refreshing) -> {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .hazeSource(state = hazeState)
-                            .padding(top = topBarHeightDp, bottom = bottomPadding),
+                            .padding(bottom = bottomPadding),
                         contentAlignment = Alignment.Center,
                     ) {
                         CircularProgressIndicator(strokeWidth = 2.5.dp)
@@ -473,8 +439,7 @@ private fun HomeFeedContent(
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .hazeSource(state = hazeState)
-                            .padding(top = topBarHeightDp + 24.dp, bottom = bottomPadding),
+                            .padding(top = 24.dp, bottom = bottomPadding),
                     ) {
                         EmptyCanvas(
                             title = "登录 B 站",
@@ -487,11 +452,10 @@ private fun HomeFeedContent(
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
-                            .hazeSource(state = hazeState)
                             .padding(
                                 start = 16.dp,
                                 end = 16.dp,
-                                top = topBarHeightDp + 24.dp,
+                                top = 24.dp,
                                 bottom = bottomPadding,
                             ),
                     ) {
@@ -508,18 +472,16 @@ private fun HomeFeedContent(
                     }
                 }
                 else -> {
-                    SmdafHorizontalPager(
-                        state = authorPagerState,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .hazeSource(state = hazeState),
-                        isProgrammaticScroll = programmaticTargetPage != null,
+                    SlideTabPager(
+                        pagerState = authorPagerState,
+                        onPageSettled = onPageSettled,
+                        modifier = Modifier.fillMaxSize(),
                         beyondViewportPageCount = 1,
                         key = { index ->
                             state.authorSections.getOrNull(index)?.sectionKey ?: "empty-$index"
                         },
                     ) { page ->
-                        val author = state.authorSections.getOrNull(page) ?: return@SmdafHorizontalPager
+                        val author = state.authorSections.getOrNull(page) ?: return@SlideTabPager
                         val entries = state.entriesByAuthorKey[author.sectionKey]
                             ?: if (author.sectionKey == state.selectedAuthorKey) {
                                 state.selectedAuthorEntries
@@ -527,23 +489,13 @@ private fun HomeFeedContent(
                                 author.videos.map { HomeVideoEntry(video = it) }
                             }
                         AuthorVideosPage(
-                            sharedTransitionScope = sharedTransitionScope,
-                            animatedVisibilityScope = animatedVisibilityScope,
                             author = author,
                             entries = entries,
                             homeError = state.error,
-                            topPadding = topBarHeightDp + 12.dp,
+                            isRefreshing = state.refreshing && state.authorSections.isNotEmpty(),
                             bottomPadding = bottomPadding,
                             coverWidth = coverWidth,
                             coverHeight = coverHeight,
-                            onRegisterListState = { listState ->
-                                pageListStates[author.sectionKey] = listState
-                            },
-                            onUnregisterListState = { listState ->
-                                if (pageListStates[author.sectionKey] === listState) {
-                                    pageListStates.remove(author.sectionKey)
-                                }
-                            },
                             onRefresh = onRefresh,
                             onLoadMoreAuthorVideos = onLoadMoreAuthorVideos,
                             onOpenVideo = onOpenVideo,
@@ -553,87 +505,44 @@ private fun HomeFeedContent(
                 }
             }
         }
-
-        if (showAuthorStrip) {
-            SmdafFrostedTopBar(
-                hazeState = hazeState,
-                frostedFraction = headerFrosted,
-                modifier = Modifier
-                    .align(Alignment.TopCenter)
-                    .onSizeChanged { topBarHeightPx = it.height },
-            ) {
-                AuthorAvatarStrip(
-                    authors = state.authorSections,
-                    selectedKey = activeAuthorKey,
-                    listState = authorRowState,
-                    loadingMore = state.loadingMoreFollowing,
-                    onSelect = onSelectAuthor,
-                )
-            }
-        }
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun AuthorVideosPage(
-    sharedTransitionScope: SharedTransitionScope,
-    animatedVisibilityScope: AnimatedVisibilityScope,
     author: FollowingAuthorSection,
     entries: List<HomeVideoEntry>,
     homeError: String?,
-    topPadding: Dp,
+    isRefreshing: Boolean,
     bottomPadding: Dp,
     coverWidth: Dp,
     coverHeight: Dp,
-    onRegisterListState: (LazyListState) -> Unit,
-    onUnregisterListState: (LazyListState) -> Unit,
     onRefresh: () -> Unit,
     onLoadMoreAuthorVideos: (Long) -> Unit,
     onOpenVideo: (String, String) -> Unit,
     onOpenCollection: (com.smdaf.app.domain.SubscriptionVideo, AuthorCollectionSummary) -> Unit,
 ) {
     val videoListState = rememberLazyListState()
-    val latestAuthor by rememberUpdatedState(author)
-
-    DisposableEffect(author.sectionKey, videoListState) {
-        onRegisterListState(videoListState)
-        onDispose { onUnregisterListState(videoListState) }
-    }
-
-    LaunchedEffect(videoListState, author.sectionKey) {
-        snapshotFlow {
-            val current = latestAuthor
-            val info = videoListState.layoutInfo
-            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            val total = info.totalItemsCount
-            current.mid > 0L &&
-                current.hasMore &&
-                !current.loadingMore &&
-                current.error == null &&
-                total > 0 &&
-                lastVisible >= total - 4
-        }
-            .distinctUntilChanged()
-            .filter { it }
-            .collect {
-                onLoadMoreAuthorVideos(latestAuthor.mid)
-            }
-    }
-
     val awaitingInitialFetch = author.mid > 0L &&
         author.hasMore &&
         author.nextPage == 1 &&
         author.error == null
 
-    LazyColumn(
+    SmdafVerticalFeedList(
         state = videoListState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(
-            top = topPadding,
+            top = 12.dp,
             bottom = bottomPadding,
         ),
         verticalArrangement = Arrangement.spacedBy(28.dp),
+        isRefreshing = isRefreshing,
+        onRefresh = onRefresh,
+        loadMoreEnabled = author.mid > 0L &&
+            author.hasMore &&
+            !author.loadingMore &&
+            author.error == null,
+        onLoadMore = { onLoadMoreAuthorVideos(author.mid) },
     ) {
         if (homeError != null) {
             item(key = "home-error", contentType = "error") {
@@ -678,8 +587,6 @@ private fun AuthorVideosPage(
                     },
                 ) { entry ->
                     AuthorVideoEntryBlock(
-                        sharedTransitionScope = sharedTransitionScope,
-                        animatedVisibilityScope = animatedVisibilityScope,
                         entry = entry,
                         coverWidth = coverWidth,
                         coverHeight = coverHeight,
@@ -714,60 +621,39 @@ private fun AuthorAvatarStrip(
     selectedKey: String?,
     listState: LazyListState,
     loadingMore: Boolean,
-    onSelect: (String) -> Unit,
+    onSelect: (Int, String) -> Unit,
 ) {
-    // 消费头像栏横向边界残余滑动，防止快速划动头像条时误切外层主页 Tab
-    val consumeHorizontalOverscroll = remember {
-        object : NestedScrollConnection {
-            override fun onPostScroll(
-                consumed: Offset,
-                available: Offset,
-                source: NestedScrollSource,
-            ): Offset = Offset(available.x, 0f)
-
-            override suspend fun onPostFling(
-                consumed: Velocity,
-                available: Velocity,
-            ): Velocity = Velocity(available.x, 0f)
+    LazyRow(
+        state = listState,
+        modifier = Modifier.fillMaxWidth(),
+        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
+        horizontalArrangement = Arrangement.Start,
+        verticalAlignment = Alignment.Top,
+    ) {
+        itemsIndexed(
+            items = authors,
+            key = { _, author -> author.sectionKey },
+            contentType = { _, _ -> "author-avatar" },
+        ) { index, author ->
+            val selected = author.sectionKey == selectedKey
+            AuthorAvatarItem(
+                author = author,
+                selected = selected,
+                onClick = { onSelect(index, author.sectionKey) },
+            )
         }
-    }
-
-    // 关闭 Android 12+ StretchOverscrollEffect，避免横向边界拉伸导致头像绘制与命中区域错位
-    CompositionLocalProvider(LocalOverscrollFactory provides null) {
-        LazyRow(
-            state = listState,
-            modifier = Modifier
-                .fillMaxWidth()
-                .nestedScroll(consumeHorizontalOverscroll),
-            contentPadding = PaddingValues(horizontal = 8.dp, vertical = 10.dp),
-            horizontalArrangement = Arrangement.Start,
-            verticalAlignment = Alignment.Top,
-        ) {
-            items(
-                items = authors,
-                key = { it.sectionKey },
-                contentType = { "author-avatar" },
-            ) { author ->
-                val selected = author.sectionKey == selectedKey
-                AuthorAvatarItem(
-                    author = author,
-                    selected = selected,
-                    onClick = { onSelect(author.sectionKey) },
-                )
-            }
-            if (loadingMore) {
-                item(key = "authors-loading-more") {
-                    Box(
-                        modifier = Modifier
-                            .height(54.dp)
-                            .padding(horizontal = 8.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(
-                            modifier = Modifier.size(16.dp),
-                            strokeWidth = 1.8.dp,
-                        )
-                    }
+        if (loadingMore) {
+            item(key = "authors-loading-more") {
+                Box(
+                    modifier = Modifier
+                        .height(54.dp)
+                        .padding(horizontal = 8.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(16.dp),
+                        strokeWidth = 1.8.dp,
+                    )
                 }
             }
         }
@@ -780,14 +666,15 @@ private fun AuthorAvatarItem(
     selected: Boolean,
     onClick: () -> Unit,
 ) {
+    val motion = LocalSmdafDesignTokens.current.motion
     val scale by animateFloatAsState(
         targetValue = if (selected) 1.05f else 0.98f,
-        animationSpec = SmdafMotion.quickSpatialSpring(),
+        animationSpec = motion.quickSpatialSpring(),
         label = "avatar-scale",
     )
     val contentAlpha by animateFloatAsState(
         targetValue = if (selected) 1f else UNSELECTED_AUTHOR_ALPHA,
-        animationSpec = tween(durationMillis = SmdafMotion.QuickFadeMillis),
+        animationSpec = tween(durationMillis = motion.quickFadeMillis),
         label = "avatar-alpha",
     )
     val ringColor = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent
@@ -834,11 +721,8 @@ private fun AuthorAvatarItem(
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun AuthorVideoEntryBlock(
-    sharedTransitionScope: SharedTransitionScope,
-    animatedVisibilityScope: AnimatedVisibilityScope,
     entry: HomeVideoEntry,
     coverWidth: Dp,
     coverHeight: Dp,
@@ -846,7 +730,7 @@ private fun AuthorVideoEntryBlock(
     onOpenCollection: (AuthorCollectionSummary) -> Unit,
 ) {
     val video = entry.video
-    val coverShape = remember { SmdafSquircleShape(14.dp) }
+    val coverShape = RoundedCornerShape(14.dp)
 
     Column(
         modifier = Modifier
@@ -856,11 +740,8 @@ private fun AuthorVideoEntryBlock(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onOpenVideo,
-                ),
+                .clip(coverShape)
+                .clickable(onClick = onOpenVideo),
         ) {
             Box(
                 modifier = Modifier
@@ -912,9 +793,6 @@ private fun AuthorVideoEntryBlock(
         if (collection != null) {
             Spacer(Modifier.height(12.dp))
             AttachedCollectionPlaylist(
-                sharedTransitionScope = sharedTransitionScope,
-                animatedVisibilityScope = animatedVisibilityScope,
-                transitionKey = entry.playlistTransitionKey,
                 collection = collection,
                 previewVideos = entry.collectionPreviewVideos,
                 onClick = { onOpenCollection(collection) },
@@ -923,38 +801,21 @@ private fun AuthorVideoEntryBlock(
     }
 }
 
-@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun AttachedCollectionPlaylist(
-    sharedTransitionScope: SharedTransitionScope,
-    animatedVisibilityScope: AnimatedVisibilityScope,
-    transitionKey: String,
     collection: AuthorCollectionSummary,
     previewVideos: List<PlaylistItem>,
     onClick: () -> Unit,
 ) {
-    val thumbShape = remember { SmdafSquircleShape(8.dp) }
+    val thumbShape = RoundedCornerShape(8.dp)
     val shownPreviews = remember(previewVideos) { previewVideos.take(4) }
 
-    val containerModifier = with(sharedTransitionScope) {
-        Modifier
+    Column(
+        modifier = Modifier
             .fillMaxWidth()
-            .sharedBounds(
-                sharedContentState = rememberSharedContentState("playlist-container-$transitionKey"),
-                animatedVisibilityScope = animatedVisibilityScope,
-                enter = fadeIn(tween(SmdafMotion.StandardFadeInMillis, easing = FastOutSlowInEasing)),
-                exit = fadeOut(tween(SmdafMotion.StandardFadeOutMillis, easing = FastOutSlowInEasing)),
-                boundsTransform = SmdafMotion.WalletBoundsTransform,
-                resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
-            )
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClick,
-            )
-    }
-
-    Column(modifier = containerModifier) {
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick),
+    ) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -1000,28 +861,14 @@ private fun AttachedCollectionPlaylist(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                shownPreviews.forEachIndexed { index, item ->
-                    val thumbModifier = if (index == 0) {
-                        with(sharedTransitionScope) {
-                            Modifier
-                                .weight(1f)
-                                .aspectRatio(16f / 9f)
-                                .sharedElement(
-                                    sharedContentState = rememberSharedContentState("playlist-cover-$transitionKey"),
-                                    animatedVisibilityScope = animatedVisibilityScope,
-                                    boundsTransform = SmdafMotion.WalletBoundsTransform,
-                                )
-                                .clip(thumbShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant)
-                        }
-                    } else {
-                        Modifier
+                shownPreviews.forEach { item ->
+                    Box(
+                        modifier = Modifier
                             .weight(1f)
                             .aspectRatio(16f / 9f)
                             .clip(thumbShape)
-                            .background(MaterialTheme.colorScheme.surfaceVariant)
-                    }
-                    Box(modifier = thumbModifier) {
+                            .background(MaterialTheme.colorScheme.surfaceVariant),
+                    ) {
                         SizedAsyncImage(
                             url = item.coverUrl,
                             widthDp = 96.dp,
@@ -1041,7 +888,7 @@ private fun AttachedCollectionPlaylist(
 
 @Composable
 private fun FramelessVideoSkeleton(modifier: Modifier = Modifier) {
-    val coverShape = remember { SmdafSquircleShape(14.dp) }
+    val coverShape = RoundedCornerShape(14.dp)
     Column(modifier = modifier.fillMaxWidth()) {
         SmdafShimmerBox(
             shape = coverShape,

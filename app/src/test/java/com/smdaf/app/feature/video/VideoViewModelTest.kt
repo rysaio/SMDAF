@@ -499,15 +499,17 @@ class VideoViewModelTest {
         )
 
         val started = store.startPlaylist(playlist, startIndex = 1)
+        assertTrue(store.activePlaylist.value?.reverseOrder == true)
         assertEquals("BV1B", started?.bvid)
-        assertEquals("BV1C", store.advanceNext()?.bvid)
+        // 默认倒序（C -> B -> A）：下一集为 A，上一集为 C
+        assertEquals("BV1A", store.advanceNext()?.bvid)
         assertEquals("BV1B", store.movePrevious()?.bvid)
 
-        // 倒序后仍锚定当前播放的 BV1B（在倒序列表中仍为 index 1）
+        // 切回正序后仍锚定当前播放的 BV1B（在正序列表中仍为 index 1）
         store.toggleReverseOrder()
-        assertTrue(store.activePlaylist.value?.reverseOrder == true)
+        assertFalse(store.activePlaylist.value?.reverseOrder == true)
         assertEquals("BV1B", store.activePlaylist.value?.currentItem()?.bvid)
-        assertEquals("BV1A", store.advanceNext()?.bvid)
+        assertEquals("BV1C", store.advanceNext()?.bvid)
 
         // 打开队列外视频会自动清理队列
         store.syncStandaloneOpen("BV1OUTSIDE")
@@ -681,7 +683,10 @@ class VideoViewModelTest {
 
         val activated = viewModel.activateSeasonPlaylist()
         assertEquals("season-77", activated?.id)
-        assertEquals(1, activated?.currentIndex)
+        assertTrue(activated?.reverseOrder == true)
+        // 倒序后 BV1TEST（原末位）对齐到 index 0
+        assertEquals(0, activated?.currentIndex)
+        assertEquals("BV1TEST", activated?.currentItem()?.bvid)
         assertEquals("season-77", viewModel.state.value.activePlaylist?.id)
         assertEquals("season-77", queueStore.activePlaylist.value?.id)
 

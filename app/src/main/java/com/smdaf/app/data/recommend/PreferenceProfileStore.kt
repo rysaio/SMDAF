@@ -1,7 +1,9 @@
 package com.smdaf.app.data.recommend
 
 import android.content.Context
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
 import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.smdaf.app.domain.TopicBoostRule
@@ -10,14 +12,16 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import kotlinx.serialization.json.Json
 
-private val Context.recommendPrefsDataStore by preferencesDataStore(name = "smdaf_recommend_prefs")
+private val Context.recommendPrefsDataStore by preferencesDataStore(
+    name = "smdaf_recommend_prefs",
+    corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
+)
 
 /** 推荐偏好、喜好主播与测试种子配置持久化仓库。 */
-class PreferenceProfileStore(private val context: Context) {
-    private val json = Json {
-        ignoreUnknownKeys = true
-        encodeDefaults = true
-    }
+class PreferenceProfileStore(
+    private val context: Context,
+    private val json: Json = DefaultJson,
+) {
 
     val config: Flow<UserPreferenceConfig> = context.recommendPrefsDataStore.data.map { prefs ->
         val raw = prefs[CONFIG_V1] ?: return@map UserPreferenceConfig()
@@ -128,5 +132,9 @@ class PreferenceProfileStore(private val context: Context) {
         const val MAX_SEEDS = 12
         const val MAX_FAVORITE_CREATORS = 30
         val CONFIG_V1 = stringPreferencesKey("recommend_config_v1")
+        val DefaultJson = Json {
+            ignoreUnknownKeys = true
+            encodeDefaults = true
+        }
     }
 }

@@ -5,6 +5,7 @@ param(
     [switch]$Compile,
     [switch]$Lint,
     [switch]$Apk,
+    [switch]$SkipTests,
     [switch]$Online,
     [switch]$List,
     [string]$GradlePath,
@@ -93,7 +94,7 @@ $requestedScopes = @(
         Where-Object { $_ }
 ) | Select-Object -Unique
 
-if ($requestedScopes.Count -eq 0) {
+if (-not $SkipTests -and $requestedScopes.Count -eq 0) {
     Write-Error "请指定至少一个 Scope，或使用 -List 查看可用列表。示例：.\scripts\test\scope.ps1 video"
 }
 
@@ -133,10 +134,14 @@ if ($Lint) {
 if ($Apk) {
     $buildArguments.Add(':app:assembleDebug')
 }
-$buildArguments.Add(':app:testDebugUnitTest')
-foreach ($pattern in $testFilters) {
-    $buildArguments.Add('--tests')
-    $buildArguments.Add($pattern)
+if (-not $SkipTests) {
+    $buildArguments.Add(':app:testDebugUnitTest')
+    foreach ($pattern in $testFilters) {
+        $buildArguments.Add('--tests')
+        $buildArguments.Add($pattern)
+    }
+} elseif (-not $Compile -and -not $Lint -and -not $Apk) {
+    Write-Error '使用 -SkipTests 时请至少指定 -Compile、-Lint 或 -Apk 之一。'
 }
 $buildArguments.Add('--console=plain')
 if (-not $Online) {
@@ -146,8 +151,14 @@ foreach ($extra in $GradleArguments) {
     $buildArguments.Add($extra)
 }
 
-Write-Output "[scope.ps1] Scope: $($requestedScopes -join ', ')"
-Write-Output "[scope.ps1] Filters: $($testFilters -join ', ')"
+if ($requestedScopes.Count -gt 0) {
+    Write-Output "[scope.ps1] Scope: $($requestedScopes -join ', ')"
+}
+if ($SkipTests) {
+    Write-Output '[scope.ps1] Filters: (skipped)'
+} else {
+    Write-Output "[scope.ps1] Filters: $($testFilters -join ', ')"
+}
 
 & $GradlePath @buildArguments
 if ($LASTEXITCODE -ne 0) {

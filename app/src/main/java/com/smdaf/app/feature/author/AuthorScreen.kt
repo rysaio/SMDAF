@@ -34,10 +34,6 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -94,10 +90,9 @@ import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.components.SlideTabPager
 import com.smdaf.app.ui.components.VideoDurationBadge
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
+import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafFlatCard
 import com.smdaf.app.ui.designsystem.SmdafIcons
-import com.smdaf.app.ui.designsystem.SmdafMotion
-import com.smdaf.app.ui.designsystem.SmdafSquircleShape
 import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
 import kotlin.math.roundToInt
@@ -180,7 +175,7 @@ fun AuthorScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            imageVector = SmdafIcons.Back,
                             contentDescription = "返回",
                         )
                     }
@@ -291,7 +286,6 @@ fun AuthorScreen(
 
                     SlideTabPager(
                         pagerState = pagerState,
-                        selectedIndex = selectedIndex,
                         onPageSettled = { page ->
                             val tab = when (page) {
                                 0 -> AuthorTab.VIDEOS
@@ -468,10 +462,7 @@ private fun AuthorCollectionsTab(
                 )
             }
             state.collectionsLoaded && state.collections.isEmpty() -> item(key = "collections-empty") {
-                EmptyCanvas(
-                    title = "该 UP 主暂无视频合集或系列",
-                    detail = "可在「视频」页使用顺序播放全部投稿",
-                )
+                EmptyCanvas(title = "暂无合集")
             }
             else -> items(
                 items = state.collections,
@@ -483,10 +474,10 @@ private fun AuthorCollectionsTab(
                 val isLoadingEpisodes = state.loadingCollectionKey == key
 
                 SmdafFlatCard(
-                    shape = SmdafSquircleShape(16.dp),
+                    shape = RoundedCornerShape(16.dp),
                     cornerRadius = 16.dp,
                     modifier = Modifier.animateContentSize(
-                        animationSpec = SmdafMotion.quickSpatialSpring(),
+                        animationSpec = LocalSmdafDesignTokens.current.motion.quickSpatialSpring(),
                     ),
                 ) {
                     Column(
@@ -885,7 +876,7 @@ private fun YouTubeSubscribeButton(
                     exit = fadeOut(tween(100)),
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Check,
+                        imageVector = SmdafIcons.Check,
                         contentDescription = null,
                         tint = contentColor,
                         modifier = Modifier.size(15.dp),
@@ -1060,7 +1051,7 @@ private fun DynamicVideoAttachment(
                     contentScale = ContentScale.Crop,
                 )
                 Icon(
-                    imageVector = Icons.Default.PlayArrow,
+                    imageVector = SmdafIcons.Play,
                     contentDescription = null,
                     tint = Color.White,
                     modifier = Modifier

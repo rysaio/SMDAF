@@ -4,10 +4,10 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,7 +18,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -42,6 +42,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -50,7 +51,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -78,14 +79,12 @@ import com.smdaf.app.navigation.AppRoute
 import com.smdaf.app.ui.components.LocalIsTopRoute
 import com.smdaf.app.ui.components.SlideTabPager
 import com.smdaf.app.ui.components.SmdafPushPopHost
-import com.smdaf.app.ui.designsystem.SmdafGlassStyle
+import com.smdaf.app.ui.components.switchToPage
+import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
-import com.smdaf.app.ui.designsystem.SmdafMotion
-import com.smdaf.app.ui.designsystem.smdafGlassSurface
-import dev.chrisbanes.haze.hazeSource
-import dev.chrisbanes.haze.rememberHazeState
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.launch
 
 private val ROOT_TABS: List<AppRoute> = listOf(
     AppRoute.Following,
@@ -103,15 +102,18 @@ fun SmdafApp(container: AppContainer) {
     val libraryViewModel = rememberLibraryViewModel(container)
     val settingsViewModel = rememberSettingsViewModel(container)
 
-    val openPlaylist: (PlaybackPlaylist, Int) -> Unit = { playlist, startIndex ->
+    val openPlaylistWithAutoPlay: (PlaybackPlaylist, Int, Boolean) -> Unit = { playlist, startIndex, autoPlay ->
         val picked = container.playbackQueue.startPlaylist(playlist, startIndex = startIndex)
         if (picked != null) {
             if (container.navigator.current is AppRoute.Video) {
-                container.navigator.replaceTopVideo(picked.bvid, picked.coverUrl)
+                container.navigator.replaceTopVideo(picked.bvid, picked.coverUrl, autoPlay = autoPlay)
             } else {
-                container.navigator.openVideo(picked.bvid, picked.coverUrl)
+                container.navigator.openVideo(picked.bvid, picked.coverUrl, autoPlay = autoPlay)
             }
         }
+    }
+    val openPlaylist: (PlaybackPlaylist, Int) -> Unit = { playlist, startIndex ->
+        openPlaylistWithAutoPlay(playlist, startIndex, false)
     }
 
     LaunchedEffect(current) {
@@ -130,6 +132,7 @@ fun SmdafApp(container: AppContainer) {
                 bvid = route.bvid,
                 blockedAuthorMid = route.blockedAuthorMid,
                 initialCoverUrl = route.initialCoverUrl,
+                autoPlay = route.autoPlay,
                 onBack = { container.navigator.back() },
                 onOpenAuthor = { mid, name, avatar ->
                     container.navigator.openAuthor(mid, name, avatar)
@@ -137,8 +140,10 @@ fun SmdafApp(container: AppContainer) {
                 onOpenSettings = { container.navigator.push(AppRoute.Settings) },
                 onLogin = container.navigator::openLogin,
                 onOpenVideo = container.navigator::openVideo,
-                onSwitchVideo = container.navigator::replaceTopVideo,
-                onOpenPlaylist = openPlaylist,
+                onSwitchVideo = { bvid, coverUrl, autoPlay ->
+                    container.navigator.replaceTopVideo(bvid, coverUrl, autoPlay = autoPlay)
+                },
+                onOpenPlaylist = openPlaylistWithAutoPlay,
             )
             is AppRoute.Author -> AuthorEntry(
                 container = container,
@@ -239,6 +244,7 @@ private fun RootContent(
         initialPage = selectedIndex,
         pageCount = { ROOT_TABS.size },
     )
+    val scope = rememberCoroutineScope()
     val activeRoute = ROOT_TABS.getOrElse(pagerState.targetPage) { selected }
     val hasExpandedCollection by remember(homeViewModel) {
         homeViewModel.state
@@ -253,7 +259,12 @@ private fun RootContent(
     val isHomeExpanded = activeRoute == AppRoute.Following && hasExpandedCollection
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val rootHazeState = rememberHazeState()
+
+    LaunchedEffect(selectedIndex) {
+        if (pagerState.targetPage != selectedIndex && !pagerState.isScrollInProgress) {
+            pagerState.scrollToPage(selectedIndex)
+        }
+    }
 
     LaunchedEffect(pagerState.targetPage) {
         if (pagerState.targetPage != 1) {
@@ -262,23 +273,36 @@ private fun RootContent(
         }
     }
 
-    val navBottomPadding = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
-    val bottomBarInset = 54.5.dp + navBottomPadding
+    val selectRootTab: (AppRoute) -> Unit = { target ->
+        val targetIndex = ROOT_TABS.indexOf(target)
+        if (targetIndex >= 0) {
+            scope.launch { pagerState.switchToPage(targetIndex) }
+        }
+        container.navigator.selectRoot(target)
+    }
 
-    Box(
+    Column(
         modifier = Modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background),
     ) {
         Box(
             modifier = Modifier
-                .fillMaxSize()
-                .hazeSource(state = rootHazeState),
+                .weight(1f)
+                .fillMaxWidth()
+                .then(
+                    if (!isHomeExpanded) {
+                        Modifier.consumeWindowInsets(
+                            WindowInsets.navigationBars.only(WindowInsetsSides.Bottom),
+                        )
+                    } else {
+                        Modifier
+                    },
+                ),
         ) {
             val isRootTop = LocalIsTopRoute.current
             SlideTabPager(
                 pagerState = pagerState,
-                selectedIndex = selectedIndex,
                 onPageSettled = { page ->
                     val target = ROOT_TABS.getOrNull(page) ?: return@SlideTabPager
                     if (container.navigator.current in ROOT_TABS && container.navigator.current != target) {
@@ -303,7 +327,7 @@ private fun RootContent(
                         ) {
                             HomeEntry(
                                 viewModel = homeViewModel,
-                                contentPadding = PaddingValues(bottom = 55.dp),
+                                contentPadding = PaddingValues(0.dp),
                                 onOpenVideo = container.navigator::openVideo,
                                 onOpenAuthor = { mid, name, avatar ->
                                     container.navigator.openAuthor(mid, name, avatar)
@@ -325,7 +349,7 @@ private fun RootContent(
                         ) {
                             SearchEntry(
                                 viewModel = searchViewModel,
-                                contentPadding = PaddingValues(bottom = bottomBarInset),
+                                contentPadding = PaddingValues(0.dp),
                                 onOpenSearchResults = container.navigator::openSearchResults,
                                 onOpenRecommendLab = container.navigator::openRecommendLab,
                                 onOpenVideo = container.navigator::openVideo,
@@ -346,7 +370,7 @@ private fun RootContent(
                         ) {
                             LibraryEntry(
                                 viewModel = libraryViewModel,
-                                contentPadding = PaddingValues(bottom = bottomBarInset),
+                                contentPadding = PaddingValues(0.dp),
                                 onOpenVideo = container.navigator::openVideo,
                                 onOpenAuthor = container.navigator::openAuthor,
                                 onLogin = container.navigator::openLogin,
@@ -358,24 +382,25 @@ private fun RootContent(
             }
         }
 
+        val motion = LocalSmdafDesignTokens.current.motion
         AnimatedVisibility(
             visible = !isHomeExpanded,
-            enter = fadeIn(tween(SmdafMotion.StandardFadeInMillis, delayMillis = 50, easing = FastOutSlowInEasing)) +
-                slideInVertically(
-                    animationSpec = SmdafMotion.spatialSpring(IntOffset.VisibilityThreshold),
-                ) { it / 2 },
-            exit = fadeOut(tween(SmdafMotion.QuickFadeMillis, easing = FastOutSlowInEasing)) +
-                slideOutVertically(
-                    animationSpec = SmdafMotion.quickSpatialSpring(IntOffset.VisibilityThreshold),
-                ) { it / 2 },
-            modifier = Modifier.align(Alignment.BottomCenter),
+            enter = fadeIn(tween(motion.standardFadeInMillis, easing = FastOutSlowInEasing)) +
+                expandVertically(
+                    expandFrom = Alignment.Top,
+                    animationSpec = motion.spatialSpring(IntSize.VisibilityThreshold),
+                ),
+            exit = fadeOut(tween(motion.quickFadeMillis, easing = FastOutSlowInEasing)) +
+                shrinkVertically(
+                    shrinkTowards = Alignment.Top,
+                    animationSpec = motion.quickSpatialSpring(IntSize.VisibilityThreshold),
+                ),
         ) {
             RootBottomBar(
-                hazeState = rootHazeState,
                 selected = activeRoute,
-                onSelectFollowing = { container.navigator.selectRoot(AppRoute.Following) },
-                onSelectSearch = { container.navigator.selectRoot(AppRoute.Search) },
-                onSelectLibrary = { container.navigator.selectRoot(AppRoute.Library) },
+                onSelectFollowing = { selectRootTab(AppRoute.Following) },
+                onSelectSearch = { selectRootTab(AppRoute.Search) },
+                onSelectLibrary = { selectRootTab(AppRoute.Library) },
             )
         }
     }
@@ -383,57 +408,52 @@ private fun RootContent(
 
 @Composable
 private fun RootBottomBar(
-    hazeState: dev.chrisbanes.haze.HazeState,
     selected: AppRoute,
     onSelectFollowing: () -> Unit,
     onSelectSearch: () -> Unit,
     onSelectLibrary: () -> Unit,
 ) {
-    val glassStyle = if (selected == AppRoute.Following) {
-        SmdafGlassStyle.BottomBarFollowing
-    } else {
-        SmdafGlassStyle.BottomBarDense
-    }
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .smdafGlassSurface(
-                hazeState = hazeState,
-                style = glassStyle,
-            )
-            .windowInsetsPadding(
-                WindowInsets.navigationBars.union(WindowInsets.displayCutout)
-                    .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
-            ),
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.fillMaxWidth(),
     ) {
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
-        )
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(54.dp),
-            verticalAlignment = Alignment.CenterVertically,
+                .windowInsetsPadding(
+                    WindowInsets.navigationBars.union(WindowInsets.displayCutout)
+                        .only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                ),
         ) {
-            CompactBottomNavItem(
-                selected = selected == AppRoute.Following,
-                icon = SmdafIcons.Home,
-                label = "关注",
-                onClick = onSelectFollowing,
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.30f),
             )
-            CompactBottomNavItem(
-                selected = selected == AppRoute.Search,
-                icon = SmdafIcons.Discover,
-                label = "发现",
-                onClick = onSelectSearch,
-            )
-            CompactBottomNavItem(
-                selected = selected == AppRoute.Library,
-                icon = SmdafIcons.Profile,
-                label = "我的",
-                onClick = onSelectLibrary,
-            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(54.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CompactBottomNavItem(
+                    selected = selected == AppRoute.Following,
+                    icon = SmdafIcons.Home,
+                    label = "关注",
+                    onClick = onSelectFollowing,
+                )
+                CompactBottomNavItem(
+                    selected = selected == AppRoute.Search,
+                    icon = SmdafIcons.Discover,
+                    label = "发现",
+                    onClick = onSelectSearch,
+                )
+                CompactBottomNavItem(
+                    selected = selected == AppRoute.Library,
+                    icon = SmdafIcons.Profile,
+                    label = "我的",
+                    onClick = onSelectLibrary,
+                )
+            }
         }
     }
 }

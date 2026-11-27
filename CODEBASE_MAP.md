@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | 进程与宿主 | [SmdafApplication.kt](app/src/main/java/com/smdaf/app/SmdafApplication.kt)、[MainActivity.kt](app/src/main/java/com/smdaf/app/MainActivity.kt) | 初始化 `AppContainer`，挂载 `SmdafTheme` 与 `SmdafApp` |
 | 路由外壳 | [SmdafApp.kt](app/src/main/java/com/smdaf/app/SmdafApp.kt) | 仅做顶层路由分发与底部导航栏，不直接持有业务/UI 细节 |
-| 依赖容器 | [AppContainer.kt](app/src/main/java/com/smdaf/app/di/AppContainer.kt)、[ViewModelFactory.kt](app/src/main/java/com/smdaf/app/di/ViewModelFactory.kt) | 统一装配 OkHttp、CookieManager、API、仓库与会话清理 |
+| 依赖容器 | [AppContainer.kt](app/src/main/java/com/smdaf/app/di/AppContainer.kt)、[ViewModelFactory.kt](app/src/main/java/com/smdaf/app/di/ViewModelFactory.kt) | 统一装配 Room 数据库、OkHttp、CookieManager、API、仓库与会话清理 |
 | 导航栈 | [AppNavigator.kt](app/src/main/java/com/smdaf/app/navigation/AppNavigator.kt) | `AppRoute` 定义与返回栈操作（`Following`/`Search`/`Library`/`Settings`/`Login`/`Video`/`Author`） |
 
 ## 2. 功能模块入口（`feature/*`）
@@ -36,26 +36,29 @@
 | 业务仓库 | `home`/`author` | [FollowingRepository.kt](app/src/main/java/com/smdaf/app/data/feed/FollowingRepository.kt)、[AuthorRepository.kt](app/src/main/java/com/smdaf/app/data/author/AuthorRepository.kt) | 关注动态内存状态/翻页、UP 主资料与首屏投稿/合集缓存 |
 | 队列与推荐 | `video`/`search` | [PlaybackQueueStore.kt](app/src/main/java/com/smdaf/app/data/playlist/PlaybackQueueStore.kt)、[RecommendationEngine.kt](app/src/main/java/com/smdaf/app/data/recommend/RecommendationEngine.kt)、[RecommendationRepository.kt](app/src/main/java/com/smdaf/app/data/recommend/RecommendationRepository.kt)、[PreferenceProfileStore.kt](app/src/main/java/com/smdaf/app/data/recommend/PreferenceProfileStore.kt) | YouTube 播放列表状态、端侧画像与高质量差异化推荐 |
 | 讨论与 AI | `discussion` | [DiscussionService.kt](app/src/main/java/com/smdaf/app/data/comments/DiscussionService.kt)、[AiCommentSummarizer.kt](app/src/main/java/com/smdaf/app/data/ai/AiCommentSummarizer.kt) | 显式评论抓取、过滤与总结 · `CommentQualityFilterTest` · `AiCommentSummarizerTest` |
-| 本地偏好/密钥 | `settings`/`library` | [SettingsStore.kt](app/src/main/java/com/smdaf/app/core/settings/SettingsStore.kt)、[SecretVault.kt](app/src/main/java/com/smdaf/app/core/security/SecretVault.kt)、[LibraryStore.kt](app/src/main/java/com/smdaf/app/data/library/LibraryStore.kt) | DataStore 设置、Keystore AI 密钥、本地历史与收藏 |
+| 本地 Room 数据层 | `library` | [SmdafDatabase.kt](app/src/main/java/com/smdaf/app/data/local/SmdafDatabase.kt)、[SmdafEntities.kt](app/src/main/java/com/smdaf/app/data/local/SmdafEntities.kt)、[LibraryDao.kt](app/src/main/java/com/smdaf/app/data/local/LibraryDao.kt)、[LibraryLocalDataSource.kt](app/src/main/java/com/smdaf/app/data/local/LibraryLocalDataSource.kt)、[LegacyLibraryMigrator.kt](app/src/main/java/com/smdaf/app/data/local/LegacyLibraryMigrator.kt)、[PlaybackProgressDao.kt](app/src/main/java/com/smdaf/app/data/local/PlaybackProgressDao.kt)、[PageStateSnapshotDao.kt](app/src/main/java/com/smdaf/app/data/local/PageStateSnapshotDao.kt) | Room SQLite 数据库（`smdaf.db`，schema 导出至 `app/schemas/`）：片库表、旧 DataStore 一次性迁移及预留的断点续播/页面状态快照 DAO |
+| 本地偏好/密钥/片库 | `settings`/`library` | [SettingsStore.kt](app/src/main/java/com/smdaf/app/core/settings/SettingsStore.kt)、[SecretVault.kt](app/src/main/java/com/smdaf/app/core/security/SecretVault.kt)、[LibraryStore.kt](app/src/main/java/com/smdaf/app/data/library/LibraryStore.kt) | DataStore 设置（带损坏恢复）、Keystore AI 密钥、Room 驱动的本地历史/无限收藏/点赞/搜索记录 |
 
 ## 4. 共享展示与隔离区
 
-- **共享 UI（`ui`）**：[Components.kt](app/src/main/java/com/smdaf/app/ui/components/Components.kt)、[TabPager.kt](app/src/main/java/com/smdaf/app/ui/components/TabPager.kt)、[DisplayRefreshRate.kt](app/src/main/java/com/smdaf/app/ui/DisplayRefreshRate.kt)、[Formatting.kt](app/src/main/java/com/smdaf/app/ui/Formatting.kt)、[Theme.kt](app/src/main/java/com/smdaf/app/ui/theme/Theme.kt) · `UiCoreTest` · `AppNavigatorTest`。
-- **设计系统（`ui/designsystem`）**：[SmdafTokens.kt](app/src/main/java/com/smdaf/app/ui/designsystem/SmdafTokens.kt)、[SmdafMotion.kt](app/src/main/java/com/smdaf/app/ui/designsystem/SmdafMotion.kt)、[SmdafGlass.kt](app/src/main/java/com/smdaf/app/ui/designsystem/SmdafGlass.kt)、[SmdafSurfaces.kt](app/src/main/java/com/smdaf/app/ui/designsystem/SmdafSurfaces.kt)、[SmdafIcons.kt](app/src/main/java/com/smdaf/app/ui/designsystem/SmdafIcons.kt)、[SmdafLottie.kt](app/src/main/java/com/smdaf/app/ui/designsystem/SmdafLottie.kt) · [design-system.md](docs/design/design-system.md)。
+- **共享 UI（`ui`）**：[Components.kt](app/src/main/java/com/smdaf/app/ui/components/Components.kt)、[TabPager.kt](app/src/main/java/com/smdaf/app/ui/components/TabPager.kt)、[VerticalFeedList.kt](app/src/main/java/com/smdaf/app/ui/components/VerticalFeedList.kt)、[DisplayRefreshRate.kt](app/src/main/java/com/smdaf/app/ui/DisplayRefreshRate.kt)、[Formatting.kt](app/src/main/java/com/smdaf/app/ui/Formatting.kt)、[Theme.kt](app/src/main/java/com/smdaf/app/ui/theme/Theme.kt) · `UiCoreTest` · `AppNavigatorTest`。
+- **设计系统（`ui/designsystem`）**：[SmdafTokens.kt](app/src/main/java/com/smdaf/app/ui/designsystem/SmdafTokens.kt)、[SmdafGlass.kt](app/src/main/java/com/smdaf/app/ui/designsystem/SmdafGlass.kt)、[SmdafSurfaces.kt](app/src/main/java/com/smdaf/app/ui/designsystem/SmdafSurfaces.kt)、[SmdafIcons.kt](app/src/main/java/com/smdaf/app/ui/designsystem/SmdafIcons.kt) · [design-system.md](docs/design/design-system.md)。
 - **架构守卫（`boundary`）**：`AgentBoundaryTest`。
 - **休眠 Agent（`agent`）**：[AgentGateway.kt](app/src/main/java/com/smdaf/app/agent/gateway/AgentGateway.kt)、[AgentToolProvider.kt](app/src/main/java/com/smdaf/app/agent/tools/AgentToolProvider.kt)、[integrations/agent-bridge](integrations/agent-bridge/README.md) · `AgentGatewayTest`。
 
-## 5. 分层验证与空间流程
+## 5. 按需构建与空间流程
+
+> 日常小修与连续 Debug **不自动触发编译/打包/推送**，改动先留本地攒批，待阶段汇总或装机验收时再统一执行对应命令。
 
 ```powershell
 # 0. 查看全部可选工作空间 Scope（新任务模型只需关注自己所属 Scope）
 .\scripts\test\scope.ps1 -List
 
-# 1. 单域快速验证（默认离线，仅运行本 Scope 单测）
+# 1. 按需轻量单测（默认离线，仅运行本 Scope JVM 单测，不跑 Lint / APK）
 .\scripts\test\scope.ps1 video
-.\scripts\test\scope.ps1 home,ui -Compile
 
-# 2. 跨模块 / 收尾验证（单测 + Lint + Debug APK）
+# 2. 攒批收尾或装机出包（按需组合 -Apk / -Lint / -SkipTests）
+.\scripts\test\scope.ps1 home,ui -Apk -SkipTests
 .\scripts\test\scope.ps1 video,settings,boundary -Lint -Apk
 
 # 3. 发布 / 全量回归验证（全量 JVM + Lint + Debug/Release + Python 桥接测试）

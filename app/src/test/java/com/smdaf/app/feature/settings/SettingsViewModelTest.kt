@@ -152,6 +152,7 @@ class SettingsViewModelTest {
         viewModel.setNotificationsEnabled(false)
         viewModel.setBackgroundPlayback(true)
         viewModel.setPlayerSingleLoop(true)
+        viewModel.setAutoPlayPlaylistSwitch(false)
         viewModel.setPlayerAspectMode(PlayerAspectMode.FILL)
         advanceUntilIdle()
 
@@ -160,6 +161,7 @@ class SettingsViewModelTest {
         assertFalse(saved.notificationsEnabled)
         assertTrue(saved.backgroundPlayback)
         assertTrue(saved.playerSingleLoop)
+        assertFalse(saved.autoPlayPlaylistSwitch)
         assertEquals(PlayerAspectMode.FILL, saved.playerAspectMode)
     }
 
@@ -208,6 +210,10 @@ class SettingsViewModelTest {
 
         override suspend fun setPlayerSingleLoop(enabled: Boolean) {
             this.settings.value = this.settings.value.copy(playerSingleLoop = enabled)
+        }
+
+        override suspend fun setAutoPlayPlaylistSwitch(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(autoPlayPlaylistSwitch = enabled)
         }
 
         override suspend fun setPlayerAspectMode(mode: PlayerAspectMode) {

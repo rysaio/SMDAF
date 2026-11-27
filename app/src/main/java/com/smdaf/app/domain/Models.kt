@@ -109,6 +109,7 @@ data class SmdafSettings(
     val notificationsEnabled: Boolean = true,
     val backgroundPlayback: Boolean = false,
     val playerSingleLoop: Boolean = false,
+    val autoPlayPlaylistSwitch: Boolean = true,
     val playerAspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
 )
 

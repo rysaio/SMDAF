@@ -43,6 +43,7 @@ data class VideoUiState(
     val favoriteCategory: String = "",
     val availableCategories: List<String> = emptyList(),
     val playerSingleLoop: Boolean = false,
+    val autoPlayPlaylistSwitch: Boolean = true,
     val playerAspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
     val backgroundPlayback: Boolean = false,
     val commentsVisible: Boolean = false,
@@ -75,6 +76,7 @@ class VideoViewModel(
     private val saveFavorite: suspend (LibraryVideo, Boolean) -> Unit = { _, _ -> },
     private val settingsFlow: Flow<SmdafSettings> = emptyFlow(),
     private val saveSingleLoop: suspend (Boolean) -> Unit = {},
+    private val saveAutoPlayPlaylistSwitch: suspend (Boolean) -> Unit = {},
     private val saveAspectMode: suspend (PlayerAspectMode) -> Unit = {},
     private val saveBackgroundPlayback: suspend (Boolean) -> Unit = {},
     private val isLikedFlow: Flow<Boolean> = emptyFlow(),
@@ -148,6 +150,7 @@ class VideoViewModel(
         saveFavorite = { video, enabled -> container.library.setFavorite(video, enabled) },
         settingsFlow = container.settings.settings,
         saveSingleLoop = container.settings::setPlayerSingleLoop,
+        saveAutoPlayPlaylistSwitch = container.settings::setAutoPlayPlaylistSwitch,
         saveAspectMode = container.settings::setPlayerAspectMode,
         saveBackgroundPlayback = container.settings::setBackgroundPlayback,
         isLikedFlow = container.library.isLiked(bvid),
@@ -179,6 +182,8 @@ class VideoViewModel(
 
     private val mutableState = MutableStateFlow(VideoUiState())
     val state: StateFlow<VideoUiState> = mutableState.asStateFlow()
+    val videoBvid: String
+        get() = bvid
     private var loadJob: Job? = null
     private var followJob: Job? = null
     private var recommendJob: Job? = null
@@ -224,6 +229,7 @@ class VideoViewModel(
                 mutableState.update {
                     it.copy(
                         playerSingleLoop = settings.playerSingleLoop,
+                        autoPlayPlaylistSwitch = settings.autoPlayPlaylistSwitch,
                         playerAspectMode = settings.playerAspectMode,
                         backgroundPlayback = settings.backgroundPlayback,
                     )
@@ -244,6 +250,7 @@ class VideoViewModel(
                     favoriteCategory = current.favoriteCategory,
                     availableCategories = current.availableCategories,
                     playerSingleLoop = current.playerSingleLoop,
+                    autoPlayPlaylistSwitch = current.autoPlayPlaylistSwitch,
                     playerAspectMode = current.playerAspectMode,
                     backgroundPlayback = current.backgroundPlayback,
                     activePlaylist = current.activePlaylist,
@@ -362,6 +369,11 @@ class VideoViewModel(
     fun setSingleLoop(enabled: Boolean) {
         mutableState.update { it.copy(playerSingleLoop = enabled) }
         viewModelScope.launch { saveSingleLoop(enabled) }
+    }
+
+    fun setAutoPlayPlaylistSwitch(enabled: Boolean) {
+        mutableState.update { it.copy(autoPlayPlaylistSwitch = enabled) }
+        viewModelScope.launch { saveAutoPlayPlaylistSwitch(enabled) }
     }
 
     fun setAspectMode(mode: PlayerAspectMode) {
@@ -529,15 +541,14 @@ class VideoViewModel(
         val detail = mutableState.value.detail ?: return null
         val season = detail.ugcSeason ?: return null
         if (season.episodes.isEmpty()) return null
-        val startIndex = season.episodes.indexOfFirst { it.bvid == startBvid }.takeIf { it >= 0 } ?: 0
         return PlaybackPlaylist(
             id = "season-${season.seasonId}",
             title = season.title,
-            subtitle = "${detail.creatorName} · UP 主合集",
+            subtitle = detail.creatorName,
             sourceType = PlaylistSourceType.AUTHOR_COLLECTION,
             items = season.episodes,
-            currentIndex = startIndex,
-        )
+            reverseOrder = true,
+        ).jumpTo(startBvid)
     }
 
     fun buildRecommendedMixPlaylist(startBvid: String = bvid): PlaybackPlaylist? {
@@ -565,15 +576,14 @@ class VideoViewModel(
             )
         }
         val merged = (listOf(seedItem) + recItems).distinctBy { it.bvid }
-        val startIndex = merged.indexOfFirst { it.bvid == startBvid }.takeIf { it >= 0 } ?: 0
         return PlaybackPlaylist(
             id = "mix-${detail.bvid}",
-            title = "推荐合集 · ${detail.title.take(16)}",
-            subtitle = "个性化高质量连播 Mix",
+            title = detail.title.take(16),
+            subtitle = detail.creatorName,
             sourceType = PlaylistSourceType.RECOMMENDED_MIX,
             items = merged,
-            currentIndex = startIndex,
-        )
+            reverseOrder = false,
+        ).jumpTo(startBvid)
     }
 
     private fun fetchRecommendations(detail: VideoDetail, forceRefresh: Boolean) {

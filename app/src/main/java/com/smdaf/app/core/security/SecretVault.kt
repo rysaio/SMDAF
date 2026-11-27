@@ -33,6 +33,7 @@ class SecretVault(context: Context) {
         val encoded = prefs.getString(name, null) ?: return null
         return runCatching {
             val packed = Base64.decode(encoded, Base64.NO_WRAP)
+            if (packed.size <= IV_SIZE) return@runCatching null
             val iv = packed.copyOfRange(0, IV_SIZE)
             val encrypted = packed.copyOfRange(IV_SIZE, packed.size)
             val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -41,7 +42,7 @@ class SecretVault(context: Context) {
         }.getOrNull()
     }
 
-    fun has(name: String): Boolean = !prefs.getString(name, null).isNullOrBlank()
+    fun has(name: String): Boolean = !get(name).isNullOrBlank()
 
     fun retainOnly(names: Set<String>) {
         val obsolete = prefs.all.keys - names

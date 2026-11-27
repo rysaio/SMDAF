@@ -1,11 +1,13 @@
 package com.smdaf.app.feature.video
 
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -17,26 +19,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.windowInsetsTopHeight
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
@@ -50,7 +50,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -69,6 +68,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.core.view.WindowCompat
 import com.smdaf.app.domain.PlaybackPlaylist
+import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.video.player.NativeVideoPlayer
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.feature.video.player.PlayerFullscreen
@@ -79,6 +79,10 @@ import com.smdaf.app.ui.components.CompactTabRow
 import com.smdaf.app.ui.components.LocalIsTopRoute
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SlideTabPager
+import com.smdaf.app.ui.components.SmdafVerticalFeedList
+import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
+import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.designsystem.SmdafShimmerBox
 import com.smdaf.app.ui.relativePublishedTime
 
 @Composable
@@ -87,21 +91,21 @@ fun VideoScreen(
     playbackRuntime: PlaybackRuntime? = null,
     blockedAuthorMid: Long? = null,
     initialCoverUrl: String = "",
+    autoPlay: Boolean = false,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
     onLogin: () -> Unit = {},
-    onSwitchVideo: (String, String) -> Unit = { _, _ -> },
-    onOpenVideo: (String, String) -> Unit = onSwitchVideo,
-    onOpenPlaylist: ((PlaybackPlaylist, Int) -> Unit)? = null,
+    onSwitchVideo: (String, String, Boolean) -> Unit = { _, _, _ -> },
+    onOpenVideo: (String, String) -> Unit = { id, cover -> onSwitchVideo(id, cover, false) },
+    onOpenPlaylist: ((PlaybackPlaylist, Int, Boolean) -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val isTopRoute = LocalIsTopRoute.current
     var fullscreenPortrait by remember(viewModel) { mutableStateOf<Boolean?>(null) }
     var playerSettingsVisible by remember(viewModel) { mutableStateOf(false) }
     var categorySheetVisible by remember(viewModel) { mutableStateOf(false) }
-    var playlistSheetVisible by remember(viewModel) { mutableStateOf(false) }
-    var selectedTab by remember(viewModel) { mutableIntStateOf(0) }
+    var playlistExpanded by remember(viewModel) { mutableStateOf(false) }
     val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
     val fullscreen = fullscreenPortrait != null
     val introScroll = rememberLazyListState()
@@ -128,6 +132,11 @@ fun VideoScreen(
     }
 
     val activeCoverUrl = initialCoverUrl.ifBlank { state.detail?.coverUrl.orEmpty() }
+    val displayPlaylist = state.activePlaylist
+        ?.takeIf { it.orderedItems().isNotEmpty() }
+        ?: remember(state.detail?.bvid, state.detail?.ugcSeason) {
+            viewModel.buildSeasonPlaylist()
+        }
 
     Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
@@ -165,6 +174,7 @@ fun VideoScreen(
                     fullscreen = fullscreen,
                     onToggleFullscreen = { portrait -> fullscreenPortrait = if (fullscreen) null else portrait },
                     coverUrl = activeCoverUrl,
+                    autoPlay = autoPlay,
                     singleLoop = state.playerSingleLoop,
                     aspectMode = state.playerAspectMode,
                     backgroundPlayback = state.backgroundPlayback,
@@ -172,7 +182,7 @@ fun VideoScreen(
                     isLoading = state.loading,
                     onRetry = if (state.detail != null && !state.loading) viewModel::retryPlayback else null,
                     playbackRuntime = playbackRuntime,
-                    resetPositionKey = state.detail?.bvid ?: Unit,
+                    resetPositionKey = viewModel.videoBvid,
                     onPlaybackEnded = {
                         val playlist = state.activePlaylist
                         if (!state.playerSingleLoop && playlist != null) {
@@ -180,10 +190,11 @@ fun VideoScreen(
                             val nextIdx = playlist.nextIndex()
                             if (nextIdx != null) {
                                 val nextItem = ordered[nextIdx]
+                                val shouldAutoPlay = state.autoPlayPlaylistSwitch
                                 if (onOpenPlaylist != null) {
-                                    onOpenPlaylist(playlist, nextIdx)
+                                    onOpenPlaylist(playlist, nextIdx, shouldAutoPlay)
                                 } else {
-                                    onSwitchVideo(nextItem.bvid, nextItem.coverUrl)
+                                    onSwitchVideo(nextItem.bvid, nextItem.coverUrl, shouldAutoPlay)
                                 }
                             }
                         }
@@ -191,23 +202,29 @@ fun VideoScreen(
                     modifier = Modifier.fillMaxWidth().height(playerHeight),
                 )
                 if (!fullscreen) {
-                    when {
-                        state.error != null -> MessagePanel(
-                            title = "视频没有加载出来",
-                            detail = state.error.orEmpty(),
-                            actionLabel = "重试",
-                            onAction = viewModel::load,
-                            modifier = Modifier.padding(16.dp),
-                        )
-                        state.detail == null -> Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth(),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
-                        }
-                        else -> {
+                    val bodyPhase = when {
+                        state.error != null -> 0
+                        state.detail == null -> 1
+                        else -> 2
+                    }
+                    Crossfade(
+                        targetState = bodyPhase,
+                        animationSpec = tween(durationMillis = LocalSmdafDesignTokens.current.motion.quickFadeMillis),
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth(),
+                        label = "video-detail-body",
+                    ) { phase ->
+                        when (phase) {
+                            0 -> MessagePanel(
+                                title = "视频没有加载出来",
+                                detail = state.error.orEmpty(),
+                                actionLabel = "重试",
+                                onAction = viewModel::load,
+                                modifier = Modifier.padding(16.dp),
+                            )
+                            1 -> VideoDetailLoadingSkeleton(modifier = Modifier.fillMaxSize())
+                            else -> Column(modifier = Modifier.fillMaxSize()) {
                             val commentTabTitle = if (state.commentsLoaded) {
                                 "评论 ${state.comments.size}"
                             } else {
@@ -215,10 +232,9 @@ fun VideoScreen(
                             }
                             CompactTabRow(
                                 titles = listOf("简介", commentTabTitle),
-                                selectedIndex = selectedTab,
+                                selectedIndex = pagerState.targetPage,
                                 pagerState = pagerState,
                                 onSelect = { idx ->
-                                    selectedTab = idx
                                     if (idx == 1) viewModel.openComments()
                                 },
                                 trailingContent = {
@@ -254,9 +270,7 @@ fun VideoScreen(
                             )
                             SlideTabPager(
                                 pagerState = pagerState,
-                                selectedIndex = selectedTab,
                                 onPageSettled = { page ->
-                                    selectedTab = page
                                     if (page == 1) viewModel.openComments()
                                 },
                                 modifier = Modifier.weight(1f),
@@ -264,6 +278,8 @@ fun VideoScreen(
                                 if (page == 0) {
                                     VideoIntroPage(
                                         state = state,
+                                        displayPlaylist = displayPlaylist,
+                                        playlistExpanded = playlistExpanded,
                                         scroll = introScroll,
                                         blockedAuthorMid = blockedAuthorMid,
                                         onToggleLike = viewModel::toggleLike,
@@ -275,23 +291,35 @@ fun VideoScreen(
                                         onOpenSettings = onOpenSettings,
                                         onOpenAuthor = onOpenAuthor,
                                         onLogin = onLogin,
-                                        onExpandPlaylist = { playlistSheetVisible = true },
-                                        onStepPlaylist = { step ->
-                                            val playlist = state.activePlaylist ?: return@VideoIntroPage
-                                            val ordered = playlist.orderedItems()
-                                            val targetIdx = if (step > 0) playlist.nextIndex() else playlist.previousIndex()
-                                            if (targetIdx != null) {
-                                                val item = ordered[targetIdx]
-                                                if (onOpenPlaylist != null) {
-                                                    onOpenPlaylist(playlist, targetIdx)
-                                                } else {
-                                                    onSwitchVideo(item.bvid, item.coverUrl)
-                                                }
+                                        onTogglePlaylistExpanded = {
+                                            if (state.activePlaylist == null) {
+                                                viewModel.activateSeasonPlaylist()
                                             }
+                                            playlistExpanded = !playlistExpanded
                                         },
-                                        onStartSeasonPlaylist = {
-                                            if (viewModel.activateSeasonPlaylist() != null) {
-                                                playlistSheetVisible = true
+                                        onTogglePlaylistReverse = {
+                                            if (state.activePlaylist == null) {
+                                                viewModel.activateSeasonPlaylist()
+                                            }
+                                            viewModel.togglePlaylistReverse()
+                                        },
+                                        onSelectPlaylistItem = { item ->
+                                            if (item.bvid == state.detail?.bvid) {
+                                                playlistExpanded = false
+                                                return@VideoIntroPage
+                                            }
+                                            val playlist = state.activePlaylist
+                                                ?: viewModel.activateSeasonPlaylist()
+                                                ?: displayPlaylist
+                                            val targetIdx = playlist?.orderedItems()
+                                                ?.indexOfFirst { it.bvid == item.bvid }
+                                                ?: -1
+                                            val shouldAutoPlay = state.autoPlayPlaylistSwitch
+                                            playlistExpanded = false
+                                            if (playlist != null && targetIdx >= 0 && onOpenPlaylist != null) {
+                                                onOpenPlaylist(playlist, targetIdx, shouldAutoPlay)
+                                            } else {
+                                                onSwitchVideo(item.bvid, item.coverUrl, shouldAutoPlay)
                                             }
                                         },
                                         onRetryRecommendations = viewModel::retryRecommendations,
@@ -308,6 +336,7 @@ fun VideoScreen(
                                 }
                             }
                         }
+                        }
                     }
                 }
             }
@@ -317,9 +346,11 @@ fun VideoScreen(
     if (playerSettingsVisible) {
         PlayerSettingsSheet(
             singleLoop = state.playerSingleLoop,
+            autoPlayPlaylistSwitch = state.autoPlayPlaylistSwitch,
             backgroundPlayback = state.backgroundPlayback,
             aspectMode = state.playerAspectMode,
             onSingleLoopChange = viewModel::setSingleLoop,
+            onAutoPlayPlaylistSwitchChange = viewModel::setAutoPlayPlaylistSwitch,
             onBackgroundPlaybackChange = viewModel::setBackgroundPlayback,
             onAspectModeChange = viewModel::setAspectMode,
             onOpenGlobalSettings = onOpenSettings,
@@ -337,28 +368,13 @@ fun VideoScreen(
             onDismiss = { categorySheetVisible = false },
         )
     }
-
-    val activePlaylist = state.activePlaylist
-    if (playlistSheetVisible && activePlaylist != null) {
-        VideoPlaylistModalSheet(
-            playlist = activePlaylist,
-            onSelectItem = { item ->
-                val targetIdx = activePlaylist.orderedItems().indexOfFirst { it.bvid == item.bvid }
-                if (targetIdx >= 0 && onOpenPlaylist != null) {
-                    onOpenPlaylist(activePlaylist, targetIdx)
-                } else {
-                    onSwitchVideo(item.bvid, item.coverUrl)
-                }
-            },
-            onToggleReverse = viewModel::togglePlaylistReverse,
-            onDismiss = { playlistSheetVisible = false },
-        )
-    }
 }
 
 @Composable
 private fun VideoIntroPage(
     state: VideoUiState,
+    displayPlaylist: PlaybackPlaylist?,
+    playlistExpanded: Boolean,
     scroll: LazyListState,
     blockedAuthorMid: Long?,
     onToggleLike: () -> Unit,
@@ -370,16 +386,16 @@ private fun VideoIntroPage(
     onOpenSettings: () -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit,
     onLogin: () -> Unit,
-    onExpandPlaylist: () -> Unit,
-    onStepPlaylist: (Int) -> Unit,
-    onStartSeasonPlaylist: () -> Unit,
+    onTogglePlaylistExpanded: () -> Unit,
+    onTogglePlaylistReverse: () -> Unit,
+    onSelectPlaylistItem: (PlaylistItem) -> Unit,
     onRetryRecommendations: () -> Unit,
     onOpenRecommendedVideo: (String, String) -> Unit,
 ) {
     val detail = state.detail ?: return
     var detailExpanded by remember(detail.bvid) { mutableStateOf(false) }
 
-    LazyColumn(
+    SmdafVerticalFeedList(
         state = scroll,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 28.dp),
@@ -415,30 +431,19 @@ private fun VideoIntroPage(
                     ) {
                         AuthorAvatar(avatarUrl = detail.creatorAvatar, size = 34.dp)
                         Column(Modifier.weight(1f, fill = false)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = detail.creatorName,
-                                    fontSize = 14.sp,
-                                    lineHeight = 18.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (canOpenAuthor) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f, fill = false),
-                                )
-                                if (canOpenAuthor) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = "进入作者主页",
-                                        tint = MaterialTheme.colorScheme.primary,
-                                        modifier = Modifier.size(15.dp),
-                                    )
-                                }
-                            }
+                            Text(
+                                text = detail.creatorName,
+                                fontSize = 14.sp,
+                                lineHeight = 18.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (canOpenAuthor) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface
+                                },
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
                             Text(
                                 text = relativePublishedTime(detail.publishedAtEpochSeconds),
                                 fontSize = 11.5.sp,
@@ -504,7 +509,7 @@ private fun VideoIntroPage(
         }
 
         item(key = "intro-title-desc") {
-            val rawDescription = detail.description.ifBlank { "UP 主没有填写简介" }
+            val rawDescription = detail.description.trim()
             val hasLongDesc = rawDescription.length > 60
             val shownDesc = if (!detailExpanded && hasLongDesc) {
                 rawDescription.take(60).trimEnd() + "…"
@@ -540,7 +545,7 @@ private fun VideoIntroPage(
                         modifier = Modifier.weight(1f),
                     )
                     Icon(
-                        imageVector = if (detailExpanded) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
+                        imageVector = if (detailExpanded) SmdafIcons.ChevronUp else SmdafIcons.ChevronDown,
                         contentDescription = if (detailExpanded) "收起标题和简介" else "展开标题和简介",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier
@@ -548,22 +553,24 @@ private fun VideoIntroPage(
                             .size(19.dp),
                     )
                 }
-                Text(
-                    text = shownDesc,
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = if (detailExpanded) Int.MAX_VALUE else 2,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(6.dp))
-                        .clickable { detailExpanded = !detailExpanded }
-                        .padding(top = 6.dp, bottom = 4.dp),
-                )
+                if (rawDescription.isNotEmpty()) {
+                    Text(
+                        text = shownDesc,
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = if (detailExpanded) Int.MAX_VALUE else 2,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .clickable { detailExpanded = !detailExpanded }
+                            .padding(top = 6.dp, bottom = 4.dp),
+                    )
+                }
                 if (detailExpanded) {
                     Text(
-                        text = "${detail.bvid} · ${relativePublishedTime(detail.publishedAtEpochSeconds)}",
+                        text = detail.bvid,
                         fontSize = 11.5.sp,
                         lineHeight = 15.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -607,23 +614,14 @@ private fun VideoIntroPage(
             }
         }
 
-        val activePlaylist = state.activePlaylist
-        val season = detail.ugcSeason
-        if (activePlaylist != null && activePlaylist.orderedItems().isNotEmpty()) {
-            item(key = "intro-active-playlist") {
-                VideoPlaylistBar(
-                    playlist = activePlaylist,
-                    onExpand = onExpandPlaylist,
-                    onPrevious = { onStepPlaylist(-1) },
-                    onNext = { onStepPlaylist(1) },
-                )
-            }
-        } else if (season != null && season.episodes.isNotEmpty()) {
-            item(key = "intro-ugc-season") {
-                VideoSeasonEntryBar(
-                    season = season,
-                    currentBvid = detail.bvid,
-                    onStartSeasonPlaylist = onStartSeasonPlaylist,
+        if (displayPlaylist != null && displayPlaylist.orderedItems().isNotEmpty()) {
+            item(key = "intro-playlist") {
+                VideoPlaylistCard(
+                    playlist = displayPlaylist,
+                    expanded = playlistExpanded,
+                    onToggleExpanded = onTogglePlaylistExpanded,
+                    onSelectItem = onSelectPlaylistItem,
+                    onToggleReverse = onTogglePlaylistReverse,
                 )
             }
         }
@@ -646,7 +644,7 @@ private fun VideoCommentsPage(
     onSummarize: () -> Unit,
     onOpenSettings: () -> Unit,
 ) {
-    LazyColumn(
+    SmdafVerticalFeedList(
         state = scroll,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 28.dp),
@@ -699,14 +697,32 @@ private fun VideoCommentsPage(
             }
         }
         when {
-            state.commentsLoading -> item(key = "comments-loading") {
-                Row(
+            state.commentsLoading -> items(count = 4, key = { "comments-skeleton-$it" }) { index ->
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(28.dp),
-                    horizontalArrangement = Arrangement.Center,
+                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp),
                 ) {
-                    CircularProgressIndicator(modifier = Modifier.size(26.dp), strokeWidth = 2.5.dp)
+                    SmdafShimmerBox(
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.fillMaxWidth(0.32f).height(12.dp),
+                    )
+                    SmdafShimmerBox(
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.fillMaxWidth().height(14.dp),
+                    )
+                    SmdafShimmerBox(
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.fillMaxWidth(0.76f).height(14.dp),
+                    )
+                    if (index < 3) {
+                        HorizontalDivider(
+                            thickness = 0.5.dp,
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                            modifier = Modifier.padding(top = 4.dp),
+                        )
+                    }
                 }
             }
             state.commentsError != null -> item(key = "comments-error") {
@@ -795,6 +811,135 @@ private fun SummaryCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp),
             )
+        }
+    }
+}
+
+/** 视频详情首屏无内容骨架加载动画：替代旋转圆圈，保持与正文一致的版式节奏。 */
+@Composable
+private fun VideoDetailLoadingSkeleton(modifier: Modifier = Modifier) {
+    Column(modifier = modifier) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(40.dp)
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(20.dp),
+        ) {
+            SmdafShimmerBox(
+                shape = RoundedCornerShape(4.dp),
+                modifier = Modifier.width(34.dp).height(14.dp),
+            )
+            SmdafShimmerBox(
+                shape = RoundedCornerShape(4.dp),
+                modifier = Modifier.width(34.dp).height(14.dp),
+            )
+        }
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                SmdafShimmerBox(
+                    shape = CircleShape,
+                    modifier = Modifier.size(34.dp),
+                )
+                Column(
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                ) {
+                    SmdafShimmerBox(
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.fillMaxWidth(0.35f).height(14.dp),
+                    )
+                    SmdafShimmerBox(
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.fillMaxWidth(0.22f).height(11.dp),
+                    )
+                }
+                SmdafShimmerBox(
+                    shape = CircleShape,
+                    modifier = Modifier.width(64.dp).height(30.dp),
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
+                SmdafShimmerBox(
+                    shape = RoundedCornerShape(4.dp),
+                    modifier = Modifier.fillMaxWidth().height(16.dp),
+                )
+                SmdafShimmerBox(
+                    shape = RoundedCornerShape(4.dp),
+                    modifier = Modifier.fillMaxWidth(0.76f).height(16.dp),
+                )
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                repeat(3) {
+                    SmdafShimmerBox(
+                        shape = CircleShape,
+                        modifier = Modifier.width(68.dp).height(30.dp),
+                    )
+                }
+            }
+        }
+        HorizontalDivider(
+            thickness = 0.5.dp,
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
+            modifier = Modifier.padding(horizontal = 14.dp),
+        )
+        repeat(3) { index ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 14.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(11.dp),
+            ) {
+                SmdafShimmerBox(
+                    shape = RoundedCornerShape(8.dp),
+                    modifier = Modifier
+                        .width(144.dp)
+                        .aspectRatio(16f / 9f),
+                )
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(81.dp),
+                    verticalArrangement = Arrangement.SpaceBetween,
+                ) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        SmdafShimmerBox(
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier.fillMaxWidth().height(14.dp),
+                        )
+                        SmdafShimmerBox(
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier.fillMaxWidth(0.7f).height(14.dp),
+                        )
+                    }
+                    SmdafShimmerBox(
+                        shape = RoundedCornerShape(4.dp),
+                        modifier = Modifier.fillMaxWidth(0.45f).height(11.dp),
+                    )
+                }
+            }
+            if (index < 2) {
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                    modifier = Modifier.padding(horizontal = 14.dp),
+                )
+            }
         }
     }
 }

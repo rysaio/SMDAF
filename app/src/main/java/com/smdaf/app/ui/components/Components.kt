@@ -3,9 +3,7 @@ package com.smdaf.app.ui.components
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.foundation.background
@@ -53,8 +51,8 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.smdaf.app.domain.SearchCreator
 import com.smdaf.app.domain.SearchVideo
-import com.smdaf.app.domain.SubscriptionVideo
 import com.smdaf.app.ui.biliThumbnailUrl
+import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
@@ -157,55 +155,6 @@ fun VideoDurationBadge(
         lineHeight = if (compact) 12.sp else 13.sp,
         fontWeight = FontWeight.Medium,
     )
-}
-
-@Composable
-fun SubscribeVideoCard(
-    video: SubscriptionVideo,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick),
-    ) {
-        Box {
-            AsyncImage(
-                model = video.coverUrl,
-                contentDescription = null,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentScale = ContentScale.Crop,
-            )
-            VideoDurationBadge(
-                text = video.durationText,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(10.dp),
-            )
-        }
-        Spacer(Modifier.height(12.dp))
-        Text(
-            text = video.title,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-        )
-        Spacer(Modifier.height(7.dp))
-        Text(
-            text = "${video.creatorName} · ${relativePublishedTime(video.publishedAtEpochSeconds)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-        )
-    }
 }
 
 @Composable
@@ -459,15 +408,6 @@ fun EmptyCanvas(
     }
 }
 
-@Composable
-fun SurfacePlaceholder(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colorScheme.surfaceVariant),
-    )
-}
-
 /** 通用可折叠文本：支持按字数阈值和视觉行数双条件自动折叠与展开。 */
 @Composable
 fun ExpandableText(
@@ -480,6 +420,7 @@ fun ExpandableText(
     expandLabel: String = "展开",
     collapseLabel: String = "收起",
 ) {
+    val motion = LocalSmdafDesignTokens.current.motion
     var expanded by remember(text, collapseCharLimit, collapsedMaxLines) { mutableStateOf(false) }
     var visualOverflow by remember(text, collapseCharLimit, collapsedMaxLines) { mutableStateOf(false) }
     val exceedsLimit = text.length > collapseCharLimit
@@ -492,11 +433,7 @@ fun ExpandableText(
 
     Column(
         modifier = modifier.animateContentSize(
-            animationSpec = spring(
-                dampingRatio = Spring.DampingRatioNoBouncy,
-                stiffness = 420f,
-                visibilityThreshold = IntSize.VisibilityThreshold,
-            ),
+            animationSpec = motion.spatialSpring(IntSize.VisibilityThreshold),
         ),
     ) {
         Text(
@@ -535,6 +472,7 @@ fun DeferredPageContent(
     placeholder: @Composable () -> Unit = { Box(Modifier.fillMaxSize()) },
     content: @Composable () -> Unit,
 ) {
+    val motion = LocalSmdafDesignTokens.current.motion
     var ready by remember(key) { mutableStateOf(delayMillis <= 0L) }
     LaunchedEffect(key) {
         if (!ready) {
@@ -550,7 +488,7 @@ fun DeferredPageContent(
             LaunchedEffect(key) { visible = true }
             AnimatedVisibility(
                 visible = visible,
-                enter = fadeIn(tween(durationMillis = 180, easing = FastOutSlowInEasing)),
+                enter = fadeIn(tween(durationMillis = motion.quickFadeMillis, easing = FastOutSlowInEasing)),
             ) {
                 content()
             }

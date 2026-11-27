@@ -2,6 +2,7 @@ package com.smdaf.app.data.recommend
 
 import com.smdaf.app.data.author.AuthorRepository
 import com.smdaf.app.data.bilibili.BilibiliApi
+import com.smdaf.app.data.bilibili.TtlLruCache
 import com.smdaf.app.data.feed.FollowingRepository
 import com.smdaf.app.data.library.LibraryStore
 import com.smdaf.app.domain.RecallSource
@@ -15,7 +16,6 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
-import java.util.concurrent.ConcurrentHashMap
 
 /** 画像推送测试完整输出（包含解析出的种子详情、用户画像及排序结果）。 */
 data class ProfileTestResult(
@@ -28,14 +28,34 @@ data class ProfileTestResult(
  * 个性化高质量视频推荐仓库：
  * 负责多路召回（单视频关联、细分长尾 Tag、主题官方号检索、喜好主播投稿）与跨视频差异化去重。
  */
-class RecommendationRepository(
+class RecommendationRepository internal constructor(
     private val api: BilibiliApi,
     private val library: LibraryStore,
     private val following: FollowingRepository,
     private val authors: AuthorRepository,
-    private val prefs: PreferenceProfileStore,
+    private val loadConfig: suspend () -> UserPreferenceConfig,
+    nowMs: () -> Long = System::currentTimeMillis,
+    cacheMaxEntries: Int = DEFAULT_CACHE_MAX_ENTRIES,
+    private val cacheTtlMs: Long = DEFAULT_CACHE_TTL_MS,
 ) {
-    private val cache = ConcurrentHashMap<String, RecommendationBatch>()
+    constructor(
+        api: BilibiliApi,
+        library: LibraryStore,
+        following: FollowingRepository,
+        authors: AuthorRepository,
+        prefs: PreferenceProfileStore,
+    ) : this(
+        api = api,
+        library = library,
+        following = following,
+        authors = authors,
+        loadConfig = { prefs.config.first() },
+    )
+
+    private val cache = TtlLruCache<String, RecommendationBatch>(
+        maxEntries = cacheMaxEntries,
+        nowMs = nowMs,
+    )
     private val sessionShownBvids = ArrayDeque<String>()
     private val sessionLock = Any()
 
@@ -46,10 +66,10 @@ class RecommendationRepository(
         fallbackCreatorMid: Long = 0L,
         forceRefresh: Boolean = false,
     ): RecommendationBatch {
-        val config = prefs.config.first()
+        val config = loadConfig()
         val cacheKey = "${bvid}_${config.hashCode()}"
         if (!forceRefresh) {
-            cache[cacheKey]?.let { return it }
+            cache.get(cacheKey)?.let { return it }
         }
 
         val snapshot = collectBehaviorSnapshot(config)
@@ -172,7 +192,7 @@ class RecommendationRepository(
             }
             recordShown(result.items.map { it.candidate.bvid })
             if (result.items.isNotEmpty()) {
-                cache[cacheKey] = result
+                cache.put(cacheKey, result, cacheTtlMs)
             }
             result
         }
@@ -183,7 +203,7 @@ class RecommendationRepository(
         seedBvids: List<String>,
         configOverride: UserPreferenceConfig? = null,
     ): ProfileTestResult = coroutineScope {
-        val config = configOverride ?: prefs.config.first()
+        val config = configOverride ?: loadConfig()
         val snapshot = collectBehaviorSnapshot(config)
         val cleanedSeeds = seedBvids.map { it.trim() }.filter { it.isNotBlank() }.distinct().take(6)
 
@@ -347,5 +367,7 @@ class RecommendationRepository(
         const val MAX_SESSION_SHOWN = 48
         const val VIDEO_RECOMMEND_LIMIT = 20
         const val MIN_RELATED_ITEMS = 6
+        const val DEFAULT_CACHE_MAX_ENTRIES = 32
+        const val DEFAULT_CACHE_TTL_MS = 10L * 60L * 1000L
     }
 }

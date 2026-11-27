@@ -67,7 +67,11 @@ internal class PlaybackSession(
     private var expiredRefreshAttempted = false
     private var endedNotified = false
 
-    fun open(source: PlaybackSource, resetPosition: Boolean = false) {
+    fun open(
+        source: PlaybackSource,
+        resetPosition: Boolean = false,
+        autoPlay: Boolean = false,
+    ) {
         this.source = source
         media = PlaybackMediaSource(source, runtime)
         excludedCodecs.clear()
@@ -75,6 +79,7 @@ internal class PlaybackSession(
         hasRenderedFirstFrame = false
         isActivelyShowingVideo = false
         endedNotified = false
+        player.playWhenReady = autoPlay
         prepareAtCurrentPosition(resetPosition = resetPosition)
     }
 

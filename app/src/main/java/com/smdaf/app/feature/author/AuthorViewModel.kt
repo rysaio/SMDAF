@@ -351,17 +351,15 @@ class AuthorViewModel(
             )
         }
         if (items.isEmpty()) return null
-        val startIndex = startBvid?.let { bvid ->
-            items.indexOfFirst { it.bvid == bvid }.takeIf { it >= 0 }
-        } ?: 0
-        return PlaybackPlaylist(
+        val base = PlaybackPlaylist(
             id = "author-uploads-$mid",
             title = "${current.profile.name} · 全部视频",
-            subtitle = "共 ${items.size} 个投稿",
+            subtitle = current.profile.name,
             sourceType = PlaylistSourceType.AUTHOR_UPLOADS,
             items = items,
-            currentIndex = startIndex,
+            reverseOrder = false,
         )
+        return if (startBvid != null) base.jumpTo(startBvid) else base
     }
 
     fun buildCollectionPlaylist(
@@ -373,17 +371,15 @@ class AuthorViewModel(
             ?.takeIf { it.isNotEmpty() }
             ?: summary.previewVideos
         if (items.isEmpty()) return null
-        val startIndex = startBvid?.let { bvid ->
-            items.indexOfFirst { it.bvid == bvid }.takeIf { it >= 0 }
-        } ?: 0
-        return PlaybackPlaylist(
+        val base = PlaybackPlaylist(
             id = key,
             title = summary.title,
-            subtitle = "${mutableState.value.profile.name} · ${if (summary.isSeries) "系列" else "合集"}",
+            subtitle = mutableState.value.profile.name,
             sourceType = if (summary.isSeries) PlaylistSourceType.AUTHOR_SERIES else PlaylistSourceType.AUTHOR_COLLECTION,
             items = items,
-            currentIndex = startIndex,
+            reverseOrder = true,
         )
+        return if (startBvid != null) base.jumpTo(startBvid) else base
     }
 
     private fun loadFirstCollections(force: Boolean) {

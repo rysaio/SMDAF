@@ -241,7 +241,9 @@ class AuthorViewModelTest {
 
         val colPlaylist = viewModel.buildCollectionPlaylist(summary, "BV1EP2")
         assertEquals(PlaylistSourceType.AUTHOR_COLLECTION, colPlaylist?.sourceType)
-        assertEquals(1, colPlaylist?.currentIndex)
+        assertTrue(colPlaylist?.reverseOrder == true)
+        assertEquals(0, colPlaylist?.currentIndex)
+        assertEquals("BV1EP2", colPlaylist?.currentItem()?.bvid)
         assertEquals(listOf("BV1EP1", "BV1EP2"), colPlaylist?.items?.map { it.bvid })
     }
 

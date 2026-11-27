@@ -6,19 +6,20 @@ JDK、SDK 和依赖准备见根 [README](../README.md)。
 | 入口 | 职责 | 输出 |
 | --- | --- | --- |
 | `gradlew.bat`（根目录） | 按 Gradle 任务编译、测试、Lint | `app/build/`、`build/` |
-| `test/scope.ps1` | 按单域工作空间（Scope）定向执行单测，可选 `-Compile`/`-Lint`/`-Apk` | 定向单测结果与可选产物 |
+| `test/scope.ps1` | 按单域工作空间（Scope）定向执行单测，可选 `-Compile`/`-Lint`/`-Apk`/`-SkipTests` | 定向单测结果与可选产物 |
 | `test/check.ps1` | JVM、Lint、Debug、Release 和 Python 适配器完整验证 | Gradle 报告与终端结果 |
 | `test/emulator.ps1` | Android 16 模拟器安装、启动与验收记录 | `docs/delivery/stages/<工作包>/evidence/<运行>/result.md` |
 | `release/archive.ps1` | 按构建元数据归档 APK | `artifacts/<版本>/smdaf-<版本>-<变体>.apk` |
 
 ## 验证
 
-单域开发或局部优化（默认离线，无需运行全仓测试）：
+日常小修不自动触发构建，待多轮改动累积或需要出包时按需运行（默认离线，无需运行全仓测试）：
 
 ```powershell
 .\scripts\test\scope.ps1 -List
 .\scripts\test\scope.ps1 video
-.\scripts\test\scope.ps1 home,ui -Compile -Lint -Apk
+.\scripts\test\scope.ps1 home,ui -Apk -SkipTests
+.\scripts\test\scope.ps1 home,ui -Lint -Apk
 ```
 
 在仓库根执行完整验证：

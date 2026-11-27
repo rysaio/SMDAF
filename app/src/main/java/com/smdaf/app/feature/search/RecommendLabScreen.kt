@@ -52,7 +52,6 @@ import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.components.VideoDurationBadge
 import com.smdaf.app.ui.designsystem.SmdafFlatCard
 import com.smdaf.app.ui.designsystem.SmdafIcons
-import com.smdaf.app.ui.designsystem.SmdafSquircleShape
 import com.smdaf.app.ui.formatViewCount
 import kotlin.math.roundToInt
 
@@ -88,7 +87,7 @@ internal fun RecommendLabScreen(
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             item(key = "lab-seeds") {
-                SmdafFlatCard(shape = SmdafSquircleShape(16.dp), cornerRadius = 16.dp) {
+                SmdafFlatCard(shape = RoundedCornerShape(16.dp), cornerRadius = 16.dp) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -192,7 +191,7 @@ internal fun RecommendLabScreen(
             }
 
             item(key = "lab-weights") {
-                SmdafFlatCard(shape = SmdafSquircleShape(16.dp), cornerRadius = 16.dp) {
+                SmdafFlatCard(shape = RoundedCornerShape(16.dp), cornerRadius = 16.dp) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -425,7 +424,7 @@ private fun LabResultRow(
 ) {
     val video = item.candidate
     SmdafFlatCard(
-        shape = SmdafSquircleShape(14.dp),
+        shape = RoundedCornerShape(14.dp),
         cornerRadius = 14.dp,
         modifier = Modifier.clickable(onClick = onClick),
     ) {

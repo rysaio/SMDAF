@@ -424,7 +424,6 @@ class HomeViewModel(
         startBvid: String,
     ): PlaybackPlaylist? {
         if (expanded.videos.isEmpty()) return null
-        val startIndex = expanded.videos.indexOfFirst { it.bvid == startBvid }.takeIf { it >= 0 } ?: 0
         val sourceType = if (expanded.collection.isSeries) {
             PlaylistSourceType.AUTHOR_SERIES
         } else {
@@ -436,8 +435,8 @@ class HomeViewModel(
             subtitle = expanded.authorName,
             sourceType = sourceType,
             items = expanded.videos,
-            currentIndex = startIndex,
-        )
+            reverseOrder = true,
+        ).jumpTo(startBvid)
     }
 
     private fun ensureSelectedAuthorLoaded(section: FollowingAuthorSection) {

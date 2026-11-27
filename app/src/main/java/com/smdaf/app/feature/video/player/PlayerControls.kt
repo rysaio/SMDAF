@@ -23,10 +23,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -35,6 +31,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -50,11 +47,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -72,6 +66,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.smdaf.app.R
+import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.theme.SmdafTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
@@ -233,60 +228,66 @@ private fun PlayerControlsContent(
             exit = fadeOut(tween(130)) + slideOutVertically(tween(150)) { -it / 8 },
             modifier = Modifier.align(Alignment.TopCenter),
         ) {
-            Row(
+            Surface(
+                color = Color.Transparent,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent)))
-                    .padding(start = 4.dp, end = 10.dp, top = 2.dp, bottom = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent))),
             ) {
-                PlayerBackButton(onBack)
-                Spacer(Modifier.weight(1f))
-                if (qualities.size > 1 && !failed) Box {
-                    TextButton(onClick = { qualityMenuExpanded = true }) {
-                        Text(
-                            text = if (preferredQuality == null && qualityLabel != "自动") "自动 · $qualityLabel" else qualityLabel,
-                            color = Color.White,
-                            modifier = Modifier.semantics { contentDescription = "切换画质" },
-                        )
-                    }
-                    DropdownMenu(expanded = qualityMenuExpanded, onDismissRequest = {
-                        qualityMenuExpanded = false
-                        controls = controls.show()
-                    }) {
-                        (listOf<String?>(null) + qualities).forEach { quality ->
-                            DropdownMenuItem(
-                                text = { Text(quality ?: "自动") },
-                                trailingIcon = {
-                                    if (preferredQuality == quality) Icon(Icons.Default.Check, "已选")
-                                },
-                                onClick = {
-                                    onQuality(quality)
-                                    qualityMenuExpanded = false
-                                    controls = controls.show()
-                                },
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 4.dp, end = 10.dp, top = 2.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    PlayerBackButton(onBack)
+                    Spacer(Modifier.weight(1f))
+                    if (qualities.size > 1 && !failed) Box {
+                        TextButton(onClick = { qualityMenuExpanded = true }) {
+                            Text(
+                                text = if (preferredQuality == null && qualityLabel != "自动") "自动 · $qualityLabel" else qualityLabel,
+                                color = Color.White,
+                                modifier = Modifier.semantics { contentDescription = "切换画质" },
                             )
                         }
-                    }
-                } else Text(
-                    text = qualityLabel,
-                    style = MaterialTheme.typography.labelMedium,
-                    color = Color.White.copy(alpha = 0.85f),
-                )
-                if (fullscreen && !failed) {
-                    IconButton(
-                        onClick = {
+                        DropdownMenu(expanded = qualityMenuExpanded, onDismissRequest = {
+                            qualityMenuExpanded = false
                             controls = controls.show()
-                            onOpenPlayerSettings()
-                        },
-                        modifier = Modifier.size(40.dp),
-                    ) {
-                        Icon(
-                            imageVector = PlayerSettingsIcon,
-                            contentDescription = "播放器设置",
-                            tint = Color.White,
-                            modifier = Modifier.size(20.dp),
-                        )
+                        }) {
+                            (listOf<String?>(null) + qualities).forEach { quality ->
+                                DropdownMenuItem(
+                                    text = { Text(quality ?: "自动") },
+                                    trailingIcon = {
+                                        if (preferredQuality == quality) Icon(SmdafIcons.Check, "已选")
+                                    },
+                                    onClick = {
+                                        onQuality(quality)
+                                        qualityMenuExpanded = false
+                                        controls = controls.show()
+                                    },
+                                )
+                            }
+                        }
+                    } else if (qualityLabel.isNotBlank()) Text(
+                        text = qualityLabel,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color.White.copy(alpha = 0.85f),
+                    )
+                    if (fullscreen && !failed) {
+                        IconButton(
+                            onClick = {
+                                controls = controls.show()
+                                onOpenPlayerSettings()
+                            },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                imageVector = PlayerSettingsIcon,
+                                contentDescription = "播放器设置",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -302,131 +303,137 @@ private fun PlayerControlsContent(
             val strokeDp = if (fullscreen) 3.dp else 2.5.dp
             val thumbDp = if (fullscreen) 5.dp else 4.dp
             val buttonRowHeight = if (fullscreen) 42.dp else 34.dp
-            Column(
-                Modifier
+            Surface(
+                color = Color.Transparent,
+                modifier = Modifier
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f))))
-                    .padding(
-                        start = 8.dp,
-                        end = 8.dp,
-                        top = if (fullscreen) 6.dp else 2.dp,
-                        bottom = if (fullscreen) 4.dp else 2.dp,
-                    ),
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f)))),
             ) {
-                Slider(
-                    value = progress,
-                    onValueChange = { fraction ->
-                        controls = controls.scrub((fraction * playback.durationMs).toLong(), playback.durationMs)
-                    },
-                    onValueChangeFinished = {
-                        controls.seekPositionMs?.let(onSeek)
-                        controls = controls.finishScrubbing()
-                    },
-                    enabled = playback.seekable && playback.durationMs > 0,
-                    modifier = Modifier
+                Column(
+                    Modifier
                         .fillMaxWidth()
-                        .height(sliderHeight)
-                        .padding(horizontal = 8.dp)
-                        .semantics {
-                            contentDescription = "播放进度"
-                            stateDescription = "${playerTime(positionMs)} / ${playerTime(playback.durationMs)}"
-                        },
-                    thumb = {
-                        Spacer(Modifier.size(thumbDp * 2))
-                    },
-                    track = {
-                        PlayerProgress(
-                            progress = progress,
-                            buffered = buffered,
-                            accent = accent,
-                            modifier = Modifier.fillMaxWidth().height(trackHeight),
-                            showThumb = true,
-                            strokeDp = strokeDp,
-                            thumbRadiusDp = thumbDp,
-                        )
-                    },
-                )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(buttonRowHeight),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        .padding(
+                            start = 8.dp,
+                            end = 8.dp,
+                            top = if (fullscreen) 6.dp else 2.dp,
+                            bottom = if (fullscreen) 4.dp else 2.dp,
+                        ),
                 ) {
-                    IconButton(
-                        onClick = {
-                            onTogglePlayback()
-                            controls = controls.show()
+                    Slider(
+                        value = progress,
+                        onValueChange = { fraction ->
+                            controls = controls.scrub((fraction * playback.durationMs).toLong(), playback.durationMs)
                         },
-                        modifier = Modifier.size(buttonRowHeight),
-                    ) {
-                        Icon(
-                            imageVector = if (playback.playWhenReady && !playback.ended) PauseIcon else Icons.Default.PlayArrow,
-                            contentDescription = when {
-                                playback.ended -> "重新播放"
-                                playback.playWhenReady -> "暂停"
-                                else -> "播放"
+                        onValueChangeFinished = {
+                            controls.seekPositionMs?.let(onSeek)
+                            controls = controls.finishScrubbing()
+                        },
+                        enabled = playback.seekable && playback.durationMs > 0,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(sliderHeight)
+                            .padding(horizontal = 8.dp)
+                            .semantics {
+                                contentDescription = "播放进度"
+                                stateDescription = "${playerTime(positionMs)} / ${playerTime(playback.durationMs)}"
                             },
-                            tint = Color.White,
-                            modifier = Modifier.size(if (fullscreen) 22.dp else 20.dp),
-                        )
-                    }
-                    Text(
-                        text = "${playerTime(positionMs)} / ${playerTime(playback.durationMs)}",
-                        color = Color.White,
-                        fontSize = if (fullscreen) 12.sp else 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        maxLines = 1,
+                        thumb = {
+                            Spacer(Modifier.size(thumbDp * 2))
+                        },
+                        track = {
+                            PlayerProgress(
+                                progress = progress,
+                                buffered = buffered,
+                                accent = accent,
+                                modifier = Modifier.fillMaxWidth().height(trackHeight),
+                                showThumb = true,
+                                strokeDp = strokeDp,
+                                thumbRadiusDp = thumbDp,
+                            )
+                        },
                     )
-                    Spacer(Modifier.weight(1f))
-                    Box {
-                        TextButton(
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(buttonRowHeight),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        IconButton(
                             onClick = {
-                                speedMenuExpanded = true
+                                onTogglePlayback()
                                 controls = controls.show()
                             },
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                            modifier = Modifier.height(buttonRowHeight),
+                            modifier = Modifier.size(buttonRowHeight),
                         ) {
-                            Text(
-                                text = "${playback.speed}×",
-                                color = Color.White,
-                                fontSize = if (fullscreen) 13.sp else 12.sp,
-                                modifier = Modifier.semantics { contentDescription = "播放速度 ${playback.speed} 倍" },
+                            Icon(
+                                imageVector = if (playback.playWhenReady && !playback.ended) SmdafIcons.Pause else SmdafIcons.Play,
+                                contentDescription = when {
+                                    playback.ended -> "重新播放"
+                                    playback.playWhenReady -> "暂停"
+                                    else -> "播放"
+                                },
+                                tint = Color.White,
+                                modifier = Modifier.size(if (fullscreen) 22.dp else 20.dp),
                             )
                         }
-                        DropdownMenu(
-                            expanded = speedMenuExpanded,
-                            onDismissRequest = {
-                                speedMenuExpanded = false
-                                controls = controls.show()
-                            },
-                        ) {
-                            listOf(0.75f, 1f, 1.25f, 1.5f, 2f).forEach { speed ->
-                                DropdownMenuItem(
-                                    text = { Text("${speed}×") },
-                                    onClick = {
-                                        onSetSpeed(speed)
-                                        speedMenuExpanded = false
-                                        controls = controls.show()
-                                    },
+                        Text(
+                            text = "${playerTime(positionMs)} / ${playerTime(playback.durationMs)}",
+                            color = Color.White,
+                            fontSize = if (fullscreen) 12.sp else 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            maxLines = 1,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        Box {
+                            TextButton(
+                                onClick = {
+                                    speedMenuExpanded = true
+                                    controls = controls.show()
+                                },
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                modifier = Modifier.height(buttonRowHeight),
+                            ) {
+                                Text(
+                                    text = "${playback.speed}×",
+                                    color = Color.White,
+                                    fontSize = if (fullscreen) 13.sp else 12.sp,
+                                    modifier = Modifier.semantics { contentDescription = "播放速度 ${playback.speed} 倍" },
                                 )
                             }
+                            DropdownMenu(
+                                expanded = speedMenuExpanded,
+                                onDismissRequest = {
+                                    speedMenuExpanded = false
+                                    controls = controls.show()
+                                },
+                            ) {
+                                listOf(0.75f, 1f, 1.25f, 1.5f, 2f).forEach { speed ->
+                                    DropdownMenuItem(
+                                        text = { Text("${speed}×") },
+                                        onClick = {
+                                            onSetSpeed(speed)
+                                            speedMenuExpanded = false
+                                            controls = controls.show()
+                                        },
+                                    )
+                                }
+                            }
                         }
-                    }
-                    IconButton(
-                        onClick = {
-                            onToggleFullscreen()
-                            controls = controls.show()
-                        },
-                        modifier = Modifier.size(buttonRowHeight),
-                    ) {
-                        Icon(
-                            painterResource(if (fullscreen) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen),
-                            contentDescription = if (fullscreen) "退出全屏" else "全屏",
-                            tint = Color.White,
-                            modifier = Modifier.size(if (fullscreen) 22.dp else 19.dp),
-                        )
+                        IconButton(
+                            onClick = {
+                                onToggleFullscreen()
+                                controls = controls.show()
+                            },
+                            modifier = Modifier.size(buttonRowHeight),
+                        ) {
+                            Icon(
+                                painterResource(if (fullscreen) R.drawable.ic_fullscreen_exit else R.drawable.ic_fullscreen),
+                                contentDescription = if (fullscreen) "退出全屏" else "全屏",
+                                tint = Color.White,
+                                modifier = Modifier.size(if (fullscreen) 22.dp else 19.dp),
+                            )
+                        }
                     }
                 }
             }
@@ -439,7 +446,7 @@ private fun PlayerControlsContent(
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp),
             )
         }
-        if (playback.buffering && !failed) {
+        if (playback.buffering && playback.playWhenReady && !failed) {
             CircularProgressIndicator(
                 modifier = Modifier.align(Alignment.Center).size(24.dp),
                 color = Color.White,
@@ -452,7 +459,7 @@ private fun PlayerControlsContent(
 @Composable
 internal fun PlayerBackButton(onBack: () -> Unit, modifier: Modifier = Modifier) {
     IconButton(onClick = onBack, modifier = modifier.size(44.dp)) {
-        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回", tint = Color.White)
+        Icon(SmdafIcons.Back, contentDescription = "返回", tint = Color.White)
     }
 }
 
@@ -512,27 +519,6 @@ internal fun playerTime(positionMs: Long): String {
         String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
     }
 }
-
-private val PauseIcon = ImageVector.Builder(
-    name = "Pause",
-    defaultWidth = 24.dp,
-    defaultHeight = 24.dp,
-    viewportWidth = 24f,
-    viewportHeight = 24f,
-).apply {
-    path(fill = SolidColor(Color.White)) {
-        moveTo(6f, 5f)
-        lineTo(10f, 5f)
-        lineTo(10f, 19f)
-        lineTo(6f, 19f)
-        close()
-        moveTo(14f, 5f)
-        lineTo(18f, 5f)
-        lineTo(18f, 19f)
-        lineTo(14f, 19f)
-        close()
-    }
-}.build()
 
 @Preview(name = "FlatPlayerLight", widthDp = 412, heightDp = 232, showBackground = true, backgroundColor = 0xFF202623)
 @Composable

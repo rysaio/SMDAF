@@ -32,6 +32,7 @@ internal interface SettingsGateway {
     suspend fun setNotificationsEnabled(enabled: Boolean)
     suspend fun setBackgroundPlayback(enabled: Boolean)
     suspend fun setPlayerSingleLoop(enabled: Boolean)
+    suspend fun setAutoPlayPlaylistSwitch(enabled: Boolean)
     suspend fun setPlayerAspectMode(mode: PlayerAspectMode)
     fun putAiKey(apiKey: String?)
 }
@@ -61,6 +62,10 @@ private class ContainerSettingsGateway(
 
     override suspend fun setPlayerSingleLoop(enabled: Boolean) {
         container.settings.setPlayerSingleLoop(enabled)
+    }
+
+    override suspend fun setAutoPlayPlaylistSwitch(enabled: Boolean) {
+        container.settings.setAutoPlayPlaylistSwitch(enabled)
     }
 
     override suspend fun setPlayerAspectMode(mode: PlayerAspectMode) {
@@ -119,6 +124,12 @@ class SettingsViewModel internal constructor(
     fun setPlayerSingleLoop(enabled: Boolean) {
         updateSetting("单集循环设置保存失败") {
             gateway.setPlayerSingleLoop(enabled)
+        }
+    }
+
+    fun setAutoPlayPlaylistSwitch(enabled: Boolean) {
+        updateSetting("合集自动播放设置保存失败") {
+            gateway.setAutoPlayPlaylistSwitch(enabled)
         }
     }
 

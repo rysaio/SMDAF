@@ -9,8 +9,6 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -27,6 +25,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
 import com.smdaf.app.ui.components.DeferredPageContent
+import com.smdaf.app.ui.designsystem.SmdafIcons
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 
@@ -75,7 +74,7 @@ fun LoginScreen(
                 title = { Text("登录 B 站") },
                 navigationIcon = {
                     IconButton(onClick = cancelLogin) {
-                        Icon(Icons.Default.Close, contentDescription = "关闭登录")
+                        Icon(SmdafIcons.Close, contentDescription = "关闭登录")
                     }
                 },
             )

@@ -19,8 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
@@ -57,6 +55,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.core.settings.SettingsStore
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.ui.components.MessagePanel
+import com.smdaf.app.ui.designsystem.SmdafIcons
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -110,7 +109,7 @@ fun SettingsScreen(
                 navigationIcon = {
                     IconButton(onClick = onBack) {
                         Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
+                            SmdafIcons.Back,
                             contentDescription = "返回",
                         )
                     }
@@ -202,7 +201,7 @@ fun SettingsScreen(
                             )
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "拖动下方滑块或点击预设档位，标题、简介、评论与列表文字将同步缩放。",
+                                text = "标题、简介与列表文字字号预览",
                                 fontSize = (13f * (sliderFontScale / settings.fontScale.coerceAtLeast(0.01f))).sp,
                                 lineHeight = (18f * (sliderFontScale / settings.fontScale.coerceAtLeast(0.01f))).sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -249,16 +248,18 @@ fun SettingsScreen(
                         onCheckedChange = viewModel::setPlayerSingleLoop,
                     )
                     HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                    SettingsSwitchRow(
+                        title = "合集切集自动播放",
+                        subtitle = "播放过程中切换合集内其他视频时自动播放",
+                        checked = settings.autoPlayPlaylistSwitch,
+                        onCheckedChange = viewModel::setAutoPlayPlaylistSwitch,
+                    )
+                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
                     Text(
                         text = "默认画面比例",
                         style = MaterialTheme.typography.bodyLarge,
                         fontWeight = FontWeight.Medium,
-                    )
-                    Text(
-                        text = "全屏与非全屏视频画面适配方式，可在播放器设置中随时切换",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp, bottom = 8.dp),
+                        modifier = Modifier.padding(bottom = 8.dp),
                     )
                     FlowRow(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),

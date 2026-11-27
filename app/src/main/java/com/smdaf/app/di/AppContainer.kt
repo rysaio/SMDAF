@@ -11,8 +11,11 @@ import com.smdaf.app.data.bilibili.BilibiliCookieJar
 import com.smdaf.app.data.bilibili.PlaybackResolver
 import com.smdaf.app.data.comments.CommentQualityFilter
 import com.smdaf.app.data.comments.DiscussionService
-import com.smdaf.app.data.library.LibraryStore
 import com.smdaf.app.data.feed.FollowingRepository
+import com.smdaf.app.data.library.LibraryStore
+import com.smdaf.app.data.local.LegacyLibraryMigrator
+import com.smdaf.app.data.local.RoomLibraryLocalDataSource
+import com.smdaf.app.data.local.SmdafDatabase
 import com.smdaf.app.data.playlist.PlaybackQueueStore
 import com.smdaf.app.data.recommend.PreferenceProfileStore
 import com.smdaf.app.data.recommend.RecommendationRepository
@@ -31,8 +34,14 @@ class AppContainer(context: Context) {
         explicitNulls = false
         isLenient = true
     }
+    val database = SmdafDatabase.create(context)
+    val playbackProgressDao = database.playbackProgressDao()
+    val pageStateSnapshotDao = database.pageStateSnapshotDao()
     val settings = SettingsStore(context)
-    val library = LibraryStore(context)
+    val library = LibraryStore(
+        local = RoomLibraryLocalDataSource(database),
+        legacyMigrator = LegacyLibraryMigrator(context, json),
+    )
     val secrets = SecretVault(context)
     val navigator = AppNavigator()
     private val mutableSessionCleared = MutableSharedFlow<Unit>(
@@ -61,7 +70,7 @@ class AppContainer(context: Context) {
     val following = FollowingRepository(bilibiliApi)
     val authors = AuthorRepository(bilibiliApi)
     val playbackQueue = PlaybackQueueStore()
-    val recommendPrefs = PreferenceProfileStore(context)
+    val recommendPrefs = PreferenceProfileStore(context, json)
     val recommendations = RecommendationRepository(
         api = bilibiliApi,
         library = library,
@@ -77,6 +86,10 @@ class AppContainer(context: Context) {
         secrets.retainOnly(setOf(SecretVault.AI_API_KEY))
     }
 
+    /**
+     * 清理当前 B 站登录会话与网络/推荐内存缓存；保留本机 Room 片库（历史/收藏/点赞/搜索）、
+     * 应用设置以及预留的播放进度数据。未来接入账号级页面快照时可在此异步清理 `page_state_snapshots`。
+     */
     fun clearBilibiliSession() {
         cookieManager.removeAllCookies(null)
         cookieManager.flush()

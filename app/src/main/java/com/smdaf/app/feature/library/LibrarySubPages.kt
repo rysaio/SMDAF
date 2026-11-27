@@ -19,13 +19,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -47,17 +40,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import coil.compose.AsyncImage
 import com.smdaf.app.domain.LibraryVideo
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.EmptyCanvas
 import com.smdaf.app.ui.components.MessagePanel
+import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.components.VideoDurationBadge
+import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.relativePublishedTime
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -106,13 +99,13 @@ internal fun LibrarySubPageView(
                 title = { Text(title, fontSize = 18.sp, fontWeight = FontWeight.SemiBold) },
                 navigationIcon = {
                     IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "返回我的")
+                        Icon(SmdafIcons.Back, contentDescription = "返回我的")
                     }
                 },
                 actions = {
                     if (page == LibrarySubPage.FAVORITES) {
                         IconButton(onClick = onCreateCategory) {
-                            Icon(Icons.Default.Add, contentDescription = "新建分类")
+                            Icon(SmdafIcons.Plus, contentDescription = "新建分类")
                         }
                     }
                     if (hasClearAction) {
@@ -138,7 +131,6 @@ internal fun LibrarySubPageView(
                 videos = state.history,
                 timePrefix = "浏览于",
                 emptyTitle = "暂无浏览记录",
-                emptyDetail = "播放视频后会自动记录在这里",
                 padding = innerPadding,
                 onOpenVideo = onOpenVideo,
                 onOpenAuthor = onOpenAuthor,
@@ -147,8 +139,7 @@ internal fun LibrarySubPageView(
             LibrarySubPage.LIKED -> VideoListSubPage(
                 videos = state.likedVideos,
                 timePrefix = "赞于",
-                emptyTitle = "还没有赞过的视频",
-                emptyDetail = "在视频详情页点赞后会出现在这里",
+                emptyTitle = "暂无赞过的视频",
                 padding = innerPadding,
                 onOpenVideo = onOpenVideo,
                 onOpenAuthor = onOpenAuthor,
@@ -182,7 +173,6 @@ private fun VideoListSubPage(
     videos: List<LibraryVideo>,
     timePrefix: String,
     emptyTitle: String,
-    emptyDetail: String,
     padding: PaddingValues,
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit,
@@ -190,7 +180,7 @@ private fun VideoListSubPage(
 ) {
     if (videos.isEmpty()) {
         Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            EmptyCanvas(title = emptyTitle, detail = emptyDetail)
+            EmptyCanvas(title = emptyTitle)
         }
         return
     }
@@ -260,8 +250,7 @@ private fun FavoritesSubPage(
 
         if (shown.isEmpty()) {
             EmptyCanvas(
-                title = if (state.favorites.isEmpty()) "收藏夹还是空的" else "该分类下暂无视频",
-                detail = "在视频详情页点击收藏即可添加到这里",
+                title = if (state.favorites.isEmpty()) "暂无收藏" else "暂无视频",
             )
         } else {
             LazyColumn(
@@ -351,11 +340,11 @@ private fun FollowingsSubPage(
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 8.dp),
             singleLine = true,
-            leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+            leadingIcon = { Icon(SmdafIcons.Search, contentDescription = null) },
             trailingIcon = if (state.followingsFilterQuery.isNotEmpty()) {
                 {
                     IconButton(onClick = { onFilterChange("") }) {
-                        Icon(Icons.Default.Close, contentDescription = "清除筛选")
+                        Icon(SmdafIcons.Close, contentDescription = "清除筛选")
                     }
                 }
             } else {
@@ -426,7 +415,7 @@ private fun FollowingsSubPage(
                         }
                     }
                     Icon(
-                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                        imageVector = SmdafIcons.ChevronRight,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -471,15 +460,15 @@ private fun LibraryVideoRow(
         verticalAlignment = Alignment.Top,
     ) {
         Box {
-            AsyncImage(
-                model = video.coverUrl,
-                contentDescription = null,
+            SizedAsyncImage(
+                url = video.coverUrl,
+                widthDp = 144.dp,
+                heightDp = 81.dp,
                 modifier = Modifier
                     .width(144.dp)
                     .aspectRatio(16f / 9f)
                     .clip(RoundedCornerShape(8.dp))
                     .background(MaterialTheme.colorScheme.surfaceVariant),
-                contentScale = ContentScale.Crop,
             )
             VideoDurationBadge(
                 text = video.durationText,
@@ -523,7 +512,7 @@ private fun LibraryVideoRow(
                             modifier = Modifier.weight(1f, fill = false),
                         )
                         Icon(
-                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                            imageVector = SmdafIcons.ChevronRight,
                             contentDescription = "进入作者主页",
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(14.dp),
@@ -558,7 +547,7 @@ private fun LibraryVideoRow(
             modifier = Modifier.size(32.dp),
         ) {
             Icon(
-                imageVector = Icons.Default.Delete,
+                imageVector = SmdafIcons.Trash,
                 contentDescription = "移除记录",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(17.dp),

@@ -193,17 +193,15 @@ class RecommendLabViewModel(
             )
         }
         if (recItems.isEmpty()) return null
-        val startIndex = startBvid?.let { bvid ->
-            recItems.indexOfFirst { it.bvid == bvid }.takeIf { it >= 0 }
-        } ?: 0
-        return PlaybackPlaylist(
+        val base = PlaybackPlaylist(
             id = "profile-lab-mix",
             title = "画像测试合集",
             subtitle = result.batch.matchedTopics.joinToString(" · "),
             sourceType = PlaylistSourceType.RECOMMENDED_MIX,
             items = recItems,
-            currentIndex = startIndex,
+            reverseOrder = false,
         )
+        return if (startBvid != null) base.jumpTo(startBvid) else base
     }
 
     companion object {

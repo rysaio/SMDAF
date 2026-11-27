@@ -19,7 +19,7 @@ data class PlaylistItem(
     val publishedAtEpochSeconds: Long = 0L,
 )
 
-/** YouTube 风格的顺序/合集播放队列。 */
+/** YouTube 风格的顺序/合集播放队列（默认倒序）。 */
 data class PlaybackPlaylist(
     val id: String,
     val title: String,
@@ -27,7 +27,7 @@ data class PlaybackPlaylist(
     val sourceType: PlaylistSourceType,
     val items: List<PlaylistItem>,
     val currentIndex: Int = 0,
-    val reverseOrder: Boolean = false,
+    val reverseOrder: Boolean = true,
 ) {
     fun orderedItems(): List<PlaylistItem> =
         if (reverseOrder) items.asReversed() else items

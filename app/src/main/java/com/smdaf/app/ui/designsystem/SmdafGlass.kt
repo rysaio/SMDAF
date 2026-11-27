@@ -8,10 +8,12 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -35,72 +37,82 @@ import dev.chrisbanes.haze.materials.HazeMaterials
 enum class SmdafGlassStyle {
     Regular,
     Thin,
-    ProgressiveTop,
-    ProgressiveBottom,
+    TopBar,
     BottomBarFollowing,
     BottomBarDense,
 }
 
-/** 为浮层容器施加基于 Haze 的硬件加速毛玻璃效果（低版本自动回退柔和半透明表面）。 */
+/**
+ * 为浮层容器施加基于 Haze 的硬件加速毛玻璃效果（保留渐进模糊与微粒质感），
+ * 在绘制阶段读取 alphaProvider 避免滚动触发整栏重组。
+ */
 @OptIn(ExperimentalHazeMaterialsApi::class)
 @Composable
 fun Modifier.smdafGlassSurface(
     hazeState: HazeState,
     style: SmdafGlassStyle = SmdafGlassStyle.Thin,
     alpha: Float = 1f,
+): Modifier = smdafGlassSurface(
+    hazeState = hazeState,
+    style = style,
+    alphaProvider = { alpha },
+)
+
+@OptIn(ExperimentalHazeMaterialsApi::class)
+@Composable
+fun Modifier.smdafGlassSurface(
+    hazeState: HazeState,
+    style: SmdafGlassStyle = SmdafGlassStyle.Thin,
+    alphaProvider: () -> Float,
 ): Modifier {
     val containerColor = MaterialTheme.colorScheme.surface
     val isDark = containerColor.luminance() < 0.5f
     val regularBase = HazeMaterials.regular(containerColor)
-    val baseStyle = when (style) {
-        SmdafGlassStyle.Regular,
-        SmdafGlassStyle.ProgressiveTop,
-        SmdafGlassStyle.ProgressiveBottom,
-        -> regularBase
-        SmdafGlassStyle.Thin -> HazeMaterials.thin(containerColor)
-        SmdafGlassStyle.BottomBarFollowing -> regularBase.copy(
-            tints = listOf(
-                HazeTint(color = containerColor.copy(alpha = if (isDark) 0.74f else 0.78f)),
-            ),
-            blurRadius = 24.dp,
-            noiseFactor = 0.04f,
-            fallbackTint = HazeTint(color = containerColor.copy(alpha = if (isDark) 0.88f else 0.90f)),
-        )
-        SmdafGlassStyle.BottomBarDense -> regularBase.copy(
-            tints = listOf(
-                HazeTint(color = containerColor.copy(alpha = if (isDark) 0.87f else 0.89f)),
-            ),
-            blurRadius = 22.dp,
-            noiseFactor = 0.03f,
-            fallbackTint = HazeTint(color = containerColor.copy(alpha = if (isDark) 0.95f else 0.96f)),
-        )
-    }
-    val clampedAlpha = alpha.coerceIn(0f, 1f)
-    return this.hazeEffect(state = hazeState, style = baseStyle) {
-        this.alpha = clampedAlpha
+    val thinBase = HazeMaterials.thin(containerColor)
+    val baseStyle = remember(containerColor, isDark, style, regularBase, thinBase) {
         when (style) {
-            SmdafGlassStyle.ProgressiveTop -> {
-                progressive = HazeProgressive.verticalGradient(
-                    startIntensity = 1f,
-                    endIntensity = 0.18f,
-                )
-            }
-            SmdafGlassStyle.ProgressiveBottom -> {
-                progressive = HazeProgressive.verticalGradient(
-                    startIntensity = 0.18f,
-                    endIntensity = 1f,
-                )
-            }
-            SmdafGlassStyle.BottomBarFollowing -> {
-                progressive = HazeProgressive.verticalGradient(
-                    startIntensity = 0.72f,
-                    endIntensity = 1f,
-                )
-            }
+            SmdafGlassStyle.Regular,
+            SmdafGlassStyle.TopBar,
+            -> regularBase
+            SmdafGlassStyle.Thin -> thinBase
+            SmdafGlassStyle.BottomBarFollowing -> regularBase.copy(
+                tints = listOf(
+                    HazeTint(color = containerColor.copy(alpha = if (isDark) 0.74f else 0.78f)),
+                ),
+                blurRadius = 24.dp,
+                noiseFactor = 0.04f,
+                fallbackTint = HazeTint(color = containerColor.copy(alpha = if (isDark) 0.88f else 0.90f)),
+            )
+            SmdafGlassStyle.BottomBarDense -> regularBase.copy(
+                tints = listOf(
+                    HazeTint(color = containerColor.copy(alpha = if (isDark) 0.87f else 0.89f)),
+                ),
+                blurRadius = 22.dp,
+                noiseFactor = 0.03f,
+                fallbackTint = HazeTint(color = containerColor.copy(alpha = if (isDark) 0.95f else 0.96f)),
+            )
+        }
+    }
+    val progressiveBrush = remember(style) {
+        when (style) {
+            SmdafGlassStyle.TopBar -> HazeProgressive.verticalGradient(
+                startIntensity = 1f,
+                endIntensity = 0.18f,
+            )
+            SmdafGlassStyle.BottomBarFollowing -> HazeProgressive.verticalGradient(
+                startIntensity = 0.72f,
+                endIntensity = 1f,
+            )
             SmdafGlassStyle.Regular,
             SmdafGlassStyle.Thin,
             SmdafGlassStyle.BottomBarDense,
-            -> Unit
+            -> null
+        }
+    }
+    return this.hazeEffect(state = hazeState, style = baseStyle) {
+        this.alpha = alphaProvider().coerceIn(0f, 1f)
+        if (progressiveBrush != null) {
+            progressive = progressiveBrush
         }
     }
 }
@@ -163,7 +175,7 @@ fun Modifier.smdafSoftTopShadow(
     }
 }
 
-/** 通用渐进毛玻璃悬浮顶栏：随滚动平滑显现，避免切换瞬间闪烁。 */
+/** 通用渐进毛玻璃悬浮顶栏：基于标准 Material 3 `Surface` 隔离背景命中，不手写触控拦截循环。 */
 @Composable
 fun SmdafFrostedTopBar(
     hazeState: HazeState,
@@ -171,23 +183,52 @@ fun SmdafFrostedTopBar(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val clamped = frostedFraction.coerceIn(0f, 1f)
-    Column(
+    SmdafFrostedTopBar(
+        hazeState = hazeState,
+        frostedFractionProvider = { frostedFraction },
+        modifier = modifier,
+        content = content,
+    )
+}
+
+@Composable
+fun SmdafFrostedTopBar(
+    hazeState: HazeState,
+    frostedFractionProvider: () -> Float,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val outlineColor = MaterialTheme.colorScheme.outline
+    Surface(
+        color = Color.Transparent,
         modifier = modifier
             .fillMaxWidth()
             .smdafGlassSurface(
                 hazeState = hazeState,
-                style = SmdafGlassStyle.ProgressiveTop,
-                alpha = clamped,
+                style = SmdafGlassStyle.TopBar,
+                alphaProvider = frostedFractionProvider,
             )
-            .windowInsetsPadding(
-                WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-            ),
+            .drawBehind {
+                val alpha = (frostedFractionProvider().coerceIn(0f, 1f)) * 0.32f
+                if (alpha > 0.001f) {
+                    val strokePx = 0.5.dp.toPx()
+                    val y = size.height - strokePx / 2f
+                    drawLine(
+                        color = outlineColor.copy(alpha = alpha),
+                        start = Offset(0f, y),
+                        end = Offset(size.width, y),
+                        strokeWidth = strokePx,
+                    )
+                }
+            },
     ) {
-        content()
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.32f * clamped),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .windowInsetsPadding(
+                    WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
+                ),
+            content = content,
         )
     }
 }

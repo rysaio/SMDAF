@@ -2,7 +2,6 @@ package com.smdaf.app.feature.search
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -63,7 +62,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafFlatCard
 import com.smdaf.app.ui.designsystem.SmdafIcons
-import com.smdaf.app.ui.designsystem.SmdafMotion
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
@@ -187,8 +185,8 @@ fun SearchScreen(
 
         AnimatedVisibility(
             visible = blankInputHint && state.query.isBlank(),
-            enter = fadeIn(tween(SmdafMotion.QuickFadeMillis)) + expandVertically(),
-            exit = fadeOut(tween(SmdafMotion.QuickFadeMillis)) + shrinkVertically(),
+            enter = fadeIn(tween(tokens.motion.quickFadeMillis)) + expandVertically(),
+            exit = fadeOut(tween(tokens.motion.quickFadeMillis)) + shrinkVertically(),
         ) {
             Text(
                 text = "请输入搜索关键词",
@@ -347,12 +345,13 @@ private fun SearchHistoryDrawerCard(
     onRemoveHistory: (String) -> Unit,
     onClearHistory: () -> Unit,
 ) {
+    val motion = LocalSmdafDesignTokens.current.motion
     val shownHistory = SearchViewModel.visibleHistory(history, expanded)
     val hasHiddenHistory = history.size > SearchViewModel.DEFAULT_VISIBLE_HISTORY_COUNT
 
     SmdafFlatCard(
         modifier = Modifier.animateContentSize(
-            animationSpec = SmdafMotion.quickSpatialSpring(),
+            animationSpec = motion.quickSpatialSpring(),
         ),
     ) {
         Column(
@@ -392,15 +391,7 @@ private fun SearchHistoryDrawerCard(
                 }
             }
 
-            if (shownHistory.isEmpty()) {
-                Spacer(Modifier.height(6.dp))
-                Text(
-                    text = "点击上方搜索框输入关键词、BV 号或 UP 主链接",
-                    fontSize = 12.5.sp,
-                    lineHeight = 18.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            } else {
+            if (shownHistory.isNotEmpty()) {
                 Spacer(Modifier.height(10.dp))
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),

@@ -16,13 +16,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.KeyboardArrowDown
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -42,16 +35,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.smdaf.app.ui.designsystem.SmdafIcons
 
 @Composable
 internal fun VideoActionBar(
@@ -76,7 +65,7 @@ internal fun VideoActionBar(
         ) {
             ActionPill(
                 selected = isLiked,
-                icon = if (isLiked) Icons.Default.ThumbUp else ThumbUpOutlineIcon,
+                icon = SmdafIcons.ThumbUp,
                 label = if (isLiked) "已赞" else "赞",
                 contentDescription = if (isLiked) "取消点赞" else "点赞视频",
                 onClick = onToggleLike,
@@ -106,7 +95,7 @@ internal fun VideoActionBar(
                             horizontalArrangement = Arrangement.spacedBy(5.dp),
                         ) {
                             Icon(
-                                imageVector = if (isFavorite) Icons.Default.Star else StarOutlineIcon,
+                                imageVector = SmdafIcons.Star,
                                 contentDescription = if (isFavorite) "取消收藏" else "收藏视频",
                                 tint = if (isFavorite) {
                                     MaterialTheme.colorScheme.primary
@@ -139,7 +128,7 @@ internal fun VideoActionBar(
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.KeyboardArrowDown,
+                                    imageVector = SmdafIcons.ChevronDown,
                                     contentDescription = "选择收藏分类",
                                     tint = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(16.dp),
@@ -190,7 +179,7 @@ internal fun VideoActionBar(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
                     Icon(
-                        imageVector = Icons.Default.Settings,
+                        imageVector = SmdafIcons.Settings,
                         contentDescription = "应用设置",
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(15.dp),
@@ -345,7 +334,7 @@ internal fun FavoriteCategorySheet(
                     enabled = newCategory.trim().isNotEmpty(),
                     modifier = Modifier.height(50.dp),
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(SmdafIcons.Plus, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(4.dp))
                     Text("创建")
                 }
@@ -377,74 +366,11 @@ private fun CategorySelectRow(
         )
         if (selected) {
             Icon(
-                imageVector = Icons.Default.Check,
+                imageVector = SmdafIcons.Check,
                 contentDescription = "已选中",
                 tint = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.size(18.dp),
             )
         }
     }
-}
-
-private val ThumbUpOutlineIcon: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "ThumbUpOutline",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.9f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-        ) {
-            moveTo(7f, 21f)
-            horizontalLineTo(4f)
-            arcTo(2f, 2f, 0f, false, true, 2f, 19f)
-            verticalLineTo(12f)
-            arcTo(2f, 2f, 0f, false, true, 4f, 10f)
-            horizontalLineTo(7f)
-            moveTo(14f, 9f)
-            verticalLineTo(5f)
-            arcTo(3f, 3f, 0f, false, false, 11f, 2f)
-            lineTo(7f, 10f)
-            verticalLineTo(21f)
-            horizontalLineTo(18.28f)
-            arcTo(2f, 2f, 0f, false, false, 20.28f, 19.3f)
-            lineTo(21.66f, 11.3f)
-            arcTo(2f, 2f, 0f, false, false, 19.66f, 9f)
-            close()
-        }
-    }.build()
-}
-
-private val StarOutlineIcon: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "StarOutline",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(
-            stroke = SolidColor(Color.Black),
-            strokeLineWidth = 1.9f,
-            strokeLineCap = StrokeCap.Round,
-            strokeLineJoin = StrokeJoin.Round,
-        ) {
-            moveTo(12f, 2.5f)
-            lineTo(14.9f, 8.4f)
-            lineTo(21.4f, 9.35f)
-            lineTo(16.7f, 13.9f)
-            lineTo(17.8f, 20.4f)
-            lineTo(12f, 17.3f)
-            lineTo(6.2f, 20.4f)
-            lineTo(7.3f, 13.9f)
-            lineTo(2.6f, 9.35f)
-            lineTo(9.1f, 8.4f)
-            close()
-        }
-    }.build()
 }

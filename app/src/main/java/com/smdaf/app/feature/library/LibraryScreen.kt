@@ -21,12 +21,6 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Person
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.ThumbUp
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -46,17 +40,17 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.smdaf.app.domain.LibraryVideo
 import com.smdaf.app.ui.components.AuthorAvatar
+import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.components.SmdafPushPopHost
 import com.smdaf.app.ui.components.VideoDurationBadge
+import com.smdaf.app.ui.designsystem.SmdafIcons
 
 @Composable
 fun LibraryScreen(
@@ -166,7 +160,7 @@ private fun LibraryHomeContent(
                 horizontalArrangement = Arrangement.End,
             ) {
                 IconButton(onClick = onSettings) {
-                    Icon(Icons.Default.Settings, contentDescription = "设置")
+                    Icon(SmdafIcons.Settings, contentDescription = "设置")
                 }
             }
         }
@@ -187,16 +181,14 @@ private fun LibraryHomeContent(
                 actionLabel = if (state.history.isNotEmpty()) "查看全部" else null,
                 onAction = { onOpenSubPage(LibrarySubPage.HISTORY) },
             )
-            if (state.history.isEmpty()) {
-                RailEmptyText("观看过的视频会出现在这里")
-            } else {
+            if (state.history.isNotEmpty()) {
                 VideoPosterRail(
                     videos = state.history.take(15),
                     keyPrefix = "rail-history",
                     onOpenVideo = onOpenVideo,
                 )
             }
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(18.dp))
         }
 
         item(key = "you-favorites-rail") {
@@ -216,18 +208,14 @@ private fun LibraryHomeContent(
                 )
             }
             val shownFavorites = state.filteredFavorites
-            if (shownFavorites.isEmpty()) {
-                RailEmptyText(
-                    if (state.favorites.isEmpty()) "收藏的视频会出现在这里" else "该分类下暂无视频",
-                )
-            } else {
+            if (shownFavorites.isNotEmpty()) {
                 VideoPosterRail(
                     videos = shownFavorites.take(15),
                     keyPrefix = "rail-fav",
                     onOpenVideo = onOpenVideo,
                 )
             }
-            Spacer(Modifier.height(22.dp))
+            Spacer(Modifier.height(18.dp))
         }
 
         item(key = "you-menu-divider") {
@@ -240,7 +228,7 @@ private fun LibraryHomeContent(
 
         item(key = "you-menu-liked") {
             YouMenuRow(
-                icon = Icons.Default.ThumbUp,
+                icon = SmdafIcons.ThumbUp,
                 title = "赞过的视频",
                 trailingCount = state.likedVideos.size.takeIf { it > 0 }?.let { "$it" },
                 onClick = { onOpenSubPage(LibrarySubPage.LIKED) },
@@ -249,7 +237,7 @@ private fun LibraryHomeContent(
 
         item(key = "you-menu-followings") {
             YouMenuRow(
-                icon = Icons.Default.Person,
+                icon = SmdafIcons.Profile,
                 title = "关注列表",
                 trailingCount = state.followingCreators.size.takeIf { it > 0 }?.let { "$it" },
                 onClick = { onOpenSubPage(LibrarySubPage.FOLLOWINGS) },
@@ -258,7 +246,7 @@ private fun LibraryHomeContent(
 
         item(key = "you-menu-settings") {
             YouMenuRow(
-                icon = Icons.Default.Settings,
+                icon = SmdafIcons.Settings,
                 title = "设置",
                 trailingCount = null,
                 onClick = onSettings,
@@ -295,14 +283,14 @@ private fun YouProfileHeader(
             Spacer(Modifier.height(3.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = if (loggedIn) "查看个人主页 · 动态与投稿" else "点击登录以查看主页与关注",
+                    text = if (loggedIn) "个人主页" else "点击登录",
                     fontSize = 12.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Icon(
-                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    imageVector = SmdafIcons.ChevronRight,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.size(16.dp),
@@ -338,7 +326,7 @@ private fun RailHeader(
                 contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
                 modifier = Modifier.height(30.dp),
             ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(15.dp))
+                Icon(SmdafIcons.Plus, contentDescription = null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(2.dp))
                 Text(secondaryActionLabel, fontSize = 12.5.sp)
             }
@@ -363,16 +351,6 @@ private fun RailHeader(
             }
         }
     }
-}
-
-@Composable
-private fun RailEmptyText(text: String) {
-    Text(
-        text = text,
-        fontSize = 12.5.sp,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
-    )
 }
 
 @Composable
@@ -401,14 +379,14 @@ private fun VideoPosterRail(
                         .fillMaxWidth()
                         .aspectRatio(16f / 9f),
                 ) {
-                    AsyncImage(
-                        model = video.coverUrl,
-                        contentDescription = null,
+                    SizedAsyncImage(
+                        url = video.coverUrl,
+                        widthDp = 156.dp,
+                        heightDp = 88.dp,
                         modifier = Modifier
                             .fillMaxSize()
                             .clip(RoundedCornerShape(10.dp))
                             .background(MaterialTheme.colorScheme.surfaceVariant),
-                        contentScale = ContentScale.Crop,
                     )
                     VideoDurationBadge(
                         text = video.durationText,
@@ -548,7 +526,7 @@ private fun YouMenuRow(
             )
         }
         Icon(
-            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            imageVector = SmdafIcons.ChevronRight,
             contentDescription = null,
             tint = MaterialTheme.colorScheme.onSurfaceVariant,
             modifier = Modifier.size(18.dp),

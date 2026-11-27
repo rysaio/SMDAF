@@ -1,17 +1,18 @@
 package com.smdaf.app.data.library
 
-import android.content.Context
-import androidx.datastore.preferences.core.Preferences
-import androidx.datastore.preferences.core.edit
-import androidx.datastore.preferences.core.stringPreferencesKey
-import androidx.datastore.preferences.core.stringSetPreferencesKey
-import androidx.datastore.preferences.preferencesDataStore
+import com.smdaf.app.data.local.LegacyLibraryMigrator
+import com.smdaf.app.data.local.LibraryListType
+import com.smdaf.app.data.local.LibraryLocalDataSource
+import com.smdaf.app.data.local.SearchHistoryEntity
+import com.smdaf.app.data.local.toDomain
+import com.smdaf.app.data.local.toEntity
 import com.smdaf.app.domain.LibraryVideo
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.serialization.json.Json
-
-private val Context.libraryDataStore by preferencesDataStore(name = "smdaf_library")
+import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 internal object LibraryListOps {
     fun upsertVideo(
@@ -75,34 +76,45 @@ internal object LibraryListOps {
     }
 }
 
-class LibraryStore(private val context: Context) {
-    private val json = Json { ignoreUnknownKeys = true }
+class LibraryStore(
+    private val local: LibraryLocalDataSource,
+    private val legacyMigrator: LegacyLibraryMigrator? = null,
+    private val nowMs: () -> Long = System::currentTimeMillis,
+) {
+    private val migrationMutex = Mutex()
 
-    val history: Flow<List<LibraryVideo>> = readVideos(HISTORY_V2, LEGACY_HISTORY)
-    val favorites: Flow<List<LibraryVideo>> = readVideos(FAVORITES_V2, LEGACY_FAVORITES)
-    val likedVideos: Flow<List<LibraryVideo>> = readVideos(LIKED_V1, null)
-    val favoriteCategories: Flow<List<String>> = context.libraryDataStore.data.map { values ->
-        decodeStringList(values, FAVORITE_CATEGORIES_V1, null)
-    }
-    val searchHistory: Flow<List<String>> = context.libraryDataStore.data.map { values ->
-        decodeStringList(values, SEARCHES_V2, LEGACY_SEARCHES)
-    }
+    @Volatile
+    private var migrated = legacyMigrator == null
+
+    val history: Flow<List<LibraryVideo>> = observeVideoList(LibraryListType.HISTORY)
+    val favorites: Flow<List<LibraryVideo>> = observeVideoList(LibraryListType.FAVORITE)
+    val likedVideos: Flow<List<LibraryVideo>> = observeVideoList(LibraryListType.LIKED)
+    val favoriteCategories: Flow<List<String>> = local.observeCategories().withMigration()
+    val searchHistory: Flow<List<String>> = local.observeSearchHistory().withMigration()
 
     fun isFavorite(bvid: String): Flow<Boolean> =
-        favorites.map { list -> list.any { it.bvid == bvid } }
+        local.observeIsVideoInList(LibraryListType.FAVORITE, bvid).withMigration()
 
     fun favoriteCategoryOf(bvid: String): Flow<String?> =
-        favorites.map { list -> list.firstOrNull { it.bvid == bvid }?.category }
+        local.observeVideoCategory(LibraryListType.FAVORITE, bvid).withMigration()
 
     fun isLiked(bvid: String): Flow<Boolean> =
-        likedVideos.map { list -> list.any { it.bvid == bvid } }
+        local.observeIsVideoInList(LibraryListType.LIKED, bvid).withMigration()
 
-    suspend fun record(video: LibraryVideo) = updateVideos(HISTORY_V2, LEGACY_HISTORY) { current ->
-        LibraryListOps.upsertVideo(current, video, MAX_VIDEO_COUNT)
+    suspend fun record(video: LibraryVideo) {
+        ensureMigrated()
+        local.upsertVideo(
+            entity = video.toEntity(
+                listType = LibraryListType.HISTORY,
+                viewedAtEpochMillis = resolveTimestamp(video.viewedAtEpochMillis),
+            ),
+            maxCount = HISTORY_MAX_COUNT,
+        )
     }
 
-    suspend fun removeHistory(bvid: String) = updateVideos(HISTORY_V2, LEGACY_HISTORY) { current ->
-        LibraryListOps.removeVideo(current, bvid)
+    suspend fun removeHistory(bvid: String) {
+        ensureMigrated()
+        local.deleteVideo(LibraryListType.HISTORY, bvid)
     }
 
     suspend fun setFavorite(
@@ -110,185 +122,149 @@ class LibraryStore(private val context: Context) {
         enabled: Boolean,
         category: String = video.category,
     ) {
-        val normalized = category.trim()
-        context.libraryDataStore.edit { preferences ->
-            val current = decodeVideos(preferences, FAVORITES_V2, LEGACY_FAVORITES)
-            val updated = if (enabled) {
-                val existingCategory = current.firstOrNull { it.bvid == video.bvid }?.category.orEmpty()
-                val targetCategory = normalized.ifBlank { existingCategory }
-                LibraryListOps.upsertVideo(current, video.copy(category = targetCategory), MAX_VIDEO_COUNT)
-            } else {
-                LibraryListOps.removeVideo(current, video.bvid)
-            }
-            preferences[FAVORITES_V2] = json.encodeToString(updated)
-            preferences.remove(LEGACY_FAVORITES)
-            if (enabled && normalized.isNotBlank()) {
-                val categories = LibraryListOps.upsertCategory(
-                    decodeStringList(preferences, FAVORITE_CATEGORIES_V1, null),
-                    normalized,
-                )
-                preferences[FAVORITE_CATEGORIES_V1] = json.encodeToString(categories)
-            }
+        ensureMigrated()
+        if (!enabled) {
+            local.deleteVideo(LibraryListType.FAVORITE, video.bvid)
+            return
         }
+        val normalized = category.trim()
+        local.saveFavorite(
+            entity = video.toEntity(
+                listType = LibraryListType.FAVORITE,
+                viewedAtEpochMillis = resolveTimestamp(video.viewedAtEpochMillis),
+                category = normalized,
+            ),
+            normalizedCategory = normalized,
+            maxCategoryCount = MAX_CATEGORY_COUNT,
+            categoryCreatedAtMs = nowMs(),
+        )
     }
 
     suspend fun assignFavoriteCategory(bvid: String, category: String) {
-        val normalized = category.trim()
-        context.libraryDataStore.edit { preferences ->
-            val current = decodeVideos(preferences, FAVORITES_V2, LEGACY_FAVORITES)
-            val updated = LibraryListOps.assignVideoCategory(current, bvid, normalized)
-            preferences[FAVORITES_V2] = json.encodeToString(updated)
-            preferences.remove(LEGACY_FAVORITES)
-            if (normalized.isNotBlank()) {
-                val categories = LibraryListOps.upsertCategory(
-                    decodeStringList(preferences, FAVORITE_CATEGORIES_V1, null),
-                    normalized,
-                )
-                preferences[FAVORITE_CATEGORIES_V1] = json.encodeToString(categories)
-            }
-        }
+        ensureMigrated()
+        local.assignFavoriteCategory(
+            bvid = bvid,
+            normalizedCategory = category.trim(),
+            maxCategoryCount = MAX_CATEGORY_COUNT,
+            categoryCreatedAtMs = nowMs(),
+        )
     }
 
     suspend fun createCategory(name: String) {
         val trimmed = name.trim()
         if (trimmed.isBlank()) return
-        context.libraryDataStore.edit { preferences ->
-            val updated = LibraryListOps.upsertCategory(
-                decodeStringList(preferences, FAVORITE_CATEGORIES_V1, null),
-                trimmed,
-            )
-            preferences[FAVORITE_CATEGORIES_V1] = json.encodeToString(updated)
-        }
+        ensureMigrated()
+        local.ensureCategory(
+            name = trimmed,
+            maxCategoryCount = MAX_CATEGORY_COUNT,
+            createdAtMs = nowMs(),
+        )
     }
 
     suspend fun deleteCategory(name: String) {
-        context.libraryDataStore.edit { preferences ->
-            val updatedCategories = LibraryListOps.removeCategoryFromList(
-                decodeStringList(preferences, FAVORITE_CATEGORIES_V1, null),
-                name,
+        ensureMigrated()
+        local.deleteCategory(name)
+    }
+
+    suspend fun removeFavorite(bvid: String) {
+        ensureMigrated()
+        local.deleteVideo(LibraryListType.FAVORITE, bvid)
+    }
+
+    suspend fun setLiked(video: LibraryVideo, enabled: Boolean) {
+        ensureMigrated()
+        if (enabled) {
+            local.upsertVideo(
+                entity = video.toEntity(
+                    listType = LibraryListType.LIKED,
+                    viewedAtEpochMillis = resolveTimestamp(video.viewedAtEpochMillis),
+                ),
+                maxCount = LIKED_MAX_COUNT,
             )
-            preferences[FAVORITE_CATEGORIES_V1] = json.encodeToString(updatedCategories)
-            val currentVideos = decodeVideos(preferences, FAVORITES_V2, LEGACY_FAVORITES)
-            val updatedVideos = LibraryListOps.clearCategoryFromVideos(currentVideos, name)
-            preferences[FAVORITES_V2] = json.encodeToString(updatedVideos)
-            preferences.remove(LEGACY_FAVORITES)
+        } else {
+            local.deleteVideo(LibraryListType.LIKED, video.bvid)
         }
     }
 
-    suspend fun removeFavorite(bvid: String) = updateVideos(FAVORITES_V2, LEGACY_FAVORITES) { current ->
-        LibraryListOps.removeVideo(current, bvid)
-    }
-
-    suspend fun setLiked(video: LibraryVideo, enabled: Boolean) = updateVideos(LIKED_V1, null) { current ->
-        if (enabled) LibraryListOps.upsertVideo(current, video, MAX_VIDEO_COUNT)
-        else LibraryListOps.removeVideo(current, video.bvid)
-    }
-
-    suspend fun removeLiked(bvid: String) = updateVideos(LIKED_V1, null) { current ->
-        LibraryListOps.removeVideo(current, bvid)
+    suspend fun removeLiked(bvid: String) {
+        ensureMigrated()
+        local.deleteVideo(LibraryListType.LIKED, bvid)
     }
 
     suspend fun recordSearch(query: String) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return
-        context.libraryDataStore.edit { preferences ->
-            val updated = LibraryListOps.upsertSearch(
-                decodeStringList(preferences, SEARCHES_V2, LEGACY_SEARCHES),
-                trimmed,
-                MAX_SEARCH_COUNT,
-            )
-            preferences[SEARCHES_V2] = json.encodeToString(updated)
-            preferences.remove(LEGACY_SEARCHES)
-        }
+        ensureMigrated()
+        local.upsertSearch(
+            entity = SearchHistoryEntity(
+                query = trimmed,
+                searchedAtEpochMillis = nowMs(),
+            ),
+            maxCount = MAX_SEARCH_COUNT,
+        )
     }
 
     suspend fun removeSearch(query: String) {
-        context.libraryDataStore.edit { preferences ->
-            val updated = LibraryListOps.removeSearch(
-                decodeStringList(preferences, SEARCHES_V2, LEGACY_SEARCHES),
-                query,
+        ensureMigrated()
+        local.deleteSearch(query)
+    }
+
+    suspend fun clearHistory() {
+        ensureMigrated()
+        local.clearVideoList(LibraryListType.HISTORY)
+    }
+
+    suspend fun clearFavorites() {
+        ensureMigrated()
+        local.clearVideoList(LibraryListType.FAVORITE)
+    }
+
+    suspend fun clearLiked() {
+        ensureMigrated()
+        local.clearVideoList(LibraryListType.LIKED)
+    }
+
+    suspend fun clearSearchHistory() {
+        ensureMigrated()
+        local.clearSearchHistory()
+    }
+
+    private fun observeVideoList(listType: String): Flow<List<LibraryVideo>> =
+        local.observeVideos(listType)
+            .map { entities -> entities.map { it.toDomain() } }
+            .withMigration()
+
+    private fun <T> Flow<T>.withMigration(): Flow<T> =
+        if (legacyMigrator == null) {
+            distinctUntilChanged()
+        } else {
+            onStart { ensureMigrated() }.distinctUntilChanged()
+        }
+
+    private suspend fun ensureMigrated() {
+        if (migrated) return
+        val migrator = legacyMigrator ?: return
+        migrationMutex.withLock {
+            if (migrated) return
+            val completed = migrator.migrateIfNeeded(
+                target = local,
+                historyMaxCount = HISTORY_MAX_COUNT,
+                likedMaxCount = LIKED_MAX_COUNT,
+                searchMaxCount = MAX_SEARCH_COUNT,
             )
-            preferences[SEARCHES_V2] = json.encodeToString(updated)
-            preferences.remove(LEGACY_SEARCHES)
+            if (completed) {
+                migrated = true
+            }
         }
     }
 
-    suspend fun clearHistory() = clear(HISTORY_V2, LEGACY_HISTORY)
-    suspend fun clearFavorites() = clear(FAVORITES_V2, LEGACY_FAVORITES)
-    suspend fun clearLiked() = clear(LIKED_V1, null)
-    suspend fun clearSearchHistory() = clear(SEARCHES_V2, LEGACY_SEARCHES)
+    private fun resolveTimestamp(explicitEpochMillis: Long): Long =
+        if (explicitEpochMillis > 0L) explicitEpochMillis else nowMs()
 
-    private fun readVideos(
-        v2Key: Preferences.Key<String>,
-        legacyKey: Preferences.Key<Set<String>>?,
-    ): Flow<List<LibraryVideo>> = context.libraryDataStore.data.map { values ->
-        decodeVideos(values, v2Key, legacyKey)
-    }
-
-    private fun decodeVideos(
-        values: Preferences,
-        v2Key: Preferences.Key<String>,
-        legacyKey: Preferences.Key<Set<String>>?,
-    ): List<LibraryVideo> {
-        val raw = values[v2Key]
-        if (raw != null) {
-            return runCatching { json.decodeFromString<List<LibraryVideo>>(raw) }
-                .getOrDefault(emptyList())
-        }
-        if (legacyKey == null) return emptyList()
-        return values[legacyKey].orEmpty()
-            .mapNotNull { encoded -> runCatching { json.decodeFromString<LibraryVideo>(encoded) }.getOrNull() }
-            .sortedByDescending { it.viewedAtEpochMillis }
-    }
-
-    private fun decodeStringList(
-        values: Preferences,
-        v2Key: Preferences.Key<String>,
-        legacyKey: Preferences.Key<Set<String>>?,
-    ): List<String> {
-        val raw = values[v2Key]
-        if (raw != null) {
-            return runCatching { json.decodeFromString<List<String>>(raw) }
-                .getOrDefault(emptyList())
-        }
-        return if (legacyKey != null) values[legacyKey].orEmpty().toList() else emptyList()
-    }
-
-    private suspend fun updateVideos(
-        v2Key: Preferences.Key<String>,
-        legacyKey: Preferences.Key<Set<String>>?,
-        transform: (List<LibraryVideo>) -> List<LibraryVideo>,
-    ) {
-        context.libraryDataStore.edit { preferences ->
-            val current = decodeVideos(preferences, v2Key, legacyKey)
-            val updated = transform(current)
-            preferences[v2Key] = json.encodeToString(updated)
-            if (legacyKey != null) preferences.remove(legacyKey)
-        }
-    }
-
-    private suspend fun clear(
-        v2Key: Preferences.Key<String>,
-        legacyKey: Preferences.Key<Set<String>>?,
-    ) {
-        context.libraryDataStore.edit {
-            it.remove(v2Key)
-            if (legacyKey != null) it.remove(legacyKey)
-        }
-    }
-
-    private companion object {
-        const val MAX_VIDEO_COUNT = 100
+    internal companion object {
+        const val HISTORY_MAX_COUNT = 200
+        const val LIKED_MAX_COUNT = 500
         const val MAX_SEARCH_COUNT = 20
-
-        val HISTORY_V2 = stringPreferencesKey("history_v2")
-        val FAVORITES_V2 = stringPreferencesKey("favorites_v2")
-        val FAVORITE_CATEGORIES_V1 = stringPreferencesKey("favorite_categories_v1")
-        val LIKED_V1 = stringPreferencesKey("liked_videos_v1")
-        val SEARCHES_V2 = stringPreferencesKey("search_history_v2")
-
-        val LEGACY_HISTORY = stringSetPreferencesKey("history")
-        val LEGACY_FAVORITES = stringSetPreferencesKey("favorites")
-        val LEGACY_SEARCHES = stringSetPreferencesKey("search_history")
+        const val MAX_CATEGORY_COUNT = 64
     }
 }
