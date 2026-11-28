@@ -19,3 +19,4 @@ __pycache__/
 /evidence/
 /docs/delivery/stages/*/evidence/
 .codex/
+AGENTS.md
