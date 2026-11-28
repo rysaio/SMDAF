@@ -110,6 +110,8 @@ data class SmdafSettings(
     val fontScale: Float = 1f,
     val notificationsEnabled: Boolean = true,
     val backgroundPlayback: Boolean = false,
+    val autoPlayOnOpen: Boolean = false,
+    val miniPlayerOnExit: Boolean = false,
     val playerSingleLoop: Boolean = false,
     val autoPlayPlaylistSwitch: Boolean = true,
     val playerAspectMode: PlayerAspectMode = PlayerAspectMode.FIT,

@@ -10,6 +10,7 @@ import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.Compass
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Ellipsis
+import com.composables.icons.lucide.EllipsisVertical
 import com.composables.icons.lucide.History
 import com.composables.icons.lucide.House
 import com.composables.icons.lucide.Layers
@@ -62,6 +63,7 @@ object SmdafIcons {
     val ThumbUp: ImageVector get() = Lucide.ThumbsUp
     val ShieldCheck: ImageVector get() = Lucide.ShieldCheck
     val MoreHorizontal: ImageVector get() = Lucide.Ellipsis
+    val MoreVertical: ImageVector get() = Lucide.EllipsisVertical
     val Minimize: ImageVector get() = Lucide.ChevronDown
     val Copy: ImageVector get() = Lucide.Copy
 }

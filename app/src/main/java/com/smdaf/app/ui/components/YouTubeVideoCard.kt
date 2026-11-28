@@ -4,8 +4,11 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -35,8 +38,15 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Fill
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
@@ -57,6 +67,13 @@ import kotlinx.coroutines.launch
 /** 顶层注入的本地片库存储，供全站 `YouTubeVideoCard` 的 `•••` 菜单直接复用收藏与收藏分类能力。 */
 val LocalLibraryStore = staticCompositionLocalOf<LibraryStore?> { null }
 
+/** 全宽视频卡片封面比例（标准 `16:9`，与播放页非全屏默认画布严格 1:1 等宽等高）。 */
+internal const val YOUTUBE_CARD_COVER_ASPECT_RATIO = 16f / 9f
+private val YOUTUBE_CARD_AVATAR_SIZE = 34.dp
+/** 头像容器轻微下移，使头像圆顶仅比标题字体视觉顶缘高出约 1~1.5dp。 */
+private val YOUTUBE_CARD_AVATAR_TOP_OFFSET = 0.5.dp
+private val YOUTUBE_CARD_TITLE_TOP_OFFSET = 2.dp
+
 private val YouTubeCardShape = RoundedCornerShape(
     topStart = 0.dp,
     topEnd = 0.dp,
@@ -66,9 +83,9 @@ private val YouTubeCardShape = RoundedCornerShape(
 
 /**
  * 统一全宽 YouTube 风格视频卡片：
- * - 上部：全宽无圆角 16:9 横幅封面（支持 `SharedVideoCover` 共享边界与右下角时长徽标）；
- * - 下部：左下 36dp UP 头像 + 右缩两行标题/紧凑元信息 + 右侧 `•••` 选项按钮；
- * - 容器：底部左右双圆角（14dp）贴合列表画布底色，配合 10dp 列表项间距自然形成层次。
+ * - 上部：全宽紧贴两侧的标准 `16:9` 封面（不裁切宽缩略图 + `ContentScale.Fit` + 纯黑底，与播放页默认适应模式 1:1 平移到位）；
+ * - 下部：左下 34dp 高清 UP 头像（点击直达作者页）+ 顶部下沉 1/8 对齐的两行标题与无圆点元信息 + 竖向三点菜单；
+ * - 容器：底部左右双圆角（14dp）贴合列表画布底色，配合 6dp 列表项间距自然形成层次。
  */
 @Composable
 fun YouTubeVideoCard(
@@ -89,9 +106,8 @@ fun YouTubeVideoCard(
     val density = LocalDensity.current
     val screenWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
         .coerceAtLeast(320.dp)
-    val coverHeight = screenWidth * 9f / 16f
-    val cardTransitionKey = videoCardTransitionKey(transitionScene, bvid)
-    val coverTransitionKey = videoCoverTransitionKey(transitionScene, bvid)
+    val coverHeight = screenWidth / YOUTUBE_CARD_COVER_ASPECT_RATIO
+    val coverBoundsRef = remember(bvid) { VideoLaunchRectHolder() }
     val handleCardClick = rememberVideoCardClick(
         bvid = bvid,
         transitionScene = transitionScene,
@@ -104,21 +120,25 @@ fun YouTubeVideoCard(
         viewCount = viewCount,
         widthDp = screenWidth,
         heightDp = coverHeight,
+        resolutionMultiplier = 1.15f,
+        minEdgePx = 720,
+        preserveAspectRatio = true,
+        launchRectProvider = { coverBoundsRef.rect },
         onClick = onClick,
     )
     var optionsSheetVisible by remember(bvid) { mutableStateOf(false) }
+    val formattedViews = remember(viewCount) {
+        if (viewCount > 0L) formatViewCount(viewCount) else ""
+    }
+    val formattedTime = remember(publishedAtEpochSeconds) {
+        if (publishedAtEpochSeconds > 0L) relativePublishedTime(publishedAtEpochSeconds) else ""
+    }
 
     Surface(
+        onClick = handleCardClick,
         color = MaterialTheme.colorScheme.surface,
         shape = YouTubeCardShape,
-        modifier = modifier
-            .fillMaxWidth()
-            .sharedVideoCardBounds(
-                transitionKey = cardTransitionKey,
-                clipShape = YouTubeCardShape,
-            )
-            .clip(YouTubeCardShape)
-            .clickable(onClick = handleCardClick),
+        modifier = modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
             SharedVideoCover(
@@ -126,35 +146,53 @@ fun YouTubeVideoCard(
                 widthDp = screenWidth,
                 heightDp = coverHeight,
                 shape = RectangleShape,
-                transitionKey = coverTransitionKey,
+                aspectRatio = YOUTUBE_CARD_COVER_ASPECT_RATIO,
+                contentScale = ContentScale.Fit,
+                containerColor = Color.Black,
+                resolutionMultiplier = 1.15f,
+                minEdgePx = 720,
                 durationText = durationText,
                 compactBadge = false,
                 badgePadding = 8.dp,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned(coverBoundsRef::updateFrom),
             )
 
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 4.dp, top = 10.dp, bottom = 12.dp),
+                    .padding(start = 10.dp, end = 12.dp, top = 7.dp, bottom = 11.dp),
                 verticalAlignment = Alignment.Top,
             ) {
-                val avatarModifier = if (onCreatorClick != null && creatorId > 0L) {
-                    Modifier
-                        .clip(CircleShape)
-                        .clickable(onClick = onCreatorClick)
-                } else {
-                    Modifier
+                Box(
+                    modifier = Modifier
+                        .padding(top = YOUTUBE_CARD_AVATAR_TOP_OFFSET)
+                        .then(
+                            if (onCreatorClick != null && creatorId > 0L) {
+                                Modifier
+                                    .clip(CircleShape)
+                                    .clickable(onClick = onCreatorClick)
+                                    .padding(2.dp)
+                            } else {
+                                Modifier.padding(2.dp)
+                            },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    AuthorAvatar(
+                        avatarUrl = creatorAvatar,
+                        size = YOUTUBE_CARD_AVATAR_SIZE,
+                    )
                 }
-                AuthorAvatar(
-                    avatarUrl = creatorAvatar,
-                    size = 36.dp,
-                    modifier = avatarModifier,
-                )
 
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(8.dp))
 
-                Column(modifier = Modifier.weight(1f)) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(top = YOUTUBE_CARD_TITLE_TOP_OFFSET, end = 6.dp),
+                ) {
                     Text(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
@@ -162,32 +200,28 @@ fun YouTubeVideoCard(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    val metaText = formatYouTubeVideoMeta(
-                        creatorName = creatorName,
-                        viewCount = viewCount,
-                        publishedAtEpochSeconds = publishedAtEpochSeconds,
-                    )
-                    if (metaText.isNotBlank()) {
-                        Spacer(Modifier.height(3.dp))
-                        Text(
-                            text = metaText,
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
+                    val cleanCreator = creatorName.trim()
+                    if (cleanCreator.isNotEmpty() || formattedViews.isNotEmpty() || formattedTime.isNotEmpty()) {
+                        Spacer(Modifier.height(4.dp))
+                        YouTubeVideoMetaRow(
+                            creatorName = cleanCreator,
+                            formattedViews = formattedViews,
+                            formattedTime = formattedTime,
                         )
                     }
                 }
 
                 IconButton(
                     onClick = { optionsSheetVisible = true },
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier
+                        .padding(top = 5.dp)
+                        .size(32.dp),
                 ) {
                     Icon(
-                        imageVector = SmdafIcons.MoreHorizontal,
+                        imageVector = SmdafIcons.MoreVertical,
                         contentDescription = "更多选项",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
                     )
                 }
             }
@@ -208,6 +242,82 @@ fun YouTubeVideoCard(
     }
 }
 
+/** 去除连字符圆点的紧凑元信息行，并以柔和圆角实心播放小三角替代粗糙 Unicode 符号。 */
+@Composable
+private fun YouTubeVideoMetaRow(
+    creatorName: String,
+    formattedViews: String,
+    formattedTime: String,
+) {
+    val metaColor = MaterialTheme.colorScheme.onSurfaceVariant
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (creatorName.isNotEmpty()) {
+            Text(
+                text = creatorName,
+                style = MaterialTheme.typography.bodySmall,
+                color = metaColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false),
+            )
+        }
+        if (formattedViews.isNotEmpty()) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                PlayCountTriangleIcon(
+                    color = metaColor.copy(alpha = 0.86f),
+                    modifier = Modifier.size(9.dp),
+                )
+                Text(
+                    text = formattedViews,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = metaColor,
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+        if (formattedTime.isNotEmpty()) {
+            Text(
+                text = formattedTime,
+                style = MaterialTheme.typography.bodySmall,
+                color = metaColor,
+                maxLines = 1,
+                softWrap = false,
+            )
+        }
+    }
+}
+
+@Composable
+private fun PlayCountTriangleIcon(
+    color: Color,
+    modifier: Modifier = Modifier,
+) {
+    Canvas(modifier = modifier) {
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.20f, h * 0.14f)
+            lineTo(w * 0.88f, h * 0.50f)
+            lineTo(w * 0.20f, h * 0.86f)
+            close()
+        }
+        drawPath(path = path, color = color, style = Fill)
+        drawPath(
+            path = path,
+            color = color,
+            style = Stroke(width = w * 0.12f, join = StrokeJoin.Round),
+        )
+    }
+}
+
 /** 与 [YouTubeVideoCard] 同比例的全宽加载骨架卡片。 */
 @Composable
 fun YouTubeVideoCardSkeleton(modifier: Modifier = Modifier) {
@@ -221,22 +331,26 @@ fun YouTubeVideoCardSkeleton(modifier: Modifier = Modifier) {
                 shape = RectangleShape,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .aspectRatio(16f / 9f),
+                    .aspectRatio(YOUTUBE_CARD_COVER_ASPECT_RATIO),
             )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, top = 10.dp, bottom = 14.dp),
+                    .padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.Top,
             ) {
                 SmdafShimmerBox(
                     shape = CircleShape,
-                    modifier = Modifier.size(36.dp),
+                    modifier = Modifier
+                        .padding(top = YOUTUBE_CARD_AVATAR_TOP_OFFSET)
+                        .size(YOUTUBE_CARD_AVATAR_SIZE),
                 )
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(10.dp))
                 Column(
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(end = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(5.dp),
                 ) {
                     SmdafShimmerBox(
                         shape = RoundedCornerShape(4.dp),
@@ -427,7 +541,7 @@ private fun OptionSheetRow(
     }
 }
 
-/** 格式化全宽卡片紧凑元信息：`UP名 · ▷播放量 · 相对时间`，缺失字段自动省略。 */
+/** 格式化全宽卡片紧凑元信息（无连字符圆点）：`UP名 播放量 相对时间`，缺失字段自动省略。 */
 internal fun formatYouTubeVideoMeta(
     creatorName: String,
     viewCount: Long,
@@ -436,8 +550,8 @@ internal fun formatYouTubeVideoMeta(
     val parts = buildList {
         val cleanName = creatorName.trim()
         if (cleanName.isNotEmpty()) add(cleanName)
-        if (viewCount > 0L) add("▷${formatViewCount(viewCount)}")
+        if (viewCount > 0L) add(formatViewCount(viewCount))
         if (publishedAtEpochSeconds > 0L) add(relativePublishedTime(publishedAtEpochSeconds))
     }
-    return parts.joinToString(" · ")
+    return parts.joinToString("  ")
 }

@@ -185,7 +185,7 @@ class CdnHealthTracker(
 
     companion object {
         private const val EWMA_ALPHA = 0.65
-        const val DEFAULT_PROBE_TTL_MS = 120_000L
+        const val DEFAULT_PROBE_TTL_MS = 5 * 60_000L
         const val DEFAULT_BASE_COOLDOWN_MS = 30_000L
         const val DEFAULT_MAX_COOLDOWN_MS = 300_000L
     }

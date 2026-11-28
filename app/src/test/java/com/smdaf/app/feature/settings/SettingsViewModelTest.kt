@@ -148,21 +148,29 @@ class SettingsViewModelTest {
         val viewModel = viewModel(gateway)
         advanceUntilIdle()
 
+        val saved = viewModel.state.value.settings
+        assertFalse(saved.autoPlayOnOpen)
+        assertFalse(saved.miniPlayerOnExit)
+
         viewModel.updateFontScale(2.0f)
         viewModel.setNotificationsEnabled(false)
         viewModel.setBackgroundPlayback(true)
+        viewModel.setAutoPlayOnOpen(true)
+        viewModel.setMiniPlayerOnExit(true)
         viewModel.setPlayerSingleLoop(true)
         viewModel.setAutoPlayPlaylistSwitch(false)
         viewModel.setPlayerAspectMode(PlayerAspectMode.FILL)
         advanceUntilIdle()
 
-        val saved = viewModel.state.value.settings
-        assertEquals(1.30f, saved.fontScale, 0.001f)
-        assertFalse(saved.notificationsEnabled)
-        assertTrue(saved.backgroundPlayback)
-        assertTrue(saved.playerSingleLoop)
-        assertFalse(saved.autoPlayPlaylistSwitch)
-        assertEquals(PlayerAspectMode.FILL, saved.playerAspectMode)
+        val updated = viewModel.state.value.settings
+        assertEquals(1.30f, updated.fontScale, 0.001f)
+        assertFalse(updated.notificationsEnabled)
+        assertTrue(updated.backgroundPlayback)
+        assertTrue(updated.autoPlayOnOpen)
+        assertTrue(updated.miniPlayerOnExit)
+        assertTrue(updated.playerSingleLoop)
+        assertFalse(updated.autoPlayPlaylistSwitch)
+        assertEquals(PlayerAspectMode.FILL, updated.playerAspectMode)
     }
 
     private fun viewModel(
@@ -206,6 +214,14 @@ class SettingsViewModelTest {
 
         override suspend fun setBackgroundPlayback(enabled: Boolean) {
             this.settings.value = this.settings.value.copy(backgroundPlayback = enabled)
+        }
+
+        override suspend fun setAutoPlayOnOpen(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(autoPlayOnOpen = enabled)
+        }
+
+        override suspend fun setMiniPlayerOnExit(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(miniPlayerOnExit = enabled)
         }
 
         override suspend fun setPlayerSingleLoop(enabled: Boolean) {

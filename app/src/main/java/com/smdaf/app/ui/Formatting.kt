@@ -4,6 +4,12 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.roundToInt
+
+private val SAME_YEAR_DATE_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("M月d日", Locale.SIMPLIFIED_CHINESE)
+private val FULL_DATE_FORMATTER: DateTimeFormatter =
+    DateTimeFormatter.ofPattern("yyyy年M月d日", Locale.SIMPLIFIED_CHINESE)
 
 fun relativePublishedTime(epochSeconds: Long): String {
     if (epochSeconds <= 0) return "时间未知"
@@ -18,8 +24,12 @@ fun relativePublishedTime(epochSeconds: Long): String {
             val zone = ZoneId.systemDefault()
             val targetDate = Instant.ofEpochSecond(epochSeconds).atZone(zone)
             val currentYear = now.atZone(zone).year
-            val pattern = if (targetDate.year == currentYear) "M月d日" else "yyyy年M月d日"
-            targetDate.format(DateTimeFormatter.ofPattern(pattern, Locale.SIMPLIFIED_CHINESE))
+            val formatter = if (targetDate.year == currentYear) {
+                SAME_YEAR_DATE_FORMATTER
+            } else {
+                FULL_DATE_FORMATTER
+            }
+            targetDate.format(formatter)
         }
     }
 }
@@ -35,9 +45,36 @@ private fun compactNumber(value: Double): String {
     return rounded.removeSuffix(".0")
 }
 
+/**
+ * 按超采样倍率与最小边长计算高清晰度缩略图请求像素，避免头像与视频封面在高清屏上被 B 站图床过度压缩发糊。
+ */
+fun computeHighResThumbnailSizePx(
+    widthPx: Int,
+    heightPx: Int,
+    resolutionMultiplier: Float = 1f,
+    minEdgePx: Int = 0,
+): Pair<Int, Int> {
+    val safeMult = resolutionMultiplier.coerceAtLeast(1f)
+    val scaledW = (widthPx.coerceAtLeast(1) * safeMult).roundToInt().coerceAtLeast(1)
+    val scaledH = (heightPx.coerceAtLeast(1) * safeMult).roundToInt().coerceAtLeast(1)
+    if (minEdgePx <= 0) return scaledW to scaledH
+    val minSide = minOf(scaledW, scaledH)
+    if (minSide >= minEdgePx) return scaledW to scaledH
+    val boost = minEdgePx.toFloat() / minSide.toFloat()
+    return (scaledW * boost).roundToInt().coerceAtLeast(1) to
+        (scaledH * boost).roundToInt().coerceAtLeast(1)
+}
+
 /** 将 B 站图床原图转为与显示尺寸匹配的 WebP 缩略图，降低内存解码和网络耗时。 */
 fun biliThumbnailUrl(url: String, widthPx: Int, heightPx: Int): String {
     if (url.isBlank() || widthPx <= 0 || heightPx <= 0) return url
     if (".hdslb.com/" !in url || '@' in url || '?' in url) return url
     return "$url@${widthPx}w_${heightPx}h_1c.webp"
+}
+
+/** 将 B 站图床原图按宽度等比转为不裁切 WebP 缩略图，保持原图构图与播放器默认 FIT 模式一致。 */
+fun biliFitThumbnailUrl(url: String, widthPx: Int): String {
+    if (url.isBlank() || widthPx <= 0) return url
+    if (".hdslb.com/" !in url || '@' in url || '?' in url) return url
+    return "$url@${widthPx}w.webp"
 }

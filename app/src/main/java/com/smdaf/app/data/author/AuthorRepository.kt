@@ -7,6 +7,8 @@ import com.smdaf.app.domain.AuthorDynamicsPage
 import com.smdaf.app.domain.AuthorProfile
 import com.smdaf.app.domain.AuthorVideosPage
 import com.smdaf.app.domain.PlaylistItem
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -48,8 +50,12 @@ class AuthorRepository(
                 return cached.copy(isFollowed = followed)
             }
         }
-        val loaded = api.authorProfile(mid)
-        val followed = runCatching { api.relationFollowed(mid) }.getOrElse { loaded.isFollowed }
+        val (loaded, followed) = coroutineScope {
+            val profileDeferred = async { api.authorProfile(mid) }
+            val followDeferred = async { runCatching { api.relationFollowed(mid) }.getOrNull() }
+            val profile = profileDeferred.await()
+            profile to (followDeferred.await() ?: profile.isFollowed)
+        }
         val resolved = loaded.copy(isFollowed = followed)
         profileCache.put(mid, resolved, cacheTtlMs)
         mutableFollowStates.update { it + (mid to followed) }
@@ -58,7 +64,8 @@ class AuthorRepository(
 
     suspend fun loadFollowState(mid: Long): Boolean {
         if (mid <= 0L) return false
-        val followed = runCatching { api.relationFollowed(mid) }.getOrElse {
+        val hinted = api.cachedFollowHint(mid)
+        val followed = hinted ?: runCatching { api.relationFollowed(mid) }.getOrElse {
             return mutableFollowStates.value[mid] ?: profileCache.get(mid)?.isFollowed ?: false
         }
         mutableFollowStates.update { it + (mid to followed) }

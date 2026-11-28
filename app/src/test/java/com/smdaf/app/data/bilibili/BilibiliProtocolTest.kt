@@ -163,6 +163,87 @@ class BilibiliProtocolTest {
         assertEquals("缓存测试 #3", fourth.title)
     }
 
+    @Test
+    fun `view detail bundle warms related tags and follow hint in one request and falls back to view on error`() = runTest {
+        var calls = 0
+        val bundleClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                calls += 1
+                val body = """
+                    {
+                      "code": 0,
+                      "data": {
+                        "View": {
+                          "bvid": "BV1BUNDLE",
+                          "aid": 10,
+                          "cid": 20,
+                          "title": "聚合详情",
+                          "desc": "说明",
+                          "pic": "https://i0.hdslb.com/bfs/a.jpg",
+                          "pubdate": 1700000000,
+                          "duration": 180,
+                          "owner": {"mid": 77, "name": "UP甲", "face": ""}
+                        },
+                        "Card": {"following": true},
+                        "Tags": [{"tag_name": "科技"}, {"tag_name": "安卓"}],
+                        "Related": [{
+                          "bvid": "BV1REL1",
+                          "aid": 11,
+                          "title": "关联视频",
+                          "duration": 120,
+                          "owner": {"mid": 88, "name": "UP乙", "face": ""}
+                        }]
+                      }
+                    }
+                """.trimIndent()
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val bundleApi = BilibiliApi(bundleClient, json)
+
+        val detail = bundleApi.videoDetail("BV1BUNDLE")
+        val related = bundleApi.relatedVideos("BV1BUNDLE")
+        val tags = bundleApi.videoTags("BV1BUNDLE")
+        assertEquals(1, calls)
+        assertEquals("聚合详情", detail.title)
+        assertEquals(listOf("BV1REL1"), related.map { it.bvid })
+        assertEquals(listOf("科技", "安卓"), tags)
+        assertEquals(true, bundleApi.cachedFollowHint(77L))
+
+        // view/detail 遇 412 风控时自动回退标准 x/web-interface/view
+        val paths = mutableListOf<String>()
+        val fallbackClient = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val path = chain.request().url.encodedPath
+                paths += path
+                val isDetailBundle = path.endsWith("/view/detail")
+                val code = if (isDetailBundle) 412 else 200
+                val body = if (isDetailBundle) {
+                    "{}"
+                } else {
+                    """{"code":0,"data":{"bvid":"BV1FALL","aid":1,"cid":2,"title":"回退成功","owner":{"mid":5,"name":"UP","face":""}}}"""
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(code)
+                    .message("Test")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val fallbackApi = BilibiliApi(fallbackClient, json)
+        val fallback = fallbackApi.videoDetail("BV1FALL")
+        assertEquals("回退成功", fallback.title)
+        assertEquals(listOf("/x/web-interface/view/detail", "/x/web-interface/view"), paths)
+    }
+
     private fun apiReturning(body: String, status: Int = 200): BilibiliApi {
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->

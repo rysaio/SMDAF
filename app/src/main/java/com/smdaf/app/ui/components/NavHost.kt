@@ -1,11 +1,7 @@
 package com.smdaf.app.ui.components
 
-import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionLayout
-import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -23,24 +19,20 @@ import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
-import androidx.navigation3.ui.LocalNavAnimatedContentScope
+import androidx.navigation3.scene.OverlayScene
+import androidx.navigation3.scene.Scene
+import androidx.navigation3.scene.SceneStrategy
+import androidx.navigation3.scene.SceneStrategyScope
+import androidx.navigation3.scene.SinglePaneSceneStrategy
 import androidx.navigation3.ui.NavDisplay
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 
 /** 当前路由层是否位于栈顶，用于防止被覆盖的底层页面拦截返回键或继续播放媒体。 */
 val LocalIsTopRoute = compositionLocalOf { true }
-
-/** 顶层共享元素转场作用域，供视频卡片与详情页共享边界转场接入。 */
-@OptIn(ExperimentalSharedTransitionApi::class)
-val LocalSharedTransitionScope = staticCompositionLocalOf<SharedTransitionScope?> { null }
-
-/** 顶层根 `NavDisplay` 的动画可见性作用域，避免嵌套子路由覆写后阻断跨层共享元素匹配。 */
-val LocalRootNavAnimatedScope = compositionLocalOf<AnimatedVisibilityScope?> { null }
 
 internal data class IndexedNavKey(
     val depth: Int,
@@ -68,12 +60,57 @@ internal fun parseIndexedNavDepth(contentKey: Any?): Int? =
     contentKey?.toString()?.substringBefore(':')?.toIntOrNull()
 
 /**
- * 基于 Jetpack Navigation 3 (`NavDisplay`) + `SharedTransitionLayout` 的声明式路由宿主：
- * - 由官方 `NavDisplay` 统一接管返回栈渲染、预测返回手势与 `SaveableStateHolder` 状态保存；
- * - 顶层自动建立单一 `SharedTransitionLayout` 并向下透传 `LocalSharedTransitionScope` 与 `LocalRootNavAnimatedScope`；
- * - 支持按路由提供 `entryMetadata`（例如共享封面路由使用无横滑淡入淡出，其余页面保持视差推拉）。
+ * Navigation 3 原生 `OverlayScene`：
+ * 使栈顶覆层路由（如独立视频页）叠加在底层页面之上而不销毁底层页面，
+ * 消除视频页返回时上级页面重建、Haze 顶栏重刷与底栏延迟弹出问题。
  */
-@OptIn(ExperimentalSharedTransitionApi::class)
+private class FullscreenOverlayScene<T : Any>(
+    override val key: Any,
+    private val entry: NavEntry<T>,
+    override val previousEntries: List<NavEntry<T>>,
+    override val overlaidEntries: List<NavEntry<T>>,
+) : OverlayScene<T> {
+    override val entries: List<NavEntry<T>> = listOf(entry)
+    override val content: @Composable () -> Unit = {
+        Box(modifier = Modifier.fillMaxSize()) {
+            entry.Content()
+        }
+    }
+
+    override fun equals(other: Any?): Boolean {
+        if (this === other) return true
+        if (other !is FullscreenOverlayScene<*>) return false
+        return key == other.key && entries == other.entries
+    }
+
+    override fun hashCode(): Int = key.hashCode() * 31 + entries.hashCode()
+}
+
+private class OverlayRouteSceneStrategy<T : Any>(
+    private val isOverlayEntry: (NavEntry<T>) -> Boolean,
+) : SceneStrategy<T> {
+    override fun SceneStrategyScope<T>.calculateScene(
+        entries: List<NavEntry<T>>,
+    ): Scene<T>? {
+        if (entries.size <= 1) return null
+        val last = entries.last()
+        if (!isOverlayEntry(last)) return null
+        val below = entries.dropLast(1)
+        return FullscreenOverlayScene(
+            key = last.contentKey,
+            entry = last,
+            previousEntries = below,
+            overlaidEntries = below,
+        )
+    }
+}
+
+/**
+ * 基于 Jetpack Navigation 3 (`NavDisplay` + `OverlayScene`) 的声明式路由宿主：
+ * - 普通页面走标准单窗格视差推拉与 `SaveableStateHolder` 状态保存；
+ * - 标记为 `isOverlayRoute` 的路由（视频页）以原生 `OverlayScene` 覆层展示，底层页面全程保活零卸载；
+ * - 彻底去除全站 `SharedTransitionLayout`，避免 `LookaheadScope` 双遍测量拖慢信息流。
+ */
 @Composable
 fun <T> SmdafNavHost(
     backStack: List<T>,
@@ -82,50 +119,12 @@ fun <T> SmdafNavHost(
     modifier: Modifier = Modifier,
     entryMetadata: (T) -> Map<String, Any> = { emptyMap() },
     transparentContainer: (T) -> Boolean = { false },
+    isOverlayRoute: (T) -> Boolean = { false },
     content: @Composable (entry: T) -> Unit,
 ) {
     if (backStack.isEmpty()) return
 
-    val existingSharedScope = LocalSharedTransitionScope.current
-    if (existingSharedScope == null) {
-        SharedTransitionLayout(modifier = modifier) {
-            CompositionLocalProvider(LocalSharedTransitionScope provides this) {
-                SmdafNavDisplayContent(
-                    backStack = backStack,
-                    entryKey = entryKey,
-                    onPop = onPop,
-                    entryMetadata = entryMetadata,
-                    transparentContainer = transparentContainer,
-                    modifier = Modifier.fillMaxSize(),
-                    content = content,
-                )
-            }
-        }
-    } else {
-        SmdafNavDisplayContent(
-            backStack = backStack,
-            entryKey = entryKey,
-            onPop = onPop,
-            entryMetadata = entryMetadata,
-            transparentContainer = transparentContainer,
-            modifier = modifier,
-            content = content,
-        )
-    }
-}
-
-@Composable
-private fun <T> SmdafNavDisplayContent(
-    backStack: List<T>,
-    entryKey: (T) -> Any,
-    onPop: () -> Unit,
-    entryMetadata: (T) -> Map<String, Any>,
-    transparentContainer: (T) -> Boolean,
-    modifier: Modifier = Modifier,
-    content: @Composable (entry: T) -> Unit,
-) {
     val isParentTop = LocalIsTopRoute.current
-    val existingRootAnimatedScope = LocalRootNavAnimatedScope.current
     val motion = LocalSmdafDesignTokens.current.motion
     val backgroundColor = MaterialTheme.colorScheme.background
 
@@ -136,6 +135,16 @@ private fun <T> SmdafNavDisplayContent(
     val latestLiveEntries by rememberUpdatedState(liveEntriesByKey)
     val latestTopKey by rememberUpdatedState(keyedStack.last())
     val latestIsParentTop by rememberUpdatedState(isParentTop)
+    val latestIsOverlayRoute by rememberUpdatedState(isOverlayRoute)
+
+    val sceneStrategy = remember {
+        OverlayRouteSceneStrategy<IndexedNavKey> { navEntry ->
+            val slot = latestLiveEntries.entries
+                .firstOrNull { it.key.contentKey == navEntry.contentKey }
+                ?.value
+            slot != null && latestIsOverlayRoute(slot.value)
+        }.then(SinglePaneSceneStrategy())
+    }
 
     val popTransform = {
         val slideSpec = motion.navSpring(IntOffset.VisibilityThreshold)
@@ -152,6 +161,7 @@ private fun <T> SmdafNavDisplayContent(
         onBack = {
             if (isParentTop) onPop()
         },
+        sceneStrategy = sceneStrategy,
         modifier = modifier
             .fillMaxSize()
             .background(backgroundColor),
@@ -189,7 +199,6 @@ private fun <T> SmdafNavDisplayContent(
                     fallback = fallbackSlot,
                 ) ?: return@NavEntry
                 val isTopLayer = navKey == latestTopKey
-                val rootAnimatedScope = existingRootAnimatedScope ?: LocalNavAnimatedContentScope.current
                 val isTransparent = transparentContainer(resolvedSlot.value)
                 Box(
                     modifier = Modifier
@@ -198,7 +207,6 @@ private fun <T> SmdafNavDisplayContent(
                 ) {
                     CompositionLocalProvider(
                         LocalIsTopRoute provides (latestIsParentTop && isTopLayer),
-                        LocalRootNavAnimatedScope provides rootAnimatedScope,
                     ) {
                         content(resolvedSlot.value)
                     }

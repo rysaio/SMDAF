@@ -25,6 +25,8 @@ class SettingsStore(private val context: Context) {
             fontScale = values[FONT_SCALE]?.toFloatOrNull()?.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE) ?: 1f,
             notificationsEnabled = values[NOTIFICATIONS] ?: true,
             backgroundPlayback = values[BACKGROUND_PLAYBACK] ?: false,
+            autoPlayOnOpen = values[AUTO_PLAY_ON_OPEN] ?: false,
+            miniPlayerOnExit = values[MINI_PLAYER_ON_EXIT] ?: false,
             playerSingleLoop = values[PLAYER_SINGLE_LOOP] ?: false,
             autoPlayPlaylistSwitch = values[AUTO_PLAY_PLAYLIST_SWITCH] ?: true,
             playerAspectMode = parseAspectMode(values[PLAYER_ASPECT_MODE]),
@@ -64,6 +66,18 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setAutoPlayOnOpen(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[AUTO_PLAY_ON_OPEN] = enabled
+        }
+    }
+
+    suspend fun setMiniPlayerOnExit(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[MINI_PLAYER_ON_EXIT] = enabled
+        }
+    }
+
     suspend fun setPlayerSingleLoop(enabled: Boolean) {
         context.settingsDataStore.edit {
             it[PLAYER_SINGLE_LOOP] = enabled
@@ -94,6 +108,8 @@ class SettingsStore(private val context: Context) {
         private val FONT_SCALE = stringPreferencesKey("font_scale")
         private val NOTIFICATIONS = booleanPreferencesKey("notifications_enabled")
         private val BACKGROUND_PLAYBACK = booleanPreferencesKey("background_playback")
+        private val AUTO_PLAY_ON_OPEN = booleanPreferencesKey("auto_play_on_open")
+        private val MINI_PLAYER_ON_EXIT = booleanPreferencesKey("mini_player_on_exit")
         private val PLAYER_SINGLE_LOOP = booleanPreferencesKey("player_single_loop")
         private val AUTO_PLAY_PLAYLIST_SWITCH = booleanPreferencesKey("auto_play_playlist_switch")
         private val PLAYER_ASPECT_MODE = stringPreferencesKey("player_aspect_mode")

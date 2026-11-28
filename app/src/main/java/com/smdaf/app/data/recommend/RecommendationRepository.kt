@@ -5,6 +5,7 @@ import com.smdaf.app.data.bilibili.BilibiliApi
 import com.smdaf.app.data.bilibili.TtlLruCache
 import com.smdaf.app.data.feed.FollowingRepository
 import com.smdaf.app.data.library.LibraryStore
+import com.smdaf.app.domain.AuthorProfile
 import com.smdaf.app.domain.RecallSource
 import com.smdaf.app.domain.RecommendationBatch
 import com.smdaf.app.domain.RecommendationCandidate
@@ -16,6 +17,7 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 
 /** 画像推送测试完整输出（包含解析出的种子详情、用户画像及排序结果）。 */
 data class ProfileTestResult(
@@ -65,6 +67,7 @@ class RecommendationRepository internal constructor(
         fallbackDurationSeconds: Long = 0L,
         fallbackCreatorMid: Long = 0L,
         forceRefresh: Boolean = false,
+        onPreliminary: ((RecommendationBatch) -> Unit)? = null,
     ): RecommendationBatch {
         val config = loadConfig()
         val cacheKey = "${bvid}_${config.hashCode()}"
@@ -98,6 +101,27 @@ class RecommendationRepository internal constructor(
                 seedTags = seedTagsMap,
                 config = config,
             )
+
+            val recentShown = synchronized(sessionLock) { sessionShownBvids.toSet() }
+            // 一阶段快速渲染：直接基于 view/detail 已返回的关联视频秒出首屏，避免被二阶段多路 WBI 召回阻塞
+            val preliminaryBatch = if (onPreliminary != null && related.isNotEmpty()) {
+                rankWithFallback(
+                    seedBvid = bvid,
+                    seedTitle = seedTitle,
+                    seedDurationSeconds = seedDuration,
+                    seedTags = tags,
+                    candidates = related,
+                    profile = profile,
+                    config = config,
+                    recentlyShownBvids = recentShown,
+                ).also { fast ->
+                    if (fast.items.isNotEmpty()) {
+                        onPreliminary(fast)
+                    }
+                }
+            } else {
+                null
+            }
 
             val distinctiveTags = RecommendationEngine.extractDistinctiveTags(
                 tags = tags,
@@ -154,41 +178,37 @@ class RecommendationRepository internal constructor(
                 }
             }
 
-            val extraCandidates = extraCalls.awaitAll().flatten()
+            // 限制二阶段长尾召回总耗时，防止慢接口或风控拖死推荐区
+            val extraCandidates = if (extraCalls.isEmpty()) {
+                emptyList()
+            } else {
+                val timed = withTimeoutOrNull(EXTRA_RECALL_TIMEOUT_MS) {
+                    extraCalls.awaitAll().flatten()
+                }
+                if (timed == null) {
+                    extraCalls.forEach { it.cancel() }
+                    emptyList()
+                } else {
+                    timed
+                }
+            }
             val allCandidates = related + extraCandidates
             if (allCandidates.isEmpty() && relatedResult.isFailure) {
                 throw relatedResult.exceptionOrNull()!!
             }
-            val recentShown = synchronized(sessionLock) { sessionShownBvids.toSet() }
-            val ranked = RecommendationEngine.rankAndDiversify(
-                seedBvid = bvid,
-                seedTitle = seedTitle,
-                seedDurationSeconds = seedDuration,
-                seedTags = tags,
-                candidates = allCandidates,
-                profile = profile,
-                config = config,
-                recentlyShownBvids = recentShown,
-                limit = VIDEO_RECOMMEND_LIMIT,
-            )
-            val result = if (config.filterShortsAndClips && ranked.items.size < MIN_RELATED_ITEMS) {
-                val relaxed = RecommendationEngine.rankAndDiversify(
+            val result = if (extraCandidates.isEmpty() && preliminaryBatch != null) {
+                preliminaryBatch
+            } else {
+                rankWithFallback(
                     seedBvid = bvid,
                     seedTitle = seedTitle,
                     seedDurationSeconds = seedDuration,
                     seedTags = tags,
                     candidates = allCandidates,
                     profile = profile,
-                    config = config.copy(filterShortsAndClips = false),
+                    config = config,
                     recentlyShownBvids = recentShown,
-                    limit = VIDEO_RECOMMEND_LIMIT,
                 )
-                val existingBvids = ranked.items.mapTo(HashSet()) { it.candidate.bvid }
-                val merged = (ranked.items + relaxed.items.filterNot { it.candidate.bvid in existingBvids })
-                    .take(VIDEO_RECOMMEND_LIMIT)
-                ranked.copy(items = merged)
-            } else {
-                ranked
             }
             recordShown(result.items.map { it.candidate.bvid })
             if (result.items.isNotEmpty()) {
@@ -197,6 +217,48 @@ class RecommendationRepository internal constructor(
             result
         }
         return batch
+    }
+
+    private fun rankWithFallback(
+        seedBvid: String,
+        seedTitle: String,
+        seedDurationSeconds: Long,
+        seedTags: List<String>,
+        candidates: List<RecommendationCandidate>,
+        profile: UserInterestProfile,
+        config: UserPreferenceConfig,
+        recentlyShownBvids: Set<String>,
+    ): RecommendationBatch {
+        val ranked = RecommendationEngine.rankAndDiversify(
+            seedBvid = seedBvid,
+            seedTitle = seedTitle,
+            seedDurationSeconds = seedDurationSeconds,
+            seedTags = seedTags,
+            candidates = candidates,
+            profile = profile,
+            config = config,
+            recentlyShownBvids = recentlyShownBvids,
+            limit = VIDEO_RECOMMEND_LIMIT,
+        )
+        return if (config.filterShortsAndClips && ranked.items.size < MIN_RELATED_ITEMS) {
+            val relaxed = RecommendationEngine.rankAndDiversify(
+                seedBvid = seedBvid,
+                seedTitle = seedTitle,
+                seedDurationSeconds = seedDurationSeconds,
+                seedTags = seedTags,
+                candidates = candidates,
+                profile = profile,
+                config = config.copy(filterShortsAndClips = false),
+                recentlyShownBvids = recentlyShownBvids,
+                limit = VIDEO_RECOMMEND_LIMIT,
+            )
+            val existingBvids = ranked.items.mapTo(HashSet()) { it.candidate.bvid }
+            val merged = (ranked.items + relaxed.items.filterNot { it.candidate.bvid in existingBvids })
+                .take(VIDEO_RECOMMEND_LIMIT)
+            ranked.copy(items = merged)
+        } else {
+            ranked
+        }
     }
 
     suspend fun runProfileTest(
@@ -306,8 +368,9 @@ class RecommendationRepository internal constructor(
     }
 
     private suspend fun loadPreferredCreatorCandidates(mid: Long): List<RecommendationCandidate> {
+        val stubProfile = AuthorProfile(mid = mid, name = "", avatarUrl = "", sign = "")
         val page = runCatching {
-            authors.videosPage(mid = mid, page = 1, pageSize = 8)
+            authors.videosPage(mid = mid, page = 1, pageSize = 8, fallbackProfile = stubProfile)
         }.getOrNull() ?: return emptyList()
         return page.videos.take(5).map { video ->
             RecommendationCandidate(
@@ -369,5 +432,6 @@ class RecommendationRepository internal constructor(
         const val MIN_RELATED_ITEMS = 6
         const val DEFAULT_CACHE_MAX_ENTRIES = 32
         const val DEFAULT_CACHE_TTL_MS = 10L * 60L * 1000L
+        const val EXTRA_RECALL_TIMEOUT_MS = 1_800L
     }
 }

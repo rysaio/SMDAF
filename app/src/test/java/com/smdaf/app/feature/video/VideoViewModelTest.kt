@@ -706,6 +706,111 @@ class VideoViewModelTest {
         assertNull(viewModel.state.value.activePlaylist)
     }
 
+    @Test
+    fun `autoPlayOnOpen and miniPlayerOnExit default false and persist changes cleanly`() = runTest {
+        val settingsFlow = MutableStateFlow(SmdafSettings())
+        var savedAutoPlay: Boolean? = null
+        var savedMiniPlayer: Boolean? = null
+        val viewModel = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() },
+            summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, follow -> follow },
+            settingsFlow = settingsFlow,
+            saveAutoPlayOnOpen = { enabled ->
+                savedAutoPlay = enabled
+                settingsFlow.value = settingsFlow.value.copy(autoPlayOnOpen = enabled)
+            },
+            saveMiniPlayerOnExit = { enabled ->
+                savedMiniPlayer = enabled
+                settingsFlow.value = settingsFlow.value.copy(miniPlayerOnExit = enabled)
+            },
+        )
+        advanceUntilIdle()
+
+        assertFalse(viewModel.state.value.autoPlayOnOpen)
+        assertFalse(viewModel.state.value.miniPlayerOnExit)
+        assertFalse(shouldKeepMiniPlayerOnExit(miniPlayerEnabled = false, isActivelyPlaying = true))
+        assertFalse(shouldKeepMiniPlayerOnExit(miniPlayerEnabled = true, isActivelyPlaying = false))
+        assertTrue(shouldKeepMiniPlayerOnExit(miniPlayerEnabled = true, isActivelyPlaying = true))
+
+        viewModel.setAutoPlayOnOpen(true)
+        viewModel.setMiniPlayerOnExit(true)
+        advanceUntilIdle()
+
+        assertEquals(true, savedAutoPlay)
+        assertEquals(true, savedMiniPlayer)
+        assertTrue(viewModel.state.value.autoPlayOnOpen)
+        assertTrue(viewModel.state.value.miniPlayerOnExit)
+    }
+
+    @Test
+    fun `progressive recommendations emit preliminary batch immediately before enriched batch arrives`() = runTest {
+        val enrichGate = CompletableDeferred<Unit>()
+        val fastBatch = RecommendationBatch(
+            seedBvid = "BV1TEST",
+            items = listOf(
+                RecommendedVideo(
+                    candidate = RecommendationCandidate(
+                        bvid = "BV1FAST",
+                        title = "快速首屏推荐",
+                        creatorName = "UP1",
+                        creatorId = 11L,
+                    ),
+                    totalScore = 80f,
+                    qualityScore = 80f,
+                    affinityScore = 80f,
+                    badges = emptyList(),
+                    bucket = RecommendationBucket.DISCOVERY,
+                ),
+            ),
+        )
+        val fullBatch = RecommendationBatch(
+            seedBvid = "BV1TEST",
+            items = fastBatch.items + RecommendedVideo(
+                candidate = RecommendationCandidate(
+                    bvid = "BV1ENRICH",
+                    title = "二阶段增强推荐",
+                    creatorName = "UP2",
+                    creatorId = 22L,
+                ),
+                totalScore = 90f,
+                qualityScore = 90f,
+                affinityScore = 90f,
+                badges = emptyList(),
+                bucket = RecommendationBucket.DISCOVERY,
+            ),
+        )
+        val viewModel = VideoViewModel(
+            bvid = "BV1TEST",
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() },
+            summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadRecommendationsProgressive = { _, _, onPreliminary ->
+                onPreliminary(fastBatch)
+                enrichGate.await()
+                fullBatch
+            },
+        )
+        runCurrent()
+
+        // 一阶段已立即结束 loading 并上屏，无需等待二阶段长尾召回
+        assertFalse(viewModel.state.value.recommendationsLoading)
+        assertEquals(listOf("BV1FAST"), viewModel.state.value.recommendations?.items?.map { it.candidate.bvid })
+
+        enrichGate.complete(Unit)
+        advanceUntilIdle()
+        assertEquals(listOf("BV1FAST", "BV1ENRICH"), viewModel.state.value.recommendations?.items?.map { it.candidate.bvid })
+    }
+
     private fun viewModel(
         loadDetail: suspend (String) -> VideoDetail = { DETAIL },
         loadPlayback: suspend (VideoDetail) -> PlaybackSource = { SOURCE },

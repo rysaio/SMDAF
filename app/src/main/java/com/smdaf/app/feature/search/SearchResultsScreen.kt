@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -33,10 +32,12 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.ui.components.EmptyCanvas
+import com.smdaf.app.ui.components.FEED_CARD_SPACING
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SearchCreatorRow
 import com.smdaf.app.ui.components.SmdafVerticalFeedList
 import com.smdaf.app.ui.components.YouTubeVideoCard
+import com.smdaf.app.ui.components.rememberFeedListState
 import com.smdaf.app.ui.designsystem.SmdafIcons
 
 @Composable
@@ -51,7 +52,7 @@ internal fun SearchResultsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
-    val listState = rememberLazyListState()
+    val listState = rememberFeedListState()
     val bottomSafeInset = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
         .asPaddingValues()
         .calculateBottomPadding()
@@ -183,10 +184,11 @@ internal fun SearchResultsScreen(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
-                            top = 8.dp,
+                            top = 6.dp,
                             bottom = bottomSafeInset + 24.dp,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalArrangement = Arrangement.spacedBy(FEED_CARD_SPACING),
+                        blockHorizontalDragClick = true,
                     ) {
                         val topCreators = state.creatorResults.take(3)
                         if (topCreators.isNotEmpty()) {

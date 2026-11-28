@@ -31,6 +31,8 @@ internal interface SettingsGateway {
     suspend fun setFontScale(fontScale: Float)
     suspend fun setNotificationsEnabled(enabled: Boolean)
     suspend fun setBackgroundPlayback(enabled: Boolean)
+    suspend fun setAutoPlayOnOpen(enabled: Boolean)
+    suspend fun setMiniPlayerOnExit(enabled: Boolean)
     suspend fun setPlayerSingleLoop(enabled: Boolean)
     suspend fun setAutoPlayPlaylistSwitch(enabled: Boolean)
     suspend fun setPlayerAspectMode(mode: PlayerAspectMode)
@@ -58,6 +60,14 @@ private class ContainerSettingsGateway(
 
     override suspend fun setBackgroundPlayback(enabled: Boolean) {
         container.settings.setBackgroundPlayback(enabled)
+    }
+
+    override suspend fun setAutoPlayOnOpen(enabled: Boolean) {
+        container.settings.setAutoPlayOnOpen(enabled)
+    }
+
+    override suspend fun setMiniPlayerOnExit(enabled: Boolean) {
+        container.settings.setMiniPlayerOnExit(enabled)
     }
 
     override suspend fun setPlayerSingleLoop(enabled: Boolean) {
@@ -118,6 +128,18 @@ class SettingsViewModel internal constructor(
     fun setBackgroundPlayback(enabled: Boolean) {
         updateSetting("后台播放设置保存失败") {
             gateway.setBackgroundPlayback(enabled)
+        }
+    }
+
+    fun setAutoPlayOnOpen(enabled: Boolean) {
+        updateSetting("进入视频直接播放设置保存失败") {
+            gateway.setAutoPlayOnOpen(enabled)
+        }
+    }
+
+    fun setMiniPlayerOnExit(enabled: Boolean) {
+        updateSetting("退出视频迷你播放条设置保存失败") {
+            gateway.setMiniPlayerOnExit(enabled)
         }
     }
 

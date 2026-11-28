@@ -51,7 +51,9 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.smdaf.app.domain.SearchCreator
 import com.smdaf.app.domain.SearchVideo
+import com.smdaf.app.ui.biliFitThumbnailUrl
 import com.smdaf.app.ui.biliThumbnailUrl
+import com.smdaf.app.ui.computeHighResThumbnailSizePx
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.formatViewCount
@@ -71,6 +73,9 @@ fun SizedAsyncImage(
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
     contentScale: ContentScale = ContentScale.Crop,
+    resolutionMultiplier: Float = 1f,
+    minEdgePx: Int = 0,
+    preserveAspectRatio: Boolean = contentScale == ContentScale.Fit,
 ) {
     if (url.isBlank()) {
         Box(modifier = modifier)
@@ -78,10 +83,20 @@ fun SizedAsyncImage(
     }
     val context = LocalContext.current
     val density = LocalDensity.current
-    val widthPx = with(density) { widthDp.toPx() }.roundToInt().coerceAtLeast(1)
-    val heightPx = with(density) { heightDp.toPx() }.roundToInt().coerceAtLeast(1)
-    val thumbUrl = remember(url, widthPx, heightPx) {
-        biliThumbnailUrl(url, widthPx, heightPx)
+    val rawWidthPx = with(density) { widthDp.toPx() }.roundToInt().coerceAtLeast(1)
+    val rawHeightPx = with(density) { heightDp.toPx() }.roundToInt().coerceAtLeast(1)
+    val (widthPx, heightPx) = computeHighResThumbnailSizePx(
+        widthPx = rawWidthPx,
+        heightPx = rawHeightPx,
+        resolutionMultiplier = resolutionMultiplier,
+        minEdgePx = minEdgePx,
+    )
+    val thumbUrl = remember(url, widthPx, heightPx, preserveAspectRatio) {
+        if (preserveAspectRatio) {
+            biliFitThumbnailUrl(url, widthPx)
+        } else {
+            biliThumbnailUrl(url, widthPx, heightPx)
+        }
     }
     val request = remember(thumbUrl, widthPx, heightPx, context) {
         ImageRequest.Builder(context)
@@ -105,6 +120,7 @@ fun AuthorAvatar(
     avatarUrl: String,
     size: Dp,
     modifier: Modifier = Modifier,
+    decodeSize: Dp = size,
 ) {
     if (avatarUrl.isBlank()) {
         Box(
@@ -124,8 +140,10 @@ fun AuthorAvatar(
     } else {
         SizedAsyncImage(
             url = avatarUrl,
-            widthDp = size,
-            heightDp = size,
+            widthDp = decodeSize,
+            heightDp = decodeSize,
+            resolutionMultiplier = 1.6f,
+            minEdgePx = 200,
             modifier = modifier
                 .size(size)
                 .clip(CircleShape)

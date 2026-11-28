@@ -27,6 +27,8 @@ import com.smdaf.app.navigation.AppNavigator
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.serialization.json.Json
+import okhttp3.ConnectionPool
+import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
@@ -57,6 +59,13 @@ class AppContainer(context: Context) {
         setAcceptCookie(true)
     }
     internal val httpClient = OkHttpClient.Builder()
+        .dispatcher(
+            Dispatcher().apply {
+                maxRequests = 48
+                maxRequestsPerHost = 12
+            },
+        )
+        .connectionPool(ConnectionPool(10, 2, TimeUnit.MINUTES))
         .cookieJar(BilibiliCookieJar(cookieManager))
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)

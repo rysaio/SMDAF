@@ -15,10 +15,13 @@ import com.smdaf.app.domain.SearchCreator
 import com.smdaf.app.domain.SearchVideo
 import com.smdaf.app.domain.VideoDetail
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
@@ -39,7 +42,21 @@ class BilibiliApi(
 ) {
     @Volatile
     private var buvidChecked = false
+    private val buvidLock = Any()
+    private val wbiInitLock = Any()
     private val videoDetailCache = TtlLruCache<String, VideoDetail>(
+        maxEntries = VIDEO_DETAIL_CACHE_MAX_ENTRIES,
+        nowMs = nowMs,
+    )
+    private val relatedVideosCache = TtlLruCache<String, List<RecommendationCandidate>>(
+        maxEntries = VIDEO_DETAIL_CACHE_MAX_ENTRIES,
+        nowMs = nowMs,
+    )
+    private val videoTagsCache = TtlLruCache<String, List<String>>(
+        maxEntries = VIDEO_DETAIL_CACHE_MAX_ENTRIES,
+        nowMs = nowMs,
+    )
+    private val followHintCache = TtlLruCache<Long, Boolean>(
         maxEntries = VIDEO_DETAIL_CACHE_MAX_ENTRIES,
         nowMs = nowMs,
     )
@@ -48,7 +65,14 @@ class BilibiliApi(
         wbiSigner.clear()
         buvidChecked = false
         videoDetailCache.clear()
+        relatedVideosCache.clear()
+        videoTagsCache.clear()
+        followHintCache.clear()
     }
+
+    /** 读取最近一次 `view/detail` 聚合响应顺带返回的 UP 关注态提示，避免进视频页再额外请求一次 `x/relation`。 */
+    fun cachedFollowHint(mid: Long): Boolean? =
+        if (mid > 0L) followHintCache.get(mid) else null
 
     fun hasSessionCookie(): Boolean = runCatching {
         client.cookieJar.loadForRequest(BILIBILI_API_BASE)
@@ -107,19 +131,25 @@ class BilibiliApi(
 
     suspend fun authorProfile(mid: Long): AuthorProfile = withContext(Dispatchers.IO) {
         val referer = "https://space.bilibili.com/$mid/"
-        val infoData = getSignedDataObject(
-            path = "x/space/wbi/acc/info",
-            query = mapOf("mid" to mid.toString()),
-            referer = referer,
-        )
-        val statData = runCatching {
-            getDataObject(
-                path = "x/relation/stat",
-                query = mapOf("vmid" to mid.toString()),
-                referer = referer,
-            )
-        }.getOrNull()
-        mapAuthorProfile(infoData, statData)
+        coroutineScope {
+            val infoDeferred = async {
+                getSignedDataObject(
+                    path = "x/space/wbi/acc/info",
+                    query = mapOf("mid" to mid.toString()),
+                    referer = referer,
+                )
+            }
+            val statDeferred = async {
+                runCatching {
+                    getDataObject(
+                        path = "x/relation/stat",
+                        query = mapOf("vmid" to mid.toString()),
+                        referer = referer,
+                    )
+                }.getOrNull()
+            }
+            mapAuthorProfile(infoDeferred.await(), statDeferred.await())
+        }
     }
 
     suspend fun authorVideos(
@@ -129,20 +159,31 @@ class BilibiliApi(
         cachedProfile: AuthorProfile? = null,
     ): AuthorVideosPage = withContext(Dispatchers.IO) {
         val referer = "https://space.bilibili.com/$mid/"
-        val profile = cachedProfile ?: runCatching { authorProfile(mid) }.getOrElse {
-            AuthorProfile(mid = mid, name = "UP 主", avatarUrl = "", sign = "")
+        coroutineScope {
+            val profileDeferred = if (cachedProfile != null) {
+                null
+            } else {
+                async {
+                    runCatching { authorProfile(mid) }.getOrElse {
+                        AuthorProfile(mid = mid, name = "UP 主", avatarUrl = "", sign = "")
+                    }
+                }
+            }
+            val dataDeferred = async {
+                getSignedDataObject(
+                    path = "x/space/wbi/arc/search",
+                    query = mapOf(
+                        "mid" to mid.toString(),
+                        "pn" to page.toString(),
+                        "ps" to pageSize.toString(),
+                        "order" to "pubdate",
+                    ),
+                    referer = referer,
+                )
+            }
+            val profile = cachedProfile ?: profileDeferred!!.await()
+            mapAuthorVideos(dataDeferred.await(), profile)
         }
-        val data = getSignedDataObject(
-            path = "x/space/wbi/arc/search",
-            query = mapOf(
-                "mid" to mid.toString(),
-                "pn" to page.toString(),
-                "ps" to pageSize.toString(),
-                "order" to "pubdate",
-            ),
-            referer = referer,
-        )
-        mapAuthorVideos(data, profile)
     }
 
     suspend fun authorDynamics(
@@ -224,21 +265,33 @@ class BilibiliApi(
     }
 
     suspend fun relatedVideos(bvid: String): List<RecommendationCandidate> = withContext(Dispatchers.IO) {
+        val key = bvid.trim()
+        relatedVideosCache.get(key)?.let { return@withContext it }
         val data = getDataArray(
             path = "x/web-interface/archive/related",
-            query = mapOf("bvid" to bvid.trim()),
-            referer = "https://www.bilibili.com/video/${bvid.trim()}/",
+            query = mapOf("bvid" to key),
+            referer = "https://www.bilibili.com/video/$key/",
         )
-        mapRelatedVideos(data)
+        mapRelatedVideos(data).also { items ->
+            if (items.isNotEmpty()) {
+                relatedVideosCache.put(key, items, VIDEO_DETAIL_CACHE_TTL_MS)
+            }
+        }
     }
 
     suspend fun videoTags(bvid: String): List<String> = withContext(Dispatchers.IO) {
+        val key = bvid.trim()
+        videoTagsCache.get(key)?.let { return@withContext it }
         val data = getDataArray(
             path = "x/tag/archive/tags",
-            query = mapOf("bvid" to bvid.trim()),
-            referer = "https://www.bilibili.com/video/${bvid.trim()}/",
+            query = mapOf("bvid" to key),
+            referer = "https://www.bilibili.com/video/$key/",
         )
-        mapVideoTags(data)
+        mapVideoTags(data).also { tags ->
+            if (tags.isNotEmpty()) {
+                videoTagsCache.put(key, tags, VIDEO_DETAIL_CACHE_TTL_MS)
+            }
+        }
     }
 
     suspend fun searchRecommendationCandidates(
@@ -314,6 +367,7 @@ class BilibiliApi(
                 code,
             )
         }
+        followHintCache.put(mid, follow, FOLLOW_HINT_CACHE_TTL_MS)
     }
 
     suspend fun followingFeed(page: Int = 1, offset: String = ""): FeedPage =
@@ -367,27 +421,73 @@ class BilibiliApi(
     suspend fun videoDetail(bvid: String): VideoDetail = withContext(Dispatchers.IO) {
         val key = bvid.trim()
         videoDetailCache.get(key)?.let { return@withContext it }
-        val data = getDataObject(
-            "x/web-interface/view",
-            mapOf("bvid" to key),
-        )
-        mapVideoView(data).also { detail ->
-            videoDetailCache.put(key, detail, VIDEO_DETAIL_CACHE_TTL_MS)
+        val referer = "https://www.bilibili.com/video/$key/"
+        // 优先走聚合接口 `view/detail`：单次 RTT 同步预热 View、Related、Tags 与 Card.following；遇风控自动回退 `view`
+        val bundleData = try {
+            getDataObject(
+                path = "x/web-interface/view/detail",
+                query = mapOf("bvid" to key),
+                referer = referer,
+            )
+        } catch (_: BilibiliApiException) {
+            null
         }
+        val detail = if (bundleData != null) {
+            val viewObj = bundleData["View"] as? JsonObject
+            if (viewObj != null) {
+                val parsed = mapVideoView(viewObj)
+                (bundleData["Tags"] as? JsonArray)?.let { tagsArr ->
+                    val tags = mapVideoTags(tagsArr)
+                    if (tags.isNotEmpty()) videoTagsCache.put(key, tags, VIDEO_DETAIL_CACHE_TTL_MS)
+                }
+                (bundleData["Related"] as? JsonArray)?.let { relatedArr ->
+                    val related = mapRelatedVideos(relatedArr)
+                    if (related.isNotEmpty()) relatedVideosCache.put(key, related, VIDEO_DETAIL_CACHE_TTL_MS)
+                }
+                val following = (bundleData["Card"] as? JsonObject)
+                    ?.get("following")
+                    ?.jsonPrimitive
+                    ?.booleanOrNull
+                if (following != null && parsed.creatorId > 0L) {
+                    followHintCache.put(parsed.creatorId, following, FOLLOW_HINT_CACHE_TTL_MS)
+                }
+                parsed
+            } else {
+                mapVideoView(bundleData)
+            }
+        } else {
+            val data = getDataObject(
+                path = "x/web-interface/view",
+                query = mapOf("bvid" to key),
+                referer = referer,
+            )
+            mapVideoView(data)
+        }
+        videoDetailCache.put(key, detail, VIDEO_DETAIL_CACHE_TTL_MS)
+        detail
     }
 
     suspend fun playUrl(bvid: String, cid: Long): JsonObject = withContext(Dispatchers.IO) {
-        getDataObject(
-            "x/player/playurl",
-            mapOf(
-                "bvid" to bvid,
-                "cid" to cid.toString(),
-                "qn" to "64",
-                "fnver" to "0",
-                "fnval" to "4048",
-                "fourk" to "1",
-            ),
+        val key = bvid.trim()
+        val referer = "https://www.bilibili.com/video/$key/"
+        val baseParams = mapOf(
+            "bvid" to key,
+            "cid" to cid.toString(),
+            "qn" to "80",
+            "fnver" to "0",
+            "fnval" to "4048",
+            "fourk" to "1",
         )
+        // WBI 密钥已就绪时优先走现代 `x/player/wbi/playurl`（免降级限速并获取完整 1080P+/CDN 节点），失败自动回退旧端点
+        val keys = wbiSigner.currentKeysOrNull()
+        if (keys != null) {
+            val signed = wbiSigner.sign(baseParams, keys)
+            val wbiResult = runCatching {
+                getDataObject("x/player/wbi/playurl", signed, referer = referer)
+            }.getOrNull()
+            if (wbiResult != null) return@withContext wbiResult
+        }
+        getDataObject("x/player/playurl", baseParams, referer = referer)
     }
 
     suspend fun comments(
@@ -448,36 +548,42 @@ class BilibiliApi(
         root["data"] as? JsonArray ?: JsonArray(emptyList())
     }
 
-    private fun fetchWbiKeysQuietly(): WbiKeys? = runCatching {
-        val payload = execute("x/web-interface/nav")
-        val navData = mapNav(payload["data"]?.jsonObject ?: JsonObject(emptyMap()))
-        wbiSigner.updateFromNav(navData)
-    }.getOrNull()
+    private fun fetchWbiKeysQuietly(): WbiKeys? = synchronized(wbiInitLock) {
+        wbiSigner.currentKeysOrNull()?.let { return@synchronized it }
+        runCatching {
+            val payload = execute("x/web-interface/nav")
+            val navData = mapNav(payload["data"]?.jsonObject ?: JsonObject(emptyMap()))
+            wbiSigner.updateFromNav(navData)
+        }.getOrNull()
+    }
 
     private fun ensureBuvid3() {
         if (buvidChecked || wbiSigner.buvid3.isNotBlank()) return
-        buvidChecked = true
-        val existing = runCatching {
-            client.cookieJar.loadForRequest(BILIBILI_API_BASE)
-                .firstOrNull { it.name == "buvid3" && it.value.isNotBlank() }
-                ?.value
-        }.getOrNull()
-        if (!existing.isNullOrBlank()) {
-            wbiSigner.updateBuvid3(existing)
-            return
-        }
-        runCatching {
-            val payload = execute("x/frontend/finger/spi")
-            val b3 = payload["data"]?.jsonObject?.get("b_3")?.jsonPrimitive?.contentOrNull.orEmpty()
-            if (b3.isNotBlank()) {
-                wbiSigner.updateBuvid3(b3)
-                val cookie = Cookie.Builder()
-                    .name("buvid3")
-                    .value(b3)
-                    .domain("bilibili.com")
-                    .path("/")
-                    .build()
-                client.cookieJar.saveFromResponse(BILIBILI_API_BASE, listOf(cookie))
+        synchronized(buvidLock) {
+            if (buvidChecked || wbiSigner.buvid3.isNotBlank()) return
+            buvidChecked = true
+            val existing = runCatching {
+                client.cookieJar.loadForRequest(BILIBILI_API_BASE)
+                    .firstOrNull { it.name == "buvid3" && it.value.isNotBlank() }
+                    ?.value
+            }.getOrNull()
+            if (!existing.isNullOrBlank()) {
+                wbiSigner.updateBuvid3(existing)
+                return
+            }
+            runCatching {
+                val payload = execute("x/frontend/finger/spi")
+                val b3 = payload["data"]?.jsonObject?.get("b_3")?.jsonPrimitive?.contentOrNull.orEmpty()
+                if (b3.isNotBlank()) {
+                    wbiSigner.updateBuvid3(b3)
+                    val cookie = Cookie.Builder()
+                        .name("buvid3")
+                        .value(b3)
+                        .domain("bilibili.com")
+                        .path("/")
+                        .build()
+                    client.cookieJar.saveFromResponse(BILIBILI_API_BASE, listOf(cookie))
+                }
             }
         }
     }
@@ -536,6 +642,7 @@ class BilibiliApi(
         private const val DEFAULT_REFERER = "https://www.bilibili.com/"
         private const val VIDEO_DETAIL_CACHE_MAX_ENTRIES = 48
         private const val VIDEO_DETAIL_CACHE_TTL_MS = 5 * 60_000L
+        private const val FOLLOW_HINT_CACHE_TTL_MS = 30_000L
         private val BILIBILI_API_BASE = "https://api.bilibili.com/".toHttpUrl()
     }
 }

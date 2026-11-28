@@ -1,7 +1,5 @@
 package com.smdaf.app.ui.components
 
-import androidx.compose.animation.ExperimentalSharedTransitionApi
-import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -10,23 +8,30 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.smdaf.app.navigation.VideoLaunchRect
 import com.smdaf.app.navigation.VideoTransitionSeed
+import com.smdaf.app.ui.biliFitThumbnailUrl
 import com.smdaf.app.ui.biliThumbnailUrl
-import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
+import com.smdaf.app.ui.computeHighResThumbnailSizePx
 import kotlin.math.roundToInt
 
 /**
- * 顶层注入的视频封面共享转场预备回调（兼容轻量仅封面共享场景）。
+ * 顶层注入的视频封面转场预备回调（兼容轻量仅封面入口）。
  */
 val LocalPrepareVideoTransition =
     staticCompositionLocalOf<(bvid: String, key: String, placeholderCacheKey: String) -> Unit> {
@@ -34,14 +39,30 @@ val LocalPrepareVideoTransition =
     }
 
 /**
- * 顶层注入的完整视频卡片转场种子回调（双层整卡+封面共享边界与第 0 帧标题/UP 预填）。
+ * 顶层注入的完整视频卡片转场种子回调（第 0 帧标题/UP 预填与原封面位置矩形采集）。
  */
 val LocalPrepareVideoTransitionSeed =
     staticCompositionLocalOf<(bvid: String, seed: VideoTransitionSeed) -> Unit> {
         { _, _ -> }
     }
 
-/** 按来源场景与 `bvid` 拼装全局唯一的共享封面 key，避免同视频在多列/多页并存时发生碰撞。 */
+/** 轻量非响应式坐标容器：在 `onGloballyPositioned` 中更新封面窗口矩形，滚动全程零重组。 */
+class VideoLaunchRectHolder {
+    var rect: VideoLaunchRect = VideoLaunchRect()
+
+    fun updateFrom(coordinates: LayoutCoordinates) {
+        if (!coordinates.isAttached) return
+        val bounds = coordinates.boundsInRoot()
+        rect = VideoLaunchRect(
+            leftPx = bounds.left,
+            topPx = bounds.top,
+            widthPx = bounds.width,
+            heightPx = bounds.height,
+        )
+    }
+}
+
+/** 按来源场景与 `bvid` 拼装全局唯一的封面标识 key。 */
 fun videoCoverTransitionKey(scene: String, bvid: String): String {
     val cleanScene = scene.trim()
     val cleanBvid = bvid.trim()
@@ -49,7 +70,7 @@ fun videoCoverTransitionKey(scene: String, bvid: String): String {
     return "video-cover:$cleanScene:$cleanBvid"
 }
 
-/** 按来源场景与 `bvid` 拼装全局唯一的共享整卡容器 key，支撑从卡片标题栏处上下延展。 */
+/** 按来源场景与 `bvid` 拼装全局唯一的卡片标识 key。 */
 fun videoCardTransitionKey(scene: String, bvid: String): String {
     val cleanScene = scene.trim()
     val cleanBvid = bvid.trim()
@@ -57,25 +78,36 @@ fun videoCardTransitionKey(scene: String, bvid: String): String {
     return "video-card:$cleanScene:$cleanBvid"
 }
 
-/** 计算与 [SizedAsyncImage] 一致的 Coil 内存缓存 key，供播放页首帧无缝承接。 */
+/** 计算与 [SizedAsyncImage] 一致的 Coil 内存缓存 key。 */
 @Composable
 fun rememberVideoCoverCacheKey(
     url: String,
     widthDp: Dp,
     heightDp: Dp,
+    resolutionMultiplier: Float = 1f,
+    minEdgePx: Int = 0,
+    preserveAspectRatio: Boolean = false,
 ): String {
     if (url.isBlank()) return ""
     val density = LocalDensity.current
-    val widthPx = with(density) { widthDp.toPx() }.roundToInt().coerceAtLeast(1)
-    val heightPx = with(density) { heightDp.toPx() }.roundToInt().coerceAtLeast(1)
-    return remember(url, widthPx, heightPx) {
-        biliThumbnailUrl(url, widthPx, heightPx)
+    val rawWidthPx = with(density) { widthDp.toPx() }.roundToInt().coerceAtLeast(1)
+    val rawHeightPx = with(density) { heightDp.toPx() }.roundToInt().coerceAtLeast(1)
+    val (widthPx, heightPx) = computeHighResThumbnailSizePx(
+        widthPx = rawWidthPx,
+        heightPx = rawHeightPx,
+        resolutionMultiplier = resolutionMultiplier,
+        minEdgePx = minEdgePx,
+    )
+    return remember(url, widthPx, heightPx, preserveAspectRatio) {
+        if (preserveAspectRatio) {
+            biliFitThumbnailUrl(url, widthPx)
+        } else {
+            biliThumbnailUrl(url, widthPx, heightPx)
+        }
     }
 }
 
-/**
- * 为紧凑横卡点击动作挂接共享封面登记逻辑。
- */
+/** 为紧凑横卡点击动作登记缓存占位与路由跳转。 */
 @Composable
 fun rememberVideoCoverClick(
     bvid: String,
@@ -85,18 +117,21 @@ fun rememberVideoCoverClick(
     heightDp: Dp,
     onClick: () -> Unit,
 ): () -> Unit {
-    val prepare = LocalPrepareVideoTransition.current
+    val prepare by rememberUpdatedState(LocalPrepareVideoTransition.current)
+    val latestOnClick by rememberUpdatedState(onClick)
     val cacheKey = rememberVideoCoverCacheKey(coverUrl, widthDp, heightDp)
-    return {
-        if (transitionKey.isNotBlank()) {
-            prepare(bvid, transitionKey, cacheKey)
+    return remember(bvid, transitionKey, cacheKey) {
+        {
+            if (transitionKey.isNotBlank()) {
+                prepare(bvid, transitionKey, cacheKey)
+            }
+            latestOnClick()
         }
-        onClick()
     }
 }
 
 /**
- * 为全宽视频卡片点击动作挂接双层共享边界与第 0 帧预填信息登记逻辑。
+ * 为全宽视频卡片点击动作登记第 0 帧元信息与原封面位置矩形（独立视频画布由此平移起势）。
  */
 @Composable
 fun rememberVideoCardClick(
@@ -111,95 +146,61 @@ fun rememberVideoCardClick(
     viewCount: Long,
     widthDp: Dp,
     heightDp: Dp,
+    resolutionMultiplier: Float = 1.25f,
+    minEdgePx: Int = 720,
+    preserveAspectRatio: Boolean = true,
+    launchRectProvider: () -> VideoLaunchRect = { VideoLaunchRect() },
     onClick: () -> Unit,
 ): () -> Unit {
-    val prepareSeed = LocalPrepareVideoTransitionSeed.current
+    val prepareSeed by rememberUpdatedState(LocalPrepareVideoTransitionSeed.current)
+    val latestRectProvider by rememberUpdatedState(launchRectProvider)
+    val latestOnClick by rememberUpdatedState(onClick)
     val cardKey = videoCardTransitionKey(transitionScene, bvid)
     val coverKey = videoCoverTransitionKey(transitionScene, bvid)
-    val cacheKey = rememberVideoCoverCacheKey(coverUrl, widthDp, heightDp)
-    return {
-        prepareSeed(
-            bvid,
-            VideoTransitionSeed(
-                title = title,
-                creatorName = creatorName,
-                creatorId = creatorId,
-                creatorAvatar = creatorAvatar,
-                publishedAtEpochSeconds = publishedAtEpochSeconds,
-                viewCount = viewCount,
-                cardTransitionKey = cardKey,
-                coverTransitionKey = coverKey,
-                coverPlaceholderKey = cacheKey,
-            ),
-        )
-        onClick()
+    val cacheKey = rememberVideoCoverCacheKey(
+        url = coverUrl,
+        widthDp = widthDp,
+        heightDp = heightDp,
+        resolutionMultiplier = resolutionMultiplier,
+        minEdgePx = minEdgePx,
+        preserveAspectRatio = preserveAspectRatio,
+    )
+    return remember(
+        bvid,
+        title,
+        creatorName,
+        creatorId,
+        creatorAvatar,
+        publishedAtEpochSeconds,
+        viewCount,
+        cardKey,
+        coverKey,
+        cacheKey,
+    ) {
+        {
+            prepareSeed(
+                bvid,
+                VideoTransitionSeed(
+                    title = title,
+                    creatorName = creatorName,
+                    creatorId = creatorId,
+                    creatorAvatar = creatorAvatar,
+                    publishedAtEpochSeconds = publishedAtEpochSeconds,
+                    viewCount = viewCount,
+                    cardTransitionKey = cardKey,
+                    coverTransitionKey = coverKey,
+                    coverPlaceholderKey = cacheKey,
+                    launchRect = latestRectProvider(),
+                ),
+            )
+            latestOnClick()
+        }
     }
 }
 
 /**
- * 为视频卡片根容器与播放页根容器施加共享容器边界（`RemeasureToBounds`），实现上下延展展开。
- */
-@OptIn(ExperimentalSharedTransitionApi::class)
-@Composable
-fun Modifier.sharedVideoCardBounds(
-    transitionKey: String,
-    clipShape: Shape,
-): Modifier {
-    if (transitionKey.isBlank()) return this
-    val sharedScope = LocalSharedTransitionScope.current ?: return this
-    val animatedScope = LocalRootNavAnimatedScope.current ?: return this
-    return with(sharedScope) {
-        this@sharedVideoCardBounds.sharedBounds(
-            sharedContentState = rememberSharedContentState(key = transitionKey),
-            animatedVisibilityScope = animatedScope,
-            clipInOverlayDuringTransition = OverlayClip(clipShape),
-            resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds,
-        )
-    }
-}
-
-/**
- * 为视频封面或播放器容器施加基于 Compose 原生 `SharedTransitionScope.sharedBounds` 的共享边界转场。
- * 在 Preview 或非共享入口（`transitionKey` 为空）下自动退化为无操作 Modifier。
- */
-@OptIn(ExperimentalSharedTransitionApi::class)
-@Composable
-fun Modifier.sharedVideoCoverBounds(
-    transitionKey: String,
-    clipShape: Shape,
-): Modifier {
-    if (transitionKey.isBlank()) return this
-    val sharedScope = LocalSharedTransitionScope.current ?: return this
-    val animatedScope = LocalRootNavAnimatedScope.current ?: return this
-    val motion = LocalSmdafDesignTokens.current.motion
-    return with(sharedScope) {
-        this@sharedVideoCoverBounds.sharedBounds(
-            sharedContentState = rememberSharedContentState(key = transitionKey),
-            animatedVisibilityScope = animatedScope,
-            boundsTransform = { _, _ -> motion.spatialSpring() },
-            clipInOverlayDuringTransition = OverlayClip(clipShape),
-            resizeMode = SharedTransitionScope.ResizeMode.scaleToBounds(
-                contentScale = ContentScale.Crop,
-                alignment = Alignment.Center,
-            ),
-        )
-    }
-}
-
-/** 在共享容器展开动画期间保持目标文本使用最终宽度排版，避免动画途中频繁换行重排。 */
-@OptIn(ExperimentalSharedTransitionApi::class)
-@Composable
-fun Modifier.skipToLookaheadIfShared(): Modifier {
-    val sharedScope = LocalSharedTransitionScope.current ?: return this
-    return with(sharedScope) {
-        this@skipToLookaheadIfShared.skipToLookaheadSize()
-    }
-}
-
-/**
- * 统一 16:9 视频封面容器原语：
- * 收口共享元素边界、圆角裁切、Coil 定尺 WebP 缩略图加载与时长徽标，
- * 确保各页视频卡片与播放页之间一镜到底且首帧零闪烁。
+ * 统一 16:9 外部视频封面容器原语：
+ * 与播放页独立视频画布完全分离（不共享渲染节点），仅负责高质量列表封面展示与时长徽标。
  */
 @Composable
 fun SharedVideoCover(
@@ -208,7 +209,12 @@ fun SharedVideoCover(
     heightDp: Dp,
     shape: Shape,
     modifier: Modifier = Modifier,
-    transitionKey: String = "",
+    aspectRatio: Float = 16f / 9f,
+    contentScale: ContentScale = ContentScale.Crop,
+    containerColor: Color = MaterialTheme.colorScheme.surfaceVariant,
+    resolutionMultiplier: Float = 1f,
+    minEdgePx: Int = 0,
+    @Suppress("UNUSED_PARAMETER") transitionKey: String = "",
     durationText: String = "",
     compactBadge: Boolean = true,
     badgePadding: Dp = if (compactBadge) 4.dp else 8.dp,
@@ -216,15 +222,18 @@ fun SharedVideoCover(
 ) {
     Box(
         modifier = modifier
-            .aspectRatio(16f / 9f)
-            .sharedVideoCoverBounds(transitionKey = transitionKey, clipShape = shape)
+            .aspectRatio(aspectRatio)
             .clip(shape)
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+            .background(containerColor),
     ) {
         SizedAsyncImage(
             url = coverUrl,
             widthDp = widthDp,
             heightDp = heightDp,
+            contentScale = contentScale,
+            resolutionMultiplier = resolutionMultiplier,
+            minEdgePx = minEdgePx,
+            preserveAspectRatio = contentScale == ContentScale.Fit,
             modifier = Modifier.fillMaxSize(),
         )
         if (overlayContent != null) {

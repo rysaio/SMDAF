@@ -202,8 +202,8 @@ class CdnRouteOptimizer(
     }
 
     companion object {
-        const val DEFAULT_SETTLE_WINDOW_MS = 160L
-        const val DEFAULT_MAX_WAIT_MS = 1_200L
+        const val DEFAULT_SETTLE_WINDOW_MS = 90L
+        const val DEFAULT_MAX_WAIT_MS = 650L
         const val DEFAULT_MAX_CONCURRENT_PROBES = 5
     }
 }

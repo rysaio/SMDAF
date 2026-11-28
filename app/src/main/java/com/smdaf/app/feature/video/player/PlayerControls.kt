@@ -85,6 +85,7 @@ internal fun PlayerControls(
     failed: Boolean,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    minimizeOnBack: Boolean = false,
     onOpenPlayerSettings: () -> Unit = {},
 ) {
     var playback by remember(player) { mutableStateOf(player.snapshot()) }
@@ -128,6 +129,7 @@ internal fun PlayerControls(
             onToggleFullscreen = onToggleFullscreen,
             failed = failed,
             onBack = onBack,
+            minimizeOnBack = minimizeOnBack,
             onOpenPlayerSettings = onOpenPlayerSettings,
             onTogglePlayback = {
                 if (playback.ended) {
@@ -165,6 +167,7 @@ private fun PlayerControlsContent(
     onQuality: (String?) -> Unit = {},
     fullscreen: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
+    minimizeOnBack: Boolean = false,
     onOpenPlayerSettings: () -> Unit = {},
 ) {
     var controls by remember { mutableStateOf(PlayerControlsState()) }
@@ -242,7 +245,7 @@ private fun PlayerControlsContent(
                 ) {
                     PlayerBackButton(
                         onBack = onBack,
-                        minimize = !fullscreen,
+                        minimize = !fullscreen && minimizeOnBack,
                     )
                     Spacer(Modifier.weight(1f))
                     if (qualities.size > 1 && !failed) Box {
@@ -441,7 +444,7 @@ private fun PlayerControlsContent(
                 }
             }
         }
-        if (!controls.visible && !failed) {
+        if (!controls.visible && !failed && !fullscreen) {
             PlayerProgress(
                 progress = progress,
                 buffered = buffered,

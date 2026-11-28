@@ -235,6 +235,20 @@ fun SettingsScreen(
             item {
                 SettingsGroupCard(title = "播放设置") {
                     SettingsSwitchRow(
+                        title = "进入视频直接播放",
+                        subtitle = "点开视频详情页后自动起播，关闭则停留在封面等待手动播放",
+                        checked = settings.autoPlayOnOpen,
+                        onCheckedChange = viewModel::setAutoPlayOnOpen,
+                    )
+                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                    SettingsSwitchRow(
+                        title = "退出视频保留迷你播放条",
+                        subtitle = "播放中退出视频页时在底部开启 MiniPlayer 继续播放",
+                        checked = settings.miniPlayerOnExit,
+                        onCheckedChange = viewModel::setMiniPlayerOnExit,
+                    )
+                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                    SettingsSwitchRow(
                         title = "后台播放",
                         subtitle = "应用切入后台时保留音频继续播放",
                         checked = settings.backgroundPlayback,

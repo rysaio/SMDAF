@@ -43,6 +43,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
@@ -57,8 +59,15 @@ import coil.request.ImageRequest
 import com.smdaf.app.R
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.ui.biliFitThumbnailUrl
 import com.smdaf.app.ui.components.LocalIsTopRoute
+import com.smdaf.app.ui.computeHighResThumbnailSizePx
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import kotlinx.coroutines.delay
+import kotlin.math.roundToInt
+
+/** 不自动播放时的短延迟预缓冲时间：优先让展开动画、封面与详情接口先跑完，但不等到用户点击播放。 */
+internal const val DEFERRED_PREBUFFER_DELAY_MS = 480L
 
 @OptIn(UnstableApi::class)
 @Composable
@@ -74,6 +83,9 @@ fun NativeVideoPlayer(
     coverUrl: String = "",
     coverPlaceholderKey: String = "",
     autoPlay: Boolean = false,
+    blankInitialCanvas: Boolean = false,
+    interactive: Boolean = true,
+    minimizeOnBack: Boolean = false,
     singleLoop: Boolean = false,
     aspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
     backgroundPlayback: Boolean = false,
@@ -141,8 +153,12 @@ fun NativeVideoPlayer(
     }
 
     var lastResetKey by remember(session) { mutableStateOf<Any?>(null) }
-    LaunchedEffect(session, activePlayback, videoBvid, source, revision, resetPositionKey, isTopRoute) {
+    LaunchedEffect(session, activePlayback, videoBvid, source, revision, resetPositionKey, isTopRoute, playRequested) {
         if (source != null && isTopRoute) {
+            // 不自动播放时稍作延后（约 480ms）再启动 ExoPlayer 预缓冲，优先保障展开动效、封面与详情首屏加载
+            if (!playRequested && !alreadyPlayingThis) {
+                delay(DEFERRED_PREBUFFER_DELAY_MS)
+            }
             if (activePlayback != null && videoBvid.isNotBlank()) {
                 activePlayback.ensureSourceLoaded(
                     bvid = videoBvid,
@@ -239,70 +255,103 @@ fun NativeVideoPlayer(
             }
         }
 
-        // 封面层：优先承接卡片缩略图内存缓存作为首帧占位，避免共享转场瞬间黑闪
-        val coverRequest = remember(context, coverUrl, coverPlaceholderKey) {
-            if (coverUrl.isBlank()) null
+        // 封面层：优先复用与列表同口径的高清不裁切 WebP 缩略图（兼顾高清晰度与磁盘/内存缓存命中），避免重拉数 MB 原图
+        val density = LocalDensity.current
+        val containerWidthPx = LocalWindowInfo.current.containerSize.width
+            .coerceAtLeast(with(density) { 360.dp.toPx() }.roundToInt())
+        val resolvedCoverUrl = remember(coverUrl, coverPlaceholderKey, containerWidthPx) {
+            when {
+                coverUrl.isBlank() -> ""
+                coverPlaceholderKey.startsWith(coverUrl) && coverPlaceholderKey.endsWith(".webp") ->
+                    coverPlaceholderKey
+                else -> {
+                    val (w, _) = computeHighResThumbnailSizePx(
+                        widthPx = containerWidthPx,
+                        heightPx = (containerWidthPx * 9f / 16f).roundToInt(),
+                        resolutionMultiplier = 1.15f,
+                        minEdgePx = 720,
+                    )
+                    biliFitThumbnailUrl(coverUrl, w)
+                }
+            }
+        }
+        var coverRevealed by remember(videoBvid, blankInitialCanvas) {
+            mutableStateOf(!blankInitialCanvas)
+        }
+        LaunchedEffect(videoBvid, blankInitialCanvas) {
+            if (blankInitialCanvas) {
+                delay(90)
+                coverRevealed = true
+            }
+        }
+        val coverRequest = remember(context, resolvedCoverUrl, coverPlaceholderKey, blankInitialCanvas) {
+            if (resolvedCoverUrl.isBlank()) null
             else ImageRequest.Builder(context)
-                .data(coverUrl)
+                .data(resolvedCoverUrl)
                 .apply {
-                    if (coverPlaceholderKey.isNotBlank()) {
+                    if (!blankInitialCanvas && coverPlaceholderKey.isNotBlank()) {
                         placeholderMemoryCacheKey(coverPlaceholderKey)
                         crossfade(false)
                     } else {
-                        crossfade(140)
+                        crossfade(160)
                     }
                 }
                 .build()
         }
         val showVideoLive = isTopRoute && session.isActivelyShowingVideo
         AnimatedVisibility(
-            visible = !showVideoLive && coverRequest != null,
-            enter = fadeIn(tween(140)),
+            visible = !showVideoLive && coverRequest != null && coverRevealed,
+            enter = fadeIn(tween(180)),
             exit = fadeOut(tween(180)),
             modifier = Modifier.fillMaxSize(),
         ) {
             AsyncImage(
                 model = coverRequest,
                 contentDescription = "视频封面",
-                contentScale = if (fullscreen) ContentScale.Fit else ContentScale.Crop,
+                contentScale = ContentScale.Fit,
                 modifier = Modifier.fillMaxSize(),
             )
         }
 
-        when {
-            hasError -> PlayerErrorOverlay(
-                message = if (source == null) fallbackMessage else session.failure,
-                onBack = onBack,
-                onRetry = onRetry,
-                fullscreen = fullscreen,
-                modifier = Modifier.fillMaxSize().then(safeControls),
-            )
-            showVideoLive && source != null -> PlayerControls(
-                player = player,
-                qualityLabel = when (source) {
-                    is PlaybackSource.Dash -> "自动"
-                    is PlaybackSource.Progressive -> source.qualityLabel
-                },
-                qualities = session.qualities,
-                preferredQuality = session.preferredQuality,
-                onQuality = session::selectQuality,
-                fullscreen = fullscreen,
-                onToggleFullscreen = {
-                    val size = player.videoSize
-                    onToggleFullscreen(size.height > size.width * size.pixelWidthHeightRatio)
-                },
-                failed = false,
-                onBack = onBack,
-                modifier = Modifier.fillMaxSize().then(safeControls),
-                onOpenPlayerSettings = onOpenPlayerSettings,
-            )
-            else -> PlayerCoverOverlay(
-                showPlayIcon = !playRequested,
-                fullscreen = fullscreen,
-                onBack = onBack,
-                onPlay = startPlayback,
-                modifier = Modifier.fillMaxSize().then(safeControls),
-            )
+        if (interactive) {
+            when {
+                hasError -> PlayerErrorOverlay(
+                    message = if (source == null) fallbackMessage else session.failure,
+                    onBack = onBack,
+                    onRetry = onRetry,
+                    fullscreen = fullscreen,
+                    minimizeOnBack = minimizeOnBack,
+                    modifier = Modifier.fillMaxSize().then(safeControls),
+                )
+                showVideoLive && source != null -> PlayerControls(
+                    player = player,
+                    qualityLabel = when (source) {
+                        is PlaybackSource.Dash -> "自动"
+                        is PlaybackSource.Progressive -> source.qualityLabel
+                    },
+                    qualities = session.qualities,
+                    preferredQuality = session.preferredQuality,
+                    onQuality = session::selectQuality,
+                    fullscreen = fullscreen,
+                    onToggleFullscreen = {
+                        val size = player.videoSize
+                        onToggleFullscreen(size.height > size.width * size.pixelWidthHeightRatio)
+                    },
+                    failed = false,
+                    onBack = onBack,
+                    minimizeOnBack = minimizeOnBack,
+                    modifier = Modifier.fillMaxSize().then(safeControls),
+                    onOpenPlayerSettings = onOpenPlayerSettings,
+                )
+                else -> PlayerCoverOverlay(
+                    showPlayIcon = !playRequested,
+                    fullscreen = fullscreen,
+                    minimizeOnBack = minimizeOnBack,
+                    onBack = onBack,
+                    onPlay = startPlayback,
+                    modifier = Modifier.fillMaxSize().then(safeControls),
+                )
+            }
         }
     }
 }
@@ -312,6 +361,7 @@ fun NativeVideoPlayer(
 private fun PlayerCoverOverlay(
     showPlayIcon: Boolean,
     fullscreen: Boolean,
+    minimizeOnBack: Boolean,
     onBack: () -> Unit,
     onPlay: () -> Unit,
     modifier: Modifier = Modifier,
@@ -336,7 +386,7 @@ private fun PlayerCoverOverlay(
                 .padding(start = 4.dp, end = 10.dp, top = 2.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PlayerBackButton(onBack = onBack, minimize = !fullscreen)
+            PlayerBackButton(onBack = onBack, minimize = !fullscreen && minimizeOnBack)
             Spacer(Modifier.weight(1f))
         }
 
@@ -362,27 +412,29 @@ private fun PlayerCoverOverlay(
             }
         }
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomCenter)
-                .fillMaxWidth()
-                .height(34.dp)
-                .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))))
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                )
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            contentAlignment = Alignment.BottomCenter,
-        ) {
+        if (!fullscreen) {
             Box(
                 modifier = Modifier
+                    .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(2.5.dp)
-                    .clip(CircleShape)
-                    .background(Color.White.copy(alpha = 0.28f)),
-            )
+                    .height(34.dp)
+                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    )
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                contentAlignment = Alignment.BottomCenter,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(2.5.dp)
+                        .clip(CircleShape)
+                        .background(Color.White.copy(alpha = 0.28f)),
+                )
+            }
         }
     }
 }
@@ -393,12 +445,13 @@ private fun PlayerErrorOverlay(
     onBack: () -> Unit,
     onRetry: (() -> Unit)?,
     fullscreen: Boolean,
+    minimizeOnBack: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier) {
         PlayerBackButton(
             onBack = onBack,
-            minimize = !fullscreen,
+            minimize = !fullscreen && minimizeOnBack,
             modifier = Modifier.align(Alignment.TopStart).padding(4.dp),
         )
         Column(

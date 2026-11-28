@@ -6,15 +6,10 @@ import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -27,13 +22,10 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,15 +53,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.PlaybackPlaylist
@@ -83,17 +72,22 @@ import com.smdaf.app.feature.video.player.PlayerSettingsIcon
 import com.smdaf.app.feature.video.player.PlayerSettingsSheet
 import com.smdaf.app.navigation.VideoTransitionSeed
 import com.smdaf.app.ui.components.AuthorAvatar
+import com.smdaf.app.ui.components.FEED_CARD_SPACING
 import com.smdaf.app.ui.components.LocalIsTopRoute
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SmdafVerticalFeedList
 import com.smdaf.app.ui.components.YouTubeVideoCardSkeleton
-import com.smdaf.app.ui.components.sharedVideoCardBounds
-import com.smdaf.app.ui.components.sharedVideoCoverBounds
-import com.smdaf.app.ui.components.skipToLookaheadIfShared
+import com.smdaf.app.ui.components.rememberFeedListState
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafShimmerBox
 import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
+
+/** 判定退出视频页时是否应保留底栏 MiniPlayer 续播：仅在开关开启且当前视频处于播放/就绪态时保留。 */
+internal fun shouldKeepMiniPlayerOnExit(
+    miniPlayerEnabled: Boolean,
+    isActivelyPlaying: Boolean,
+): Boolean = miniPlayerEnabled && isActivelyPlaying
 
 @Composable
 fun VideoScreen(
@@ -103,9 +97,11 @@ fun VideoScreen(
     blockedAuthorMid: Long? = null,
     initialCoverUrl: String = "",
     autoPlay: Boolean = false,
-    sharedTransitionKey: String = "",
+    @Suppress("UNUSED_PARAMETER") sharedTransitionKey: String = "",
     coverPlaceholderKey: String = "",
     transitionSeed: VideoTransitionSeed = VideoTransitionSeed(),
+    bottomBarRestoredVisible: Boolean = true,
+    onClosingStart: () -> Unit = {},
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
@@ -122,12 +118,11 @@ fun VideoScreen(
     var descriptionSheetVisible by remember(viewModel) { mutableStateOf(false) }
     var playlistExpanded by remember(viewModel) { mutableStateOf(false) }
     val fullscreen = fullscreenPortrait != null
-    val detailScroll = rememberLazyListState()
+    val detailScroll = rememberFeedListState()
 
-    val effectiveCardKey = transitionSeed.cardTransitionKey
-    val effectiveCoverKey = transitionSeed.coverTransitionKey.ifBlank { sharedTransitionKey }
     val effectivePlaceholderKey = transitionSeed.coverPlaceholderKey.ifBlank { coverPlaceholderKey }
     val activeCoverUrl = initialCoverUrl.ifBlank { state.detail?.coverUrl.orEmpty() }
+    val blankInitialCanvas = !autoPlay && !transitionSeed.isFromMiniPlayer
 
     val displayTitle = state.detail?.title?.ifBlank { transitionSeed.title } ?: transitionSeed.title
     val displayCreatorName = state.detail?.creatorName?.ifBlank { transitionSeed.creatorName } ?: transitionSeed.creatorName
@@ -171,13 +166,36 @@ fun VideoScreen(
         }
     }
 
-    // 系统返回键约定：正在播放时收起至 MiniPlayer 不断播；未起播时直接退出并清空活跃会话
-    BackHandler(enabled = isTopRoute && !fullscreen) {
-        if (activePlayback != null && !activePlayback.isCurrentlyPlayingOrReadyFor(viewModel.videoBvid)) {
-            activePlayback.stopAndClear()
+    var overlayController by remember(viewModel.videoBvid) { mutableStateOf<VideoOverlayController?>(null) }
+    var closingWithoutMiniPlayer by remember(viewModel.videoBvid) { mutableStateOf(false) }
+
+    DisposableEffect(activePlayback, viewModel.videoBvid) {
+        onDispose {
+            // 若在关闭收缩尾段被用户提前点开新页面打断，仍需及时清理旧播放态防止残留
+            if (closingWithoutMiniPlayer && activePlayback?.snapshot?.value?.bvid == viewModel.videoBvid) {
+                activePlayback.stopAndClear()
+            }
         }
-        onBack()
     }
+
+    val triggerCloseAnimation: () -> Unit = {
+        val keepMiniPlayer = shouldKeepMiniPlayerOnExit(
+            miniPlayerEnabled = state.miniPlayerOnExit,
+            isActivelyPlaying = activePlayback?.isCurrentlyPlayingOrReadyFor(viewModel.videoBvid) == true,
+        )
+        val ctrl = overlayController
+        if (ctrl != null) {
+            ctrl.close(keepMiniPlayer)
+        } else {
+            closingWithoutMiniPlayer = !keepMiniPlayer
+            onClosingStart()
+            if (!keepMiniPlayer) activePlayback?.stopAndClear()
+            onBack()
+        }
+    }
+
+    // 退出视频页统一经关闭动画：先同步通知底栏弹出，详情快速淡出 + 画布带圆角向右下收缩，再清理/交接并出栈
+    BackHandler(enabled = isTopRoute && !fullscreen, onBack = triggerCloseAnimation)
 
     PlayerFullscreen(fullscreenPortrait) { fullscreenPortrait = null }
     val activity = LocalActivity.current
@@ -201,195 +219,154 @@ fun VideoScreen(
             viewModel.buildSeasonPlaylist()
         }
 
-    Surface(
-        modifier = Modifier
-            .fillMaxSize()
-            .then(
-                if (!fullscreen) {
-                    Modifier.sharedVideoCardBounds(
-                        transitionKey = effectiveCardKey,
-                        clipShape = RectangleShape,
-                    )
-                } else {
-                    Modifier
-                },
-            ),
-        color = Color.Black,
-    ) {
-        BoxWithConstraints(Modifier.fillMaxSize()) {
-            val playerHeight by animateDpAsState(
-                targetValue = if (fullscreen) {
-                    maxHeight
-                } else {
-                    minOf(maxWidth * 9f / 16f, maxHeight * 0.40f)
-                },
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = 440f,
-                    visibilityThreshold = Dp.VisibilityThreshold,
-                ),
-                label = "播放器高度",
-            )
-            Column(
-                Modifier
-                    .fillMaxSize()
-                    .then(
-                        if (fullscreen) {
-                            Modifier
-                        } else {
-                            Modifier.windowInsetsPadding(
-                                WindowInsets.systemBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
-                            )
-                        },
-                    ),
-            ) {
-                if (!fullscreen) {
-                    Spacer(
-                        Modifier
-                            .fillMaxWidth()
-                            .background(Color.Black)
-                            .windowInsetsTopHeight(WindowInsets.statusBars),
-                    )
-                }
-                NativeVideoPlayer(
-                    source = state.playback,
-                    revision = state.playbackRevision,
-                    fallbackMessage = state.playbackError,
-                    onBack = { if (fullscreen) fullscreenPortrait = null else onBack() },
-                    fullscreen = fullscreen,
-                    onToggleFullscreen = { portrait -> fullscreenPortrait = if (fullscreen) null else portrait },
-                    videoBvid = viewModel.videoBvid,
-                    coverUrl = activeCoverUrl,
-                    coverPlaceholderKey = effectivePlaceholderKey,
-                    autoPlay = autoPlay,
-                    singleLoop = state.playerSingleLoop,
-                    aspectMode = state.playerAspectMode,
-                    backgroundPlayback = state.backgroundPlayback,
-                    onOpenPlayerSettings = { playerSettingsVisible = true },
-                    isLoading = state.loading,
-                    onRetry = if (state.detail != null && !state.loading) viewModel::retryPlayback else null,
-                    playbackRuntime = playbackRuntime,
-                    activePlayback = activePlayback,
-                    resetPositionKey = viewModel.videoBvid,
-                    onPlaybackEnded = {
-                        val playlist = state.activePlaylist
-                        if (!state.playerSingleLoop && playlist != null) {
-                            val ordered = playlist.orderedItems()
-                            val nextIdx = playlist.nextIndex()
-                            if (nextIdx != null) {
-                                val nextItem = ordered[nextIdx]
-                                val shouldAutoPlay = state.autoPlayPlaylistSwitch
-                                if (onOpenPlaylist != null) {
-                                    onOpenPlaylist(playlist, nextIdx, shouldAutoPlay)
-                                } else {
-                                    onSwitchVideo(nextItem.bvid, nextItem.coverUrl, shouldAutoPlay)
-                                }
-                            }
-                        }
-                    },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(playerHeight)
-                        .then(
-                            if (!fullscreen) {
-                                Modifier.sharedVideoCoverBounds(
-                                    transitionKey = effectiveCoverKey,
-                                    clipShape = RectangleShape,
-                                )
+    VideoTransitionHost(
+        bvid = viewModel.videoBvid,
+        launchRect = transitionSeed.launchRect,
+        isFromMiniPlayer = transitionSeed.isFromMiniPlayer,
+        fullscreen = fullscreen,
+        bottomBarRestoredVisible = bottomBarRestoredVisible,
+        onClosingStart = { keepMiniPlayer ->
+            closingWithoutMiniPlayer = !keepMiniPlayer
+            if (!keepMiniPlayer) {
+                // 不保留小窗时立刻暂停声音（同时保留末帧画面用于右下圆角收缩）
+                activePlayback?.pauseForCover()
+            }
+            onClosingStart()
+        },
+        onCloseComplete = { keepMiniPlayer ->
+            closingWithoutMiniPlayer = false
+            if (!keepMiniPlayer) {
+                activePlayback?.stopAndClear()
+            }
+            onBack()
+        },
+        contentController = { ctrl -> overlayController = ctrl },
+        videoCanvas = { canvasModifier, isClosing ->
+            NativeVideoPlayer(
+                source = state.playback,
+                revision = state.playbackRevision,
+                fallbackMessage = state.playbackError,
+                onBack = { if (fullscreen) fullscreenPortrait = null else triggerCloseAnimation() },
+                fullscreen = fullscreen,
+                onToggleFullscreen = { portrait -> fullscreenPortrait = if (fullscreen) null else portrait },
+                videoBvid = viewModel.videoBvid,
+                coverUrl = activeCoverUrl,
+                coverPlaceholderKey = effectivePlaceholderKey,
+                autoPlay = autoPlay,
+                blankInitialCanvas = blankInitialCanvas,
+                interactive = !isClosing,
+                minimizeOnBack = state.miniPlayerOnExit,
+                singleLoop = state.playerSingleLoop,
+                aspectMode = state.playerAspectMode,
+                backgroundPlayback = state.backgroundPlayback,
+                onOpenPlayerSettings = { playerSettingsVisible = true },
+                isLoading = state.loading,
+                onRetry = if (state.detail != null && !state.loading) viewModel::retryPlayback else null,
+                playbackRuntime = playbackRuntime,
+                activePlayback = activePlayback,
+                resetPositionKey = viewModel.videoBvid,
+                onPlaybackEnded = {
+                    val playlist = state.activePlaylist
+                    if (!state.playerSingleLoop && playlist != null) {
+                        val ordered = playlist.orderedItems()
+                        val nextIdx = playlist.nextIndex()
+                        if (nextIdx != null) {
+                            val nextItem = ordered[nextIdx]
+                            val shouldAutoPlay = state.autoPlayPlaylistSwitch
+                            if (onOpenPlaylist != null) {
+                                onOpenPlaylist(playlist, nextIdx, shouldAutoPlay)
                             } else {
-                                Modifier
-                            },
-                        ),
-                )
-
-                if (!fullscreen) {
-                    val sheetShape = RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp)
-                    Surface(
-                        color = MaterialTheme.colorScheme.background,
-                        shape = sheetShape,
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxWidth(),
-                    ) {
-                        when {
-                            state.error != null && state.detail == null && displayTitle.isBlank() -> {
-                                MessagePanel(
-                                    title = "视频没有加载出来",
-                                    detail = state.error.orEmpty(),
-                                    actionLabel = "重试",
-                                    onAction = viewModel::load,
-                                    modifier = Modifier.padding(16.dp),
-                                )
-                            }
-                            state.detail == null && displayTitle.isBlank() -> {
-                                VideoDetailLoadingSkeleton(modifier = Modifier.fillMaxSize())
-                            }
-                            else -> {
-                                YouTubeVideoDetailFeed(
-                                    bvid = viewModel.videoBvid,
-                                    state = state,
-                                    displayTitle = displayTitle,
-                                    displayCreatorName = displayCreatorName,
-                                    displayCreatorId = displayCreatorId,
-                                    displayCreatorAvatar = displayCreatorAvatar,
-                                    displayPublishedAt = displayPublishedAt,
-                                    displayViewCount = displayViewCount,
-                                    displayLikeCount = displayLikeCount,
-                                    displayPlaylist = displayPlaylist,
-                                    playlistExpanded = playlistExpanded,
-                                    scroll = detailScroll,
-                                    blockedAuthorMid = blockedAuthorMid,
-                                    onRetryDetail = viewModel::load,
-                                    onOpenDescriptionSheet = { descriptionSheetVisible = true },
-                                    onToggleLike = viewModel::toggleLike,
-                                    onToggleFavorite = viewModel::toggleFavorite,
-                                    onOpenFavoriteCategories = { categorySheetVisible = true },
-                                    onOpenPlayerSettings = { playerSettingsVisible = true },
-                                    onToggleFollow = viewModel::toggleFollow,
-                                    onClearFollowError = viewModel::clearFollowError,
-                                    onOpenAuthor = onOpenAuthor,
-                                    onLogin = onLogin,
-                                    onTogglePlaylistExpanded = {
-                                        if (state.activePlaylist == null) {
-                                            viewModel.activateSeasonPlaylist()
-                                        }
-                                        playlistExpanded = !playlistExpanded
-                                    },
-                                    onTogglePlaylistReverse = {
-                                        if (state.activePlaylist == null) {
-                                            viewModel.activateSeasonPlaylist()
-                                        }
-                                        viewModel.togglePlaylistReverse()
-                                    },
-                                    onSelectPlaylistItem = { item ->
-                                        if (item.bvid == state.detail?.bvid) {
-                                            playlistExpanded = false
-                                            return@YouTubeVideoDetailFeed
-                                        }
-                                        val playlist = state.activePlaylist
-                                            ?: viewModel.activateSeasonPlaylist()
-                                            ?: displayPlaylist
-                                        val targetIdx = playlist?.orderedItems()
-                                            ?.indexOfFirst { it.bvid == item.bvid }
-                                            ?: -1
-                                        val shouldAutoPlay = state.autoPlayPlaylistSwitch
-                                        playlistExpanded = false
-                                        if (playlist != null && targetIdx >= 0 && onOpenPlaylist != null) {
-                                            onOpenPlaylist(playlist, targetIdx, shouldAutoPlay)
-                                        } else {
-                                            onSwitchVideo(item.bvid, item.coverUrl, shouldAutoPlay)
-                                        }
-                                    },
-                                    onRetryRecommendations = viewModel::retryRecommendations,
-                                    onOpenRecommendedVideo = onOpenVideo,
-                                )
+                                onSwitchVideo(nextItem.bvid, nextItem.coverUrl, shouldAutoPlay)
                             }
                         }
                     }
+                },
+                modifier = canvasModifier,
+            )
+        },
+        detailContent = { detailModifier ->
+            Box(
+                modifier = detailModifier.windowInsetsPadding(
+                    WindowInsets.systemBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                ),
+            ) {
+                when {
+                    state.error != null && state.detail == null && displayTitle.isBlank() -> {
+                        MessagePanel(
+                            title = "视频没有加载出来",
+                            detail = state.error.orEmpty(),
+                            actionLabel = "重试",
+                            onAction = viewModel::load,
+                            modifier = Modifier.padding(16.dp),
+                        )
+                    }
+                    state.detail == null && displayTitle.isBlank() -> {
+                        VideoDetailLoadingSkeleton(modifier = Modifier.fillMaxSize())
+                    }
+                    else -> {
+                        YouTubeVideoDetailFeed(
+                            bvid = viewModel.videoBvid,
+                            state = state,
+                            displayTitle = displayTitle,
+                            displayCreatorName = displayCreatorName,
+                            displayCreatorId = displayCreatorId,
+                            displayCreatorAvatar = displayCreatorAvatar,
+                            displayPublishedAt = displayPublishedAt,
+                            displayViewCount = displayViewCount,
+                            displayLikeCount = displayLikeCount,
+                            displayPlaylist = displayPlaylist,
+                            playlistExpanded = playlistExpanded,
+                            scroll = detailScroll,
+                            blockedAuthorMid = blockedAuthorMid,
+                            onRetryDetail = viewModel::load,
+                            onOpenDescriptionSheet = { descriptionSheetVisible = true },
+                            onToggleLike = viewModel::toggleLike,
+                            onToggleFavorite = viewModel::toggleFavorite,
+                            onOpenFavoriteCategories = { categorySheetVisible = true },
+                            onOpenPlayerSettings = { playerSettingsVisible = true },
+                            onToggleFollow = viewModel::toggleFollow,
+                            onClearFollowError = viewModel::clearFollowError,
+                            onOpenAuthor = onOpenAuthor,
+                            onLogin = onLogin,
+                            onTogglePlaylistExpanded = {
+                                if (state.activePlaylist == null) {
+                                    viewModel.activateSeasonPlaylist()
+                                }
+                                playlistExpanded = !playlistExpanded
+                            },
+                            onTogglePlaylistReverse = {
+                                if (state.activePlaylist == null) {
+                                    viewModel.activateSeasonPlaylist()
+                                }
+                                viewModel.togglePlaylistReverse()
+                            },
+                            onSelectPlaylistItem = { item ->
+                                if (item.bvid == state.detail?.bvid) {
+                                    playlistExpanded = false
+                                    return@YouTubeVideoDetailFeed
+                                }
+                                val playlist = state.activePlaylist
+                                    ?: viewModel.activateSeasonPlaylist()
+                                    ?: displayPlaylist
+                                val targetIdx = playlist?.orderedItems()
+                                    ?.indexOfFirst { it.bvid == item.bvid }
+                                    ?: -1
+                                val shouldAutoPlay = state.autoPlayPlaylistSwitch
+                                playlistExpanded = false
+                                if (playlist != null && targetIdx >= 0 && onOpenPlaylist != null) {
+                                    onOpenPlaylist(playlist, targetIdx, shouldAutoPlay)
+                                } else {
+                                    onSwitchVideo(item.bvid, item.coverUrl, shouldAutoPlay)
+                                }
+                            },
+                            onRetryRecommendations = viewModel::retryRecommendations,
+                            onOpenRecommendedVideo = onOpenVideo,
+                        )
+                    }
                 }
             }
-        }
-    }
+        },
+    )
 
     if (descriptionSheetVisible) {
         VideoDescriptionSheet(
@@ -405,10 +382,14 @@ fun VideoScreen(
 
     if (playerSettingsVisible) {
         PlayerSettingsSheet(
+            autoPlayOnOpen = state.autoPlayOnOpen,
+            miniPlayerOnExit = state.miniPlayerOnExit,
             singleLoop = state.playerSingleLoop,
             autoPlayPlaylistSwitch = state.autoPlayPlaylistSwitch,
             backgroundPlayback = state.backgroundPlayback,
             aspectMode = state.playerAspectMode,
+            onAutoPlayOnOpenChange = viewModel::setAutoPlayOnOpen,
+            onMiniPlayerOnExitChange = viewModel::setMiniPlayerOnExit,
             onSingleLoopChange = viewModel::setSingleLoop,
             onAutoPlayPlaylistSwitchChange = viewModel::setAutoPlayPlaylistSwitch,
             onBackgroundPlaybackChange = viewModel::setBackgroundPlayback,
@@ -465,14 +446,15 @@ private fun YouTubeVideoDetailFeed(
         state = scroll,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(FEED_CARD_SPACING),
+        blockHorizontalDragClick = true,
     ) {
         item(key = "yt-detail-header", contentType = "detail-header") {
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(
-                    topStart = 16.dp,
-                    topEnd = 16.dp,
+                    topStart = 0.dp,
+                    topEnd = 0.dp,
                     bottomStart = 14.dp,
                     bottomEnd = 14.dp,
                 ),
@@ -481,7 +463,7 @@ private fun YouTubeVideoDetailFeed(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 14.dp),
+                        .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
                 ) {
                     // 1. 主标题 + 单行紧凑元信息（整块可点击弹出完整简介 Sheet）
                     Column(
@@ -496,9 +478,7 @@ private fun YouTubeVideoDetailFeed(
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .skipToLookaheadIfShared(),
+                            modifier = Modifier.fillMaxWidth(),
                         )
                         Spacer(Modifier.height(6.dp))
                         Row(
@@ -869,8 +849,8 @@ private fun VideoDetailLoadingSkeleton(modifier: Modifier = Modifier) {
         Surface(
             color = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(
-                topStart = 16.dp,
-                topEnd = 16.dp,
+                topStart = 0.dp,
+                topEnd = 0.dp,
                 bottomStart = 14.dp,
                 bottomEnd = 14.dp,
             ),

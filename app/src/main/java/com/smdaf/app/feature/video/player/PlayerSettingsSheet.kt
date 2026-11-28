@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
@@ -39,10 +41,14 @@ import com.smdaf.app.ui.designsystem.SmdafIcons
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun PlayerSettingsSheet(
+    autoPlayOnOpen: Boolean,
+    miniPlayerOnExit: Boolean,
     singleLoop: Boolean,
     autoPlayPlaylistSwitch: Boolean,
     backgroundPlayback: Boolean,
     aspectMode: PlayerAspectMode,
+    onAutoPlayOnOpenChange: (Boolean) -> Unit,
+    onMiniPlayerOnExitChange: (Boolean) -> Unit,
     onSingleLoopChange: (Boolean) -> Unit,
     onAutoPlayPlaylistSwitchChange: (Boolean) -> Unit,
     onBackgroundPlaybackChange: (Boolean) -> Unit,
@@ -54,6 +60,7 @@ internal fun PlayerSettingsSheet(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 26.dp),
         ) {
@@ -81,6 +88,56 @@ internal fun PlayerSettingsSheet(
                 border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
             ) {
                 Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "进入视频直接播放",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "点开视频页后自动起播，关闭则停留封面手动播放",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = autoPlayOnOpen,
+                            onCheckedChange = onAutoPlayOnOpenChange,
+                        )
+                    }
+
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "退出视频保留迷你播放条",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "播放中退出视频页时在底部开启 MiniPlayer 继续播放",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = miniPlayerOnExit,
+                            onCheckedChange = onMiniPlayerOnExitChange,
+                        )
+                    }
+
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,

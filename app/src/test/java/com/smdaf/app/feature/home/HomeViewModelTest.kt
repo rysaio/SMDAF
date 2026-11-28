@@ -538,6 +538,62 @@ class HomeViewModelTest {
         )
     }
 
+    @Test
+    fun `refreshCurrentSection force refreshes selected single author and toggleCreatorFollow syncs state`() = runTest {
+        val feed = MutableStateFlow(
+            FollowingState(
+                followedCreators = listOf(FollowedCreator(mid = 101L, name = "作者甲", avatarUrl = "")),
+            ),
+        )
+        var forceRefreshCalls = 0
+        val followHistory = mutableListOf<Pair<Long, Boolean>>()
+        val viewModel = HomeViewModel(
+            readAccount = { NavData(isLogin = true, uname = "测试用户") },
+            followingState = feed,
+            refreshFollowing = {},
+            clearFollowing = {},
+            sessionCleared = MutableSharedFlow(),
+            loadAuthorVideos = { mid, page, _ ->
+                AuthorVideosPage(
+                    profile = AuthorProfile(mid = mid, name = "作者甲", avatarUrl = "", sign = ""),
+                    videos = listOf(searchVideo("BV1INIT$page", creatorId = mid, publishedAt = 100L)),
+                    hasMore = true,
+                )
+            },
+            setCreatorFollowing = { mid, follow ->
+                followHistory += mid to follow
+                follow
+            },
+            forceRefreshAuthorFirstPage = { mid, _, _ ->
+                forceRefreshCalls += 1
+                AuthorVideosPage(
+                    profile = AuthorProfile(mid = mid, name = "作者甲", avatarUrl = "", sign = ""),
+                    videos = listOf(searchVideo("BV1FRESH", creatorId = mid, publishedAt = 500L)),
+                    hasMore = false,
+                )
+            },
+        )
+        advanceUntilIdle()
+
+        viewModel.selectAuthor("mid:101")
+        advanceUntilIdle()
+        assertEquals(listOf("BV1INIT1"), viewModel.state.value.selectedVideos.map { it.bvid })
+
+        viewModel.refreshCurrentSection()
+        advanceUntilIdle()
+        assertEquals(1, forceRefreshCalls)
+        assertEquals(listOf("BV1FRESH"), viewModel.state.value.selectedVideos.map { it.bvid })
+
+        viewModel.toggleCreatorFollow(101L)
+        advanceUntilIdle()
+        assertTrue(101L in viewModel.state.value.unfollowedCreatorMids)
+
+        viewModel.toggleCreatorFollow(101L)
+        advanceUntilIdle()
+        assertFalse(101L in viewModel.state.value.unfollowedCreatorMids)
+        assertEquals(listOf(101L to false, 101L to true), followHistory)
+    }
+
     private fun video(
         bvid: String,
         creatorId: Long = 1L,

@@ -84,6 +84,7 @@ import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.CompactTabRow
 import com.smdaf.app.ui.components.EmptyCanvas
 import com.smdaf.app.ui.components.ExpandableText
+import com.smdaf.app.ui.components.FEED_CARD_SPACING
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SharedVideoCover
 import com.smdaf.app.ui.components.SizedAsyncImage
@@ -92,6 +93,7 @@ import com.smdaf.app.ui.components.SmdafVerticalFeedList
 import com.smdaf.app.ui.components.VideoDurationBadge
 import com.smdaf.app.ui.components.YouTubeVideoCard
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
+import com.smdaf.app.ui.components.rememberFeedListState
 import com.smdaf.app.ui.components.rememberVideoCoverClick
 import com.smdaf.app.ui.components.videoCoverTransitionKey
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
@@ -117,7 +119,7 @@ fun AuthorScreen(
         AuthorTab.DYNAMICS -> 2
     }
     val pagerState = rememberPagerState(initialPage = selectedIndex, pageCount = { 3 })
-    val videosListState = rememberLazyListState()
+    val videosListState = rememberFeedListState()
     val dynamicsListState = rememberLazyListState()
     var headerHeightPx by remember(state.mid) { mutableIntStateOf(0) }
     var headerOffsetPx by remember(state.mid) { mutableFloatStateOf(0f) }
@@ -307,7 +309,7 @@ fun AuthorScreen(
                                 state = videosListState,
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
+                                verticalArrangement = Arrangement.spacedBy(FEED_CARD_SPACING),
                             ) {
                                 when {
                                     state.videosLoading && state.videos.isEmpty() -> item(key = "videos-loading") {

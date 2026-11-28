@@ -47,6 +47,7 @@ data class FollowingAuthorSection(
     val memberMids: List<Long> = emptyList(),
     val memberAvatars: List<String> = emptyList(),
     val initialLoading: Boolean = false,
+    val refreshing: Boolean = false,
     val loadingMore: Boolean = false,
     val hasMore: Boolean = true,
     val nextPage: Int = 1,
@@ -55,6 +56,7 @@ data class FollowingAuthorSection(
 
 internal data class AuthorSectionCursor(
     val firstPageLoaded: Boolean = false,
+    val refreshing: Boolean = false,
     val loadingMore: Boolean = false,
     val hasMore: Boolean = true,
     val nextPage: Int = 1,
@@ -81,6 +83,9 @@ data class HomeUiState(
     val dynamicHasMore: Boolean = false,
     val lastRefreshedEpochMillis: Long? = null,
     val error: String? = null,
+    val unfollowedCreatorMids: Set<Long> = emptySet(),
+    val followBusyMids: Set<Long> = emptySet(),
+    val followActionError: String? = null,
 ) {
     val selectedAuthor: FollowingAuthorSection?
         get() = authorSections.firstOrNull { it.sectionKey == selectedAuthorKey }
@@ -109,6 +114,9 @@ class HomeViewModel(
     private val loadAuthorVideosWithProfile: (suspend (Long, Int, Int, AuthorProfile?) -> AuthorVideosPage)? = null,
     private val creatorAffinitiesFlow: Flow<Map<Long, Float>> = emptyFlow(),
     private val creatorGroupStore: CreatorGroupStore = InMemoryCreatorGroupStore(),
+    private val setCreatorFollowing: suspend (Long, Boolean) -> Boolean = { _, follow -> follow },
+    private val creatorFollowStatesFlow: Flow<Map<Long, Boolean>> = emptyFlow(),
+    private val forceRefreshAuthorFirstPage: (suspend (Long, Int, AuthorProfile?) -> AuthorVideosPage)? = null,
 ) : ViewModel() {
     constructor(
         readAccount: suspend () -> NavData,
@@ -159,6 +167,17 @@ class HomeViewModel(
             )
         },
         creatorGroupStore = container.creatorGroups,
+        setCreatorFollowing = container.authors::setFollowing,
+        creatorFollowStatesFlow = container.authors.followStates,
+        forceRefreshAuthorFirstPage = { mid, pageSize, fallback ->
+            container.authors.videosPage(
+                mid = mid,
+                page = 1,
+                pageSize = pageSize,
+                fallbackProfile = fallback,
+                forceRefresh = true,
+            )
+        },
     ) {
         containerFollowingRefresh = { mid -> container.following.refresh(currentUserMid = mid) }
         containerFollowingRefreshWithMidProvider = { provider ->
@@ -203,6 +222,19 @@ class HomeViewModel(
                 latestCreatorAffinities = affinities
                 if (mutableState.value.loggedIn) {
                     rebuildSections()
+                }
+            }
+        }
+        viewModelScope.launch {
+            creatorFollowStatesFlow.collect { followMap ->
+                if (followMap.isEmpty()) return@collect
+                mutableState.update { state ->
+                    val updated = state.unfollowedCreatorMids.toMutableSet()
+                    followMap.forEach { (mid, followed) ->
+                        if (followed) updated.remove(mid) else updated.add(mid)
+                    }
+                    if (updated == state.unfollowedCreatorMids) state
+                    else state.copy(unfollowedCreatorMids = updated)
                 }
             }
         }
@@ -345,6 +377,109 @@ class HomeViewModel(
         viewModelScope.launch {
             creatorGroupStore.toggleMember(groupId, creatorMid)
         }
+    }
+
+    /** 刷新当前选中标签：单 UP 标签强制刷新该作者首屏投稿，「所有/分类」刷新全量关注流。 */
+    fun refreshCurrentSection() {
+        val current = mutableState.value
+        if (!current.loggedIn) return
+        val active = current.selectedAuthor
+        if (active != null && active.kind == FollowingTabKind.AUTHOR && active.mid > 0L) {
+            refreshAuthor(active.mid)
+        } else {
+            refresh()
+        }
+    }
+
+    /** 强制刷新指定 UP 主的首屏投稿（用于双击头像或底栏回顶刷新）。 */
+    fun refreshAuthor(mid: Long) {
+        val stateSnapshot = mutableState.value
+        if (mid <= 0L || !stateSnapshot.loggedIn || mid == stateSnapshot.currentUserMid) return
+        val section = stateSnapshot.authorSections.firstOrNull {
+            it.kind == FollowingTabKind.AUTHOR && it.mid == mid
+        } ?: return
+
+        authorJobs[mid]?.cancel()
+        val generation = refreshGeneration
+        val fallbackProfile = AuthorProfile(
+            mid = mid,
+            name = section.creatorName,
+            avatarUrl = section.creatorAvatar,
+            sign = "",
+        )
+        updateCursor(mid) { it.copy(refreshing = true, error = null) }
+        authorJobs[mid] = viewModelScope.launch {
+            try {
+                val page = forceRefreshAuthorFirstPage?.invoke(mid, AUTHOR_PAGE_SIZE, fallbackProfile)
+                    ?: fetchAuthorVideos(mid, 1, AUTHOR_PAGE_SIZE, fallbackProfile)
+                if (generation != refreshGeneration || !mutableState.value.loggedIn) return@launch
+                authorExtraVideos.remove(mid)
+                mergeAuthorPage(mid, section.creatorName, section.creatorAvatar, page)
+                updateCursor(mid) {
+                    it.copy(
+                        firstPageLoaded = true,
+                        refreshing = false,
+                        loadingMore = false,
+                        nextPage = 2,
+                        hasMore = page.hasMore && page.videos.isNotEmpty(),
+                        error = null,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                if (generation != refreshGeneration) return@launch
+                updateCursor(mid) {
+                    it.copy(
+                        refreshing = false,
+                        loadingMore = false,
+                        error = error.message ?: "视频刷新失败",
+                    )
+                }
+            }
+        }
+    }
+
+    /** 在「全部关注」边栏内对指定 UP 主执行关注或取关，并保留条目以便误操作时一键重新关注。 */
+    fun toggleCreatorFollow(mid: Long) {
+        val current = mutableState.value
+        if (mid <= 0L || !current.loggedIn || mid in current.followBusyMids) return
+        val targetFollow = mid in current.unfollowedCreatorMids
+        mutableState.update {
+            it.copy(
+                followBusyMids = it.followBusyMids + mid,
+                followActionError = null,
+            )
+        }
+        viewModelScope.launch {
+            runCatching { setCreatorFollowing(mid, targetFollow) }
+                .onSuccess { followed ->
+                    mutableState.update { state ->
+                        val nextUnfollowed = if (followed) {
+                            state.unfollowedCreatorMids - mid
+                        } else {
+                            state.unfollowedCreatorMids + mid
+                        }
+                        state.copy(
+                            unfollowedCreatorMids = nextUnfollowed,
+                            followBusyMids = state.followBusyMids - mid,
+                            followActionError = null,
+                        )
+                    }
+                }
+                .onFailure { error ->
+                    mutableState.update { state ->
+                        state.copy(
+                            followBusyMids = state.followBusyMids - mid,
+                            followActionError = error.message ?: "关注状态更新失败",
+                        )
+                    }
+                }
+        }
+    }
+
+    fun clearFollowActionError() {
+        mutableState.update { it.copy(followActionError = null) }
     }
 
     fun loadMoreAuthorVideos(mid: Long) {
@@ -702,6 +837,7 @@ class HomeViewModel(
                     videos = merged,
                     kind = FollowingTabKind.AUTHOR,
                     initialLoading = !cursor.firstPageLoaded && cursor.loadingMore && merged.isEmpty(),
+                    refreshing = cursor.refreshing,
                     loadingMore = cursor.loadingMore,
                     hasMore = if (mid > 0L) cursor.hasMore else false,
                     nextPage = cursor.nextPage,
@@ -732,6 +868,7 @@ class HomeViewModel(
                         videos = videos,
                         kind = FollowingTabKind.AUTHOR,
                         initialLoading = !cursor.firstPageLoaded && cursor.loadingMore && videos.isEmpty(),
+                        refreshing = cursor.refreshing,
                         loadingMore = cursor.loadingMore,
                         hasMore = cursor.hasMore,
                         nextPage = cursor.nextPage,

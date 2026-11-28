@@ -17,8 +17,8 @@ android {
         applicationId = "com.smdaf.app"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.1.0-alpha.2"
+        versionCode = 3
+        versionName = "0.1.0-alpha.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -87,6 +87,7 @@ dependencies {
     implementation(libs.compose.shimmer)
     implementation(libs.lucide.icons)
     implementation(libs.flinger)
+    implementation(libs.haze)
     debugImplementation(libs.compose.ui.tooling)
 
     implementation(libs.okhttp)

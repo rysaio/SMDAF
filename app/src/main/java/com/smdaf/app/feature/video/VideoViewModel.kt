@@ -43,6 +43,8 @@ data class VideoUiState(
     val favoriteCategory: String = "",
     val availableCategories: List<String> = emptyList(),
     val playerSingleLoop: Boolean = false,
+    val autoPlayOnOpen: Boolean = false,
+    val miniPlayerOnExit: Boolean = false,
     val autoPlayPlaylistSwitch: Boolean = true,
     val playerAspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
     val backgroundPlayback: Boolean = false,
@@ -76,6 +78,8 @@ class VideoViewModel(
     private val saveFavorite: suspend (LibraryVideo, Boolean) -> Unit = { _, _ -> },
     private val settingsFlow: Flow<SmdafSettings> = emptyFlow(),
     private val saveSingleLoop: suspend (Boolean) -> Unit = {},
+    private val saveAutoPlayOnOpen: suspend (Boolean) -> Unit = {},
+    private val saveMiniPlayerOnExit: suspend (Boolean) -> Unit = {},
     private val saveAutoPlayPlaylistSwitch: suspend (Boolean) -> Unit = {},
     private val saveAspectMode: suspend (PlayerAspectMode) -> Unit = {},
     private val saveBackgroundPlayback: suspend (Boolean) -> Unit = {},
@@ -94,6 +98,9 @@ class VideoViewModel(
     private val toggleReverseOrderAction: () -> Unit = {},
     private val syncQueueOnOpen: (String) -> Unit = {},
     private val loadRecommendations: (suspend (VideoDetail, Boolean) -> RecommendationBatch)? = null,
+    private val loadRecommendationsProgressive: (
+        suspend (VideoDetail, Boolean, (RecommendationBatch) -> Unit) -> RecommendationBatch
+    )? = null,
     private val autoLoadRecommendations: Boolean = true,
 ) : ViewModel() {
     constructor(
@@ -150,6 +157,8 @@ class VideoViewModel(
         saveFavorite = { video, enabled -> container.library.setFavorite(video, enabled) },
         settingsFlow = container.settings.settings,
         saveSingleLoop = container.settings::setPlayerSingleLoop,
+        saveAutoPlayOnOpen = container.settings::setAutoPlayOnOpen,
+        saveMiniPlayerOnExit = container.settings::setMiniPlayerOnExit,
         saveAutoPlayPlaylistSwitch = container.settings::setAutoPlayPlaylistSwitch,
         saveAspectMode = container.settings::setPlayerAspectMode,
         saveBackgroundPlayback = container.settings::setBackgroundPlayback,
@@ -176,6 +185,16 @@ class VideoViewModel(
                 fallbackDurationSeconds = detail.durationSeconds,
                 fallbackCreatorMid = detail.creatorId,
                 forceRefresh = force,
+            )
+        },
+        loadRecommendationsProgressive = { detail, force, onPreliminary ->
+            container.recommendations.recommendForVideo(
+                bvid = detail.bvid,
+                fallbackTitle = detail.title,
+                fallbackDurationSeconds = detail.durationSeconds,
+                fallbackCreatorMid = detail.creatorId,
+                forceRefresh = force,
+                onPreliminary = onPreliminary,
             )
         },
     )
@@ -229,6 +248,8 @@ class VideoViewModel(
                 mutableState.update {
                     it.copy(
                         playerSingleLoop = settings.playerSingleLoop,
+                        autoPlayOnOpen = settings.autoPlayOnOpen,
+                        miniPlayerOnExit = settings.miniPlayerOnExit,
                         autoPlayPlaylistSwitch = settings.autoPlayPlaylistSwitch,
                         playerAspectMode = settings.playerAspectMode,
                         backgroundPlayback = settings.backgroundPlayback,
@@ -250,6 +271,8 @@ class VideoViewModel(
                     favoriteCategory = current.favoriteCategory,
                     availableCategories = current.availableCategories,
                     playerSingleLoop = current.playerSingleLoop,
+                    autoPlayOnOpen = current.autoPlayOnOpen,
+                    miniPlayerOnExit = current.miniPlayerOnExit,
                     autoPlayPlaylistSwitch = current.autoPlayPlaylistSwitch,
                     playerAspectMode = current.playerAspectMode,
                     backgroundPlayback = current.backgroundPlayback,
@@ -268,7 +291,7 @@ class VideoViewModel(
             launch {
                 runCatching { recordHistory(detail.toLibraryVideo(System.currentTimeMillis())) }
             }
-            if (autoLoadRecommendations && loadRecommendations != null) {
+            if (autoLoadRecommendations && (loadRecommendationsProgressive != null || loadRecommendations != null)) {
                 fetchRecommendations(detail, forceRefresh = false)
             }
             if (detail.creatorId > 0L) {
@@ -369,6 +392,16 @@ class VideoViewModel(
     fun setSingleLoop(enabled: Boolean) {
         mutableState.update { it.copy(playerSingleLoop = enabled) }
         viewModelScope.launch { saveSingleLoop(enabled) }
+    }
+
+    fun setAutoPlayOnOpen(enabled: Boolean) {
+        mutableState.update { it.copy(autoPlayOnOpen = enabled) }
+        viewModelScope.launch { saveAutoPlayOnOpen(enabled) }
+    }
+
+    fun setMiniPlayerOnExit(enabled: Boolean) {
+        mutableState.update { it.copy(miniPlayerOnExit = enabled) }
+        viewModelScope.launch { saveMiniPlayerOnExit(enabled) }
     }
 
     fun setAutoPlayPlaylistSwitch(enabled: Boolean) {
@@ -533,7 +566,7 @@ class VideoViewModel(
     fun retryRecommendations() {
         if (mutableState.value.recommendationsLoading) return
         val detail = mutableState.value.detail ?: return
-        if (loadRecommendations == null) return
+        if (loadRecommendationsProgressive == null && loadRecommendations == null) return
         fetchRecommendations(detail, forceRefresh = true)
     }
 
@@ -587,12 +620,26 @@ class VideoViewModel(
     }
 
     private fun fetchRecommendations(detail: VideoDetail, forceRefresh: Boolean) {
-        val loader = loadRecommendations ?: return
+        val progressive = loadRecommendationsProgressive
+        val loader = loadRecommendations
+        if (progressive == null && loader == null) return
         recommendJob?.cancel()
         mutableState.update { it.copy(recommendationsLoading = true, recommendationsError = null) }
         recommendJob = viewModelScope.launch {
             try {
-                val batch = loader(detail, forceRefresh)
+                val batch = if (progressive != null) {
+                    progressive(detail, forceRefresh) { preliminary ->
+                        mutableState.update {
+                            it.copy(
+                                recommendations = preliminary,
+                                recommendationsLoading = false,
+                                recommendationsError = null,
+                            )
+                        }
+                    }
+                } else {
+                    loader!!.invoke(detail, forceRefresh)
+                }
                 mutableState.update {
                     it.copy(
                         recommendations = batch,

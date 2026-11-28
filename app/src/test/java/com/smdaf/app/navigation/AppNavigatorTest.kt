@@ -254,4 +254,30 @@ class AppNavigatorTest {
         val exitingSlot = resolveNavEntrySlot(keys[1], poppedLive, fallback = exitingFallback)
         assertEquals("HISTORY", exitingSlot?.value)
     }
+
+    @Test
+    fun `early navigation during closing top video drops dying route cleanly and makes finish idempotent`() {
+        val navigator = AppNavigator()
+        navigator.openVideo("BV1OLD", coverUrl = "https://example.invalid/old.jpg")
+        navigator.markTopVideoClosing("BV1OLD")
+
+        // 关闭动画尾段提前点击同一视频或新视频：应先清掉关闭中路由，不残留旧视频层
+        navigator.openVideo("BV1OLD", coverUrl = "https://example.invalid/old.jpg")
+        assertEquals(2, navigator.routes.value.size)
+        assertEquals("BV1OLD", navigator.currentVideoBvid())
+        assertFalse(navigator.finishTopVideoClosing("BV1OLD"))
+
+        navigator.markTopVideoClosing("BV1OLD")
+        navigator.openAuthor(500L, name = "新作者")
+        assertEquals(2, navigator.routes.value.size)
+        assertEquals("author", navigator.routeLabel())
+        assertFalse(navigator.finishTopVideoClosing("BV1OLD"))
+
+        // 正常结束关闭时 finishTopVideoClosing 精确弹出一次
+        navigator.openVideo("BV1END")
+        navigator.markTopVideoClosing("BV1END")
+        assertTrue(navigator.finishTopVideoClosing("BV1END"))
+        assertEquals("author", navigator.routeLabel())
+        assertFalse(navigator.finishTopVideoClosing("BV1END"))
+    }
 }
