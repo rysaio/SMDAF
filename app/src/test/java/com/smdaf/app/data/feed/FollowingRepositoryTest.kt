@@ -181,6 +181,56 @@ class FollowingRepositoryTest {
         assertFalse(repo.state.value.hasMore)
     }
 
+    @Test
+    fun `loadMoreDynamicFeed paginates dynamic stream even when followings list is authoritative`() = runTest {
+        var dynamicCalls = 0
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val url = chain.request().url.toString()
+                val body = when {
+                    "web-dynamic" in url -> {
+                        dynamicCalls += 1
+                        if (dynamicCalls == 1) {
+                            dynamicPage(
+                                offset = "dyn-off-2",
+                                hasMore = true,
+                                items = """{"bvid":"BV1DYN1","title":"动态1","mid":10,"name":"UP甲","ts":500}""",
+                            )
+                        } else {
+                            dynamicPage(
+                                offset = "dyn-off-3",
+                                hasMore = false,
+                                items = """{"bvid":"BV1DYN2","title":"动态2","mid":20,"name":"UP乙","ts":400}""",
+                            )
+                        }
+                    }
+                    "relation/followings" in url -> """{"code":0,"data":{"total":2,"list":[{"mid":10,"uname":"UP甲","face":""},{"mid":20,"uname":"UP乙","face":""}]}}"""
+                    else -> """{"code":0,"data":{"list":[]}}"""
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val repo = FollowingRepository(BilibiliApi(client, Json { ignoreUnknownKeys = true }))
+        repo.refresh(currentUserMid = 999L)
+
+        assertFalse(repo.state.value.hasMore)
+        assertTrue(repo.state.value.dynamicHasMore)
+        assertEquals(listOf("BV1DYN1"), repo.state.value.videos.map { it.bvid })
+
+        repo.loadMoreDynamicFeed()
+        assertEquals(2, dynamicCalls)
+        assertEquals(listOf("BV1DYN1", "BV1DYN2"), repo.state.value.videos.map { it.bvid })
+        assertFalse(repo.state.value.dynamicHasMore)
+        assertFalse(repo.state.value.loadingMoreDynamic)
+    }
+
     private fun dynamicPage(offset: String, hasMore: Boolean, items: String): String {
         val entries = items.split(";").joinToString(",") { raw ->
             val parts = raw.removePrefix("{").removeSuffix("}")

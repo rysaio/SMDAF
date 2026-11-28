@@ -1,15 +1,13 @@
 package com.smdaf.app.feature.home
 
 import com.smdaf.app.data.bilibili.NavData
+import com.smdaf.app.data.feed.CreatorGroup
 import com.smdaf.app.data.feed.FollowingState
-import com.smdaf.app.domain.AuthorCollectionSummary
-import com.smdaf.app.domain.AuthorCollectionsPage
+import com.smdaf.app.data.feed.InMemoryCreatorGroupStore
 import com.smdaf.app.domain.AuthorProfile
 import com.smdaf.app.domain.AuthorVideosPage
 import com.smdaf.app.domain.FollowedCreator
 import com.smdaf.app.domain.LibraryVideo
-import com.smdaf.app.domain.PlaylistItem
-import com.smdaf.app.domain.PlaylistSourceType
 import com.smdaf.app.domain.SearchVideo
 import com.smdaf.app.domain.SubscriptionVideo
 import com.smdaf.app.testing.MainDispatcherRule
@@ -23,7 +21,6 @@ import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -99,7 +96,6 @@ class HomeViewModelTest {
         assertEquals("", viewModel.state.value.accountName)
         assertTrue(viewModel.state.value.videos.isEmpty())
         assertNull(viewModel.state.value.selectedAuthorKey)
-        assertNull(viewModel.state.value.expandedCollection)
     }
 
     @Test
@@ -226,6 +222,7 @@ class HomeViewModelTest {
 
         assertTrue(viewModel.state.value.loggedIn)
         assertTrue(viewModel.state.value.videos.isEmpty())
+        assertTrue(viewModel.state.value.authorSections.isEmpty())
         assertNull(viewModel.state.value.error)
         assertFalse(viewModel.state.value.checkingAccount)
         assertFalse(viewModel.state.value.refreshing)
@@ -260,7 +257,7 @@ class HomeViewModelTest {
     }
 
     @Test
-    fun `groups videos by author ordered by latest publish timestamp and auto selects first author`() = runTest {
+    fun `prepends all tab before authors ordered by latest publish timestamp and auto selects all`() = runTest {
         val feed = MutableStateFlow(
             FollowingState(
                 videos = listOf(
@@ -280,44 +277,33 @@ class HomeViewModelTest {
         advanceUntilIdle()
 
         val sections = viewModel.state.value.authorSections
-        assertEquals(listOf(20L, 10L), sections.map { it.mid })
-        assertEquals("mid:20", viewModel.state.value.selectedAuthorKey)
-        assertEquals(listOf("BV1NEW"), viewModel.state.value.selectedAuthorEntries.map { it.video.bvid })
+        assertEquals(listOf("all", "mid:20", "mid:10"), sections.map { it.sectionKey })
+        assertEquals(FollowingTabKind.ALL, sections.first().kind)
+        assertEquals("all", viewModel.state.value.selectedAuthorKey)
+        assertEquals(listOf("BV1NEW", "BV1OLD2", "BV1OLD"), viewModel.state.value.selectedVideos.map { it.bvid })
 
         viewModel.selectAuthor("mid:10")
         advanceUntilIdle()
         assertEquals("mid:10", viewModel.state.value.selectedAuthorKey)
-        assertEquals(listOf("BV1OLD2", "BV1OLD"), viewModel.state.value.selectedAuthorEntries.map { it.video.bvid })
+        assertEquals(listOf("BV1OLD2", "BV1OLD"), viewModel.state.value.selectedVideos.map { it.bvid })
     }
 
     @Test
-    fun `selecting author loads newest videos and attaches native bilibili collections only where present`() = runTest {
+    fun `places custom creator groups in parallel after all tab filters member videos and falls back on delete`() = runTest {
+        val groupStore = InMemoryCreatorGroupStore(
+            initialGroups = listOf(
+                CreatorGroup(id = 1L, name = "科技组", memberMids = listOf(10L, 30L)),
+            ),
+        )
+        var dynamicLoadMoreCalls = 0
         val feed = MutableStateFlow(
             FollowingState(
                 videos = listOf(
-                    video("BV1LATEST", creatorId = 10L, creatorName = "作者甲", publishedAt = 500L),
+                    video("BV1A", creatorId = 10L, creatorName = "UP甲", publishedAt = 500L),
+                    video("BV1B", creatorId = 20L, creatorName = "UP乙", publishedAt = 400L),
+                    video("BV1C", creatorId = 30L, creatorName = "UP丙", publishedAt = 300L),
                 ),
-            ),
-        )
-        val seasonCollection = AuthorCollectionSummary(
-            id = 801L,
-            mid = 10L,
-            title = "深度教程合集",
-            totalCount = 3,
-            isSeries = false,
-            previewVideos = listOf(
-                PlaylistItem("BV1LATEST", "最新视频", "作者甲", 10L, "https://example.invalid/1.jpg"),
-                PlaylistItem("BV1EP2", "第二集", "作者甲", 10L, "https://example.invalid/2.jpg"),
-            ),
-        )
-        val seriesCollection = AuthorCollectionSummary(
-            id = 901L,
-            mid = 10L,
-            title = "系列专栏",
-            totalCount = 2,
-            isSeries = true,
-            previewVideos = listOf(
-                PlaylistItem("BV1SERIES", "系列视频", "作者甲", 10L, "https://example.invalid/s1.jpg"),
+                dynamicHasMore = true,
             ),
         )
         val viewModel = HomeViewModel(
@@ -326,67 +312,28 @@ class HomeViewModelTest {
             refreshFollowing = {},
             clearFollowing = {},
             sessionCleared = MutableSharedFlow(),
-            loadAuthorVideos = { mid, page, _ ->
-                if (page == 1) {
-                    AuthorVideosPage(
-                        profile = AuthorProfile(mid, "作者甲", "", ""),
-                        videos = listOf(
-                            searchVideo("BV1LATEST", mid, 500L, seasonId = 801L, seasonTitle = "深度教程合集"),
-                            searchVideo("BV1SOLO", mid, 400L),
-                            searchVideo("BV1SERIES", mid, 300L),
-                        ),
-                        page = 1,
-                        totalCount = 3,
-                        hasMore = false,
-                    )
-                } else {
-                    AuthorVideosPage(AuthorProfile(mid, "作者甲", "", ""), emptyList(), page = page, hasMore = false)
-                }
-            },
-            loadAuthorCollections = { _, _ ->
-                AuthorCollectionsPage(
-                    collections = listOf(seasonCollection, seriesCollection),
-                    hasMore = false,
-                )
-            },
-            loadCollectionVideos = { _, colId, isSeries, _, _ ->
-                if (!isSeries && colId == 801L) {
-                    listOf(
-                        PlaylistItem("BV1LATEST", "最新视频", "作者甲", 10L, ""),
-                        PlaylistItem("BV1EP2", "第二集", "作者甲", 10L, ""),
-                        PlaylistItem("BV1EP3", "第三集", "作者甲", 10L, ""),
-                    )
-                } else {
-                    listOf(
-                        PlaylistItem("BV1SERIES", "系列视频", "作者甲", 10L, ""),
-                        PlaylistItem("BV1SERIES2", "系列二", "作者甲", 10L, ""),
-                    )
-                }
-            },
+            loadMoreDynamicFeedAction = { dynamicLoadMoreCalls += 1 },
+            creatorGroupStore = groupStore,
         )
         advanceUntilIdle()
 
-        val entries = viewModel.state.value.selectedAuthorEntries
-        assertEquals(listOf("BV1LATEST", "BV1SOLO", "BV1SERIES"), entries.map { it.video.bvid })
-        assertEquals(801L, entries[0].collection?.id)
-        assertNull(entries[1].collection)
-        assertEquals(901L, entries[2].collection?.id)
-        assertTrue(entries[2].collection?.isSeries == true)
+        val sections = viewModel.state.value.authorSections
+        assertEquals(listOf("all", "group:1", "mid:10", "mid:20", "mid:30"), sections.map { it.sectionKey })
+        assertEquals(FollowingTabKind.GROUP, sections[1].kind)
+        assertEquals(listOf("BV1A", "BV1C"), sections[1].videos.map { it.bvid })
 
-        // 展开原生合集，自动补全完整集数并支持生成播放列表
-        val targetCollection = checkNotNull(entries[0].collection)
-        viewModel.openCollection(entries[0].video, targetCollection)
+        // 选中自定义分类并触底加载动态流
+        viewModel.selectAuthor("group:1")
+        viewModel.loadMoreDynamicFeed()
         advanceUntilIdle()
+        assertEquals("group:1", viewModel.state.value.selectedAuthorKey)
+        assertEquals(1, dynamicLoadMoreCalls)
 
-        val expanded = viewModel.state.value.expandedCollection
-        assertNotNull(expanded)
-        assertEquals(listOf("BV1LATEST", "BV1EP2", "BV1EP3"), expanded?.videos?.map { it.bvid })
-        val playlist = viewModel.buildCollectionPlaylist(expanded!!, "BV1EP2")
-        assertEquals(PlaylistSourceType.AUTHOR_COLLECTION, playlist?.sourceType)
-        assertEquals(1, playlist?.currentIndex)
-
-        viewModel.closeCollection()
-        assertNull(viewModel.state.value.expandedCollection)
+        // 删除当前选中的分类后回退至「所有」
+        viewModel.deleteCreatorGroup(1L)
+        advanceUntilIdle()
+        assertEquals("all", viewModel.state.value.selectedAuthorKey)
+        assertEquals(listOf("all", "mid:10", "mid:20", "mid:30"), viewModel.state.value.authorSections.map { it.sectionKey })
     }
 
     @Test
@@ -418,11 +365,15 @@ class HomeViewModelTest {
             },
         )
         advanceUntilIdle()
-        assertEquals(listOf("BV1NOW", "BV1OLDER"), viewModel.state.value.authorSections.single().videos.map { it.bvid })
+
+        viewModel.selectAuthor("mid:10")
+        advanceUntilIdle()
+        val authorSection = viewModel.state.value.authorSections.first { it.sectionKey == "mid:10" }
+        assertEquals(listOf("BV1NOW", "BV1OLDER"), authorSection.videos.map { it.bvid })
 
         viewModel.loadMoreAuthorVideos(10L)
         advanceUntilIdle()
-        val failedSection = viewModel.state.value.authorSections.single()
+        val failedSection = viewModel.state.value.authorSections.first { it.sectionKey == "mid:10" }
         assertEquals(listOf("BV1NOW", "BV1OLDER"), failedSection.videos.map { it.bvid })
         assertEquals("更早视频请求失败", failedSection.error)
 
@@ -451,7 +402,12 @@ class HomeViewModelTest {
         advanceUntilIdle()
 
         assertEquals(listOf("BV1OTHER"), viewModel.state.value.videos.map { it.bvid })
-        assertEquals(listOf(10L), viewModel.state.value.authorSections.map { it.mid })
+        assertEquals(
+            listOf(10L),
+            viewModel.state.value.authorSections
+                .filter { it.kind == FollowingTabKind.AUTHOR }
+                .map { it.mid },
+        )
     }
 
     @Test
@@ -496,15 +452,16 @@ class HomeViewModelTest {
         )
         advanceUntilIdle()
 
-        assertEquals(listOf(10L, 30L), viewModel.state.value.authorSections.map { it.mid })
-        assertTrue(viewModel.state.value.authorSections[1].videos.isEmpty())
+        val authorOnly = viewModel.state.value.authorSections.filter { it.kind == FollowingTabKind.AUTHOR }
+        assertEquals(listOf(10L, 30L), authorOnly.map { it.mid })
+        assertTrue(authorOnly[1].videos.isEmpty())
 
         viewModel.selectAuthor("mid:30")
         advanceUntilIdle()
 
-        val dormantSection = viewModel.state.value.authorSections[1]
+        val dormantSection = viewModel.state.value.authorSections.first { it.sectionKey == "mid:30" }
         assertEquals(listOf("BV1OLDYEAR"), dormantSection.videos.map { it.bvid })
-        assertEquals(listOf("BV1OLDYEAR"), viewModel.state.value.selectedAuthorEntries.map { it.video.bvid })
+        assertEquals(listOf("BV1OLDYEAR"), viewModel.state.value.selectedVideos.map { it.bvid })
     }
 
     @Test
@@ -569,33 +526,12 @@ class HomeViewModelTest {
         )
         advanceUntilIdle()
 
-        assertEquals(listOf(30L, 10L, 20L), viewModel.state.value.authorSections.map { it.mid })
-    }
-
-    @Test
-    fun `populates entriesByAuthorKey for all authors so horizontal swipe shows each creator videos immediately`() = runTest {
-        val feed = MutableStateFlow(
-            FollowingState(
-                videos = listOf(
-                    video("BV1A1", creatorId = 10L, creatorName = "UP甲", publishedAt = 500L),
-                    video("BV1B1", creatorId = 20L, creatorName = "UP乙", publishedAt = 300L),
-                    video("BV1B2", creatorId = 20L, creatorName = "UP乙", publishedAt = 200L),
-                ),
-            ),
+        assertEquals(
+            listOf(30L, 10L, 20L),
+            viewModel.state.value.authorSections
+                .filter { it.kind == FollowingTabKind.AUTHOR }
+                .map { it.mid },
         )
-        val viewModel = HomeViewModel(
-            readAccount = { NavData(isLogin = true, uname = "测试用户") },
-            followingState = feed,
-            refreshFollowing = {},
-            clearFollowing = {},
-            sessionCleared = MutableSharedFlow(),
-        )
-        advanceUntilIdle()
-
-        val state = viewModel.state.value
-        assertEquals("mid:10", state.selectedAuthorKey)
-        assertEquals(listOf("BV1A1"), state.entriesByAuthorKey["mid:10"]?.map { it.video.bvid })
-        assertEquals(listOf("BV1B1", "BV1B2"), state.entriesByAuthorKey["mid:20"]?.map { it.video.bvid })
         assertTrue(
             "Unselected author avatar opacity should stay crisp without appearing washed out",
             UNSELECTED_AUTHOR_ALPHA in 0.92f..0.98f,
@@ -615,14 +551,13 @@ class HomeViewModelTest {
         coverUrl = "",
         publishedAtEpochSeconds = publishedAt,
         durationText = "01:00",
+        viewCount = 1_200L,
     )
 
     private fun searchVideo(
         bvid: String,
         creatorId: Long,
         publishedAt: Long,
-        seasonId: Long = 0L,
-        seasonTitle: String = "",
     ) = SearchVideo(
         bvid = bvid,
         title = "投稿 $bvid",
@@ -632,7 +567,5 @@ class HomeViewModelTest {
         durationText = "03:00",
         publishedAtEpochSeconds = publishedAt,
         viewCount = 10L,
-        seasonId = seasonId,
-        seasonTitle = seasonTitle,
     )
 }

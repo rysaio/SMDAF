@@ -162,34 +162,35 @@ fun SearchVideoRow(
     video: SearchVideo,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
+    transitionScene: String = "",
     onCreatorClick: (() -> Unit)? = null,
 ) {
+    val transitionKey = videoCoverTransitionKey(transitionScene, video.bvid)
+    val handleClick = rememberVideoCoverClick(
+        bvid = video.bvid,
+        transitionKey = transitionKey,
+        coverUrl = video.coverUrl,
+        widthDp = 144.dp,
+        heightDp = 81.dp,
+        onClick = onClick,
+    )
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .clickable(onClick = onClick)
+            .clickable(onClick = handleClick)
             .padding(vertical = 8.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Box {
-            SizedAsyncImage(
-                url = video.coverUrl,
-                widthDp = 144.dp,
-                heightDp = 81.dp,
-                modifier = Modifier
-                    .width(144.dp)
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-            )
-            VideoDurationBadge(
-                text = video.durationText,
-                compact = true,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(4.dp),
-            )
-        }
+        SharedVideoCover(
+            coverUrl = video.coverUrl,
+            widthDp = 144.dp,
+            heightDp = 81.dp,
+            shape = RoundedCornerShape(8.dp),
+            transitionKey = transitionKey,
+            durationText = video.durationText,
+            compactBadge = true,
+            modifier = Modifier.width(144.dp),
+        )
         Spacer(Modifier.width(11.dp))
         Column(
             modifier = Modifier

@@ -11,7 +11,9 @@ import com.smdaf.app.data.bilibili.BilibiliCookieJar
 import com.smdaf.app.data.bilibili.PlaybackResolver
 import com.smdaf.app.data.comments.CommentQualityFilter
 import com.smdaf.app.data.comments.DiscussionService
+import com.smdaf.app.data.feed.CreatorGroupStore
 import com.smdaf.app.data.feed.FollowingRepository
+import com.smdaf.app.data.feed.RoomCreatorGroupStore
 import com.smdaf.app.data.library.LibraryStore
 import com.smdaf.app.data.local.LegacyLibraryMigrator
 import com.smdaf.app.data.local.RoomLibraryLocalDataSource
@@ -19,6 +21,7 @@ import com.smdaf.app.data.local.SmdafDatabase
 import com.smdaf.app.data.playlist.PlaybackQueueStore
 import com.smdaf.app.data.recommend.PreferenceProfileStore
 import com.smdaf.app.data.recommend.RecommendationRepository
+import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.navigation.AppNavigator
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -62,12 +65,14 @@ class AppContainer(context: Context) {
         .build()
     val bilibiliApi = BilibiliApi(httpClient, json)
     val playbackRuntime = PlaybackRuntime(context)
+    val activePlayback = ActivePlaybackHost(context, playbackRuntime)
     val playbackResolver = PlaybackResolver(
         api = bilibiliApi,
         cdnOptimizer = playbackRuntime.cdnOptimizer,
         onPrepareCache = playbackRuntime.mediaCache::ensureReady,
     )
     val following = FollowingRepository(bilibiliApi)
+    val creatorGroups: CreatorGroupStore = RoomCreatorGroupStore(database)
     val authors = AuthorRepository(bilibiliApi)
     val playbackQueue = PlaybackQueueStore()
     val recommendPrefs = PreferenceProfileStore(context, json)
@@ -98,6 +103,7 @@ class AppContainer(context: Context) {
         following.clear()
         authors.clear()
         playbackQueue.clear()
+        activePlayback.stopAndClear()
         recommendations.clearSession()
         mutableSessionCleared.tryEmit(Unit)
     }

@@ -48,8 +48,9 @@ import com.smdaf.app.domain.LibraryVideo
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.EmptyCanvas
 import com.smdaf.app.ui.components.MessagePanel
-import com.smdaf.app.ui.components.SizedAsyncImage
-import com.smdaf.app.ui.components.VideoDurationBadge
+import com.smdaf.app.ui.components.SharedVideoCover
+import com.smdaf.app.ui.components.rememberVideoCoverClick
+import com.smdaf.app.ui.components.videoCoverTransitionKey
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.relativePublishedTime
 
@@ -128,6 +129,7 @@ internal fun LibrarySubPageView(
     ) { innerPadding ->
         when (page) {
             LibrarySubPage.HISTORY -> VideoListSubPage(
+                transitionScene = "library-sub:HISTORY",
                 videos = state.history,
                 timePrefix = "浏览于",
                 emptyTitle = "暂无浏览记录",
@@ -137,6 +139,7 @@ internal fun LibrarySubPageView(
                 onRemove = onRemoveHistory,
             )
             LibrarySubPage.LIKED -> VideoListSubPage(
+                transitionScene = "library-sub:LIKED",
                 videos = state.likedVideos,
                 timePrefix = "赞于",
                 emptyTitle = "暂无赞过的视频",
@@ -170,6 +173,7 @@ internal fun LibrarySubPageView(
 
 @Composable
 private fun VideoListSubPage(
+    transitionScene: String,
     videos: List<LibraryVideo>,
     timePrefix: String,
     emptyTitle: String,
@@ -192,6 +196,7 @@ private fun VideoListSubPage(
         items(videos, key = { it.bvid }) { video ->
             LibraryVideoRow(
                 video = video,
+                transitionScene = transitionScene,
                 timePrefix = timePrefix,
                 onClick = { onOpenVideo(video.bvid, video.coverUrl) },
                 onCreatorClick = if (video.creatorId > 0L) {
@@ -262,6 +267,7 @@ private fun FavoritesSubPage(
                     var menuExpanded by remember(video.bvid) { mutableStateOf(false) }
                     LibraryVideoRow(
                         video = video,
+                        transitionScene = "library-sub:FAVORITES",
                         timePrefix = if (video.category.isNotBlank()) "${video.category} · 收藏于" else "收藏于",
                         onClick = { onOpenVideo(video.bvid, video.coverUrl) },
                         onCreatorClick = if (video.creatorId > 0L) {
@@ -445,39 +451,40 @@ private fun FollowingsSubPage(
 @Composable
 private fun LibraryVideoRow(
     video: LibraryVideo,
+    transitionScene: String,
     timePrefix: String,
     onClick: () -> Unit,
     onCreatorClick: (() -> Unit)?,
     onRemove: () -> Unit,
     trailingContent: (@Composable () -> Unit)? = null,
 ) {
+    val transitionKey = videoCoverTransitionKey(transitionScene, video.bvid)
+    val handleClick = rememberVideoCoverClick(
+        bvid = video.bvid,
+        transitionKey = transitionKey,
+        coverUrl = video.coverUrl,
+        widthDp = 144.dp,
+        heightDp = 81.dp,
+        onClick = onClick,
+    )
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+            .clickable(onClick = handleClick)
             .padding(horizontal = 2.dp, vertical = 7.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Box {
-            SizedAsyncImage(
-                url = video.coverUrl,
-                widthDp = 144.dp,
-                heightDp = 81.dp,
-                modifier = Modifier
-                    .width(144.dp)
-                    .aspectRatio(16f / 9f)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant),
-            )
-            VideoDurationBadge(
-                text = video.durationText,
-                compact = true,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(4.dp),
-            )
-        }
+        SharedVideoCover(
+            coverUrl = video.coverUrl,
+            widthDp = 144.dp,
+            heightDp = 81.dp,
+            shape = RoundedCornerShape(8.dp),
+            transitionKey = transitionKey,
+            durationText = video.durationText,
+            compactBadge = true,
+            modifier = Modifier.width(144.dp),
+        )
         Spacer(Modifier.width(11.dp))
         Column(
             modifier = Modifier

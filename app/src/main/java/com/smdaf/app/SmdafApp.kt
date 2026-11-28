@@ -1,13 +1,13 @@
 package com.smdaf.app
 
+import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.VisibilityThreshold
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -18,8 +18,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,31 +32,42 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.navigation3.ui.NavDisplay
+import coil.compose.AsyncImage
 import com.smdaf.app.di.AppContainer
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.feature.author.AuthorEntry
@@ -75,16 +88,23 @@ import com.smdaf.app.feature.settings.SettingsEntry
 import com.smdaf.app.feature.settings.SettingsViewModel
 import com.smdaf.app.feature.settings.rememberSettingsViewModel
 import com.smdaf.app.feature.video.VideoEntry
+import com.smdaf.app.feature.video.player.ActivePlaybackHost
+import com.smdaf.app.feature.video.player.ActivePlaybackSnapshot
 import com.smdaf.app.navigation.AppRoute
+import com.smdaf.app.navigation.VideoTransitionSeed
 import com.smdaf.app.ui.components.LocalIsTopRoute
-import com.smdaf.app.ui.components.SlideTabPager
+import com.smdaf.app.ui.components.LocalLibraryStore
+import com.smdaf.app.ui.components.LocalPrepareVideoTransition
+import com.smdaf.app.ui.components.LocalPrepareVideoTransitionSeed
 import com.smdaf.app.ui.components.SmdafNavHost
-import com.smdaf.app.ui.components.switchToPage
+import com.smdaf.app.ui.components.sharedVideoCardBounds
+import com.smdaf.app.ui.components.sharedVideoCoverBounds
+import com.smdaf.app.ui.components.videoCardTransitionKey
+import com.smdaf.app.ui.components.videoCoverTransitionKey
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 
 private val ROOT_TABS: List<AppRoute> = listOf(
     AppRoute.Following,
@@ -96,11 +116,43 @@ private val ROOT_TABS: List<AppRoute> = listOf(
 fun SmdafApp(container: AppContainer) {
     val routes by container.navigator.routes.collectAsStateWithLifecycle()
     val current = routes.last()
+    val activePlaybackSnapshot by container.activePlayback.snapshot.collectAsStateWithLifecycle()
     val homeViewModel = rememberHomeViewModel(container)
     val searchViewModel = rememberSearchViewModel(container)
     val recommendLabViewModel = rememberRecommendLabViewModel(container)
     val libraryViewModel = rememberLibraryViewModel(container)
     val settingsViewModel = rememberSettingsViewModel(container)
+
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    DisposableEffect(container.activePlayback, lifecycle) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_STOP -> container.activePlayback.background()
+                Lifecycle.Event.ON_START -> container.activePlayback.foreground()
+                else -> Unit
+            }
+        }
+        lifecycle.addObserver(observer)
+        onDispose { lifecycle.removeObserver(observer) }
+    }
+
+    // 当从视频页推入其他非根页面（如作者页、设置、登录）时暂停，回到根页则保持播放交由 MiniPlayerBar 承接
+    LaunchedEffect(current) {
+        if (current == AppRoute.Settings) settingsViewModel.refreshAccount()
+        if (current !is AppRoute.Video && current !in ROOT_TABS) {
+            container.activePlayback.pauseForCover()
+        }
+    }
+
+    // MiniPlayer 播放期间周期刷新底部细进度条
+    LaunchedEffect(activePlaybackSnapshot.active, activePlaybackSnapshot.isPlaying, current) {
+        if (activePlaybackSnapshot.active && activePlaybackSnapshot.isPlaying && current !is AppRoute.Video) {
+            while (isActive) {
+                container.activePlayback.syncProgressFromPlayer()
+                delay(500)
+            }
+        }
+    }
 
     val openPlaylistWithAutoPlay: (PlaybackPlaylist, Int, Boolean) -> Unit = { playlist, startIndex, autoPlay ->
         val picked = container.playbackQueue.startPlaylist(playlist, startIndex = startIndex)
@@ -116,92 +168,153 @@ fun SmdafApp(container: AppContainer) {
         openPlaylistWithAutoPlay(playlist, startIndex, false)
     }
 
-    LaunchedEffect(current) {
-        if (current == AppRoute.Settings) settingsViewModel.refreshAccount()
+    val motion = LocalSmdafDesignTokens.current.motion
+    val sharedVideoMetadata = remember(motion) {
+        NavDisplay.transitionSpec {
+            fadeIn(tween(motion.quickFadeMillis, easing = FastOutSlowInEasing)) togetherWith
+                fadeOut(
+                    animationSpec = tween(motion.standardFadeOutMillis, easing = FastOutSlowInEasing),
+                    targetAlpha = 0.88f,
+                )
+        } + NavDisplay.popTransitionSpec {
+            fadeIn(
+                animationSpec = tween(motion.standardFadeInMillis, easing = FastOutSlowInEasing),
+                initialAlpha = 0.88f,
+            ) togetherWith
+                fadeOut(tween(motion.quickFadeMillis, easing = FastOutSlowInEasing))
+        } + NavDisplay.predictivePopTransitionSpec { _ ->
+            fadeIn(
+                animationSpec = tween(motion.standardFadeInMillis, easing = FastOutSlowInEasing),
+                initialAlpha = 0.88f,
+            ) togetherWith
+                fadeOut(tween(motion.quickFadeMillis, easing = FastOutSlowInEasing))
+        }
     }
 
-    SmdafNavHost(
-        backStack = routes,
-        entryKey = ::routeAnimationKey,
-        onPop = { container.navigator.back() },
-        modifier = Modifier.fillMaxSize(),
-    ) { route ->
-        when (route) {
-            is AppRoute.Video -> VideoEntry(
-                container = container,
-                bvid = route.bvid,
-                blockedAuthorMid = route.blockedAuthorMid,
-                initialCoverUrl = route.initialCoverUrl,
-                autoPlay = route.autoPlay,
-                onBack = { container.navigator.back() },
-                onOpenAuthor = { mid, name, avatar ->
-                    container.navigator.openAuthor(mid, name, avatar)
-                },
-                onOpenSettings = { container.navigator.push(AppRoute.Settings) },
-                onLogin = container.navigator::openLogin,
-                onOpenVideo = container.navigator::openVideo,
-                onSwitchVideo = { bvid, coverUrl, autoPlay ->
-                    container.navigator.replaceTopVideo(bvid, coverUrl, autoPlay = autoPlay)
-                },
-                onOpenPlaylist = openPlaylistWithAutoPlay,
-            )
-            is AppRoute.Author -> AuthorEntry(
-                container = container,
-                mid = route.mid,
-                initialName = route.initialName,
-                initialAvatar = route.initialAvatar,
-                isSelf = route.isSelf,
-                onBack = { container.navigator.back() },
-                onOpenVideo = container.navigator::openVideo,
-                onOpenPlaylist = openPlaylist,
-                onLogin = container.navigator::openLogin,
-            )
-            AppRoute.RecommendLab -> RecommendLabEntry(
-                viewModel = recommendLabViewModel,
-                onBack = { container.navigator.back() },
-                onOpenVideo = container.navigator::openVideo,
-                onOpenPlaylist = openPlaylist,
-            )
-            AppRoute.Login -> LoginEntry(
-                onClose = { container.navigator.back() },
-                onLoggedIn = {
-                    container.finishLogin()
-                    homeViewModel.onLoginCompleted()
-                    libraryViewModel.refreshAccount()
-                    container.navigator.back()
-                },
-            )
-            AppRoute.Settings -> SettingsEntry(
-                viewModel = settingsViewModel,
-                onBack = {
-                    if (!container.navigator.back()) {
-                        container.navigator.selectRoot(AppRoute.Following)
-                    }
-                },
-                onLogin = container.navigator::openLogin,
-            )
-            is AppRoute.SearchResults -> SearchResultsEntry(
-                viewModel = searchViewModel,
-                query = route.query,
-                onBack = { container.navigator.back() },
-                onUpdateQueryRoute = container.navigator::openSearchResults,
-                onOpenVideo = container.navigator::openVideo,
-                onOpenAuthor = { mid, name, avatar ->
-                    container.navigator.openAuthor(mid, name, avatar)
-                },
-            )
-            AppRoute.Following, AppRoute.Search, AppRoute.Library -> RootContent(
-                selected = current.takeIf { it in ROOT_TABS } ?: route,
-                container = container,
-                homeViewModel = homeViewModel,
-                searchViewModel = searchViewModel,
-                libraryViewModel = libraryViewModel,
-                settingsViewModel = settingsViewModel,
-                onOpenPlaylist = openPlaylist,
-            )
+    CompositionLocalProvider(
+        LocalPrepareVideoTransition provides container.navigator::prepareVideoTransition,
+        LocalPrepareVideoTransitionSeed provides container.navigator::prepareVideoTransition,
+        LocalLibraryStore provides container.library,
+    ) {
+        SmdafNavHost(
+            backStack = routes,
+            entryKey = ::routeAnimationKey,
+            onPop = { container.navigator.back() },
+            entryMetadata = { route ->
+                if (route is AppRoute.Video && route.hasSharedBoundsTransition) {
+                    sharedVideoMetadata
+                } else {
+                    emptyMap()
+                }
+            },
+            transparentContainer = { route ->
+                route is AppRoute.Video && route.hasSharedBoundsTransition
+            },
+            modifier = Modifier.fillMaxSize(),
+        ) { route ->
+            when (route) {
+                is AppRoute.Video -> VideoEntry(
+                    container = container,
+                    bvid = route.bvid,
+                    blockedAuthorMid = route.blockedAuthorMid,
+                    initialCoverUrl = route.initialCoverUrl,
+                    autoPlay = route.autoPlay,
+                    sharedTransitionKey = route.effectiveCoverTransitionKey,
+                    coverPlaceholderKey = route.effectiveCoverPlaceholderKey,
+                    transitionSeed = route.transitionSeed,
+                    onBack = { container.navigator.back() },
+                    onOpenAuthor = { mid, name, avatar ->
+                        container.navigator.openAuthor(mid, name, avatar)
+                    },
+                    onOpenSettings = { container.navigator.push(AppRoute.Settings) },
+                    onLogin = container.navigator::openLogin,
+                    onOpenVideo = container.navigator::openVideo,
+                    onSwitchVideo = { bvid, coverUrl, autoPlay ->
+                        container.navigator.replaceTopVideo(bvid, coverUrl, autoPlay = autoPlay)
+                    },
+                    onOpenPlaylist = openPlaylistWithAutoPlay,
+                )
+                is AppRoute.Author -> AuthorEntry(
+                    container = container,
+                    mid = route.mid,
+                    initialName = route.initialName,
+                    initialAvatar = route.initialAvatar,
+                    isSelf = route.isSelf,
+                    onBack = { container.navigator.back() },
+                    onOpenVideo = container.navigator::openVideo,
+                    onOpenPlaylist = openPlaylist,
+                    onLogin = container.navigator::openLogin,
+                )
+                AppRoute.RecommendLab -> RecommendLabEntry(
+                    viewModel = recommendLabViewModel,
+                    onBack = { container.navigator.back() },
+                    onOpenVideo = container.navigator::openVideo,
+                    onOpenPlaylist = openPlaylist,
+                )
+                AppRoute.Login -> LoginEntry(
+                    onClose = { container.navigator.back() },
+                    onLoggedIn = {
+                        container.finishLogin()
+                        homeViewModel.onLoginCompleted()
+                        libraryViewModel.refreshAccount()
+                        container.navigator.back()
+                    },
+                )
+                AppRoute.Settings -> SettingsEntry(
+                    viewModel = settingsViewModel,
+                    onBack = {
+                        if (!container.navigator.back()) {
+                            container.navigator.selectRoot(AppRoute.Following)
+                        }
+                    },
+                    onLogin = container.navigator::openLogin,
+                )
+                is AppRoute.SearchResults -> SearchResultsEntry(
+                    viewModel = searchViewModel,
+                    query = route.query,
+                    onBack = { container.navigator.back() },
+                    onUpdateQueryRoute = container.navigator::openSearchResults,
+                    onOpenVideo = container.navigator::openVideo,
+                    onOpenAuthor = { mid, name, avatar ->
+                        container.navigator.openAuthor(mid, name, avatar)
+                    },
+                )
+                AppRoute.Following, AppRoute.Search, AppRoute.Library -> RootContent(
+                    selected = current.takeIf { it in ROOT_TABS } ?: route,
+                    isVideoTop = current is AppRoute.Video,
+                    container = container,
+                    homeViewModel = homeViewModel,
+                    searchViewModel = searchViewModel,
+                    libraryViewModel = libraryViewModel,
+                    settingsViewModel = settingsViewModel,
+                    miniPlayback = activePlaybackSnapshot,
+                    onExpandMiniPlayer = { snap ->
+                        container.navigator.prepareVideoTransition(
+                            bvid = snap.bvid,
+                            seed = VideoTransitionSeed(
+                                title = snap.title,
+                                creatorName = snap.creatorName,
+                                creatorId = snap.creatorId,
+                                creatorAvatar = snap.creatorAvatar,
+                                publishedAtEpochSeconds = snap.publishedAtEpochSeconds,
+                                viewCount = snap.viewCount,
+                                cardTransitionKey = videoCardTransitionKey(MINI_PLAYER_SCENE, snap.bvid),
+                                coverTransitionKey = videoCoverTransitionKey(MINI_PLAYER_SCENE, snap.bvid),
+                            ),
+                        )
+                        container.navigator.openVideo(
+                            bvid = snap.bvid,
+                            coverUrl = snap.coverUrl,
+                            autoPlay = snap.playWhenReady,
+                        )
+                    },
+                )
+            }
         }
     }
 }
+
+private const val MINI_PLAYER_SCENE = "miniplayer"
 
 private fun routeAnimationKey(route: AppRoute): String = when (route) {
     AppRoute.Following, AppRoute.Search, AppRoute.Library -> "root"
@@ -213,71 +326,35 @@ private fun routeAnimationKey(route: AppRoute): String = when (route) {
     is AppRoute.Author -> "author-${route.mid}-${route.isSelf}"
 }
 
-/** 首页关注页自带 UP 主横向翻页，禁用根容器横滑以免左滑误切至发现页。 */
-internal fun isRootPagerSwipeEnabled(
-    selectedRoute: AppRoute,
-    settledPage: Int,
-    isHomeExpanded: Boolean,
-    isLibrarySubPageOpen: Boolean,
-): Boolean {
-    if (selectedRoute == AppRoute.Following || settledPage == 0) return false
-    if (isHomeExpanded || isLibrarySubPageOpen) return false
-    return true
-}
-
 @Composable
 private fun RootContent(
     selected: AppRoute,
+    isVideoTop: Boolean,
     container: AppContainer,
     homeViewModel: HomeViewModel,
     searchViewModel: SearchViewModel,
     libraryViewModel: LibraryViewModel,
     settingsViewModel: SettingsViewModel,
-    onOpenPlaylist: (PlaybackPlaylist, Int) -> Unit,
+    miniPlayback: ActivePlaybackSnapshot,
+    onExpandMiniPlayer: (ActivePlaybackSnapshot) -> Unit,
 ) {
     val openSettings = {
         settingsViewModel.refreshAccount()
         container.navigator.push(AppRoute.Settings)
     }
-    val selectedIndex = ROOT_TABS.indexOf(selected).coerceAtLeast(0)
-    val pagerState = rememberPagerState(
-        initialPage = selectedIndex,
-        pageCount = { ROOT_TABS.size },
-    )
-    val scope = rememberCoroutineScope()
-    val activeRoute = ROOT_TABS.getOrElse(pagerState.targetPage) { selected }
-    val hasExpandedCollection by remember(homeViewModel) {
-        homeViewModel.state
-            .map { it.expandedCollection != null }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = false)
-    val isLibrarySubPageOpen by remember(libraryViewModel) {
-        libraryViewModel.state
-            .map { it.activeSubPage != null }
-            .distinctUntilChanged()
-    }.collectAsStateWithLifecycle(initialValue = false)
-    val isHomeExpanded = activeRoute == AppRoute.Following && hasExpandedCollection
     val focusManager = LocalFocusManager.current
     val keyboardController = LocalSoftwareKeyboardController.current
+    val saveableStateHolder = rememberSaveableStateHolder()
+    val motion = LocalSmdafDesignTokens.current.motion
 
-    LaunchedEffect(selectedIndex) {
-        if (pagerState.targetPage != selectedIndex && !pagerState.isScrollInProgress) {
-            pagerState.scrollToPage(selectedIndex)
-        }
-    }
-
-    LaunchedEffect(pagerState.targetPage) {
-        if (pagerState.targetPage != 1) {
+    LaunchedEffect(selected) {
+        if (selected != AppRoute.Search) {
             focusManager.clearFocus()
             keyboardController?.hide()
         }
     }
 
     val selectRootTab: (AppRoute) -> Unit = { target ->
-        val targetIndex = ROOT_TABS.indexOf(target)
-        if (targetIndex >= 0) {
-            scope.launch { pagerState.switchToPage(targetIndex) }
-        }
         container.navigator.selectRoot(target)
     }
 
@@ -290,117 +367,213 @@ private fun RootContent(
             modifier = Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .then(
-                    if (!isHomeExpanded) {
-                        Modifier.consumeWindowInsets(
-                            WindowInsets.navigationBars.only(WindowInsetsSides.Bottom),
-                        )
-                    } else {
-                        Modifier
-                    },
+                .consumeWindowInsets(
+                    WindowInsets.navigationBars.only(WindowInsetsSides.Bottom),
                 ),
         ) {
             val isRootTop = LocalIsTopRoute.current
-            SlideTabPager(
-                pagerState = pagerState,
-                onPageSettled = { page ->
-                    val target = ROOT_TABS.getOrNull(page) ?: return@SlideTabPager
-                    if (container.navigator.current in ROOT_TABS && container.navigator.current != target) {
-                        container.navigator.selectRoot(target)
-                    }
-                },
-                userScrollEnabled = isRootPagerSwipeEnabled(
-                    selectedRoute = selected,
-                    settledPage = pagerState.settledPage,
-                    isHomeExpanded = isHomeExpanded,
-                    isLibrarySubPageOpen = isLibrarySubPageOpen,
-                ),
-                beyondViewportPageCount = 1,
-                key = { page -> ROOT_TABS[page]::class.simpleName ?: page },
+            Crossfade(
+                targetState = selected,
+                animationSpec = tween(durationMillis = motion.quickFadeMillis),
+                label = "root-tab-crossfade",
                 modifier = Modifier.fillMaxSize(),
-            ) { page ->
-                CompositionLocalProvider(LocalIsTopRoute provides (isRootTop && pagerState.currentPage == page)) {
-                    when (ROOT_TABS[page]) {
-                        AppRoute.Following -> Surface(
-                            modifier = Modifier.fillMaxSize(),
-                            color = MaterialTheme.colorScheme.background,
-                        ) {
-                            HomeEntry(
-                                viewModel = homeViewModel,
-                                contentPadding = PaddingValues(0.dp),
-                                onOpenVideo = container.navigator::openVideo,
-                                onOpenAuthor = { mid, name, avatar ->
-                                    container.navigator.openAuthor(mid, name, avatar)
-                                },
-                                onOpenPlaylist = onOpenPlaylist,
-                                onLogin = container.navigator::openLogin,
-                                onSettings = openSettings,
-                            )
-                        }
-                        AppRoute.Search -> Surface(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .windowInsetsPadding(
-                                    WindowInsets.statusBars.union(WindowInsets.displayCutout).only(
-                                        WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+            ) { tab ->
+                saveableStateHolder.SaveableStateProvider(key = tab::class.simpleName ?: tab.toString()) {
+                    CompositionLocalProvider(LocalIsTopRoute provides (isRootTop && selected == tab)) {
+                        when (tab) {
+                            AppRoute.Following -> Surface(
+                                modifier = Modifier.fillMaxSize(),
+                                color = MaterialTheme.colorScheme.background,
+                            ) {
+                                HomeEntry(
+                                    viewModel = homeViewModel,
+                                    contentPadding = PaddingValues(0.dp),
+                                    onOpenVideo = container.navigator::openVideo,
+                                    onOpenAuthor = { mid, name, avatar ->
+                                        container.navigator.openAuthor(mid, name, avatar)
+                                    },
+                                    onLogin = container.navigator::openLogin,
+                                    onSettings = openSettings,
+                                )
+                            }
+                            AppRoute.Search -> Surface(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .windowInsetsPadding(
+                                        WindowInsets.statusBars.union(WindowInsets.displayCutout).only(
+                                            WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                                        ),
                                     ),
-                                ),
-                            color = MaterialTheme.colorScheme.background,
-                        ) {
-                            SearchEntry(
-                                viewModel = searchViewModel,
-                                contentPadding = PaddingValues(0.dp),
-                                onOpenSearchResults = container.navigator::openSearchResults,
-                                onOpenRecommendLab = container.navigator::openRecommendLab,
-                                onOpenVideo = container.navigator::openVideo,
-                                onOpenAuthor = { mid, name, avatar ->
-                                    container.navigator.openAuthor(mid, name, avatar)
-                                },
-                            )
-                        }
-                        else -> Surface(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .windowInsetsPadding(
-                                    WindowInsets.statusBars.union(WindowInsets.displayCutout).only(
-                                        WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                                color = MaterialTheme.colorScheme.background,
+                            ) {
+                                SearchEntry(
+                                    viewModel = searchViewModel,
+                                    contentPadding = PaddingValues(0.dp),
+                                    onOpenSearchResults = container.navigator::openSearchResults,
+                                    onOpenRecommendLab = container.navigator::openRecommendLab,
+                                    onOpenVideo = container.navigator::openVideo,
+                                    onOpenAuthor = { mid, name, avatar ->
+                                        container.navigator.openAuthor(mid, name, avatar)
+                                    },
+                                )
+                            }
+                            else -> Surface(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .windowInsetsPadding(
+                                        WindowInsets.statusBars.union(WindowInsets.displayCutout).only(
+                                            WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                                        ),
                                     ),
-                                ),
-                            color = MaterialTheme.colorScheme.background,
-                        ) {
-                            LibraryEntry(
-                                viewModel = libraryViewModel,
-                                contentPadding = PaddingValues(0.dp),
-                                onOpenVideo = container.navigator::openVideo,
-                                onOpenAuthor = container.navigator::openAuthor,
-                                onLogin = container.navigator::openLogin,
-                                onSettings = openSettings,
-                            )
+                                color = MaterialTheme.colorScheme.background,
+                            ) {
+                                LibraryEntry(
+                                    viewModel = libraryViewModel,
+                                    contentPadding = PaddingValues(0.dp),
+                                    onOpenVideo = container.navigator::openVideo,
+                                    onOpenAuthor = container.navigator::openAuthor,
+                                    onLogin = container.navigator::openLogin,
+                                    onSettings = openSettings,
+                                )
+                            }
                         }
                     }
                 }
             }
         }
 
-        val motion = LocalSmdafDesignTokens.current.motion
         AnimatedVisibility(
-            visible = !isHomeExpanded,
-            enter = fadeIn(tween(motion.standardFadeInMillis, easing = FastOutSlowInEasing)) +
-                expandVertically(
-                    expandFrom = Alignment.Top,
-                    animationSpec = motion.spatialSpring(IntSize.VisibilityThreshold),
-                ),
-            exit = fadeOut(tween(motion.quickFadeMillis, easing = FastOutSlowInEasing)) +
-                shrinkVertically(
-                    shrinkTowards = Alignment.Top,
-                    animationSpec = motion.quickSpatialSpring(IntSize.VisibilityThreshold),
-                ),
+            visible = miniPlayback.active,
         ) {
-            RootBottomBar(
-                selected = activeRoute,
-                onSelectFollowing = { selectRootTab(AppRoute.Following) },
-                onSelectSearch = { selectRootTab(AppRoute.Search) },
-                onSelectLibrary = { selectRootTab(AppRoute.Library) },
+            MiniPlayerBar(
+                snapshot = miniPlayback,
+                activePlayback = container.activePlayback,
+                canRenderLiveSurface = !isVideoTop,
+                onExpand = { onExpandMiniPlayer(miniPlayback) },
+                onTogglePlayPause = container.activePlayback::togglePlayPause,
+                onClose = container.activePlayback::stopAndClear,
+            )
+        }
+
+        RootBottomBar(
+            selected = selected,
+            onSelectFollowing = { selectRootTab(AppRoute.Following) },
+            onSelectSearch = { selectRootTab(AppRoute.Search) },
+            onSelectLibrary = { selectRootTab(AppRoute.Library) },
+        )
+    }
+}
+
+@OptIn(UnstableApi::class)
+@Composable
+private fun MiniPlayerBar(
+    snapshot: ActivePlaybackSnapshot,
+    activePlayback: ActivePlaybackHost,
+    canRenderLiveSurface: Boolean,
+    onExpand: () -> Unit,
+    onTogglePlayPause: () -> Unit,
+    onClose: () -> Unit,
+) {
+    val cardKey = videoCardTransitionKey(MINI_PLAYER_SCENE, snapshot.bvid)
+    val coverKey = videoCoverTransitionKey(MINI_PLAYER_SCENE, snapshot.bvid)
+
+    Surface(
+        color = MaterialTheme.colorScheme.surface,
+        modifier = Modifier
+            .fillMaxWidth()
+            .sharedVideoCardBounds(transitionKey = cardKey, clipShape = RectangleShape)
+            .clickable(onClick = onExpand),
+    ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(60.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .aspectRatio(16f / 9f)
+                        .sharedVideoCoverBounds(transitionKey = coverKey, clipShape = RectangleShape)
+                        .background(Color.Black),
+                ) {
+                    if (snapshot.coverUrl.isNotBlank()) {
+                        AsyncImage(
+                            model = snapshot.coverUrl,
+                            contentDescription = null,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.fillMaxSize(),
+                        )
+                    }
+                    if (canRenderLiveSurface && snapshot.isActivelyShowingVideo) {
+                        activePlayback.movablePlayerSurface(
+                            Modifier.fillMaxSize(),
+                            AspectRatioFrameLayout.RESIZE_MODE_ZOOM,
+                        )
+                    }
+                }
+
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 10.dp),
+                    verticalArrangement = Arrangement.Center,
+                ) {
+                    Text(
+                        text = snapshot.title.ifBlank { snapshot.bvid },
+                        style = MaterialTheme.typography.titleSmall,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (snapshot.creatorName.isNotBlank()) {
+                        Text(
+                            text = snapshot.creatorName,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+
+                IconButton(
+                    onClick = onTogglePlayPause,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = if (snapshot.playWhenReady) SmdafIcons.Pause else SmdafIcons.Play,
+                        contentDescription = if (snapshot.playWhenReady) "暂停" else "播放",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+                IconButton(
+                    onClick = onClose,
+                    modifier = Modifier.size(40.dp),
+                ) {
+                    Icon(
+                        imageVector = SmdafIcons.Close,
+                        contentDescription = "关闭播放器",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+            LinearProgressIndicator(
+                progress = { snapshot.progressFraction },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(2.dp),
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f),
+                drawStopIndicator = {},
+                gapSize = 0.dp,
             )
         }
     }

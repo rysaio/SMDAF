@@ -6,6 +6,26 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 
+/**
+ * 列表视频卡片到播放详情页一镜到底的预填信息与双层共享转场键：
+ * 让播放页在第 0 帧即渲染真实标题、UP 主与元信息，消除展开动画期间骨架屏闪烁。
+ */
+@Serializable
+data class VideoTransitionSeed(
+    val title: String = "",
+    val creatorName: String = "",
+    val creatorId: Long = 0L,
+    val creatorAvatar: String = "",
+    val publishedAtEpochSeconds: Long = 0L,
+    val viewCount: Long = 0L,
+    val cardTransitionKey: String = "",
+    val coverTransitionKey: String = "",
+    val coverPlaceholderKey: String = "",
+) {
+    val hasSharedTransition: Boolean
+        get() = cardTransitionKey.isNotBlank() || coverTransitionKey.isNotBlank()
+}
+
 @Serializable
 sealed interface AppRoute : NavKey {
     @Serializable
@@ -35,7 +55,22 @@ sealed interface AppRoute : NavKey {
         val blockedAuthorMid: Long? = null,
         val initialCoverUrl: String = "",
         val autoPlay: Boolean = false,
-    ) : AppRoute
+        val sharedTransitionKey: String = "",
+        val coverPlaceholderKey: String = "",
+        val transitionSeed: VideoTransitionSeed = VideoTransitionSeed(),
+    ) : AppRoute {
+        val effectiveCoverTransitionKey: String
+            get() = transitionSeed.coverTransitionKey.ifBlank { sharedTransitionKey }
+
+        val effectiveCardTransitionKey: String
+            get() = transitionSeed.cardTransitionKey
+
+        val effectiveCoverPlaceholderKey: String
+            get() = transitionSeed.coverPlaceholderKey.ifBlank { coverPlaceholderKey }
+
+        val hasSharedBoundsTransition: Boolean
+            get() = effectiveCardTransitionKey.isNotBlank() || effectiveCoverTransitionKey.isNotBlank()
+    }
 
     @Serializable
     data class Author(
@@ -46,12 +81,64 @@ sealed interface AppRoute : NavKey {
     ) : AppRoute
 }
 
+private data class PendingVideoTransition(
+    val bvid: String,
+    val seed: VideoTransitionSeed,
+)
+
 class AppNavigator {
     private val backStack = MutableStateFlow<List<AppRoute>>(listOf(AppRoute.Following))
     val routes: StateFlow<List<AppRoute>> = backStack.asStateFlow()
+    private var pendingVideoTransition: PendingVideoTransition? = null
 
     val current: AppRoute
         get() = backStack.value.last()
+
+    fun prepareVideoTransition(
+        bvid: String,
+        key: String,
+        placeholderCacheKey: String = "",
+    ) {
+        val trimmedBvid = bvid.trim()
+        val trimmedKey = key.trim()
+        if (trimmedBvid.isBlank() || trimmedKey.isBlank()) {
+            pendingVideoTransition = null
+            return
+        }
+        pendingVideoTransition = PendingVideoTransition(
+            bvid = trimmedBvid,
+            seed = VideoTransitionSeed(
+                coverTransitionKey = trimmedKey,
+                coverPlaceholderKey = placeholderCacheKey.trim(),
+            ),
+        )
+    }
+
+    fun prepareVideoTransition(
+        bvid: String,
+        seed: VideoTransitionSeed,
+    ) {
+        val trimmedBvid = bvid.trim()
+        val normalizedSeed = seed.copy(
+            cardTransitionKey = seed.cardTransitionKey.trim(),
+            coverTransitionKey = seed.coverTransitionKey.trim(),
+            coverPlaceholderKey = seed.coverPlaceholderKey.trim(),
+        )
+        if (trimmedBvid.isBlank()) {
+            pendingVideoTransition = null
+            return
+        }
+        pendingVideoTransition = PendingVideoTransition(
+            bvid = trimmedBvid,
+            seed = normalizedSeed,
+        )
+    }
+
+    private fun consumePendingVideoTransition(bvid: String): VideoTransitionSeed? {
+        val pending = pendingVideoTransition
+        pendingVideoTransition = null
+        return pending?.takeIf { it.bvid == bvid.trim() }?.seed
+    }
 
     fun selectRoot(route: AppRoute) {
         require(
@@ -60,6 +147,7 @@ class AppNavigator {
                 route == AppRoute.Library ||
                 route == AppRoute.Settings,
         )
+        pendingVideoTransition = null
         backStack.value = listOf(route)
     }
 
@@ -75,16 +163,30 @@ class AppNavigator {
         bvid: String,
         coverUrl: String,
         autoPlay: Boolean,
+        sharedTransitionKey: String = "",
+        coverPlaceholderKey: String = "",
+        transitionSeed: VideoTransitionSeed? = null,
     ) {
+        val pending = consumePendingVideoTransition(bvid)
         val active = current
         if (active is AppRoute.Video && active.bvid == bvid) return
         val parentAuthorMid = (active as? AppRoute.Author)?.mid
+        val baseSeed = transitionSeed ?: pending ?: VideoTransitionSeed()
+        val resolvedCoverKey = sharedTransitionKey.ifBlank { baseSeed.coverTransitionKey }
+        val resolvedPlaceholder = coverPlaceholderKey.ifBlank { baseSeed.coverPlaceholderKey }
+        val mergedSeed = baseSeed.copy(
+            coverTransitionKey = resolvedCoverKey,
+            coverPlaceholderKey = resolvedPlaceholder,
+        )
         push(
             AppRoute.Video(
                 bvid = bvid,
                 blockedAuthorMid = parentAuthorMid,
                 initialCoverUrl = coverUrl,
                 autoPlay = autoPlay,
+                sharedTransitionKey = resolvedCoverKey,
+                coverPlaceholderKey = resolvedPlaceholder,
+                transitionSeed = mergedSeed,
             ),
         )
     }
@@ -131,6 +233,7 @@ class AppNavigator {
         coverUrl: String,
         autoPlay: Boolean,
     ) {
+        pendingVideoTransition = null
         val active = current
         if (active is AppRoute.Video) {
             if (active.bvid == bvid) return
@@ -158,6 +261,7 @@ class AppNavigator {
     }
 
     fun back(): Boolean {
+        pendingVideoTransition = null
         if (backStack.value.size <= 1) return false
         backStack.value = backStack.value.dropLast(1)
         return true

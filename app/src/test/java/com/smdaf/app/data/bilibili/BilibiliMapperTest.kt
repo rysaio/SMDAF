@@ -364,6 +364,62 @@ class BilibiliMapperTest {
         assertEquals(listOf("星穹铁道", "攻略"), searchRecs.single().tags)
     }
 
+    @Test
+    fun `maps search upic avatar author avatar and dynamic play counts`() {
+        val search = mapSearch(
+            json.parseToJsonElement(
+                """{"result":[{"bvid":"BV1UPIC1","title":"带头像搜索","author":"作者A","mid":11,"pic":"//example.invalid/c.jpg","upic":"//example.invalid/u.jpg","duration":"05:00","pubdate":1700000000,"play":8800}]}""",
+            ).jsonObject,
+            requestedPage = 1,
+        )
+        assertEquals("https://example.invalid/u.jpg", search.result.single().upic)
+
+        val authorPage = mapAuthorVideos(
+            data = json.parseToJsonElement(
+                """{"list":{"vlist":[{"bvid":"BV1AV1","title":"投稿","author":"作者A","mid":11,"pic":"//example.invalid/p.jpg","length":"02:00","created":1700000000,"play":420}]},"page":{"pn":1,"ps":20,"count":1}}""",
+            ).jsonObject,
+            profile = AuthorProfile(11, "作者A", "https://example.invalid/profile.jpg", ""),
+        )
+        assertEquals("https://example.invalid/profile.jpg", authorPage.videos.single().creatorAvatar)
+
+        val feed = mapFollowingFeed(
+            json.parseToJsonElement(
+                """
+                {
+                  "has_more": false,
+                  "offset": "",
+                  "items": [
+                    {
+                      "modules": {
+                        "module_author": {"mid": 11, "name": "作者A", "face": "//example.invalid/f.jpg", "pub_ts": 1700000100},
+                        "module_dynamic": {
+                          "major": {
+                            "archive": {"bvid": "BV1PLAY1", "title": "万播放", "cover": "//example.invalid/1.jpg", "duration_text": "10:00", "stat": {"play": "1.2万"}}
+                          }
+                        }
+                      }
+                    },
+                    {
+                      "modules": {
+                        "module_author": {"mid": 12, "name": "作者B", "face": "", "pub_ts": 1700000050},
+                        "module_dynamic": {
+                          "major": {
+                            "archive": {"bvid": "BV1PLAY2", "title": "纯数字", "cover": "//example.invalid/2.jpg", "duration_text": "03:00", "stat": {"play": "520"}}
+                          }
+                        }
+                      }
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            ).jsonObject,
+        )
+        assertEquals(12_000L, feed.videos[0].viewCount)
+        assertEquals(520L, feed.videos[1].viewCount)
+        assertEquals(0L, parsePlayCount("--"))
+        assertEquals(150_000_000L, parsePlayCount("1.5亿"))
+    }
+
     private fun fixture(name: String): JsonObject {
         val content = checkNotNull(javaClass.getResource("/fixtures/bilibili/$name")).readText()
         return json.parseToJsonElement(content).jsonObject

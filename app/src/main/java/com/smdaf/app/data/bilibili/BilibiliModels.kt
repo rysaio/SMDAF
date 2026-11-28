@@ -38,6 +38,7 @@ data class SearchItemDto(
     val author: String = "",
     val mid: Long = 0,
     val pic: String = "",
+    val upic: String = "",
     val duration: String = "",
     val pubdate: Long = 0,
     val play: Long = 0,

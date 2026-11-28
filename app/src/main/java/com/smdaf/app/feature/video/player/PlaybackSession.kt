@@ -56,6 +56,10 @@ internal class PlaybackSession(
         private set
     var isActivelyShowingVideo by mutableStateOf(false)
         private set
+    var isPlayingState by mutableStateOf(false)
+        private set
+    var playWhenReadyState by mutableStateOf(false)
+        private set
     var allowBackgroundPlayback: Boolean = false
     var onExpiredUrlRefresh: (() -> Unit)? = null
     var onPlaybackEnded: (() -> Unit)? = null
@@ -66,6 +70,9 @@ internal class PlaybackSession(
     private var resumeOnStart = false
     private var expiredRefreshAttempted = false
     private var endedNotified = false
+
+    val currentSource: PlaybackSource?
+        get() = source
 
     fun open(
         source: PlaybackSource,
@@ -80,6 +87,7 @@ internal class PlaybackSession(
         isActivelyShowingVideo = false
         endedNotified = false
         player.playWhenReady = autoPlay
+        playWhenReadyState = autoPlay
         prepareAtCurrentPosition(resetPosition = resetPosition)
     }
 
@@ -89,7 +97,12 @@ internal class PlaybackSession(
         refreshShowingVideoState()
     }
 
+    override fun onIsPlayingChanged(isPlaying: Boolean) {
+        isPlayingState = isPlaying
+    }
+
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+        playWhenReadyState = playWhenReady
         refreshShowingVideoState()
     }
 
@@ -203,6 +216,25 @@ internal class PlaybackSession(
         if (player.playWhenReady) {
             player.pause()
         }
+    }
+
+    fun stopAndReset() {
+        resumeOnStart = false
+        expiredRefreshAttempted = false
+        endedNotified = false
+        source = null
+        excludedCodecs.clear()
+        failure = null
+        qualities = emptyList()
+        preferredQuality = null
+        hasRenderedFirstFrame = false
+        isActivelyShowingVideo = false
+        isPlayingState = false
+        playWhenReadyState = false
+        onExpiredUrlRefresh = null
+        onPlaybackEnded = null
+        player.stop()
+        player.clearMediaItems()
     }
 
     fun release() {

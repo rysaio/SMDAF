@@ -240,7 +240,10 @@ private fun PlayerControlsContent(
                         .padding(start = 4.dp, end = 10.dp, top = 2.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    PlayerBackButton(onBack)
+                    PlayerBackButton(
+                        onBack = onBack,
+                        minimize = !fullscreen,
+                    )
                     Spacer(Modifier.weight(1f))
                     if (qualities.size > 1 && !failed) Box {
                         TextButton(onClick = { qualityMenuExpanded = true }) {
@@ -457,9 +460,17 @@ private fun PlayerControlsContent(
 }
 
 @Composable
-internal fun PlayerBackButton(onBack: () -> Unit, modifier: Modifier = Modifier) {
+internal fun PlayerBackButton(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    minimize: Boolean = false,
+) {
     IconButton(onClick = onBack, modifier = modifier.size(44.dp)) {
-        Icon(SmdafIcons.Back, contentDescription = "返回", tint = Color.White)
+        Icon(
+            imageVector = if (minimize) SmdafIcons.Minimize else SmdafIcons.Back,
+            contentDescription = if (minimize) "收起播放器" else "返回",
+            tint = Color.White,
+        )
     }
 }
 

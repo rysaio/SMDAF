@@ -54,6 +54,7 @@ internal fun mapSearch(data: JsonObject, requestedPage: Int): SearchData {
                 author = item.creatorName,
                 mid = item.creatorId,
                 pic = item.coverUrl,
+                upic = item.creatorAvatar,
                 duration = item.durationText,
                 pubdate = item.publishedAtEpochSeconds,
                 play = item.viewCount,
@@ -403,6 +404,7 @@ internal fun mapAuthorVideos(data: JsonObject, profile: AuthorProfile): AuthorVi
             durationText = item.string("length"),
             publishedAtEpochSeconds = item.long("created"),
             viewCount = item.long("play"),
+            creatorAvatar = profile.avatarUrl,
             seasonId = meta?.long("id")?.takeIf { it > 0L } ?: 0L,
             seasonTitle = meta?.string("title").orEmpty().trim(),
             seasonCoverUrl = meta?.string("cover").orEmpty().let(::normalizeUrl),
@@ -462,6 +464,7 @@ private fun mapSearchItem(element: JsonElement): SearchVideo? {
         durationText = item.string("duration"),
         publishedAtEpochSeconds = item.long("pubdate"),
         viewCount = item.long("play"),
+        creatorAvatar = normalizeUrl(item.string("upic")),
     )
 }
 
@@ -521,6 +524,8 @@ private fun mapDynamicVideo(element: JsonElement): SubscriptionVideo? {
         .ifBlank { ugcSeason?.string("cover").orEmpty() }
     val duration = archive?.string("duration_text").orEmpty()
         .ifBlank { ugcSeason?.string("duration_text").orEmpty() }
+    val statObj = archive?.obj("stat") ?: ugcSeason?.obj("stat")
+    val viewCount = parsePlayCount(statObj?.string("play").orEmpty())
 
     return SubscriptionVideo(
         bvid = bvid,
@@ -531,7 +536,21 @@ private fun mapDynamicVideo(element: JsonElement): SubscriptionVideo? {
         publishedAtEpochSeconds = author?.long("pub_ts") ?: 0L,
         durationText = duration,
         creatorAvatar = normalizeUrl(author?.string("face").orEmpty()),
+        viewCount = viewCount,
     )
+}
+
+internal fun parsePlayCount(raw: String): Long {
+    val cleaned = raw.trim().replace(",", "")
+    if (cleaned.isBlank() || cleaned == "--" || cleaned == "-") return 0L
+    cleaned.toLongOrNull()?.let { return it.coerceAtLeast(0L) }
+    val multiplier = when {
+        cleaned.endsWith("亿") -> 100_000_000.0
+        cleaned.endsWith("万") -> 10_000.0
+        else -> return 0L
+    }
+    val num = cleaned.dropLast(1).trim().toDoubleOrNull() ?: return 0L
+    return (num * multiplier).toLong().coerceAtLeast(0L)
 }
 
 private fun mapAuthorDynamicItem(element: JsonElement): AuthorDynamicItem? {

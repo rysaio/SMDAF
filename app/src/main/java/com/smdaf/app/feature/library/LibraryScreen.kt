@@ -47,9 +47,10 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.LibraryVideo
 import com.smdaf.app.ui.components.AuthorAvatar
-import com.smdaf.app.ui.components.SizedAsyncImage
+import com.smdaf.app.ui.components.SharedVideoCover
 import com.smdaf.app.ui.components.SmdafNavHost
-import com.smdaf.app.ui.components.VideoDurationBadge
+import com.smdaf.app.ui.components.rememberVideoCoverClick
+import com.smdaf.app.ui.components.videoCoverTransitionKey
 import com.smdaf.app.ui.designsystem.SmdafIcons
 
 @Composable
@@ -368,34 +369,32 @@ private fun VideoPosterRail(
             key = { "$keyPrefix-${it.bvid}" },
             contentType = { "poster-card" },
         ) { video ->
+            val transitionKey = videoCoverTransitionKey("library-$keyPrefix", video.bvid)
+            val handleClick = rememberVideoCoverClick(
+                bvid = video.bvid,
+                transitionKey = transitionKey,
+                coverUrl = video.coverUrl,
+                widthDp = 156.dp,
+                heightDp = 88.dp,
+                onClick = { onOpenVideo(video.bvid, video.coverUrl) },
+            )
             Column(
                 modifier = Modifier
                     .width(156.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .clickable { onOpenVideo(video.bvid, video.coverUrl) },
+                    .clickable(onClick = handleClick),
             ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f),
-                ) {
-                    SizedAsyncImage(
-                        url = video.coverUrl,
-                        widthDp = 156.dp,
-                        heightDp = 88.dp,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                    )
-                    VideoDurationBadge(
-                        text = video.durationText,
-                        compact = true,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(5.dp),
-                    )
-                }
+                SharedVideoCover(
+                    coverUrl = video.coverUrl,
+                    widthDp = 156.dp,
+                    heightDp = 88.dp,
+                    shape = RoundedCornerShape(10.dp),
+                    transitionKey = transitionKey,
+                    durationText = video.durationText,
+                    compactBadge = true,
+                    badgePadding = 5.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                )
                 Spacer(Modifier.height(6.dp))
                 Text(
                     text = video.title,

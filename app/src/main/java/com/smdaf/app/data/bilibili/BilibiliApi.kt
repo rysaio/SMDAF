@@ -87,6 +87,7 @@ class BilibiliApi(
                 durationText = dto.duration,
                 publishedAtEpochSeconds = dto.pubdate,
                 viewCount = dto.play,
+                creatorAvatar = dto.upic,
             )
         }
 

@@ -35,8 +35,8 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.ui.components.EmptyCanvas
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SearchCreatorRow
-import com.smdaf.app.ui.components.SearchVideoRow
 import com.smdaf.app.ui.components.SmdafVerticalFeedList
+import com.smdaf.app.ui.components.YouTubeVideoCard
 import com.smdaf.app.ui.designsystem.SmdafIcons
 
 @Composable
@@ -183,12 +183,10 @@ internal fun SearchResultsScreen(
                         state = listState,
                         modifier = Modifier.fillMaxSize(),
                         contentPadding = PaddingValues(
-                            start = 14.dp,
-                            end = 14.dp,
                             top = 8.dp,
                             bottom = bottomSafeInset + 24.dp,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp),
                     ) {
                         val topCreators = state.creatorResults.take(3)
                         if (topCreators.isNotEmpty()) {
@@ -202,6 +200,7 @@ internal fun SearchResultsScreen(
                                     onClick = {
                                         onOpenAuthor(creator.mid, creator.name, creator.avatarUrl)
                                     },
+                                    modifier = Modifier.padding(horizontal = 14.dp),
                                 )
                             }
                             if (state.results.isNotEmpty()) {
@@ -209,7 +208,7 @@ internal fun SearchResultsScreen(
                                     HorizontalDivider(
                                         thickness = 0.5.dp,
                                         color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                                        modifier = Modifier.padding(vertical = 6.dp),
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 2.dp),
                                     )
                                 }
                             }
@@ -217,13 +216,22 @@ internal fun SearchResultsScreen(
                         items(
                             items = state.results,
                             key = { "video-${it.bvid}" },
-                            contentType = { "video-row" },
+                            contentType = { "youtube-video-card" },
                         ) { video ->
-                            SearchVideoRow(
-                                video = video,
+                            YouTubeVideoCard(
+                                bvid = video.bvid,
+                                title = video.title,
+                                creatorName = video.creatorName,
+                                creatorId = video.creatorId,
+                                creatorAvatar = video.creatorAvatar,
+                                coverUrl = video.coverUrl,
+                                durationText = video.durationText,
+                                publishedAtEpochSeconds = video.publishedAtEpochSeconds,
+                                viewCount = video.viewCount,
+                                transitionScene = "search-results",
                                 onClick = { onOpenVideo(video.bvid, video.coverUrl) },
                                 onCreatorClick = if (video.creatorId > 0L) {
-                                    { onOpenAuthor(video.creatorId, video.creatorName, "") }
+                                    { onOpenAuthor(video.creatorId, video.creatorName, video.creatorAvatar) }
                                 } else {
                                     null
                                 },

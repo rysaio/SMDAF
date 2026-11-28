@@ -85,11 +85,15 @@ import com.smdaf.app.ui.components.CompactTabRow
 import com.smdaf.app.ui.components.EmptyCanvas
 import com.smdaf.app.ui.components.ExpandableText
 import com.smdaf.app.ui.components.MessagePanel
-import com.smdaf.app.ui.components.SearchVideoRow
+import com.smdaf.app.ui.components.SharedVideoCover
 import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.components.SlideTabPager
+import com.smdaf.app.ui.components.SmdafVerticalFeedList
 import com.smdaf.app.ui.components.VideoDurationBadge
+import com.smdaf.app.ui.components.YouTubeVideoCard
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
+import com.smdaf.app.ui.components.rememberVideoCoverClick
+import com.smdaf.app.ui.components.videoCoverTransitionKey
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafFlatCard
 import com.smdaf.app.ui.designsystem.SmdafIcons
@@ -299,10 +303,11 @@ fun AuthorScreen(
                         modifier = Modifier.weight(1f),
                     ) { page ->
                         when (page) {
-                            0 -> LazyColumn(
+                            0 -> SmdafVerticalFeedList(
                                 state = videosListState,
                                 modifier = Modifier.fillMaxSize(),
                                 contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp),
                             ) {
                                 when {
                                     state.videosLoading && state.videos.isEmpty() -> item(key = "videos-loading") {
@@ -374,10 +379,19 @@ fun AuthorScreen(
                                         items(
                                             items = state.videos,
                                             key = { "author-video-${it.bvid}" },
-                                            contentType = { "author-video" },
+                                            contentType = { "youtube-video-card" },
                                         ) { video ->
-                                            SearchVideoRow(
-                                                video = video,
+                                            YouTubeVideoCard(
+                                                bvid = video.bvid,
+                                                title = video.title,
+                                                creatorName = video.creatorName.ifBlank { state.profile.name },
+                                                creatorId = video.creatorId.takeIf { it > 0L } ?: state.mid,
+                                                creatorAvatar = video.creatorAvatar.ifBlank { state.profile.avatarUrl },
+                                                coverUrl = video.coverUrl,
+                                                durationText = video.durationText,
+                                                publishedAtEpochSeconds = video.publishedAtEpochSeconds,
+                                                viewCount = video.viewCount,
+                                                transitionScene = "author-videos:${state.mid}",
                                                 onClick = {
                                                     val playlist = viewModel.buildUploadsPlaylist(video.bvid)
                                                     if (playlist != null && onOpenPlaylist != null) {
@@ -386,7 +400,6 @@ fun AuthorScreen(
                                                         onOpenVideo(video.bvid, video.coverUrl)
                                                     }
                                                 },
-                                                modifier = Modifier.padding(horizontal = 14.dp),
                                             )
                                         }
                                         item(key = "videos-footer") {
@@ -960,6 +973,8 @@ private fun AuthorDynamicCard(
         if (item.videoBvid.isNotBlank()) {
             Spacer(Modifier.height(8.dp))
             DynamicVideoAttachment(
+                bvid = item.videoBvid,
+                transitionScene = "author-dyn:${item.id}",
                 title = item.videoTitle.ifBlank { "查看视频" },
                 coverUrl = item.videoCoverUrl,
                 durationText = item.videoDurationText,
@@ -1006,6 +1021,8 @@ private fun AuthorDynamicCard(
                     if (item.forwardVideoBvid.isNotBlank()) {
                         Spacer(Modifier.height(6.dp))
                         DynamicVideoAttachment(
+                            bvid = item.forwardVideoBvid,
+                            transitionScene = "author-dyn-fwd:${item.id}",
                             title = item.forwardVideoTitle.ifBlank { "查看原视频" },
                             coverUrl = item.forwardCoverUrl,
                             durationText = "",
@@ -1026,30 +1043,42 @@ private fun AuthorDynamicCard(
 
 @Composable
 private fun DynamicVideoAttachment(
+    bvid: String,
+    transitionScene: String,
     title: String,
     coverUrl: String,
     durationText: String,
     onClick: () -> Unit,
 ) {
+    val transitionKey = videoCoverTransitionKey(transitionScene, bvid)
+    val handleClick = rememberVideoCoverClick(
+        bvid = bvid,
+        transitionKey = transitionKey,
+        coverUrl = coverUrl,
+        widthDp = 320.dp,
+        heightDp = 180.dp,
+        onClick = onClick,
+    )
     Surface(
         shape = RoundedCornerShape(8.dp),
         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick),
+            .clickable(onClick = handleClick),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
-            Box(modifier = Modifier.fillMaxWidth()) {
-                AsyncImage(
-                    model = coverUrl,
-                    contentDescription = null,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .aspectRatio(16f / 9f)
-                        .background(MaterialTheme.colorScheme.surfaceVariant),
-                    contentScale = ContentScale.Crop,
-                )
+            SharedVideoCover(
+                coverUrl = coverUrl,
+                widthDp = 320.dp,
+                heightDp = 180.dp,
+                shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
+                transitionKey = transitionKey,
+                durationText = durationText,
+                compactBadge = true,
+                badgePadding = 6.dp,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
                 Icon(
                     imageVector = SmdafIcons.Play,
                     contentDescription = null,
@@ -1060,13 +1089,6 @@ private fun DynamicVideoAttachment(
                         .clip(RoundedCornerShape(19.dp))
                         .background(Color.Black.copy(alpha = 0.52f))
                         .padding(7.dp),
-                )
-                VideoDurationBadge(
-                    text = durationText,
-                    compact = true,
-                    modifier = Modifier
-                        .align(Alignment.BottomEnd)
-                        .padding(6.dp),
                 )
             }
             Text(

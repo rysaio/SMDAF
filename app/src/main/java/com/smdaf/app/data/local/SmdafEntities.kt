@@ -2,6 +2,7 @@ package com.smdaf.app.data.local
 
 import androidx.room.ColumnInfo
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
 import com.smdaf.app.domain.LibraryVideo
@@ -119,4 +120,39 @@ data class PageStateSnapshotEntity(
     val updatedAtEpochMillis: Long,
     @ColumnInfo(name = "expires_at_epoch_millis")
     val expiresAtEpochMillis: Long? = null,
+)
+
+/** 用户在关注页手动创建的聚合 UP 分类。 */
+@Entity(tableName = "creator_groups")
+data class CreatorGroupEntity(
+    @PrimaryKey(autoGenerate = true)
+    @ColumnInfo(name = "id")
+    val id: Long = 0L,
+    @ColumnInfo(name = "name")
+    val name: String,
+    @ColumnInfo(name = "sort_order")
+    val sortOrder: Int = 0,
+    @ColumnInfo(name = "created_at_epoch_millis")
+    val createdAtEpochMillis: Long,
+)
+
+/** 聚合 UP 分类与成员 UP（mid）的多对多映射表，删除分类时级联清理成员。 */
+@Entity(
+    tableName = "creator_group_members",
+    primaryKeys = ["group_id", "creator_mid"],
+    foreignKeys = [
+        ForeignKey(
+            entity = CreatorGroupEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["group_id"],
+            onDelete = ForeignKey.CASCADE,
+        ),
+    ],
+    indices = [Index(value = ["creator_mid"])],
+)
+data class CreatorGroupMemberEntity(
+    @ColumnInfo(name = "group_id")
+    val groupId: Long,
+    @ColumnInfo(name = "creator_mid")
+    val creatorMid: Long,
 )

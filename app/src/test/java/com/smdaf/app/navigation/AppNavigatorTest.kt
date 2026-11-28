@@ -1,8 +1,11 @@
 package com.smdaf.app.navigation
 
-import com.smdaf.app.isRootPagerSwipeEnabled
+import com.smdaf.app.ui.components.NavEntrySlot
 import com.smdaf.app.ui.components.buildIndexedNavStack
 import com.smdaf.app.ui.components.parseIndexedNavDepth
+import com.smdaf.app.ui.components.resolveNavEntrySlot
+import com.smdaf.app.ui.components.videoCardTransitionKey
+import com.smdaf.app.ui.components.videoCoverTransitionKey
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import org.junit.Assert.assertEquals
@@ -126,39 +129,36 @@ class AppNavigatorTest {
     }
 
     @Test
-    fun `root pager swipe is disabled on following page and enabled on discover or library`() {
-        assertFalse(
-            isRootPagerSwipeEnabled(
-                selectedRoute = AppRoute.Following,
-                settledPage = 0,
-                isHomeExpanded = false,
-                isLibrarySubPageOpen = false,
+    fun `prepareVideoTransition with seed carries dual shared keys and frame zero metadata`() {
+        val navigator = AppNavigator()
+        val cardKey = videoCardTransitionKey("home:all", "BV1SEED")
+        val coverKey = videoCoverTransitionKey("home:all", "BV1SEED")
+        assertEquals("video-card:home:all:BV1SEED", cardKey)
+        assertEquals("", videoCardTransitionKey("", "BV1SEED"))
+
+        navigator.prepareVideoTransition(
+            bvid = "BV1SEED",
+            seed = VideoTransitionSeed(
+                title = "预填标题",
+                creatorName = "预填作者",
+                creatorId = 88L,
+                creatorAvatar = "https://example.invalid/avatar.jpg",
+                publishedAtEpochSeconds = 1_700_000_000L,
+                viewCount = 12_345L,
+                cardTransitionKey = cardKey,
+                coverTransitionKey = coverKey,
+                coverPlaceholderKey = "cache-key",
             ),
         )
-        assertTrue(
-            isRootPagerSwipeEnabled(
-                selectedRoute = AppRoute.Search,
-                settledPage = 1,
-                isHomeExpanded = false,
-                isLibrarySubPageOpen = false,
-            ),
-        )
-        assertTrue(
-            isRootPagerSwipeEnabled(
-                selectedRoute = AppRoute.Library,
-                settledPage = 2,
-                isHomeExpanded = false,
-                isLibrarySubPageOpen = false,
-            ),
-        )
-        assertFalse(
-            isRootPagerSwipeEnabled(
-                selectedRoute = AppRoute.Library,
-                settledPage = 2,
-                isHomeExpanded = false,
-                isLibrarySubPageOpen = true,
-            ),
-        )
+        navigator.openVideo("BV1SEED", coverUrl = "https://example.invalid/cover.jpg")
+        val opened = navigator.current as AppRoute.Video
+        assertTrue(opened.hasSharedBoundsTransition)
+        assertEquals(cardKey, opened.effectiveCardTransitionKey)
+        assertEquals(coverKey, opened.effectiveCoverTransitionKey)
+        assertEquals("cache-key", opened.effectiveCoverPlaceholderKey)
+        assertEquals("预填标题", opened.transitionSeed.title)
+        assertEquals(88L, opened.transitionSeed.creatorId)
+        assertEquals(12_345L, opened.transitionSeed.viewCount)
     }
 
     @Test
@@ -206,5 +206,52 @@ class AppNavigatorTest {
 
         val searchRoot = buildIndexedNavStack(listOf(AppRoute.Search), keyOf)
         assertEquals(keyed.first(), searchRoot.first())
+    }
+
+    @Test
+    fun `prepareVideoTransition attaches once only for matching bvid and replaceTopVideo clears shared key`() {
+        val navigator = AppNavigator()
+        val key = videoCoverTransitionKey("home:mid:101", "BV1SHARED")
+        assertEquals("video-cover:home:mid:101:BV1SHARED", key)
+        assertEquals("", videoCoverTransitionKey("", "BV1SHARED"))
+        assertEquals("", videoCoverTransitionKey("home", " "))
+
+        navigator.prepareVideoTransition(
+            bvid = "BV1SHARED",
+            key = key,
+            placeholderCacheKey = "https://i0.hdslb.com/bfs/a.jpg@960w_540h_1c.webp",
+        )
+        navigator.openVideo("BV1SHARED", coverUrl = "https://i0.hdslb.com/bfs/a.jpg")
+        val opened = navigator.current as AppRoute.Video
+        assertEquals(key, opened.sharedTransitionKey)
+        assertEquals("https://i0.hdslb.com/bfs/a.jpg@960w_540h_1c.webp", opened.coverPlaceholderKey)
+
+        // Switching episode in-place must clear sharedTransitionKey so back will not morph wrong video
+        navigator.replaceTopVideo("BV1NEXT", coverUrl = "https://i0.hdslb.com/bfs/b.jpg")
+        val replaced = navigator.current as AppRoute.Video
+        assertEquals("", replaced.sharedTransitionKey)
+        assertEquals("", replaced.coverPlaceholderKey)
+
+        // Mismatched pending transition is ignored and cleared
+        navigator.prepareVideoTransition(bvid = "BV1OTHER", key = "video-cover:search:BV1OTHER")
+        navigator.openVideo("BV1DIRECT", coverUrl = "https://i0.hdslb.com/bfs/c.jpg")
+        val direct = navigator.current as AppRoute.Video
+        assertEquals("", direct.sharedTransitionKey)
+    }
+
+    @Test
+    fun `nav entry slot preserves nullable root entries such as library home`() {
+        val stack: List<String?> = listOf(null, "HISTORY")
+        val keys = buildIndexedNavStack(stack) { it ?: "library-home" }
+        val live = keys.zip(stack) { key, entry -> key to NavEntrySlot(entry) }.toMap()
+
+        val rootSlot = resolveNavEntrySlot(keys[0], live, fallback = null)
+        assertTrue(rootSlot != null)
+        assertNull(rootSlot?.value)
+
+        val exitingFallback = live[keys[1]]
+        val poppedLive = mapOf(keys[0] to live.getValue(keys[0]))
+        val exitingSlot = resolveNavEntrySlot(keys[1], poppedLive, fallback = exitingFallback)
+        assertEquals("HISTORY", exitingSlot?.value)
     }
 }

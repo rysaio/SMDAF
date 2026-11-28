@@ -70,7 +70,9 @@ fun NativeVideoPlayer(
     fullscreen: Boolean,
     onToggleFullscreen: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    videoBvid: String = "",
     coverUrl: String = "",
+    coverPlaceholderKey: String = "",
     autoPlay: Boolean = false,
     singleLoop: Boolean = false,
     aspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
@@ -79,49 +81,84 @@ fun NativeVideoPlayer(
     isLoading: Boolean = false,
     onRetry: (() -> Unit)? = null,
     playbackRuntime: PlaybackRuntime? = null,
+    activePlayback: ActivePlaybackHost? = null,
     resetPositionKey: Any = Unit,
     onPlaybackEnded: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current.applicationContext
-    val session = remember(context, playbackRuntime) { PlaybackSession(context, playbackRuntime) }
-    val player = session.player
-    val lifecycle = LocalLifecycleOwner.current.lifecycle
     val isTopRoute = LocalIsTopRoute.current
-    var playRequested by remember(session, resetPositionKey) { mutableStateOf(autoPlay) }
 
-    LaunchedEffect(autoPlay, resetPositionKey) {
-        if (autoPlay) playRequested = true
+    // 生产路径优先复用顶层 ActivePlaybackHost 中的单一 ExoPlayer，消除进播放页首帧构造耗时并支撑 MiniPlayer 不断播
+    val ownedSession = if (activePlayback == null) {
+        remember(context, playbackRuntime) { PlaybackSession(context, playbackRuntime) }
+    } else {
+        null
     }
-    DisposableEffect(session) { onDispose(session::release) }
-    LaunchedEffect(session, isTopRoute) {
-        if (!isTopRoute) session.pauseForCover()
+    val session = activePlayback?.obtainSession() ?: checkNotNull(ownedSession)
+    val player = session.player
+
+    val alreadyPlayingThis = activePlayback != null &&
+        videoBvid.isNotBlank() &&
+        activePlayback.isCurrentlyPlayingOrReadyFor(videoBvid)
+    var playRequested by remember(session, resetPositionKey) {
+        mutableStateOf(autoPlay || alreadyPlayingThis)
     }
-    DisposableEffect(session, lifecycle) {
-        val observer = LifecycleEventObserver { _, event ->
-            when (event) {
-                Lifecycle.Event.ON_STOP -> session.background()
-                Lifecycle.Event.ON_START -> session.foreground()
-                else -> Unit
-            }
+
+    LaunchedEffect(autoPlay, alreadyPlayingThis, resetPositionKey) {
+        if (autoPlay || alreadyPlayingThis) playRequested = true
+    }
+
+    if (ownedSession != null) {
+        val lifecycle = LocalLifecycleOwner.current.lifecycle
+        DisposableEffect(ownedSession) { onDispose(ownedSession::release) }
+        LaunchedEffect(ownedSession, isTopRoute) {
+            if (!isTopRoute) ownedSession.pauseForCover()
         }
-        lifecycle.addObserver(observer)
-        onDispose { lifecycle.removeObserver(observer) }
+        DisposableEffect(ownedSession, lifecycle) {
+            val observer = LifecycleEventObserver { _, event ->
+                when (event) {
+                    Lifecycle.Event.ON_STOP -> ownedSession.background()
+                    Lifecycle.Event.ON_START -> ownedSession.foreground()
+                    else -> Unit
+                }
+            }
+            lifecycle.addObserver(observer)
+            onDispose { lifecycle.removeObserver(observer) }
+        }
     }
-    LaunchedEffect(session, singleLoop) { session.setSingleLoop(singleLoop) }
-    LaunchedEffect(session, backgroundPlayback) { session.allowBackgroundPlayback = backgroundPlayback }
-    LaunchedEffect(session, onRetry) { session.onExpiredUrlRefresh = onRetry }
-    LaunchedEffect(session, onPlaybackEnded) { session.onPlaybackEnded = onPlaybackEnded }
+
+    LaunchedEffect(session, singleLoop, isTopRoute) {
+        if (isTopRoute) session.setSingleLoop(singleLoop)
+    }
+    LaunchedEffect(session, backgroundPlayback, isTopRoute) {
+        if (isTopRoute) session.allowBackgroundPlayback = backgroundPlayback
+    }
+    LaunchedEffect(session, onRetry, isTopRoute) {
+        if (isTopRoute) session.onExpiredUrlRefresh = onRetry
+    }
+    LaunchedEffect(session, onPlaybackEnded, isTopRoute) {
+        if (isTopRoute) session.onPlaybackEnded = onPlaybackEnded
+    }
 
     var lastResetKey by remember(session) { mutableStateOf<Any?>(null) }
-    LaunchedEffect(session, source, revision, resetPositionKey) {
-        if (source != null) {
-            val shouldReset = lastResetKey != null && lastResetKey != resetPositionKey
-            lastResetKey = resetPositionKey
-            session.open(
-                source = source,
-                resetPosition = shouldReset,
-                autoPlay = playRequested,
-            )
+    LaunchedEffect(session, activePlayback, videoBvid, source, revision, resetPositionKey, isTopRoute) {
+        if (source != null && isTopRoute) {
+            if (activePlayback != null && videoBvid.isNotBlank()) {
+                activePlayback.ensureSourceLoaded(
+                    bvid = videoBvid,
+                    source = source,
+                    revision = revision,
+                    autoPlay = playRequested,
+                )
+            } else {
+                val shouldReset = lastResetKey != null && lastResetKey != resetPositionKey
+                lastResetKey = resetPositionKey
+                session.open(
+                    source = source,
+                    resetPosition = shouldReset,
+                    autoPlay = playRequested,
+                )
+            }
         }
     }
 
@@ -136,6 +173,14 @@ fun NativeVideoPlayer(
     val startPlayback: () -> Unit = {
         playRequested = true
         if (source != null) {
+            if (activePlayback != null && videoBvid.isNotBlank()) {
+                activePlayback.ensureSourceLoaded(
+                    bvid = videoBvid,
+                    source = source,
+                    revision = revision,
+                    autoPlay = true,
+                )
+            }
             if (player.playbackState == Player.STATE_ENDED) {
                 player.seekTo(0)
             }
@@ -168,36 +213,50 @@ fun NativeVideoPlayer(
                 Modifier.fillMaxSize()
             }
 
-            AndroidView(
-                factory = { ctx ->
-                    val inflated = LayoutInflater.from(ctx)
-                        .inflate(R.layout.view_exo_texture_player, null, false) as PlayerView
-                    inflated.apply {
-                        useController = false
-                        artworkDisplayMode = PlayerView.ARTWORK_DISPLAY_MODE_OFF
-                        setKeepContentOnPlayerReset(true)
-                        this.resizeMode = resizeMode
-                        this.player = player
-                    }
-                },
-                update = { view ->
-                    if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
-                },
-                onRelease = { it.player = null },
-                modifier = playerFrameModifier,
-            )
+            if (activePlayback != null) {
+                if (isTopRoute) {
+                    activePlayback.movablePlayerSurface(playerFrameModifier, resizeMode)
+                }
+            } else {
+                AndroidView(
+                    factory = { ctx ->
+                        val inflated = LayoutInflater.from(ctx)
+                            .inflate(R.layout.view_exo_texture_player, null, false) as PlayerView
+                        inflated.apply {
+                            useController = false
+                            artworkDisplayMode = PlayerView.ARTWORK_DISPLAY_MODE_OFF
+                            setKeepContentOnPlayerReset(true)
+                            this.resizeMode = resizeMode
+                            this.player = player
+                        }
+                    },
+                    update = { view ->
+                        if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
+                    },
+                    onRelease = { it.player = null },
+                    modifier = playerFrameModifier,
+                )
+            }
         }
 
-        // 封面层：进入即通过 Coil crossfade 自然呈现并保持稳态，直至首帧出图后柔和退场
-        val coverRequest = remember(context, coverUrl) {
+        // 封面层：优先承接卡片缩略图内存缓存作为首帧占位，避免共享转场瞬间黑闪
+        val coverRequest = remember(context, coverUrl, coverPlaceholderKey) {
             if (coverUrl.isBlank()) null
             else ImageRequest.Builder(context)
                 .data(coverUrl)
-                .crossfade(140)
+                .apply {
+                    if (coverPlaceholderKey.isNotBlank()) {
+                        placeholderMemoryCacheKey(coverPlaceholderKey)
+                        crossfade(false)
+                    } else {
+                        crossfade(140)
+                    }
+                }
                 .build()
         }
+        val showVideoLive = isTopRoute && session.isActivelyShowingVideo
         AnimatedVisibility(
-            visible = !session.isActivelyShowingVideo && coverRequest != null,
+            visible = !showVideoLive && coverRequest != null,
             enter = fadeIn(tween(140)),
             exit = fadeOut(tween(180)),
             modifier = Modifier.fillMaxSize(),
@@ -210,15 +269,15 @@ fun NativeVideoPlayer(
             )
         }
 
-        // 按组件状态组合切换：播前封面层 / 播放中控制层 / 失败重试层，避免布尔标记渗透子组件
         when {
             hasError -> PlayerErrorOverlay(
                 message = if (source == null) fallbackMessage else session.failure,
                 onBack = onBack,
                 onRetry = onRetry,
+                fullscreen = fullscreen,
                 modifier = Modifier.fillMaxSize().then(safeControls),
             )
-            session.isActivelyShowingVideo && source != null -> PlayerControls(
+            showVideoLive && source != null -> PlayerControls(
                 player = player,
                 qualityLabel = when (source) {
                     is PlaybackSource.Dash -> "自动"
@@ -239,6 +298,7 @@ fun NativeVideoPlayer(
             )
             else -> PlayerCoverOverlay(
                 showPlayIcon = !playRequested,
+                fullscreen = fullscreen,
                 onBack = onBack,
                 onPlay = startPlayback,
                 modifier = Modifier.fillMaxSize().then(safeControls),
@@ -247,10 +307,11 @@ fun NativeVideoPlayer(
     }
 }
 
-/** 播前稳态封面覆盖层：单击除进度条/返回键外的任意区域直接起播，无任何二次切换或加载转圈。 */
+/** 播前稳态封面覆盖层：单击除进度条/收起键外的任意区域直接起播。 */
 @Composable
 private fun PlayerCoverOverlay(
     showPlayIcon: Boolean,
+    fullscreen: Boolean,
     onBack: () -> Unit,
     onPlay: () -> Unit,
     modifier: Modifier = Modifier,
@@ -275,7 +336,7 @@ private fun PlayerCoverOverlay(
                 .padding(start = 4.dp, end = 10.dp, top = 2.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PlayerBackButton(onBack)
+            PlayerBackButton(onBack = onBack, minimize = !fullscreen)
             Spacer(Modifier.weight(1f))
         }
 
@@ -301,7 +362,6 @@ private fun PlayerCoverOverlay(
             }
         }
 
-        // 底部静默进度条占位区域：通过标准无涟漪 clickable 拦截点击，点击进度条区域不触发起播
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
@@ -332,11 +392,13 @@ private fun PlayerErrorOverlay(
     message: String?,
     onBack: () -> Unit,
     onRetry: (() -> Unit)?,
+    fullscreen: Boolean,
     modifier: Modifier = Modifier,
 ) {
     Box(modifier = modifier) {
         PlayerBackButton(
             onBack = onBack,
+            minimize = !fullscreen,
             modifier = Modifier.align(Alignment.TopStart).padding(4.dp),
         )
         Column(

@@ -80,6 +80,7 @@ fun SmdafTheme(
     ) {
         MaterialTheme(
             colorScheme = colors,
+            typography = SmdafTypography,
             content = content,
         )
     }

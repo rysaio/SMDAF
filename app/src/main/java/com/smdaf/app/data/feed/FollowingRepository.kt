@@ -17,6 +17,8 @@ data class FollowingState(
     val loading: Boolean = false,
     val error: String? = null,
     val hasMore: Boolean = false,
+    val dynamicHasMore: Boolean = false,
+    val loadingMoreDynamic: Boolean = false,
     val nextOffset: String = "",
     val lastRefreshedEpochMillis: Long? = null,
     val loadingMore: Boolean = false,
@@ -27,6 +29,7 @@ class FollowingRepository(private val api: BilibiliApi) {
     val state: StateFlow<FollowingState> = mutableState.asStateFlow()
     private var dynamicNextPage = 2
     private var dynamicHasMore = false
+    private var dynamicFeedHasMore = false
     private var dynamicNextOffset = ""
     private var followingsNextPage = 1
     private var followingsHasMore = false
@@ -110,6 +113,9 @@ class FollowingRepository(private val api: BilibiliApi) {
                 val privacyBlocked = (followingsOutcome?.exceptionOrNull() as? BilibiliApiException)
                     ?.code == PRIVACY_BLOCKED_CODE
 
+                val feedCanContinue = result.hasMore && result.nextOffset.isNotBlank()
+                dynamicFeedHasMore = feedCanContinue
+
                 if (followingsPage != null) {
                     followingsAuthoritative = true
                     dynamicHasMore = false
@@ -132,13 +138,15 @@ class FollowingRepository(private val api: BilibiliApi) {
                         followedCreators = initialCreators,
                         loading = false,
                         hasMore = pendingCreators.isNotEmpty() || followingsHasMore,
+                        dynamicHasMore = dynamicFeedHasMore,
+                        loadingMoreDynamic = false,
                         nextOffset = dynamicNextOffset,
                         lastRefreshedEpochMillis = refreshTimestamp,
                         loadingMore = false,
                     )
                 } else {
                     followingsAuthoritative = false
-                    dynamicHasMore = result.hasMore && result.nextOffset.isNotBlank()
+                    dynamicHasMore = feedCanContinue
                     followingsNextPage = 1
                     followingsHasMore = resolvedMid > 0L && !privacyBlocked
                     val initialCreators = whisperCreators
@@ -150,6 +158,8 @@ class FollowingRepository(private val api: BilibiliApi) {
                         followedCreators = initialCreators,
                         loading = false,
                         hasMore = dynamicHasMore || followingsHasMore,
+                        dynamicHasMore = dynamicFeedHasMore,
+                        loadingMoreDynamic = false,
                         nextOffset = dynamicNextOffset,
                         lastRefreshedEpochMillis = refreshTimestamp,
                         loadingMore = false,
@@ -268,7 +278,9 @@ class FollowingRepository(private val api: BilibiliApi) {
                 }
                 val offsetAdvanced = result.nextOffset.isNotBlank() && result.nextOffset != dynamicNextOffset
                 dynamicNextOffset = result.nextOffset
-                dynamicHasMore = result.hasMore && offsetAdvanced && (addedNewVideo || result.videos.isNotEmpty())
+                val moreDynamic = result.hasMore && offsetAdvanced && (addedNewVideo || result.videos.isNotEmpty())
+                dynamicHasMore = moreDynamic
+                dynamicFeedHasMore = moreDynamic
             }
 
             // 连续 MAX_COALESCE_PAGES 页都无新作者且无法回落关注列表时及时停转
@@ -322,6 +334,7 @@ class FollowingRepository(private val api: BilibiliApi) {
                 hasMore = (dynamicHasMore && dynamicNextOffset.isNotBlank()) ||
                     pendingCreators.isNotEmpty() ||
                     (excludedCreatorId > 0L && followingsHasMore),
+                dynamicHasMore = dynamicFeedHasMore && dynamicNextOffset.isNotBlank(),
                 nextOffset = dynamicNextOffset,
                 error = null,
             )
@@ -337,8 +350,43 @@ class FollowingRepository(private val api: BilibiliApi) {
                         pendingCreators.isNotEmpty() ||
                         (excludedCreatorId > 0L && followingsHasMore)
                 },
+                dynamicHasMore = dynamicFeedHasMore && dynamicNextOffset.isNotBlank(),
                 nextOffset = dynamicNextOffset,
                 error = error.message ?: "更多关注更新加载失败",
+            )
+        }
+    }
+
+    /** 专为「所有」与自定义聚合分类提供的动态流翻页通道，不依赖关注作者总表状态。 */
+    suspend fun loadMoreDynamicFeed() {
+        val current = mutableState.value
+        if (current.loading || current.loadingMoreDynamic || !dynamicFeedHasMore || dynamicNextOffset.isBlank()) {
+            return
+        }
+        mutableState.value = current.copy(loadingMoreDynamic = true, error = null)
+        try {
+            val result = api.followingFeed(page = dynamicNextPage, offset = dynamicNextOffset)
+            dynamicNextPage += 1
+            val beforeCount = current.videos.size
+            val mergedVideos = (current.videos + result.videos).distinctBy { it.bvid }
+            val addedNewVideo = mergedVideos.size > beforeCount
+            val offsetAdvanced = result.nextOffset.isNotBlank() && result.nextOffset != dynamicNextOffset
+            dynamicNextOffset = result.nextOffset
+            dynamicFeedHasMore = result.hasMore && offsetAdvanced && (addedNewVideo || result.videos.isNotEmpty())
+            if (!followingsAuthoritative) {
+                dynamicHasMore = dynamicFeedHasMore
+            }
+            mutableState.value = mutableState.value.copy(
+                videos = mergedVideos,
+                dynamicHasMore = dynamicFeedHasMore && dynamicNextOffset.isNotBlank(),
+                loadingMoreDynamic = false,
+                nextOffset = dynamicNextOffset,
+                error = null,
+            )
+        } catch (error: Exception) {
+            mutableState.value = mutableState.value.copy(
+                loadingMoreDynamic = false,
+                error = error.message ?: "更多关注动态加载失败",
             )
         }
     }
@@ -346,6 +394,7 @@ class FollowingRepository(private val api: BilibiliApi) {
     fun clear() {
         dynamicNextPage = 2
         dynamicHasMore = false
+        dynamicFeedHasMore = false
         dynamicNextOffset = ""
         followingsNextPage = 1
         followingsHasMore = false

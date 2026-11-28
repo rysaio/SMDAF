@@ -1,5 +1,6 @@
 package com.smdaf.app.ui.components
 
+import androidx.compose.animation.AnimatedVisibilityScope
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -27,6 +28,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
+import androidx.navigation3.ui.LocalNavAnimatedContentScope
 import androidx.navigation3.ui.NavDisplay
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 
@@ -37,12 +39,17 @@ val LocalIsTopRoute = compositionLocalOf { true }
 @OptIn(ExperimentalSharedTransitionApi::class)
 val LocalSharedTransitionScope = staticCompositionLocalOf<SharedTransitionScope?> { null }
 
+/** 顶层根 `NavDisplay` 的动画可见性作用域，避免嵌套子路由覆写后阻断跨层共享元素匹配。 */
+val LocalRootNavAnimatedScope = compositionLocalOf<AnimatedVisibilityScope?> { null }
+
 internal data class IndexedNavKey(
     val depth: Int,
     val rawKey: String,
 ) {
     val contentKey: String get() = "$depth:$rawKey"
 }
+
+internal class NavEntrySlot<T>(val value: T)
 
 internal fun <T> buildIndexedNavStack(
     backStack: List<T>,
@@ -51,14 +58,20 @@ internal fun <T> buildIndexedNavStack(
     IndexedNavKey(depth = index + 1, rawKey = entryKey(item).toString())
 }
 
+internal fun <T> resolveNavEntrySlot(
+    navKey: IndexedNavKey,
+    liveEntries: Map<IndexedNavKey, NavEntrySlot<T>>,
+    fallback: NavEntrySlot<T>?,
+): NavEntrySlot<T>? = liveEntries[navKey] ?: fallback
+
 internal fun parseIndexedNavDepth(contentKey: Any?): Int? =
     contentKey?.toString()?.substringBefore(':')?.toIntOrNull()
 
 /**
  * 基于 Jetpack Navigation 3 (`NavDisplay`) + `SharedTransitionLayout` 的声明式路由宿主：
  * - 由官方 `NavDisplay` 统一接管返回栈渲染、预测返回手势与 `SaveableStateHolder` 状态保存；
- * - 顶层自动建立单一 `SharedTransitionLayout` 并向下透传 `LocalSharedTransitionScope`；
- * - 通过深度前缀索引确保同路由多层压栈时 `contentKey` 全局唯一，避免状态保存冲突。
+ * - 顶层自动建立单一 `SharedTransitionLayout` 并向下透传 `LocalSharedTransitionScope` 与 `LocalRootNavAnimatedScope`；
+ * - 支持按路由提供 `entryMetadata`（例如共享封面路由使用无横滑淡入淡出，其余页面保持视差推拉）。
  */
 @OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
@@ -67,6 +80,8 @@ fun <T> SmdafNavHost(
     entryKey: (T) -> Any,
     onPop: () -> Unit,
     modifier: Modifier = Modifier,
+    entryMetadata: (T) -> Map<String, Any> = { emptyMap() },
+    transparentContainer: (T) -> Boolean = { false },
     content: @Composable (entry: T) -> Unit,
 ) {
     if (backStack.isEmpty()) return
@@ -79,6 +94,8 @@ fun <T> SmdafNavHost(
                     backStack = backStack,
                     entryKey = entryKey,
                     onPop = onPop,
+                    entryMetadata = entryMetadata,
+                    transparentContainer = transparentContainer,
                     modifier = Modifier.fillMaxSize(),
                     content = content,
                 )
@@ -89,6 +106,8 @@ fun <T> SmdafNavHost(
             backStack = backStack,
             entryKey = entryKey,
             onPop = onPop,
+            entryMetadata = entryMetadata,
+            transparentContainer = transparentContainer,
             modifier = modifier,
             content = content,
         )
@@ -100,16 +119,19 @@ private fun <T> SmdafNavDisplayContent(
     backStack: List<T>,
     entryKey: (T) -> Any,
     onPop: () -> Unit,
+    entryMetadata: (T) -> Map<String, Any>,
+    transparentContainer: (T) -> Boolean,
     modifier: Modifier = Modifier,
     content: @Composable (entry: T) -> Unit,
 ) {
     val isParentTop = LocalIsTopRoute.current
+    val existingRootAnimatedScope = LocalRootNavAnimatedScope.current
     val motion = LocalSmdafDesignTokens.current.motion
     val backgroundColor = MaterialTheme.colorScheme.background
 
     val keyedStack = remember(backStack) { buildIndexedNavStack(backStack, entryKey) }
     val liveEntriesByKey = remember(backStack, keyedStack) {
-        keyedStack.zip(backStack).toMap()
+        keyedStack.zip(backStack) { key, entry -> key to NavEntrySlot(entry) }.toMap()
     }
     val latestLiveEntries by rememberUpdatedState(liveEntriesByKey)
     val latestTopKey by rememberUpdatedState(keyedStack.last())
@@ -154,20 +176,31 @@ private fun <T> SmdafNavDisplayContent(
         popTransitionSpec = { popTransform() },
         predictivePopTransitionSpec = { _ -> popTransform() },
         entryProvider = { navKey ->
-            val fallbackEntry = latestLiveEntries[navKey]
+            val fallbackSlot = latestLiveEntries[navKey]
+            val metadata = if (fallbackSlot != null) entryMetadata(fallbackSlot.value) else emptyMap()
             NavEntry(
                 key = navKey,
                 contentKey = navKey.contentKey,
+                metadata = metadata,
             ) {
-                val resolvedEntry = latestLiveEntries[navKey] ?: fallbackEntry ?: return@NavEntry
+                val resolvedSlot = resolveNavEntrySlot(
+                    navKey = navKey,
+                    liveEntries = latestLiveEntries,
+                    fallback = fallbackSlot,
+                ) ?: return@NavEntry
                 val isTopLayer = navKey == latestTopKey
+                val rootAnimatedScope = existingRootAnimatedScope ?: LocalNavAnimatedContentScope.current
+                val isTransparent = transparentContainer(resolvedSlot.value)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(backgroundColor),
+                        .then(if (isTransparent) Modifier else Modifier.background(backgroundColor)),
                 ) {
-                    CompositionLocalProvider(LocalIsTopRoute provides (latestIsParentTop && isTopLayer)) {
-                        content(resolvedEntry)
+                    CompositionLocalProvider(
+                        LocalIsTopRoute provides (latestIsParentTop && isTopLayer),
+                        LocalRootNavAnimatedScope provides rootAnimatedScope,
+                    ) {
+                        content(resolvedSlot.value)
                     }
                 }
             }

@@ -86,6 +86,7 @@ dependencies {
     implementation(libs.androidx.navigation3.ui)
     implementation(libs.compose.shimmer)
     implementation(libs.lucide.icons)
+    implementation(libs.flinger)
     debugImplementation(libs.compose.ui.tooling)
 
     implementation(libs.okhttp)

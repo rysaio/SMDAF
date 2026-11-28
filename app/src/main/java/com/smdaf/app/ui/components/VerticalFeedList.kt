@@ -1,5 +1,6 @@
 package com.smdaf.app.ui.components
 
+import androidx.compose.foundation.gestures.FlingBehavior
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -16,6 +17,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import io.iamjosephmj.flinger.behaviours.FlingPresets
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 
@@ -52,6 +54,7 @@ fun SmdafVerticalFeedList(
     loadMoreEnabled: Boolean = false,
     loadMoreBuffer: Int = 4,
     onLoadMore: (() -> Unit)? = null,
+    flingBehavior: FlingBehavior = FlingPresets.smoothCurve(),
     content: LazyListScope.() -> Unit,
 ) {
     if (onLoadMore != null) {
@@ -85,6 +88,7 @@ fun SmdafVerticalFeedList(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = contentPadding,
                 verticalArrangement = verticalArrangement,
+                flingBehavior = flingBehavior,
                 content = content,
             )
         }
@@ -94,6 +98,7 @@ fun SmdafVerticalFeedList(
             modifier = modifier,
             contentPadding = contentPadding,
             verticalArrangement = verticalArrangement,
+            flingBehavior = flingBehavior,
             content = content,
         )
     }

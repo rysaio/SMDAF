@@ -5,10 +5,12 @@ import com.smdaf.app.feature.home.StripRevealMode
 import com.smdaf.app.feature.home.computeStripRevealAction
 import com.smdaf.app.ui.components.PagerSwitchAction
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
+import com.smdaf.app.ui.components.formatYouTubeVideoMeta
 import com.smdaf.app.ui.components.resolvePagerSwitchAction
 import com.smdaf.app.ui.components.shouldTriggerFeedLoadMore
 import com.smdaf.app.ui.designsystem.SmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.theme.SmdafTypography
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -131,6 +133,9 @@ class UiCoreTest {
             SmdafIcons.Star,
             SmdafIcons.ThumbUp,
             SmdafIcons.ShieldCheck,
+            SmdafIcons.MoreHorizontal,
+            SmdafIcons.Minimize,
+            SmdafIcons.Copy,
         )
         icons.forEach { icon ->
             assertTrue("Icon ${icon.name} should have positive defaultWidth", icon.defaultWidth.value > 0f)
@@ -213,5 +218,17 @@ class UiCoreTest {
             StripRevealMode.ANIMATE_TO_ITEM,
             computeStripRevealAction(itemOffset = null, itemSize = 0, viewportStart = 0, viewportEnd = 1000).mode,
         )
+    }
+
+    @Test
+    fun `formats youtube video meta cleanly and exposes tightened typography`() {
+        assertEquals("UP甲 · ▷1.2万", formatYouTubeVideoMeta("UP甲", 12_000L, 0L))
+        assertEquals("UP甲", formatYouTubeVideoMeta("UP甲", 0L, 0L))
+        assertTrue(
+            formatYouTubeVideoMeta("UP甲", 500L, 1_700_000_000L).startsWith("UP甲 · ▷500 · "),
+        )
+        assertEquals(15f, SmdafTypography.titleMedium.fontSize.value, 0.01f)
+        assertEquals(19.5f, SmdafTypography.titleMedium.lineHeight.value, 0.01f)
+        assertEquals(18.5f, SmdafTypography.titleLarge.fontSize.value, 0.01f)
     }
 }

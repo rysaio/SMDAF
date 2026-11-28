@@ -243,7 +243,7 @@ private fun ActionPill(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun FavoriteCategorySheet(
+fun FavoriteCategorySheet(
     currentCategory: String,
     categories: List<String>,
     onSelectCategory: (String) -> Unit,
