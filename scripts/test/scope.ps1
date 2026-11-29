@@ -6,7 +6,7 @@ param(
     [switch]$Lint,
     [switch]$Apk,
     [switch]$SkipTests,
-    [switch]$Online,
+    [switch]$Offline,
     [switch]$List,
     [string]$GradlePath,
     [string[]]$GradleArguments = @()
@@ -144,7 +144,7 @@ if (-not $SkipTests) {
     Write-Error '使用 -SkipTests 时请至少指定 -Compile、-Lint 或 -Apk 之一。'
 }
 $buildArguments.Add('--console=plain')
-if (-not $Online) {
+if ($Offline) {
     $buildArguments.Add('--offline')
 }
 foreach ($extra in $GradleArguments) {

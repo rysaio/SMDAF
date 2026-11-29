@@ -1,7 +1,7 @@
 # SMDAF 仓库模块入口地图
 
 > 本文件为代码定位唯一索引。修改功能前先按模块找到对应入口文件，避免全仓通读。  
-> 单 Gradle 模块 `:app`（见 [ADR-0005](docs/adr/0005-single-gradle-module-with-package-boundaries.md)），包边界由 `AgentBoundaryTest` 守卫。
+> 单 Gradle 模块 `:app`（见 [ADR-0005](docs/adr/0005-single-gradle-module-with-package-boundaries.md)。
 
 ## 1. 应用装配与导航
 
@@ -46,26 +46,12 @@
 - **架构守卫（`boundary`）**：`AgentBoundaryTest`。
 - **休眠 Agent（`agent`）**：[AgentGateway.kt](app/src/main/java/com/smdaf/app/agent/gateway/AgentGateway.kt)、[AgentToolProvider.kt](app/src/main/java/com/smdaf/app/agent/tools/AgentToolProvider.kt)、[integrations/agent-bridge](integrations/agent-bridge/README.md) · `AgentGatewayTest`。
 
-## 5. 按需构建与空间流程
+## 5.本地存储与缓存位置：
 
-> 日常小修与连续 Debug **不自动触发编译/打包/推送**，改动先留本地攒批，待阶段汇总或装机验收时再统一执行对应命令。
+- 结构化片库与预留持久化表：`app/src/main/java/com/smdaf/app/data/local/`（Room 数据库 `SmdafDatabase`，业务层经接口解耦以支持 JVM 单测）
+- 标量偏好：`core/settings/SettingsStore.kt` 与 `data/recommend/PreferenceProfileStore.kt`（Preferences DataStore，配置损坏恢复）
+- 敏感密钥：`core/security/SecretVault.kt`（Android Keystore AES-GCM）
+- 内存与磁盘缓存：`data/bilibili/TtlLruCache.kt`（有界 TTL/LRU）、`SmdafApplication.kt`（Coil 图片缓存）、`feature/video/player/MediaCache.kt`（Media3 音视频缓存）
 
-```powershell
-# 0. 查看全部可选工作空间 Scope（新任务模型只需关注自己所属 Scope）
-.\scripts\test\scope.ps1 -List
 
-# 1. 按需轻量单测（默认离线，仅运行本 Scope JVM 单测，不跑 Lint / APK）
-.\scripts\test\scope.ps1 video
-
-# 2. 攒批收尾或装机出包（按需组合 -Apk / -Lint / -SkipTests）
-.\scripts\test\scope.ps1 home,ui -Apk -SkipTests
-.\scripts\test\scope.ps1 video,settings,boundary -Lint -Apk
-
-# 3. 发布 / 全量回归验证（全量 JVM + Lint + Debug/Release + Python 桥接测试）
-.\scripts\test\check.ps1 -Offline
-
-# 4. 本机可视化 Android 16 模拟器验收
-.\scripts\test\open-gui-emulator.ps1
-```
-
-> **空间边界**：临时脚本/日志放入 `.tmp/`；APK 产物归档在 `artifacts/`；模拟器验收结论写入 `docs/delivery/stages/`；不在根目录或源码目录堆放零散测试与临时文件。
+> **空间边界**：临时脚本/日志放入 `.tmp/`；APK 产物归档在 `artifacts/`；不在根目录或源码目录堆放零散测试与临时文件。

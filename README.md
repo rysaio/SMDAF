@@ -37,37 +37,13 @@ Android SDK 由项目 `local.properties` 指定：
 sdk.dir=<Android SDK 目录>
 ```
 
-### 依赖与按需构建
+### 依赖与按需测试
 
-依赖版本集中声明在 `gradle/libs.versions.toml`（单模块 `:app`，Room + KSP Schema 导出至 `app/schemas/`）。本地存储与缓存位置：
-
-- 结构化片库与预留持久化表：`app/src/main/java/com/smdaf/app/data/local/`（Room 数据库 `SmdafDatabase`，业务层经接口解耦以支持 JVM 单测）
-- 标量偏好：`core/settings/SettingsStore.kt` 与 `data/recommend/PreferenceProfileStore.kt`（Preferences DataStore，配置损坏恢复）
-- 敏感密钥：`core/security/SecretVault.kt`（Android Keystore AES-GCM）
-- 内存与磁盘缓存：`data/bilibili/TtlLruCache.kt`（有界 TTL/LRU）、`SmdafApplication.kt`（Coil 图片缓存）、`feature/video/player/MediaCache.kt`（Media3 音视频缓存）
-
-日常构建默认离线执行（仅新增或变更依赖时加 `-Online` 或省略 `-Offline` 拉取缓存一次）：
-
-```powershell
-# 查看单域工作空间（Scope）并跑定向 JVM 单测
-.\scripts\test\scope.ps1 -List
-.\scripts\test\scope.ps1 <scope>
-
-# 攒批收尾或装机出包（按需加 -Lint / boundary / -SkipTests / -Online）
-.\scripts\test\scope.ps1 <s1,s2> -Apk
-
-# 发版与全量回归（JVM 测试、Lint、Debug/Release 构建和 Python 适配器测试）
-.\scripts\test\check.ps1 -Offline
-```
-
-单独构建也可直接使用根 Gradle Wrapper：
-
-```powershell
-.\gradlew.bat :app:assembleDebug --offline --console=plain
-```
+依赖版本集中声明在 `gradle/libs.versions.toml`（单模块 `:app`，Room + KSP Schema 导出至 `app/schemas/`）。
 
 Debug APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。
-本机 Gradle 路径、设备记录和产物归档参数见 [脚本说明](scripts/README.md)。
+
+具体gradle测试、构建、编译命令约定，本机 Gradle 路径、设备记录和产物归档参数见 [脚本说明](scripts/README.md)。
 
 ## 项目布局
 
@@ -96,12 +72,9 @@ Agent 代码仅作为隔离的休眠实现保留，不属于当前生产功能�
 ## 文档
 
 文档入口与规格、任务、测试、工程标准见 [docs/README.md](docs/README.md)。
-
-当前工作区修复版：`0.1.0-alpha.2`，安装包与模拟器记录见
-[播放修复验证](docs/delivery/stages/playback-fix/verification.md)。
-已归档基线为 `0.1.0-alpha.1`。版本记录见 [CHANGELOG.md](CHANGELOG.md)，
-归档步骤见 [版本流程](docs/delivery/version-workflow.md)，设备测试见
-[Android 16 模拟器验证](docs/delivery/emulator-validation.md)。（不管）
+版本记录见 [CHANGELOG.md](CHANGELOG.md)，
+归档步骤见 [版本流程](docs/delivery/version-workflow.md)。
+领域语言见[GLOSSARY.md](GLOSSARY.md)
 
 ## 限制
 

@@ -13,22 +13,31 @@ JDK、SDK 和依赖准备见根 [README](../README.md)。
 
 ## 验证
 
-日常小修不自动触发构建，待多轮改动累积或需要出包时按需运行（默认离线，无需运行全仓测试）：
+日常小修运行单测，构建apk包按需运行（默认在线无需运行全仓测试）：
 
 ```powershell
+# 0. 查看全部可选工作空间 Scope（新任务模型只需关注自己所属 Scope）
 .\scripts\test\scope.ps1 -List
+
+# 1. 按需轻量单测（默认离线，仅运行本 Scope JVM 单测，不跑 Lint / APK）
 .\scripts\test\scope.ps1 video
+
+# 2. 攒批收尾或装机出包（按需组合 -Apk / -Lint / -SkipTests）
 .\scripts\test\scope.ps1 home,ui -Apk -SkipTests
-.\scripts\test\scope.ps1 home,ui -Lint -Apk
+.\scripts\test\scope.ps1 video,settings,boundary -Lint -Apk
+
+# 3. 发布 / 全量回归验证（全量 JVM + Lint + Debug/Release + Python 桥接测试）
+.\scripts\test\check.ps1 
+
 ```
 
 在仓库根执行完整验证：
 
 ```powershell
-.\scripts\test\check.ps1 -Offline
+.\scripts\test\check.ps1 
 ```
 
-首次准备依赖时省略 `-Offline`。Wrapper 分发尚未缓存时，可显式指定已安装的同版本 Gradle：
+无依赖更新时加 `-Offline`。Wrapper 分发尚未缓存时，可显式指定已安装的同版本 Gradle：
 
 ```powershell
 .\scripts\test\check.ps1 -Offline -GradlePath .\tools\gradle-8.13\bin\gradle.bat `
@@ -42,21 +51,6 @@ JDK、SDK 和依赖准备见根 [README](../README.md)。
 .\gradlew.bat :app:assembleDebug --offline
 python -m unittest discover -s integrations/agent-bridge/tests -p 'test_*.py' -v
 ```
-
-## Android 16 模拟器记录
-
-`WorkPackage` 对应交付阶段目录，测试目标为 Android 16（API 36）模拟器。
-`RunName` 默认包含日期和时间，已有记录保留。
-
-```powershell
-.\scripts\test\emulator.ps1 -Serial emulator-5554 `
-  -WorkPackage alpha1 -Install
-```
-
-可通过 `-AdbPath` 和 `-ApkPath` 指定本机工具与 APK。默认使用
-`tools/android-sdk/platform-tools/adb.exe`（缺省时查找 PATH）和 Debug 构建输出。
-脚本保留应用数据，仅自动确认安装与启动；人工用例见 [设备流程](../docs/delivery/emulator-validation.md)。
-原始记录目录由 Git 忽略，脱敏结论写入所属阶段的 Markdown。
 
 ## 产物归档
 
