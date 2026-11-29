@@ -9,7 +9,6 @@
 - [架构总览与数据流](architecture/overview.md)
 - [当前状态](delivery/status.md)
 - [测试与验收标准](delivery/test-and-acceptance.md)
-- [Android 16 模拟器验证](delivery/emulator-validation.md)
 - [版本流程](delivery/version-workflow.md)
 
 ## 产品与设计
@@ -58,6 +57,5 @@
 - 规格使用可观察的用户行为表达；类名、状态容器和依赖方向留在架构文档。
 - 工作包记录范围、依赖、验证方式与状态；同一事实通过链接引用。
 - 当前状态引用最近一次验证；历史命令和结果留在所属阶段。
-- JVM 测试优先覆盖业务行为、状态与风险边界；设备记录包含版本、日期、设备/API、网络条件和脱敏结论。
-- 阶段原始证据放在 `delivery/stages/<stage>/evidence/<run>/` 并保持 Git 忽略；可审阅结论写入阶段 Markdown。
+- JVM 测试优先覆盖业务行为、状态与风险边界。
 - 发布前更新当前状态、版本记录和已知限制；调研结论附来源与日期。

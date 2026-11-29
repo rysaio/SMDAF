@@ -34,6 +34,12 @@ internal class TtlLruCache<K : Any, V : Any>(
     }
 
     @Synchronized
+    fun take(key: K): V? {
+        val entry = store.remove(key) ?: return null
+        return if (entry.expiresAtMs <= nowMs()) null else entry.value
+    }
+
+    @Synchronized
     fun remove(key: K) {
         store.remove(key)
     }

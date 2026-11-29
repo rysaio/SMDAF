@@ -90,7 +90,7 @@ internal class DoubleTapTracker(
 }
 
 /**
- * 根页与关注页共享的上下栏滚动联动与底栏双击刷新状态。
+ * 根页与关注页共享的上下栏显隐和主页键回顶刷新状态。
  */
 @Stable
 class FeedChromeState {
@@ -101,6 +101,9 @@ class FeedChromeState {
         private set
 
     var bottomRefreshNonce: Int by mutableIntStateOf(0)
+        private set
+
+    var bottomBarReturnRevealNonce: Int by mutableIntStateOf(0)
         private set
 
     private var accumulatedDeltaPx: Float by mutableFloatStateOf(0f)
@@ -130,6 +133,13 @@ class FeedChromeState {
     fun showBottomBar() {
         bottomBarVisible = true
         accumulatedDeltaPx = 0f
+    }
+
+    /** 回到最外层首页时确保底栏可见并触发一次自底部均匀滑出，表明已处于顶层页面。 */
+    fun revealBottomBarFromReturn() {
+        bottomBarVisible = true
+        accumulatedDeltaPx = 0f
+        bottomBarReturnRevealNonce += 1
     }
 
     fun requestCurrentTabRefresh() {

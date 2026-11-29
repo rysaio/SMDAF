@@ -5,6 +5,7 @@ import androidx.core.net.toUri
 import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
@@ -89,12 +90,17 @@ internal class PlaybackMediaSource(
     }
     private val progressive = ProgressiveMediaSource.Factory(data).setLoadErrorHandlingPolicy(policy)
 
-    fun create(excludedVideoMimeTypes: Set<String>): MediaSource = when (source) {
+    fun create(
+        excludedVideoMimeTypes: Set<String>,
+        mediaMetadata: MediaMetadata = MediaMetadata.EMPTY,
+    ): MediaSource = when (source) {
         is PlaybackSource.Progressive -> {
-            if (source.parts.size == 1) file(source.parts.first().urls.first())
-            else ConcatenatingMediaSource2.Builder().apply {
-                source.parts.forEach { add(file(it.urls.first()), it.durationMs) }
-            }.build()
+            if (source.parts.size == 1) file(source.parts.first().urls.first(), mediaMetadata)
+            else ConcatenatingMediaSource2.Builder()
+                .setMediaItem(MediaItem.Builder().setMediaMetadata(mediaMetadata).build())
+                .apply {
+                    source.parts.forEach { add(file(it.urls.first()), it.durationMs) }
+                }.build()
         }
         is PlaybackSource.Dash -> {
             val videos = source.video.filter { it.videoMimeType !in excludedVideoMimeTypes }
@@ -107,16 +113,23 @@ internal class PlaybackMediaSource(
                     unset, source.durationMs, 0, false, unset, unset, unset, unset,
                     null, null, null, listOf(period), emptyList(),
                 )
-                DashMediaSource.Factory(data).setLoadErrorHandlingPolicy(policy).createMediaSource(manifest)
+                DashMediaSource.Factory(data)
+                    .setLoadErrorHandlingPolicy(policy)
+                    .createMediaSource(manifest, MediaItem.Builder().setMediaMetadata(mediaMetadata).build())
             } else {
-                val video = file(videos.compatibleVideo().urls.first())
+                val video = file(videos.compatibleVideo().urls.first(), mediaMetadata)
                 val audio = source.audio.maxByOrNull { it.bandwidth }
                 if (audio == null) video else MergingMediaSource(video, file(audio.urls.first()))
             }
         }
     }
 
-    private fun file(url: String) = progressive.createMediaSource(MediaItem.fromUri(url))
+    private fun file(
+        url: String,
+        mediaMetadata: MediaMetadata = MediaMetadata.EMPTY,
+    ) = progressive.createMediaSource(
+        MediaItem.Builder().setUri(url).setMediaMetadata(mediaMetadata).build(),
+    )
 
     private fun adaptationSet(type: Int, tracks: List<PlaybackTrack>): AdaptationSet? {
         val representations = tracks.mapIndexedNotNull { index, track ->

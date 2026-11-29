@@ -1,5 +1,11 @@
 package com.smdaf.app.feature.search
 
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.platform.LocalDensity
+import com.smdaf.app.ui.components.LocalIsTopRoute
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.tween
@@ -66,6 +72,7 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
 fun SearchScreen(
+    onBack: () -> Unit,
     viewModel: SearchViewModel,
     contentPadding: PaddingValues,
     onOpenSearchResults: (String) -> Unit = {},
@@ -122,6 +129,7 @@ fun SearchScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .swipeLeftToReturn(onBack)
             .verticalScroll(scrollState)
             .padding(
                 start = tokens.spacing.pageHorizontal + 2.dp,
@@ -480,4 +488,18 @@ internal fun authorMid(input: String): Long? {
     } else {
         null
     }
+}
+
+
+@Composable
+private fun Modifier.swipeLeftToReturn(onBack: () -> Unit): Modifier {
+    val threshold = with(LocalDensity.current) { 64.dp.toPx() }
+    var distance by remember { mutableFloatStateOf(0f) }
+    return draggable(
+        orientation = Orientation.Horizontal,
+        state = rememberDraggableState { distance += it },
+        enabled = LocalIsTopRoute.current,
+        onDragStarted = { distance = 0f },
+        onDragStopped = { if (distance <= -threshold) onBack() },
+    )
 }

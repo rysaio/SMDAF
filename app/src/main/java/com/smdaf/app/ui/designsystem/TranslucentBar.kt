@@ -6,6 +6,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
@@ -34,6 +35,7 @@ private val LightTranslucentBase = Color(0xFFFAFAFC)
 fun Modifier.smdafTranslucentBar(
     hazeState: HazeState? = LocalFeedHazeState.current,
     blurRadius: Dp = 22.dp,
+    mask: Brush? = null,
 ): Modifier {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val baseColor = if (isDark) DarkTranslucentBase else LightTranslucentBase
@@ -49,5 +51,5 @@ fun Modifier.smdafTranslucentBar(
             fallbackTint = HazeTint(color = baseColor.copy(alpha = if (isDark) 0.92f else 0.94f)),
         )
     }
-    return this.hazeEffect(state = hazeState, style = style)
+    return this.hazeEffect(state = hazeState, style = style) { this.mask = mask }
 }

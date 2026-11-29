@@ -6,7 +6,7 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import kotlinx.coroutines.flow.Flow
 
-/** 预留 DAO：视频断点续播进度存取与裁剪。 */
+/** 视频断点续播进度存取与裁剪。 */
 @Dao
 interface PlaybackProgressDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)

@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -19,6 +20,9 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import com.smdaf.app.data.bilibili.PlaybackSource
+
+internal fun playOnSourceLoad(sameVideo: Boolean, playWhenReady: Boolean, autoPlay: Boolean): Boolean =
+    if (sameVideo) playWhenReady else autoPlay
 
 @OptIn(UnstableApi::class)
 internal class PlaybackSession(
@@ -40,10 +44,18 @@ internal class PlaybackSession(
                 .setPrioritizeTimeOverSizeThresholds(true)
                 .build(),
         )
-        .setAudioAttributes(AudioAttributes.DEFAULT, true)
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(C.USAGE_MEDIA)
+                .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
+                .build(),
+            true,
+        )
         .setSeekBackIncrementMs(10_000)
         .setSeekForwardIncrementMs(10_000)
         .setHandleAudioBecomingNoisy(true)
+        // 播放期间持有 CPU 与 Wi-Fi 锁，熄屏后台播放不因休眠断流
+        .setWakeMode(C.WAKE_MODE_NETWORK)
         .build().also { it.addListener(this) }
 
     var failure by mutableStateOf<String?>(null)
@@ -54,17 +66,14 @@ internal class PlaybackSession(
         private set
     var hasRenderedFirstFrame by mutableStateOf(false)
         private set
-    var isActivelyShowingVideo by mutableStateOf(false)
-        private set
-    var isPlayingState by mutableStateOf(false)
-        private set
-    var playWhenReadyState by mutableStateOf(false)
+    var hasStartedPlayback by mutableStateOf(false)
         private set
     var allowBackgroundPlayback: Boolean = false
     var onExpiredUrlRefresh: (() -> Unit)? = null
     var onPlaybackEnded: (() -> Unit)? = null
 
     private var source: PlaybackSource? = null
+    private var currentMetadata: MediaMetadata = MediaMetadata.EMPTY
     private lateinit var media: PlaybackMediaSource
     private val excludedCodecs = mutableSetOf<String>()
     private var resumeOnStart = false
@@ -76,38 +85,44 @@ internal class PlaybackSession(
 
     fun open(
         source: PlaybackSource,
-        resetPosition: Boolean = false,
+        startPositionMs: Long = player.currentPosition,
         autoPlay: Boolean = false,
+        mediaMetadata: MediaMetadata = MediaMetadata.EMPTY,
     ) {
         this.source = source
+        currentMetadata = mediaMetadata
         media = PlaybackMediaSource(source, runtime)
         excludedCodecs.clear()
         failure = null
         hasRenderedFirstFrame = false
-        isActivelyShowingVideo = false
+        hasStartedPlayback = hasStartedPlayback || autoPlay
         endedNotified = false
         player.playWhenReady = autoPlay
-        playWhenReadyState = autoPlay
-        prepareAtCurrentPosition(resetPosition = resetPosition)
+        prepareAtCurrentPosition(startPositionMs)
+    }
+
+    fun updateMediaMetadata(metadata: MediaMetadata) {
+        if (currentMetadata == metadata) return
+        currentMetadata = metadata
+        if (player.mediaItemCount == 0) return
+        val index = player.currentMediaItemIndex
+        val current = player.getMediaItemAt(index)
+        val updated = current.buildUpon().setMediaMetadata(metadata).build()
+        if (updated != current) {
+            player.replaceMediaItem(index, updated)
+        }
     }
 
     override fun onRenderedFirstFrame() {
         hasRenderedFirstFrame = true
         expiredRefreshAttempted = false
-        refreshShowingVideoState()
-    }
-
-    override fun onIsPlayingChanged(isPlaying: Boolean) {
-        isPlayingState = isPlaying
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-        playWhenReadyState = playWhenReady
-        refreshShowingVideoState()
+        if (playWhenReady && source != null) hasStartedPlayback = true
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
-        refreshShowingVideoState()
         if (playbackState == Player.STATE_ENDED &&
             player.repeatMode != Player.REPEAT_MODE_ONE &&
             !endedNotified
@@ -119,13 +134,6 @@ internal class PlaybackSession(
         }
     }
 
-    private fun refreshShowingVideoState() {
-        val isEnded = player.playbackState == Player.STATE_ENDED
-        isActivelyShowingVideo = hasRenderedFirstFrame &&
-            !isEnded &&
-            (player.playWhenReady || isActivelyShowingVideo)
-    }
-
     fun setSingleLoop(enabled: Boolean) {
         val target = if (enabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
         if (player.repeatMode != target) {
@@ -133,9 +141,8 @@ internal class PlaybackSession(
         }
     }
 
-    private fun prepareAtCurrentPosition(resetPosition: Boolean = false) {
-        val position = if (resetPosition) 0L else player.currentPosition
-        player.setMediaSource(media.create(excludedCodecs), position)
+    private fun prepareAtCurrentPosition(position: Long = player.currentPosition) {
+        player.setMediaSource(media.create(excludedCodecs, currentMetadata), position)
         player.prepare()
     }
 
@@ -223,16 +230,13 @@ internal class PlaybackSession(
         expiredRefreshAttempted = false
         endedNotified = false
         source = null
+        currentMetadata = MediaMetadata.EMPTY
         excludedCodecs.clear()
         failure = null
         qualities = emptyList()
         preferredQuality = null
         hasRenderedFirstFrame = false
-        isActivelyShowingVideo = false
-        isPlayingState = false
-        playWhenReadyState = false
-        onExpiredUrlRefresh = null
-        onPlaybackEnded = null
+        hasStartedPlayback = false
         player.stop()
         player.clearMediaItems()
     }

@@ -42,6 +42,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -131,60 +132,59 @@ fun FollowingScreen(
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
     onLogin: () -> Unit,
-    @Suppress("UNUSED_PARAMETER") onSettings: () -> Unit = {},
+    onOpenAllSubscriptions: () -> Unit,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var allSubscriptionsVisible by remember { mutableStateOf(false) }
+    FollowingScreenContent(
+        state = state,
+        contentPadding = contentPadding,
+        chromeState = chromeState,
+        onRefresh = viewModel::refresh,
+        onRefreshAuthor = viewModel::refreshAuthor,
+        onRefreshCurrentSection = viewModel::refreshCurrentSection,
+        onSelectAuthor = viewModel::selectAuthor,
+        onLoadMoreFollowing = viewModel::loadMoreFollowing,
+        onLoadMoreDynamicFeed = viewModel::loadMoreDynamicFeed,
+        onLoadMoreAuthorVideos = viewModel::loadMoreAuthorVideos,
+        onOpenVideo = onOpenVideo,
+        onOpenAuthor = onOpenAuthor,
+        onOpenAllSubscriptions = onOpenAllSubscriptions,
+        onLogin = onLogin,
+    )
+}
+
+@Composable
+internal fun AllSubscriptionsEntry(
+    viewModel: HomeViewModel,
+    contentPadding: PaddingValues,
+    onBack: () -> Unit,
+    onOpenAuthor: (Long, String, String) -> Unit,
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
     var groupSheetVisible by remember { mutableStateOf(false) }
     var editingGroupId by remember { mutableStateOf<Long?>(null) }
 
-    LaunchedEffect(allSubscriptionsVisible) {
-        if (allSubscriptionsVisible) {
-            chromeState?.showBottomBar()
-        }
-    }
-
-    Box(modifier = Modifier.fillMaxSize()) {
-        FollowingScreenContent(
-            state = state,
-            contentPadding = contentPadding,
-            chromeState = chromeState,
-            onRefresh = viewModel::refresh,
-            onRefreshAuthor = viewModel::refreshAuthor,
-            onRefreshCurrentSection = viewModel::refreshCurrentSection,
-            onSelectAuthor = viewModel::selectAuthor,
-            onLoadMoreFollowing = viewModel::loadMoreFollowing,
-            onLoadMoreDynamicFeed = viewModel::loadMoreDynamicFeed,
-            onLoadMoreAuthorVideos = viewModel::loadMoreAuthorVideos,
-            onOpenVideo = onOpenVideo,
-            onOpenAuthor = onOpenAuthor,
-            onOpenAllSubscriptions = { allSubscriptionsVisible = true },
-            onLogin = onLogin,
-        )
-
-        AllSubscriptionsOverlay(
-            visible = allSubscriptionsVisible,
-            creators = state.allKnownCreators,
-            groups = state.creatorGroups,
-            unfollowedMids = state.unfollowedCreatorMids,
-            followBusyMids = state.followBusyMids,
-            followActionError = state.followActionError,
-            followingHasMore = state.followingHasMore,
-            loadingMoreFollowing = state.loadingMoreFollowing,
-            bottomPadding = contentPadding.calculateBottomPadding(),
-            onDismiss = { allSubscriptionsVisible = false },
-            onOpenAuthor = onOpenAuthor,
-            onToggleFollow = viewModel::toggleCreatorFollow,
-            onClearFollowError = viewModel::clearFollowActionError,
-            onOpenGroupManager = { targetGroupId ->
-                editingGroupId = targetGroupId
-                groupSheetVisible = true
-            },
-            onCreateGroup = { name -> viewModel.createCreatorGroup(name) },
-            onToggleGroupMember = viewModel::toggleCreatorGroupMember,
-            onLoadMoreFollowing = viewModel::loadMoreFollowing,
-        )
-    }
+    AllSubscriptionsPanel(
+        creators = state.allKnownCreators,
+        groups = state.creatorGroups,
+        unfollowedMids = state.unfollowedCreatorMids,
+        followBusyMids = state.followBusyMids,
+        followActionError = state.followActionError,
+        followingHasMore = state.followingHasMore,
+        loadingMoreFollowing = state.loadingMoreFollowing,
+        bottomPadding = contentPadding.calculateBottomPadding(),
+        onDismiss = onBack,
+        onOpenAuthor = onOpenAuthor,
+        onToggleFollow = viewModel::toggleCreatorFollow,
+        onClearFollowError = viewModel::clearFollowActionError,
+        onOpenGroupManager = { targetGroupId ->
+            editingGroupId = targetGroupId
+            groupSheetVisible = true
+        },
+        onCreateGroup = { name -> viewModel.createCreatorGroup(name) },
+        onToggleGroupMember = viewModel::toggleCreatorGroupMember,
+        onLoadMoreFollowing = viewModel::loadMoreFollowing,
+    )
 
     if (groupSheetVisible) {
         CreatorGroupSheet(
@@ -336,7 +336,7 @@ private fun HomeFeedContent(
         }
     }
     var scrollToTopKey by remember { mutableStateOf("") }
-    var scrollToTopNonce by remember { mutableIntStateOf(0) }
+    var scrollToTopNonce by rememberSaveable { mutableIntStateOf(0) }
     var lastHandledBottomNonce by remember { mutableIntStateOf(chromeState?.bottomRefreshNonce ?: 0) }
 
     val triggerScrollToTopAndRefresh: (FollowingAuthorSection?) -> Unit = { target ->
@@ -355,7 +355,7 @@ private fun HomeFeedContent(
         }
     }
 
-    // 响应底栏双击：在当前选项内回顶并刷新
+    // 主页键重选时回顶并刷新当前列表。
     val currentBottomNonce = chromeState?.bottomRefreshNonce ?: 0
     LaunchedEffect(currentBottomNonce) {
         if (currentBottomNonce > lastHandledBottomNonce) {
@@ -390,7 +390,13 @@ private fun HomeFeedContent(
         .asPaddingValues()
         .calculateTopPadding()
     val expandedTopOverlayHeight = if (showAuthorStrip) statusTopInset + TOP_STRIP_EXPANDED_HEIGHT else statusTopInset
+    val feedTopPadding = if (showAuthorStrip) expandedTopOverlayHeight + TOP_STRIP_CONTENT_GAP else expandedTopOverlayHeight
     val bottomPadding = contentPadding.calculateBottomPadding() + 18.dp
+    // 越过首个视频顶部后，复用上下栏共享的回滑显隐信号在隐藏与紧凑弹出之间切换
+    val topStripMode = resolveTopStripMode(
+        pastFirstVideo = topBarCollapsed,
+        revealed = chromeState?.bottomBarVisible ?: true,
+    )
 
     Box(
         modifier = Modifier
@@ -402,6 +408,7 @@ private fun HomeFeedContent(
             modifier = Modifier
                 .fillMaxSize()
                 .hazeSource(state = topBarHazeState)
+                .background(MaterialTheme.colorScheme.background)
                 .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Horizontal)),
         ) {
             when {
@@ -506,7 +513,7 @@ private fun HomeFeedContent(
                                 isActivePage = isTargetActive,
                                 homeError = state.error,
                                 isRefreshing = state.refreshing && state.authorSections.isNotEmpty(),
-                                topPadding = expandedTopOverlayHeight,
+                                topPadding = feedTopPadding,
                                 refreshIndicatorTopPadding = expandedTopOverlayHeight,
                                 bottomPadding = bottomPadding,
                                 chromeState = chromeState,
@@ -542,14 +549,13 @@ private fun HomeFeedContent(
                 selectedKey = activeAuthorKey,
                 listState = authorRowState,
                 loadingMore = state.loadingMoreFollowing,
-                collapsed = topBarCollapsed,
+                mode = topStripMode,
                 hazeState = topBarHazeState,
                 onSelect = { section ->
                     chromeState?.showBottomBar()
                     onSelectAuthor(section.sectionKey)
                 },
-                onDoubleTapSection = { section -> triggerScrollToTopAndRefresh(section) },
-                onDoubleTapEmpty = { triggerScrollToTopAndRefresh(activeAuthor) },
+                onScrollToTop = { section -> triggerScrollToTopAndRefresh(section) },
                 onOpenAllSubscriptions = onOpenAllSubscriptions,
                 modifier = Modifier.align(Alignment.TopCenter),
             )
@@ -578,11 +584,12 @@ private fun AuthorVideosPage(
 ) {
     val videoListState = rememberFeedListState()
     val density = LocalDensity.current
-    val collapseThresholdPx = remember(density) { with(density) { 48.dp.toPx() } }
+    // 首个视频顶部位于 topPadding 处，滚动量超过 topPadding 即越过屏幕顶部
+    val collapseThresholdPx = remember(density, topPadding) { with(density) { topPadding.toPx() } }
     val latestOnCollapsedChanged by rememberUpdatedState(onTopBarCollapsedChanged)
     val latestChromeState by rememberUpdatedState(chromeState)
 
-    // 仅跨过顶部阈值时触发一次布尔翻转，常规滑动期间保持零重组
+    // 仅跨过首个视频顶部时触发一次布尔翻转，常规滑动期间保持零重组
     val shouldCollapse by remember(videoListState, collapseThresholdPx) {
         derivedStateOf {
             shouldCollapseTopBar(
@@ -610,12 +617,11 @@ private fun AuthorVideosPage(
         }
     }
 
-    // 响应双击顶栏/底栏：平滑回顶
-    LaunchedEffect(scrollToTopNonce) {
-        if (scrollToTopNonce > 0 &&
-            (videoListState.firstVisibleItemIndex > 0 || videoListState.firstVisibleItemScrollOffset > 0)
-        ) {
-            videoListState.animateScrollToItem(0)
+    var handledScrollRequest by rememberSaveable { mutableIntStateOf(0) }
+    LaunchedEffect(isActivePage, scrollToTopNonce) {
+        if (isActivePage && scrollToTopNonce > handledScrollRequest) {
+            handledScrollRequest = scrollToTopNonce
+            if (!isAtTop) videoListState.animateScrollToItem(0)
         }
     }
 
@@ -626,6 +632,8 @@ private fun AuthorVideosPage(
         },
     )
 
+    val colors = MaterialTheme.colorScheme
+    val titleBackground = lerp(colors.background, colors.surface, 0.45f)
     val isSingleAuthor = section.kind == FollowingTabKind.AUTHOR
     val awaitingInitialFetch = isSingleAuthor &&
         section.mid > 0L &&
@@ -677,7 +685,7 @@ private fun AuthorVideosPage(
         when {
             section.videos.isEmpty() && (section.initialLoading || section.loadingMore || awaitingInitialFetch) -> {
                 items(count = 2, key = { idx -> "video-skeleton-$idx" }) {
-                    YouTubeVideoCardSkeleton()
+                    YouTubeVideoCardSkeleton(containerColor = titleBackground)
                 }
             }
             section.videos.isEmpty() && section.error != null -> {
@@ -722,6 +730,7 @@ private fun AuthorVideosPage(
                         if (isSingleAuthor) section.creatorAvatar else ""
                     }
                     YouTubeVideoCard(
+                        containerColor = titleBackground,
                         bvid = video.bvid,
                         title = video.title,
                         creatorName = video.creatorName,

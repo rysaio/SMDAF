@@ -21,11 +21,11 @@ import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -36,7 +36,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -69,9 +68,9 @@ internal fun clampMiniPlayerPosition(
 
 /**
  * YouTube 风格悬浮可自由拖动 MiniPlayer（同一播放容器 `movablePlayerSurface` 无缝承接）：
- * - 默认停靠右下角与视频页关闭动画落位 0px 对齐；
+ * - 默认停靠右下角；
  * - 支持全屏安全区内自由拖动、松手原地停放（不吸边）；
- * - 极简无进度条，单击切换半透控件层（暂停/播放、关闭、展开回详情页）。
+ * - 极简无进度条，单击切换半透控件层（左下角播放/暂停、右上角关闭；再次点击画面展开回详情页）。
  */
 @OptIn(UnstableApi::class)
 @Composable
@@ -83,7 +82,7 @@ fun FloatingMiniPlayerOverlay(
     modifier: Modifier = Modifier,
 ) {
     val snapshot by activePlayback.snapshot.collectAsStateWithLifecycle()
-    val shouldShow = visible && snapshot.active
+    val shouldShow = visible && snapshot.active && activePlayback.canShowMini(snapshot.bvid)
     if (!shouldShow) return
 
     val density = LocalDensity.current
@@ -191,18 +190,20 @@ fun FloatingMiniPlayerOverlay(
                 },
         ) {
             Box(modifier = Modifier.fillMaxSize()) {
-                if (snapshot.coverUrl.isNotBlank()) {
-                    AsyncImage(
-                        model = snapshot.coverUrl,
-                        contentDescription = null,
-                        contentScale = ContentScale.Fit,
-                        modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                if (snapshot.isActivelyShowingVideo) {
+                if (activePlayback.hasStartedVideo(snapshot.bvid)) {
                     activePlayback.movablePlayerSurface(
                         Modifier.fillMaxSize(),
                         AspectRatioFrameLayout.RESIZE_MODE_FIT,
+                    )
+                } else if (!snapshot.playWhenReady) {
+                    AsyncImage(snapshot.coverUrl, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                }
+                snapshot.error?.let { message ->
+                    Text(
+                        text = message,
+                        color = Color.White,
+                        maxLines = 1,
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(4.dp),
                     )
                 }
 
@@ -217,22 +218,6 @@ fun FloatingMiniPlayerOverlay(
                             .fillMaxSize()
                             .background(Color.Black.copy(alpha = 0.36f)),
                     ) {
-                        // 左上角：展开回详情页
-                        IconButton(
-                            onClick = { onExpand(snapshot, currentRect) },
-                            modifier = Modifier
-                                .align(Alignment.TopStart)
-                                .padding(2.dp)
-                                .size(32.dp),
-                        ) {
-                            Icon(
-                                imageVector = SmdafIcons.ChevronUp,
-                                contentDescription = "展开视频详情",
-                                tint = Color.White,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-
                         // 右上角：关闭迷你播放器
                         IconButton(
                             onClick = activePlayback::stopAndClear,
@@ -249,25 +234,23 @@ fun FloatingMiniPlayerOverlay(
                             )
                         }
 
-                        // 正中央：播放 / 暂停
-                        Box(
+                        // 左下角：播放 / 暂停（尺寸与右上角关闭键对应）
+                        IconButton(
+                            onClick = {
+                                activePlayback.togglePlayPause()
+                                controlsVisible = true
+                                controlsInteractionId += 1
+                            },
                             modifier = Modifier
-                                .align(Alignment.Center)
-                                .size(40.dp)
-                                .clip(CircleShape)
-                                .background(Color.Black.copy(alpha = 0.48f))
-                                .clickable {
-                                    activePlayback.togglePlayPause()
-                                    controlsVisible = true
-                                    controlsInteractionId += 1
-                                },
-                            contentAlignment = Alignment.Center,
+                                .align(Alignment.BottomStart)
+                                .padding(2.dp)
+                                .size(32.dp),
                         ) {
                             Icon(
                                 imageVector = if (snapshot.playWhenReady) SmdafIcons.Pause else SmdafIcons.Play,
                                 contentDescription = if (snapshot.playWhenReady) "暂停" else "播放",
                                 tint = Color.White,
-                                modifier = Modifier.size(22.dp),
+                                modifier = Modifier.size(18.dp),
                             )
                         }
                     }

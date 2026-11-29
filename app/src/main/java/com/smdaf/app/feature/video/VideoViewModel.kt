@@ -696,7 +696,7 @@ class VideoViewModel(
     }
 }
 
-private fun VideoDetail.toLibraryVideo(
+internal fun VideoDetail.toLibraryVideo(
     viewedAtEpochMillis: Long,
     category: String = "",
 ) = LibraryVideo(

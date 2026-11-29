@@ -6,25 +6,25 @@ JDK、SDK 和依赖准备见根 [README](../README.md)。
 | 入口 | 职责 | 输出 |
 | --- | --- | --- |
 | `gradlew.bat`（根目录） | 按 Gradle 任务编译、测试、Lint | `app/build/`、`build/` |
-| `test/scope.ps1` | 按单域工作空间（Scope）定向执行单测，可选 `-Compile`/`-Lint`/`-Apk`/`-SkipTests` | 定向单测结果与可选产物 |
+| `test/scope.ps1` | 按单域工作空间（Scope）定向执行单测与构建，未明确不构建时必传 `-Apk` | 定向单测结果与 Debug APK |
 | `test/check.ps1` | JVM、Lint、Debug、Release 和 Python 适配器完整验证 | Gradle 报告与终端结果 |
-| `test/emulator.ps1` | Android 16 模拟器安装、启动与验收记录 | `docs/delivery/stages/<工作包>/evidence/<运行>/result.md` |
 | `release/archive.ps1` | 按构建元数据归档 APK | `artifacts/<版本>/smdaf-<版本>-<变体>.apk` |
 
 ## 验证
 
-日常小修运行单测，构建apk包按需运行（默认在线无需运行全仓测试）：
+未明确要求不构建时一律执行目标域单测并构建 Debug APK（默认在线无需运行全仓测试）；仅在明确说明不构建时可省略 `-Apk`：
 
 ```powershell
 # 0. 查看全部可选工作空间 Scope（新任务模型只需关注自己所属 Scope）
 .\scripts\test\scope.ps1 -List
 
-# 1. 按需轻量单测（默认离线，仅运行本 Scope JVM 单测，不跑 Lint / APK）
-.\scripts\test\scope.ps1 video
-
-# 2. 攒批收尾或装机出包（按需组合 -Apk / -Lint / -SkipTests）
-.\scripts\test\scope.ps1 home,ui -Apk -SkipTests
+# 1. 默认验证与出包（运行本 Scope JVM 单测 + 构建 Debug APK）
+.\scripts\test\scope.ps1 video -Apk
 .\scripts\test\scope.ps1 video,settings,boundary -Lint -Apk
+
+# 2. 仅在明确要求不构建时跑轻量单测，或跳过单测仅出包
+.\scripts\test\scope.ps1 video
+.\scripts\test\scope.ps1 home,ui -Apk -SkipTests
 
 # 3. 发布 / 全量回归验证（全量 JVM + Lint + Debug/Release + Python 桥接测试）
 .\scripts\test\check.ps1 

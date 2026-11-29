@@ -2,6 +2,8 @@ package com.smdaf.app.ui.theme
 
 import android.app.Activity
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -51,13 +53,15 @@ private val DarkColors = darkColorScheme(
     error = ErrorDark,
 )
 
+internal fun smdafColorScheme(darkTheme: Boolean): ColorScheme = if (darkTheme) DarkColors else LightColors
+
 @Composable
 fun SmdafTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
     fontScale: Float = 1f,
     content: @Composable () -> Unit,
 ) {
-    val colors = if (darkTheme) DarkColors else LightColors
+    val colors = smdafColorScheme(darkTheme)
     val view = LocalView.current
     if (!view.isInEditMode) {
         LaunchedEffect(view, darkTheme) {
@@ -77,6 +81,7 @@ fun SmdafTheme(
             fontScale = baseDensity.fontScale * clampedScale,
         ),
         LocalSmdafDesignTokens provides SmdafDesignTokens(),
+        LocalContentColor provides colors.onBackground,
     ) {
         MaterialTheme(
             colorScheme = colors,

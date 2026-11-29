@@ -19,20 +19,12 @@ import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
-enum class LibrarySubPage {
-    HISTORY,
-    FAVORITES,
-    LIKED,
-    FOLLOWINGS,
-}
-
 data class LibraryUiState(
     val history: List<LibraryVideo> = emptyList(),
     val favorites: List<LibraryVideo> = emptyList(),
     val favoriteCategories: List<String> = emptyList(),
     val likedVideos: List<LibraryVideo> = emptyList(),
     val selectedCategory: String? = null,
-    val activeSubPage: LibrarySubPage? = null,
     val loggedIn: Boolean = false,
     val currentUserMid: Long = 0L,
     val accountName: String = "",
@@ -188,30 +180,13 @@ class LibraryViewModel internal constructor(
                     accountAvatar = nav.face,
                 )
             }
-            if (nav.isLogin &&
-                mid > 0L &&
-                mutableState.value.activeSubPage == LibrarySubPage.FOLLOWINGS &&
-                mutableState.value.followingCreators.isEmpty()
-            ) {
-                loadFollowings(reset = true)
-            }
         }
     }
 
-    fun openSubPage(page: LibrarySubPage) {
-        mutableState.update { it.copy(activeSubPage = page) }
-        if (page == LibrarySubPage.FOLLOWINGS) {
-            val current = mutableState.value
-            if (!current.loggedIn) {
-                refreshAccount()
-            } else if (current.followingCreators.isEmpty() && !current.followingsLoading) {
-                loadFollowings(reset = true)
-            }
-        }
-    }
-
-    fun closeSubPage() {
-        mutableState.update { it.copy(activeSubPage = null, followingsFilterQuery = "") }
+    fun ensureFollowingsLoaded() {
+        if (nextFollowingsPage == 1 && followingsJob?.isActive != true &&
+            mutableState.value.followingsError == null
+        ) loadFollowings(reset = true)
     }
 
     fun selectCategory(category: String?) {

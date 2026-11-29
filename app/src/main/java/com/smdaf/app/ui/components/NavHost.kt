@@ -1,5 +1,7 @@
 package com.smdaf.app.ui.components
 
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.VisibilityThreshold
@@ -11,116 +13,125 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.IntOffset
 import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.runtime.rememberDecoratedNavEntries
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.scene.OverlayScene
 import androidx.navigation3.scene.Scene
 import androidx.navigation3.scene.SceneStrategy
 import androidx.navigation3.scene.SceneStrategyScope
 import androidx.navigation3.scene.SinglePaneSceneStrategy
+import androidx.navigation3.scene.rememberSceneState
 import androidx.navigation3.ui.NavDisplay
+import com.smdaf.app.navigation.AppRoute
+import com.smdaf.app.navigation.tab
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
+import com.smdaf.app.ui.designsystem.SmdafMotionTokens
 
 /** 当前路由层是否位于栈顶，用于防止被覆盖的底层页面拦截返回键或继续播放媒体。 */
 val LocalIsTopRoute = compositionLocalOf { true }
 
-internal data class IndexedNavKey(
+internal data class IndexedNavKey<T>(
     val depth: Int,
     val rawKey: String,
+    val entry: T,
 ) {
     val contentKey: String get() = "$depth:$rawKey"
 }
 
-internal class NavEntrySlot<T>(val value: T)
-
 internal fun <T> buildIndexedNavStack(
     backStack: List<T>,
     entryKey: (T) -> Any,
-): List<IndexedNavKey> = backStack.mapIndexed { index, item ->
-    IndexedNavKey(depth = index + 1, rawKey = entryKey(item).toString())
+): List<IndexedNavKey<T>> = backStack.mapIndexed { index, item ->
+    IndexedNavKey(depth = index + 1, rawKey = entryKey(item).toString(), entry = item)
 }
-
-internal fun <T> resolveNavEntrySlot(
-    navKey: IndexedNavKey,
-    liveEntries: Map<IndexedNavKey, NavEntrySlot<T>>,
-    fallback: NavEntrySlot<T>?,
-): NavEntrySlot<T>? = liveEntries[navKey] ?: fallback
 
 internal fun parseIndexedNavDepth(contentKey: Any?): Int? =
     contentKey?.toString()?.substringBefore(':')?.toIntOrNull()
 
-/**
- * Navigation 3 原生 `OverlayScene`：
- * 使栈顶覆层路由（如独立视频页）叠加在底层页面之上而不销毁底层页面，
- * 消除视频页返回时上级页面重建、Haze 顶栏重刷与底栏延迟弹出问题。
- */
-private class FullscreenOverlayScene<T : Any>(
-    override val key: Any,
-    private val entry: NavEntry<T>,
-    override val previousEntries: List<NavEntry<T>>,
-    override val overlaidEntries: List<NavEntry<T>>,
-) : OverlayScene<T> {
-    override val entries: List<NavEntry<T>> = listOf(entry)
-    override val content: @Composable () -> Unit = {
-        Box(modifier = Modifier.fillMaxSize()) {
-            entry.Content()
-        }
-    }
+internal const val ROUTE_METADATA = "com.smdaf.app.route"
 
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (other !is FullscreenOverlayScene<*>) return false
-        return key == other.key && entries == other.entries
-    }
+private typealias RouteKey = IndexedNavKey<AppRoute>
+private typealias RouteEntry = NavEntry<RouteKey>
 
-    override fun hashCode(): Int = key.hashCode() * 31 + entries.hashCode()
+/** 视频作为独立覆层。其上打开的 UP 主页等普通子页在同一层内推入、回退。 */
+private class VideoOverlayScene(
+    override val entries: List<RouteEntry>,
+    override val previousEntries: List<RouteEntry>,
+    override val overlaidEntries: List<RouteEntry>,
+    render: @Composable (List<RouteEntry>) -> Unit,
+) : OverlayScene<RouteKey> {
+    override val key: Any = entries.first().contentKey
+    override val content: @Composable () -> Unit = { key(key) { render(entries) } }
+
+    override fun equals(other: Any?): Boolean =
+        other is VideoOverlayScene && entries == other.entries &&
+            previousEntries == other.previousEntries && overlaidEntries == other.overlaidEntries
+
+    override fun hashCode(): Int = key.hashCode()
 }
 
-private class OverlayRouteSceneStrategy<T : Any>(
-    private val isOverlayEntry: (NavEntry<T>) -> Boolean,
-) : SceneStrategy<T> {
-    override fun SceneStrategyScope<T>.calculateScene(
-        entries: List<NavEntry<T>>,
-    ): Scene<T>? {
-        if (entries.size <= 1) return null
-        val last = entries.last()
-        if (!isOverlayEntry(last)) return null
-        val below = entries.dropLast(1)
-        return FullscreenOverlayScene(
-            key = last.contentKey,
-            entry = last,
-            previousEntries = below,
-            overlaidEntries = below,
-        )
+internal class VideoOverlayStrategy(
+    private val render: @Composable (List<RouteEntry>) -> Unit,
+) : SceneStrategy<RouteKey> {
+    override fun SceneStrategyScope<RouteKey>.calculateScene(entries: List<RouteEntry>): Scene<RouteKey>? {
+        val start = entries.indexOfLast { it.metadata[ROUTE_METADATA] is AppRoute.Video }
+        if (start <= 0) return null
+        return VideoOverlayScene(entries.drop(start), entries.dropLast(1), entries.take(start), render)
     }
 }
 
-/**
- * 基于 Jetpack Navigation 3 (`NavDisplay` + `OverlayScene`) 的声明式路由宿主：
- * - 普通页面走标准单窗格视差推拉与 `SaveableStateHolder` 状态保存；
- * - 标记为 `isOverlayRoute` 的路由（视频页）以原生 `OverlayScene` 覆层展示，底层页面全程保活零卸载；
- * - 彻底去除全站 `SharedTransitionLayout`，避免 `LookaheadScope` 双遍测量拖慢信息流。
- */
+internal enum class PageMotion { PUSH, POP, NONE }
+
+internal fun pageMotion(fromDepth: Int?, toDepth: Int?, returning: Boolean, switchingTabs: Boolean): PageMotion = when {
+    returning || (fromDepth != null && toDepth != null && toDepth < fromDepth) -> PageMotion.POP
+    fromDepth == toDepth && !switchingTabs -> PageMotion.NONE
+    else -> PageMotion.PUSH
+}
+
+private fun AnimatedContentTransitionScope<Scene<IndexedNavKey<AppRoute>>>.pageTransform(
+    returning: Boolean,
+    motion: SmdafMotionTokens,
+): ContentTransform {
+    val from = initialState.entries.lastOrNull()
+    val to = targetState.entries.lastOrNull()
+    val fromDepth = parseIndexedNavDepth(from?.contentKey)
+    val toDepth = parseIndexedNavDepth(to?.contentKey)
+    val fromTab = (from?.metadata?.get(ROUTE_METADATA) as? AppRoute)?.tab
+    val toTab = (to?.metadata?.get(ROUTE_METADATA) as? AppRoute)?.tab
+    val kind = pageMotion(fromDepth, toDepth, returning, fromTab != null && toTab != null && fromTab != toTab)
+    val slide = motion.navSpring(IntOffset.VisibilityThreshold)
+    return when (kind) {
+        PageMotion.POP -> (slideInHorizontally(slide) { -it / 4 } +
+            fadeIn(tween(motion.standardFadeInMillis), initialAlpha = 0.86f)) togetherWith
+            slideOutHorizontally(slide) { it }
+        PageMotion.PUSH -> slideInHorizontally(slide) { it } togetherWith
+            (slideOutHorizontally(slide) { -it / 4 } + fadeOut(tween(motion.standardFadeOutMillis), targetAlpha = 0.86f))
+        PageMotion.NONE -> EnterTransition.None togetherWith ExitTransition.None
+    }
+}
+
 @Composable
-fun <T> SmdafNavHost(
-    backStack: List<T>,
-    entryKey: (T) -> Any,
+internal fun SmdafNavHost(
+    backStack: List<AppRoute>,
+    active: AppRoute,
+    entryKey: (AppRoute) -> Any,
     onPop: () -> Unit,
+    bottomBar: @Composable BoxScope.() -> Unit,
     modifier: Modifier = Modifier,
-    entryMetadata: (T) -> Map<String, Any> = { emptyMap() },
-    transparentContainer: (T) -> Boolean = { false },
-    isOverlayRoute: (T) -> Boolean = { false },
-    content: @Composable (entry: T) -> Unit,
+    content: @Composable (entry: AppRoute) -> Unit,
 ) {
     if (backStack.isEmpty()) return
 
@@ -129,77 +140,22 @@ fun <T> SmdafNavHost(
     val backgroundColor = MaterialTheme.colorScheme.background
 
     val keyedStack = remember(backStack) { buildIndexedNavStack(backStack, entryKey) }
-    val liveEntriesByKey = remember(backStack, keyedStack) {
-        keyedStack.zip(backStack) { key, entry -> key to NavEntrySlot(entry) }.toMap()
-    }
-    val latestLiveEntries by rememberUpdatedState(liveEntriesByKey)
-    val latestTopKey by rememberUpdatedState(keyedStack.last())
+    val renderEntry by rememberUpdatedState(content)
+    val latestActive by rememberUpdatedState(active)
+    val latestPop by rememberUpdatedState(onPop)
     val latestIsParentTop by rememberUpdatedState(isParentTop)
-    val latestIsOverlayRoute by rememberUpdatedState(isOverlayRoute)
-
-    val sceneStrategy = remember {
-        OverlayRouteSceneStrategy<IndexedNavKey> { navEntry ->
-            val slot = latestLiveEntries.entries
-                .firstOrNull { it.key.contentKey == navEntry.contentKey }
-                ?.value
-            slot != null && latestIsOverlayRoute(slot.value)
-        }.then(SinglePaneSceneStrategy())
-    }
-
-    val popTransform = {
-        val slideSpec = motion.navSpring(IntOffset.VisibilityThreshold)
-        (slideInHorizontally(animationSpec = slideSpec) { width -> -width / 4 } +
-            fadeIn(
-                animationSpec = tween(motion.standardFadeInMillis),
-                initialAlpha = 0.86f,
-            )) togetherWith
-            slideOutHorizontally(animationSpec = slideSpec) { width -> width }
-    }
-
-    NavDisplay(
+    val entries = rememberDecoratedNavEntries(
         backStack = keyedStack,
-        onBack = {
-            if (isParentTop) onPop()
-        },
-        sceneStrategy = sceneStrategy,
-        modifier = modifier
-            .fillMaxSize()
-            .background(backgroundColor),
-        entryDecorators = listOf(
-            rememberSaveableStateHolderNavEntryDecorator(),
-        ),
-        transitionSpec = {
-            val initialDepth = parseIndexedNavDepth(initialState.entries.lastOrNull()?.contentKey)
-            val targetDepth = parseIndexedNavDepth(targetState.entries.lastOrNull()?.contentKey)
-            if (initialDepth != null && targetDepth != null && initialDepth == targetDepth) {
-                EnterTransition.None togetherWith ExitTransition.None
-            } else {
-                val slideSpec = motion.navSpring(IntOffset.VisibilityThreshold)
-                slideInHorizontally(animationSpec = slideSpec) { width -> width } togetherWith
-                    (slideOutHorizontally(animationSpec = slideSpec) { width -> -width / 4 } +
-                        fadeOut(
-                            animationSpec = tween(motion.standardFadeOutMillis),
-                            targetAlpha = 0.86f,
-                        ))
-            }
-        },
-        popTransitionSpec = { popTransform() },
-        predictivePopTransitionSpec = { _ -> popTransform() },
+        entryDecorators = listOf(rememberSaveableStateHolderNavEntryDecorator()),
         entryProvider = { navKey ->
-            val fallbackSlot = latestLiveEntries[navKey]
-            val metadata = if (fallbackSlot != null) entryMetadata(fallbackSlot.value) else emptyMap()
+            val entry = navKey.entry
             NavEntry(
                 key = navKey,
                 contentKey = navKey.contentKey,
-                metadata = metadata,
+                metadata = mapOf(ROUTE_METADATA to entry),
             ) {
-                val resolvedSlot = resolveNavEntrySlot(
-                    navKey = navKey,
-                    liveEntries = latestLiveEntries,
-                    fallback = fallbackSlot,
-                ) ?: return@NavEntry
-                val isTopLayer = navKey == latestTopKey
-                val isTransparent = transparentContainer(resolvedSlot.value)
+                val isTopLayer = entry == latestActive
+                val isTransparent = entry is AppRoute.Video
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -208,10 +164,30 @@ fun <T> SmdafNavHost(
                     CompositionLocalProvider(
                         LocalIsTopRoute provides (latestIsParentTop && isTopLayer),
                     ) {
-                        content(resolvedSlot.value)
+                        renderEntry(entry)
                     }
                 }
             }
         },
     )
+    val renderPages: @Composable (List<RouteEntry>) -> Unit = remember(motion) {
+        { pages ->
+            NavDisplay(
+                entries = pages,
+                onBack = { if (latestIsParentTop) latestPop() },
+                modifier = Modifier.fillMaxSize(),
+                transitionSpec = { pageTransform(false, motion) },
+                popTransitionSpec = { pageTransform(true, motion) },
+                predictivePopTransitionSpec = { _ -> pageTransform(true, motion) },
+            )
+        }
+    }
+    val strategy = remember(renderPages) { VideoOverlayStrategy(renderPages).then(SinglePaneSceneStrategy()) }
+    val scenes = rememberSceneState(entries, strategy, onPop)
+    Box(modifier.fillMaxSize().background(backgroundColor)) {
+        // 底栏固定在列表之上，视频始终从它们上方展开。
+        renderPages(scenes.overlayScenes.lastOrNull()?.overlaidEntries ?: scenes.entries)
+        bottomBar()
+        for (overlay in scenes.overlayScenes.asReversed()) overlay.content()
+    }
 }

@@ -24,7 +24,7 @@ fun HomeEntry(
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
     onLogin: () -> Unit,
-    onSettings: () -> Unit,
+    onOpenAllSubscriptions: () -> Unit,
 ) {
     FollowingScreen(
         viewModel = viewModel,
@@ -33,6 +33,6 @@ fun HomeEntry(
         onOpenVideo = onOpenVideo,
         onOpenAuthor = onOpenAuthor,
         onLogin = onLogin,
-        onSettings = onSettings,
+        onOpenAllSubscriptions = onOpenAllSubscriptions,
     )
 }

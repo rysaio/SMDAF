@@ -1,9 +1,7 @@
 package com.smdaf.app.navigation
 
-import com.smdaf.app.ui.components.NavEntrySlot
 import com.smdaf.app.ui.components.buildIndexedNavStack
 import com.smdaf.app.ui.components.parseIndexedNavDepth
-import com.smdaf.app.ui.components.resolveNavEntrySlot
 import com.smdaf.app.ui.components.videoCardTransitionKey
 import com.smdaf.app.ui.components.videoCoverTransitionKey
 import kotlinx.serialization.encodeToString
@@ -76,16 +74,18 @@ class AppNavigatorTest {
         assertEquals(AppRoute.Search, navigator.current)
 
         navigator.openSearchResults("  Compose  ")
-        assertEquals(2, navigator.routes.value.size)
+        assertEquals(3, navigator.routes.value.size)
         assertEquals("search_results", navigator.routeLabel())
         assertEquals("Compose", (navigator.current as AppRoute.SearchResults).query)
 
         navigator.openSearchResults("Kotlin")
-        assertEquals(2, navigator.routes.value.size)
+        assertEquals(3, navigator.routes.value.size)
         assertEquals("Kotlin", (navigator.current as AppRoute.SearchResults).query)
 
         assertTrue(navigator.back())
         assertEquals(AppRoute.Search, navigator.current)
+        assertTrue(navigator.back())
+        assertEquals(AppRoute.Following, navigator.current)
         assertFalse(navigator.back())
     }
 
@@ -102,9 +102,10 @@ class AppNavigatorTest {
         assertEquals("BV1SECOND", topVideo.bvid)
         assertEquals(10001L, topVideo.blockedAuthorMid)
 
+        navigator.selectRoot(AppRoute.Following)
         navigator.selectRoot(AppRoute.Search)
         navigator.openRecommendLab()
-        assertEquals(2, navigator.routes.value.size)
+        assertEquals(3, navigator.routes.value.size)
         assertEquals("recommend_lab", navigator.routeLabel())
         assertTrue(navigator.back())
         assertEquals(AppRoute.Search, navigator.current)
@@ -167,6 +168,8 @@ class AppNavigatorTest {
             AppRoute.Following,
             AppRoute.Search,
             AppRoute.SearchResults("Kotlin"),
+            AppRoute.AllSubscriptions,
+            AppRoute.LibraryPage(LibrarySubPage.FAVORITES),
             AppRoute.RecommendLab,
             AppRoute.Library,
             AppRoute.Settings,
@@ -204,8 +207,7 @@ class AppNavigatorTest {
         assertEquals(4, parseIndexedNavDepth(keyed.last().contentKey))
         assertNull(parseIndexedNavDepth("malformed"))
 
-        val searchRoot = buildIndexedNavStack(listOf(AppRoute.Search), keyOf)
-        assertEquals(keyed.first(), searchRoot.first())
+        assertEquals(stack, keyed.map { it.entry })
     }
 
     @Test
@@ -240,44 +242,53 @@ class AppNavigatorTest {
     }
 
     @Test
-    fun `nav entry slot preserves nullable root entries such as library home`() {
-        val stack: List<String?> = listOf(null, "HISTORY")
-        val keys = buildIndexedNavStack(stack) { it ?: "library-home" }
-        val live = keys.zip(stack) { key, entry -> key to NavEntrySlot(entry) }.toMap()
-
-        val rootSlot = resolveNavEntrySlot(keys[0], live, fallback = null)
-        assertTrue(rootSlot != null)
-        assertNull(rootSlot?.value)
-
-        val exitingFallback = live[keys[1]]
-        val poppedLive = mapOf(keys[0] to live.getValue(keys[0]))
-        val exitingSlot = resolveNavEntrySlot(keys[1], poppedLive, fallback = exitingFallback)
-        assertEquals("HISTORY", exitingSlot?.value)
+    fun `tabs restore the actual parent page including nested subscriptions and library lists`() {
+        val navigator = AppNavigator()
+        navigator.push(AppRoute.AllSubscriptions)
+        navigator.selectRoot(AppRoute.Search)
+        assertTrue(navigator.back())
+        assertEquals(AppRoute.AllSubscriptions, navigator.current)
+        navigator.selectRoot(AppRoute.Library)
+        navigator.push(AppRoute.LibraryPage(LibrarySubPage.HISTORY))
+        navigator.selectRoot(AppRoute.Search)
+        assertTrue(navigator.back())
+        assertEquals(AppRoute.LibraryPage(LibrarySubPage.HISTORY), navigator.current)
+        navigator.selectRoot(AppRoute.Following)
+        assertEquals(listOf(AppRoute.Following, AppRoute.AllSubscriptions), navigator.routes.value)
     }
 
     @Test
-    fun `early navigation during closing top video drops dying route cleanly and makes finish idempotent`() {
+    fun `related video retains its own card as the start of the opening animation`() {
         val navigator = AppNavigator()
-        navigator.openVideo("BV1OLD", coverUrl = "https://example.invalid/old.jpg")
-        navigator.markTopVideoClosing("BV1OLD")
+        val card = VideoTransitionSeed(title = "视频", launchRect = VideoLaunchRect(0f, 800f, 600f, 338f))
+        navigator.prepareVideoTransition("A", card)
+        navigator.openVideo("A")
+        val parent = navigator.current as AppRoute.Video
+        assertEquals(card.launchRect, parent.transitionSeed.launchRect)
+        val relatedCard = card.copy(launchRect = VideoLaunchRect(20f, 650f, 560f, 315f))
+        navigator.prepareVideoTransition("B", relatedCard)
+        navigator.openVideo("B")
+        val target = navigator.current as AppRoute.Video
+        assertEquals(relatedCard.launchRect, target.transitionSeed.launchRect)
+        assertEquals(card.title, target.transitionSeed.title)
+        navigator.back()
+        assertEquals(parent, navigator.current)
+    }
 
-        // 关闭动画尾段提前点击同一视频或新视频：应先清掉关闭中路由，不残留旧视频层
-        navigator.openVideo("BV1OLD", coverUrl = "https://example.invalid/old.jpg")
-        assertEquals(2, navigator.routes.value.size)
-        assertEquals("BV1OLD", navigator.currentVideoBvid())
-        assertFalse(navigator.finishTopVideoClosing("BV1OLD"))
-
-        navigator.markTopVideoClosing("BV1OLD")
-        navigator.openAuthor(500L, name = "新作者")
-        assertEquals(2, navigator.routes.value.size)
-        assertEquals("author", navigator.routeLabel())
-        assertFalse(navigator.finishTopVideoClosing("BV1OLD"))
-
-        // 正常结束关闭时 finishTopVideoClosing 精确弹出一次
-        navigator.openVideo("BV1END")
-        navigator.markTopVideoClosing("BV1END")
-        assertTrue(navigator.finishTopVideoClosing("BV1END"))
-        assertEquals("author", navigator.routeLabel())
-        assertFalse(navigator.finishTopVideoClosing("BV1END"))
+    @Test
+    fun `reopening a video creates a fresh entry and always pops exactly one level`() {
+        val navigator = AppNavigator()
+        navigator.selectRoot(AppRoute.Search)
+        val visits = mutableSetOf<Long>()
+        repeat(8) {
+            navigator.openVideo("BV1A")
+            val video = navigator.current as AppRoute.Video
+            assertTrue(visits.add(video.visit))
+            navigator.openAuthor(101L)
+            assertTrue(navigator.back())
+            assertEquals(video, navigator.current)
+            assertTrue(navigator.back())
+            assertEquals(AppRoute.Search, navigator.current)
+        }
     }
 }

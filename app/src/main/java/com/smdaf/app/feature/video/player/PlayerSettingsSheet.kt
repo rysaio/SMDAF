@@ -12,15 +12,11 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
@@ -35,10 +31,11 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.ui.components.SmdafBottomSheet
 import com.smdaf.app.ui.designsystem.SmdafIcons
 
 /** 类比哔哩哔哩播放器设置的底部面板，所有选项均对接全局设置模块。 */
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun PlayerSettingsSheet(
     autoPlayOnOpen: Boolean,
@@ -55,12 +52,12 @@ internal fun PlayerSettingsSheet(
     onAspectModeChange: (PlayerAspectMode) -> Unit,
     onOpenGlobalSettings: () -> Unit,
     onDismiss: () -> Unit,
+    anchorTopPx: Int? = null,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    SmdafBottomSheet(onDismissRequest = onDismiss, anchorTopPx = anchorTopPx) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
                 .padding(bottom = 26.dp),
         ) {

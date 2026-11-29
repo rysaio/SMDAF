@@ -1,13 +1,6 @@
 package com.smdaf.app.feature.home
 
-import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -42,6 +35,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -65,8 +59,7 @@ import com.smdaf.app.ui.designsystem.SmdafIcons
  * - 列表项：高清头像 + 昵称/分类标识（点击直达作者页）+ 右侧紧凑胶囊（已关注 `∨` 弹出设分类/进主页/取关，取关后显示 `+ 关注` 可一键回关）。
  */
 @Composable
-internal fun AllSubscriptionsOverlay(
-    visible: Boolean,
+internal fun AllSubscriptionsPanel(
     creators: List<FollowedCreator>,
     groups: List<CreatorGroup>,
     unfollowedMids: Set<Long>,
@@ -84,71 +77,9 @@ internal fun AllSubscriptionsOverlay(
     onToggleGroupMember: (Long, Long) -> Unit,
     onLoadMoreFollowing: () -> Unit,
 ) {
-    BackHandler(enabled = visible, onBack = onDismiss)
-
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(tween(170, easing = FastOutSlowInEasing)),
-        exit = fadeOut(tween(140, easing = FastOutSlowInEasing)),
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(Color.Black.copy(alpha = 0.35f))
-                .clickable(onClick = onDismiss),
-        )
-    }
-
-    AnimatedVisibility(
-        visible = visible,
-        enter = slideInHorizontally(tween(210, easing = FastOutSlowInEasing)) { it },
-        exit = slideOutHorizontally(tween(170, easing = FastOutSlowInEasing)) { it },
-        modifier = Modifier.fillMaxSize(),
-    ) {
-        AllSubscriptionsPanel(
-            creators = creators,
-            groups = groups,
-            unfollowedMids = unfollowedMids,
-            followBusyMids = followBusyMids,
-            followActionError = followActionError,
-            followingHasMore = followingHasMore,
-            loadingMoreFollowing = loadingMoreFollowing,
-            bottomPadding = bottomPadding,
-            onDismiss = onDismiss,
-            onOpenAuthor = onOpenAuthor,
-            onToggleFollow = onToggleFollow,
-            onClearFollowError = onClearFollowError,
-            onOpenGroupManager = onOpenGroupManager,
-            onCreateGroup = onCreateGroup,
-            onToggleGroupMember = onToggleGroupMember,
-            onLoadMoreFollowing = onLoadMoreFollowing,
-        )
-    }
-}
-
-@Composable
-private fun AllSubscriptionsPanel(
-    creators: List<FollowedCreator>,
-    groups: List<CreatorGroup>,
-    unfollowedMids: Set<Long>,
-    followBusyMids: Set<Long>,
-    followActionError: String?,
-    followingHasMore: Boolean,
-    loadingMoreFollowing: Boolean,
-    bottomPadding: Dp,
-    onDismiss: () -> Unit,
-    onOpenAuthor: (Long, String, String) -> Unit,
-    onToggleFollow: (Long) -> Unit,
-    onClearFollowError: () -> Unit,
-    onOpenGroupManager: (Long?) -> Unit,
-    onCreateGroup: (String) -> Unit,
-    onToggleGroupMember: (Long, Long) -> Unit,
-    onLoadMoreFollowing: () -> Unit,
-) {
-    var searchExpanded by remember { mutableStateOf(false) }
-    var searchQuery by remember { mutableStateOf("") }
-    var selectedGroupId by remember { mutableStateOf<Long?>(null) }
+    var searchExpanded by rememberSaveable { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    var selectedGroupId by rememberSaveable { mutableStateOf<Long?>(null) }
     var filterMenuExpanded by remember { mutableStateOf(false) }
     var overflowMenuExpanded by remember { mutableStateOf(false) }
     var actionTargetCreator by remember { mutableStateOf<FollowedCreator?>(null) }

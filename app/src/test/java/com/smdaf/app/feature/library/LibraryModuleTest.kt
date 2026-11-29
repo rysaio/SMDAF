@@ -138,16 +138,14 @@ class LibraryModuleTest {
         viewModel.deleteCategory("音乐")
         advanceUntilIdle()
         assertNull(viewModel.state.value.selectedCategory)
-
-        viewModel.openSubPage(LibrarySubPage.FOLLOWINGS)
+        viewModel.ensureFollowingsLoaded()
         advanceUntilIdle()
-        assertEquals(LibrarySubPage.FOLLOWINGS, viewModel.state.value.activeSubPage)
         assertEquals(listOf("关注作者1"), viewModel.state.value.filteredFollowings.map { it.name })
 
         viewModel.onFollowingsFilterChange("不存在")
         assertTrue(viewModel.state.value.filteredFollowings.isEmpty())
-        viewModel.closeSubPage()
-        assertNull(viewModel.state.value.activeSubPage)
+        viewModel.onFollowingsFilterChange("")
+        assertEquals(1, viewModel.state.value.filteredFollowings.size)
 
         viewModel.removeLiked("BV5")
         viewModel.removeHistory("BV1")

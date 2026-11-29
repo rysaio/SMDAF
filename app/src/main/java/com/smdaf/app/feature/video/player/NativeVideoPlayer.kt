@@ -6,6 +6,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -33,14 +34,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -66,9 +72,6 @@ import com.smdaf.app.ui.designsystem.SmdafIcons
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
-/** 不自动播放时的短延迟预缓冲时间：优先让展开动画、封面与详情接口先跑完，但不等到用户点击播放。 */
-internal const val DEFERRED_PREBUFFER_DELAY_MS = 480L
-
 @OptIn(UnstableApi::class)
 @Composable
 fun NativeVideoPlayer(
@@ -82,8 +85,11 @@ fun NativeVideoPlayer(
     videoBvid: String = "",
     coverUrl: String = "",
     coverPlaceholderKey: String = "",
+    animateInitialCover: Boolean = true,
     autoPlay: Boolean = false,
-    blankInitialCanvas: Boolean = false,
+    ownsDisplay: Boolean = true,
+    exitFrame: ImageBitmap? = null,
+    videoCid: Long = 0L,
     interactive: Boolean = true,
     minimizeOnBack: Boolean = false,
     singleLoop: Boolean = false,
@@ -109,18 +115,23 @@ fun NativeVideoPlayer(
     val session = activePlayback?.obtainSession() ?: checkNotNull(ownedSession)
     val player = session.player
 
-    val alreadyPlayingThis = activePlayback != null &&
+    val hasStartedThis = activePlayback != null &&
         videoBvid.isNotBlank() &&
-        activePlayback.isCurrentlyPlayingOrReadyFor(videoBvid)
-    var playRequested by remember(session, resetPositionKey) {
-        mutableStateOf(autoPlay || alreadyPlayingThis)
+        activePlayback.hasStartedVideo(videoBvid)
+    var playRequested by rememberSaveable(videoBvid, resetPositionKey) {
+        mutableStateOf(autoPlay || hasStartedThis)
     }
 
-    LaunchedEffect(autoPlay, alreadyPlayingThis, resetPositionKey) {
-        if (autoPlay || alreadyPlayingThis) playRequested = true
+    LaunchedEffect(autoPlay, hasStartedThis, resetPositionKey) {
+        if (autoPlay || hasStartedThis) playRequested = true
     }
 
     if (ownedSession != null) {
+        val latestOnEnded by rememberUpdatedState(onPlaybackEnded)
+        DisposableEffect(ownedSession, isTopRoute) {
+            if (isTopRoute) ownedSession.onPlaybackEnded = { latestOnEnded?.invoke() }
+            onDispose { ownedSession.onPlaybackEnded = null }
+        }
         val lifecycle = LocalLifecycleOwner.current.lifecycle
         DisposableEffect(ownedSession) { onDispose(ownedSession::release) }
         LaunchedEffect(ownedSession, isTopRoute) {
@@ -143,36 +154,49 @@ fun NativeVideoPlayer(
         if (isTopRoute) session.setSingleLoop(singleLoop)
     }
     LaunchedEffect(session, backgroundPlayback, isTopRoute) {
-        if (isTopRoute) session.allowBackgroundPlayback = backgroundPlayback
+        if (!isTopRoute) return@LaunchedEffect
+        if (activePlayback != null) {
+            activePlayback.setBackgroundPlayback(backgroundPlayback)
+        } else {
+            session.allowBackgroundPlayback = backgroundPlayback
+        }
     }
     LaunchedEffect(session, onRetry, isTopRoute) {
         if (isTopRoute) session.onExpiredUrlRefresh = onRetry
     }
-    LaunchedEffect(session, onPlaybackEnded, isTopRoute) {
-        if (isTopRoute) session.onPlaybackEnded = onPlaybackEnded
-    }
-
-    var lastResetKey by remember(session) { mutableStateOf<Any?>(null) }
-    LaunchedEffect(session, activePlayback, videoBvid, source, revision, resetPositionKey, isTopRoute, playRequested) {
-        if (source != null && isTopRoute) {
-            // 不自动播放时稍作延后（约 480ms）再启动 ExoPlayer 预缓冲，优先保障展开动效、封面与详情首屏加载
-            if (!playRequested && !alreadyPlayingThis) {
-                delay(DEFERRED_PREBUFFER_DELAY_MS)
+    val resumePosition by key(videoBvid, videoCid, isTopRoute) {
+        produceState<Long?>(null, activePlayback) {
+            if (isTopRoute && (activePlayback == null || videoCid > 0L)) {
+                value = activePlayback?.resumePosition(videoBvid, videoCid) ?: 0L
             }
+        }
+    }
+    var loadedLocalVideo by remember(session) { mutableStateOf<Any?>(null) }
+    var localRevision by remember(session) { mutableStateOf<Int?>(null) }
+    LaunchedEffect(session, activePlayback, videoBvid, videoCid, source, revision, resetPositionKey, isTopRoute, playRequested, resumePosition) {
+        val positionMs = resumePosition ?: return@LaunchedEffect
+        if (source != null && isTopRoute) {
             if (activePlayback != null && videoBvid.isNotBlank()) {
                 activePlayback.ensureSourceLoaded(
                     bvid = videoBvid,
+                    cid = videoCid,
+                    resumePositionMs = positionMs,
                     source = source,
                     revision = revision,
                     autoPlay = playRequested,
                 )
             } else {
-                val shouldReset = lastResetKey != null && lastResetKey != resetPositionKey
-                lastResetKey = resetPositionKey
+                val sameVideo = loadedLocalVideo == resetPositionKey
+                if (sameVideo && localRevision == revision && session.currentSource == source && session.failure == null) {
+                    return@LaunchedEffect
+                }
+                if (!sameVideo && loadedLocalVideo != null) session.stopAndReset()
+                loadedLocalVideo = resetPositionKey
+                localRevision = revision
                 session.open(
                     source = source,
-                    resetPosition = shouldReset,
-                    autoPlay = playRequested,
+                    startPositionMs = if (sameVideo) player.currentPosition else 0L,
+                    autoPlay = playOnSourceLoad(sameVideo, player.playWhenReady, playRequested),
                 )
             }
         }
@@ -185,21 +209,13 @@ fun NativeVideoPlayer(
         PlayerAspectMode.RATIO_4_3,
         PlayerAspectMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
     }
-    val hasError = session.failure != null || (source == null && !isLoading && !fallbackMessage.isNullOrBlank())
+    val ownsSource = activePlayback?.ownsSource(videoBvid) ?: (loadedLocalVideo == resetPositionKey)
+    val displayPlayer = playRequested && ownsSource && ownsDisplay
+    val hasError = (ownsSource && session.failure != null) || (source == null && !isLoading && !fallbackMessage.isNullOrBlank())
     val startPlayback: () -> Unit = {
         playRequested = true
-        if (source != null) {
-            if (activePlayback != null && videoBvid.isNotBlank()) {
-                activePlayback.ensureSourceLoaded(
-                    bvid = videoBvid,
-                    source = source,
-                    revision = revision,
-                    autoPlay = true,
-                )
-            }
-            if (player.playbackState == Player.STATE_ENDED) {
-                player.seekTo(0)
-            }
+        if (activePlayback?.ownsSource(videoBvid) ?: ownsSource) {
+            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
             player.play()
         }
     }
@@ -209,109 +225,108 @@ fun NativeVideoPlayer(
             WindowInsets.displayCutout.union(WindowInsets.navigationBars),
         ) else Modifier
 
-        BoxWithConstraints(
-            modifier = Modifier.fillMaxSize(),
-            contentAlignment = Alignment.Center,
-        ) {
-            val fixedRatio = when (aspectMode) {
-                PlayerAspectMode.RATIO_16_9 -> 16f / 9f
-                PlayerAspectMode.RATIO_4_3 -> 4f / 3f
-                else -> null
-            }
-            val playerFrameModifier = if (fixedRatio != null && maxWidth > 0.dp && maxHeight > 0.dp) {
-                val containerRatio = maxWidth.value / maxHeight.value
-                if (containerRatio > fixedRatio) {
-                    Modifier.size(width = maxHeight * fixedRatio, height = maxHeight)
+        if (exitFrame != null || displayPlayer) {
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                val fixedRatio = when (aspectMode) {
+                    PlayerAspectMode.RATIO_16_9 -> 16f / 9f
+                    PlayerAspectMode.RATIO_4_3 -> 4f / 3f
+                    else -> null
+                }
+                val playerFrameModifier = if (fixedRatio != null && maxWidth > 0.dp && maxHeight > 0.dp) {
+                    val containerRatio = maxWidth.value / maxHeight.value
+                    if (containerRatio > fixedRatio) {
+                        Modifier.size(width = maxHeight * fixedRatio, height = maxHeight)
+                    } else {
+                        Modifier.size(width = maxWidth, height = maxWidth / fixedRatio)
+                    }
                 } else {
-                    Modifier.size(width = maxWidth, height = maxWidth / fixedRatio)
+                    Modifier.fillMaxSize()
                 }
-            } else {
-                Modifier.fillMaxSize()
-            }
 
-            if (activePlayback != null) {
-                if (isTopRoute) {
+                if (exitFrame != null) {
+                    val contentScale = when (resizeMode) {
+                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> ContentScale.Crop
+                        AspectRatioFrameLayout.RESIZE_MODE_FILL -> ContentScale.FillBounds
+                        else -> ContentScale.Fit
+                    }
+                    Image(exitFrame, null, modifier = playerFrameModifier, contentScale = contentScale)
+                } else if (activePlayback != null) {
                     activePlayback.movablePlayerSurface(playerFrameModifier, resizeMode)
+                } else {
+                    AndroidView(
+                        factory = { ctx ->
+                            val inflated = LayoutInflater.from(ctx)
+                                .inflate(R.layout.view_exo_texture_player, null, false) as PlayerView
+                            inflated.apply {
+                                useController = false
+                                artworkDisplayMode = PlayerView.ARTWORK_DISPLAY_MODE_OFF
+                                setKeepContentOnPlayerReset(false)
+                                this.resizeMode = resizeMode
+                                this.player = player
+                            }
+                        },
+                        update = { view ->
+                            if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
+                        },
+                        onRelease = { it.player = null },
+                        modifier = playerFrameModifier,
+                    )
                 }
-            } else {
-                AndroidView(
-                    factory = { ctx ->
-                        val inflated = LayoutInflater.from(ctx)
-                            .inflate(R.layout.view_exo_texture_player, null, false) as PlayerView
-                        inflated.apply {
-                            useController = false
-                            artworkDisplayMode = PlayerView.ARTWORK_DISPLAY_MODE_OFF
-                            setKeepContentOnPlayerReset(true)
-                            this.resizeMode = resizeMode
-                            this.player = player
-                        }
-                    },
-                    update = { view ->
-                        if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
-                    },
-                    onRelease = { it.player = null },
-                    modifier = playerFrameModifier,
+            }
+        }
+
+        if (!playRequested && exitFrame == null) {
+            val density = LocalDensity.current
+            val containerWidthPx = LocalWindowInfo.current.containerSize.width
+                .coerceAtLeast(with(density) { 360.dp.toPx() }.roundToInt())
+            val resolvedCoverUrl = remember(coverUrl, coverPlaceholderKey, containerWidthPx) {
+                when {
+                    coverUrl.isBlank() -> ""
+                    coverPlaceholderKey.startsWith(coverUrl) && coverPlaceholderKey.endsWith(".webp") ->
+                        coverPlaceholderKey
+                    else -> {
+                        val (w, _) = computeHighResThumbnailSizePx(
+                            widthPx = containerWidthPx,
+                            heightPx = (containerWidthPx * 9f / 16f).roundToInt(),
+                            resolutionMultiplier = 1.15f,
+                            minEdgePx = 720,
+                        )
+                        biliFitThumbnailUrl(coverUrl, w)
+                    }
+                }
+            }
+            val fadeCover = animateInitialCover && !autoPlay
+            var coverRevealed by rememberSaveable(videoBvid) { mutableStateOf(!fadeCover) }
+            LaunchedEffect(videoBvid) {
+                if (!coverRevealed) {
+                    delay(90)
+                    coverRevealed = true
+                }
+            }
+            val coverRequest = remember(context, resolvedCoverUrl, coverPlaceholderKey, fadeCover) {
+                ImageRequest.Builder(context).data(resolvedCoverUrl)
+                    .apply {
+                        if (!fadeCover && coverPlaceholderKey.isNotBlank()) placeholderMemoryCacheKey(coverPlaceholderKey)
+                        if (fadeCover) crossfade(160) else crossfade(false)
+                    }.build()
+            }
+            AnimatedVisibility(
+                visible = coverRevealed,
+                enter = fadeIn(tween(180)),
+                modifier = Modifier.fillMaxSize(),
+            ) {
+                AsyncImage(
+                    model = coverRequest,
+                    contentDescription = "视频封面",
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize().background(Color.Black),
                 )
             }
         }
-
-        // 封面层：优先复用与列表同口径的高清不裁切 WebP 缩略图（兼顾高清晰度与磁盘/内存缓存命中），避免重拉数 MB 原图
-        val density = LocalDensity.current
-        val containerWidthPx = LocalWindowInfo.current.containerSize.width
-            .coerceAtLeast(with(density) { 360.dp.toPx() }.roundToInt())
-        val resolvedCoverUrl = remember(coverUrl, coverPlaceholderKey, containerWidthPx) {
-            when {
-                coverUrl.isBlank() -> ""
-                coverPlaceholderKey.startsWith(coverUrl) && coverPlaceholderKey.endsWith(".webp") ->
-                    coverPlaceholderKey
-                else -> {
-                    val (w, _) = computeHighResThumbnailSizePx(
-                        widthPx = containerWidthPx,
-                        heightPx = (containerWidthPx * 9f / 16f).roundToInt(),
-                        resolutionMultiplier = 1.15f,
-                        minEdgePx = 720,
-                    )
-                    biliFitThumbnailUrl(coverUrl, w)
-                }
-            }
-        }
-        var coverRevealed by remember(videoBvid, blankInitialCanvas) {
-            mutableStateOf(!blankInitialCanvas)
-        }
-        LaunchedEffect(videoBvid, blankInitialCanvas) {
-            if (blankInitialCanvas) {
-                delay(90)
-                coverRevealed = true
-            }
-        }
-        val coverRequest = remember(context, resolvedCoverUrl, coverPlaceholderKey, blankInitialCanvas) {
-            if (resolvedCoverUrl.isBlank()) null
-            else ImageRequest.Builder(context)
-                .data(resolvedCoverUrl)
-                .apply {
-                    if (!blankInitialCanvas && coverPlaceholderKey.isNotBlank()) {
-                        placeholderMemoryCacheKey(coverPlaceholderKey)
-                        crossfade(false)
-                    } else {
-                        crossfade(160)
-                    }
-                }
-                .build()
-        }
-        val showVideoLive = isTopRoute && session.isActivelyShowingVideo
-        AnimatedVisibility(
-            visible = !showVideoLive && coverRequest != null && coverRevealed,
-            enter = fadeIn(tween(180)),
-            exit = fadeOut(tween(180)),
-            modifier = Modifier.fillMaxSize(),
-        ) {
-            AsyncImage(
-                model = coverRequest,
-                contentDescription = "视频封面",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize(),
-            )
-        }
+        val showVideoLive = displayPlayer && session.hasRenderedFirstFrame
 
         if (interactive) {
             when {

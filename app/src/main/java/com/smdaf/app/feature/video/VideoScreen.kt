@@ -6,6 +6,14 @@ import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,34 +34,33 @@ import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
@@ -63,7 +70,6 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
-import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.NativeVideoPlayer
 import com.smdaf.app.feature.video.player.PlaybackRuntime
@@ -82,6 +88,7 @@ import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafShimmerBox
 import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
+import kotlin.math.roundToInt
 
 /** 判定退出视频页时是否应保留底栏 MiniPlayer 续播：仅在开关开启且当前视频处于播放/就绪态时保留。 */
 internal fun shouldKeepMiniPlayerOnExit(
@@ -97,11 +104,13 @@ fun VideoScreen(
     blockedAuthorMid: Long? = null,
     initialCoverUrl: String = "",
     autoPlay: Boolean = false,
+    ownsDisplay: Boolean = true,
+    exitFrame: ImageBitmap? = null,
+    closeTarget: VideoCloseTarget? = null,
+    onFolded: () -> Unit = {},
     @Suppress("UNUSED_PARAMETER") sharedTransitionKey: String = "",
     coverPlaceholderKey: String = "",
     transitionSeed: VideoTransitionSeed = VideoTransitionSeed(),
-    bottomBarRestoredVisible: Boolean = true,
-    onClosingStart: () -> Unit = {},
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
@@ -115,14 +124,15 @@ fun VideoScreen(
     var fullscreenPortrait by remember(viewModel) { mutableStateOf<Boolean?>(null) }
     var playerSettingsVisible by remember(viewModel) { mutableStateOf(false) }
     var categorySheetVisible by remember(viewModel) { mutableStateOf(false) }
-    var descriptionSheetVisible by remember(viewModel) { mutableStateOf(false) }
+    var descriptionExpanded by remember(viewModel) { mutableStateOf(false) }
     var playlistExpanded by remember(viewModel) { mutableStateOf(false) }
+    var detailTopPx by remember(viewModel) { mutableStateOf<Int?>(null) }
+    var headerCardBottomPx by remember(viewModel) { mutableStateOf<Int?>(null) }
     val fullscreen = fullscreenPortrait != null
     val detailScroll = rememberFeedListState()
 
     val effectivePlaceholderKey = transitionSeed.coverPlaceholderKey.ifBlank { coverPlaceholderKey }
     val activeCoverUrl = initialCoverUrl.ifBlank { state.detail?.coverUrl.orEmpty() }
-    val blankInitialCanvas = !autoPlay && !transitionSeed.isFromMiniPlayer
 
     val displayTitle = state.detail?.title?.ifBlank { transitionSeed.title } ?: transitionSeed.title
     val displayCreatorName = state.detail?.creatorName?.ifBlank { transitionSeed.creatorName } ?: transitionSeed.creatorName
@@ -166,37 +176,7 @@ fun VideoScreen(
         }
     }
 
-    var overlayController by remember(viewModel.videoBvid) { mutableStateOf<VideoOverlayController?>(null) }
-    var closingWithoutMiniPlayer by remember(viewModel.videoBvid) { mutableStateOf(false) }
-
-    DisposableEffect(activePlayback, viewModel.videoBvid) {
-        onDispose {
-            // 若在关闭收缩尾段被用户提前点开新页面打断，仍需及时清理旧播放态防止残留
-            if (closingWithoutMiniPlayer && activePlayback?.snapshot?.value?.bvid == viewModel.videoBvid) {
-                activePlayback.stopAndClear()
-            }
-        }
-    }
-
-    val triggerCloseAnimation: () -> Unit = {
-        val keepMiniPlayer = shouldKeepMiniPlayerOnExit(
-            miniPlayerEnabled = state.miniPlayerOnExit,
-            isActivelyPlaying = activePlayback?.isCurrentlyPlayingOrReadyFor(viewModel.videoBvid) == true,
-        )
-        val ctrl = overlayController
-        if (ctrl != null) {
-            ctrl.close(keepMiniPlayer)
-        } else {
-            closingWithoutMiniPlayer = !keepMiniPlayer
-            onClosingStart()
-            if (!keepMiniPlayer) activePlayback?.stopAndClear()
-            onBack()
-        }
-    }
-
-    // 退出视频页统一经关闭动画：先同步通知底栏弹出，详情快速淡出 + 画布带圆角向右下收缩，再清理/交接并出栈
-    BackHandler(enabled = isTopRoute && !fullscreen, onBack = triggerCloseAnimation)
-
+    BackHandler(enabled = isTopRoute && !fullscreen, onBack = onBack)
     PlayerFullscreen(fullscreenPortrait) { fullscreenPortrait = null }
     val activity = LocalActivity.current
     val view = LocalView.current
@@ -219,42 +199,37 @@ fun VideoScreen(
             viewModel.buildSeasonPlaylist()
         }
 
+    val latestOnFolded by rememberUpdatedState(onFolded)
     VideoTransitionHost(
         bvid = viewModel.videoBvid,
         launchRect = transitionSeed.launchRect,
         isFromMiniPlayer = transitionSeed.isFromMiniPlayer,
+        bottomBarRestoredVisible = closeTarget?.aboveBottomBar == true,
+        onClosingStart = {},
+        onCloseComplete = { latestOnFolded() },
+        contentController = { controller ->
+            LaunchedEffect(closeTarget) {
+                if (closeTarget != null) controller.close(closeTarget.toMiniPlayer)
+            }
+        },
         fullscreen = fullscreen,
-        bottomBarRestoredVisible = bottomBarRestoredVisible,
-        onClosingStart = { keepMiniPlayer ->
-            closingWithoutMiniPlayer = !keepMiniPlayer
-            if (!keepMiniPlayer) {
-                // 不保留小窗时立刻暂停声音（同时保留末帧画面用于右下圆角收缩）
-                activePlayback?.pauseForCover()
-            }
-            onClosingStart()
-        },
-        onCloseComplete = { keepMiniPlayer ->
-            closingWithoutMiniPlayer = false
-            if (!keepMiniPlayer) {
-                activePlayback?.stopAndClear()
-            }
-            onBack()
-        },
-        contentController = { ctrl -> overlayController = ctrl },
-        videoCanvas = { canvasModifier, isClosing ->
+        videoCanvas = { canvasModifier, folding ->
             NativeVideoPlayer(
                 source = state.playback,
                 revision = state.playbackRevision,
                 fallbackMessage = state.playbackError,
-                onBack = { if (fullscreen) fullscreenPortrait = null else triggerCloseAnimation() },
+                onBack = { if (fullscreen) fullscreenPortrait = null else onBack() },
                 fullscreen = fullscreen,
                 onToggleFullscreen = { portrait -> fullscreenPortrait = if (fullscreen) null else portrait },
                 videoBvid = viewModel.videoBvid,
                 coverUrl = activeCoverUrl,
                 coverPlaceholderKey = effectivePlaceholderKey,
+                animateInitialCover = !transitionSeed.isFromMiniPlayer,
                 autoPlay = autoPlay,
-                blankInitialCanvas = blankInitialCanvas,
-                interactive = !isClosing,
+                ownsDisplay = ownsDisplay,
+                exitFrame = exitFrame,
+                videoCid = state.detail?.cid ?: 0L,
+                interactive = isTopRoute && !folding,
                 minimizeOnBack = state.miniPlayerOnExit,
                 singleLoop = state.playerSingleLoop,
                 aspectMode = state.playerAspectMode,
@@ -265,30 +240,32 @@ fun VideoScreen(
                 playbackRuntime = playbackRuntime,
                 activePlayback = activePlayback,
                 resetPositionKey = viewModel.videoBvid,
-                onPlaybackEnded = {
+                onPlaybackEnded = if (activePlayback == null) ({
                     val playlist = state.activePlaylist
-                    if (!state.playerSingleLoop && playlist != null) {
-                        val ordered = playlist.orderedItems()
-                        val nextIdx = playlist.nextIndex()
-                        if (nextIdx != null) {
-                            val nextItem = ordered[nextIdx]
-                            val shouldAutoPlay = state.autoPlayPlaylistSwitch
-                            if (onOpenPlaylist != null) {
-                                onOpenPlaylist(playlist, nextIdx, shouldAutoPlay)
-                            } else {
-                                onSwitchVideo(nextItem.bvid, nextItem.coverUrl, shouldAutoPlay)
-                            }
+                    val next = playlist?.nextIndex()
+                    if (!state.playerSingleLoop && playlist != null && next != null) {
+                        if (onOpenPlaylist != null) {
+                            onOpenPlaylist(playlist, next, state.autoPlayPlaylistSwitch)
+                        } else {
+                            val item = playlist.orderedItems()[next]
+                            onSwitchVideo(item.bvid, item.coverUrl, state.autoPlayPlaylistSwitch)
                         }
                     }
-                },
+                }) else null,
                 modifier = canvasModifier,
             )
         },
         detailContent = { detailModifier ->
             Box(
-                modifier = detailModifier.windowInsetsPadding(
-                    WindowInsets.systemBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
-                ),
+                modifier = detailModifier
+                    .onGloballyPositioned { coords ->
+                        if (coords.isAttached) {
+                            detailTopPx = coords.positionInRoot().y.roundToInt()
+                        }
+                    }
+                    .windowInsetsPadding(
+                        WindowInsets.systemBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                    ),
             ) {
                 when {
                     state.error != null && state.detail == null && displayTitle.isBlank() -> {
@@ -315,11 +292,13 @@ fun VideoScreen(
                             displayViewCount = displayViewCount,
                             displayLikeCount = displayLikeCount,
                             displayPlaylist = displayPlaylist,
+                            descriptionExpanded = descriptionExpanded,
                             playlistExpanded = playlistExpanded,
                             scroll = detailScroll,
                             blockedAuthorMid = blockedAuthorMid,
+                            onHeaderCardBottomChanged = { bottomPx -> headerCardBottomPx = bottomPx },
                             onRetryDetail = viewModel::load,
-                            onOpenDescriptionSheet = { descriptionSheetVisible = true },
+                            onToggleDescriptionExpanded = { descriptionExpanded = !descriptionExpanded },
                             onToggleLike = viewModel::toggleLike,
                             onToggleFavorite = viewModel::toggleFavorite,
                             onOpenFavoriteCategories = { categorySheetVisible = true },
@@ -368,19 +347,14 @@ fun VideoScreen(
         },
     )
 
-    if (descriptionSheetVisible) {
-        VideoDescriptionSheet(
-            bvid = viewModel.videoBvid,
-            title = displayTitle,
-            detail = state.detail,
-            creatorName = displayCreatorName,
-            publishedAtEpochSeconds = displayPublishedAt,
-            viewCount = displayViewCount,
-            onDismiss = { descriptionSheetVisible = false },
-        )
-    }
-
     if (playerSettingsVisible) {
+        val settingsAnchorTopPx = if (fullscreen) {
+            null
+        } else if (detailScroll.firstVisibleItemIndex == 0) {
+            headerCardBottomPx?.coerceAtLeast(detailTopPx ?: 0) ?: detailTopPx
+        } else {
+            detailTopPx
+        }
         PlayerSettingsSheet(
             autoPlayOnOpen = state.autoPlayOnOpen,
             miniPlayerOnExit = state.miniPlayerOnExit,
@@ -396,6 +370,7 @@ fun VideoScreen(
             onAspectModeChange = viewModel::setAspectMode,
             onOpenGlobalSettings = onOpenSettings,
             onDismiss = { playerSettingsVisible = false },
+            anchorTopPx = settingsAnchorTopPx,
         )
     }
 
@@ -423,11 +398,13 @@ private fun YouTubeVideoDetailFeed(
     displayViewCount: Long,
     displayLikeCount: Long,
     displayPlaylist: PlaybackPlaylist?,
+    descriptionExpanded: Boolean,
     playlistExpanded: Boolean,
     scroll: LazyListState,
     blockedAuthorMid: Long?,
+    onHeaderCardBottomChanged: (Int) -> Unit,
     onRetryDetail: () -> Unit,
-    onOpenDescriptionSheet: () -> Unit,
+    onToggleDescriptionExpanded: () -> Unit,
     onToggleLike: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenFavoriteCategories: () -> Unit,
@@ -450,6 +427,12 @@ private fun YouTubeVideoDetailFeed(
         blockHorizontalDragClick = true,
     ) {
         item(key = "yt-detail-header", contentType = "detail-header") {
+            val context = LocalContext.current
+            val chevronRotation by animateFloatAsState(
+                targetValue = if (descriptionExpanded) 180f else 0f,
+                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                label = "desc-chevron",
+            )
             Surface(
                 color = MaterialTheme.colorScheme.surface,
                 shape = RoundedCornerShape(
@@ -458,53 +441,116 @@ private fun YouTubeVideoDetailFeed(
                     bottomStart = 14.dp,
                     bottomEnd = 14.dp,
                 ),
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        if (coords.isAttached) {
+                            onHeaderCardBottomChanged(coords.boundsInRoot().bottom.roundToInt())
+                        }
+                    },
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
                 ) {
-                    // 1. 主标题 + 单行紧凑元信息（整块可点击弹出完整简介 Sheet）
+                    // 1. 主标题 + 紧凑元信息（B 站风格点击原地展开/收起完整标题与视频简介）
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onOpenDescriptionSheet),
+                            .clickable(onClick = onToggleDescriptionExpanded),
                     ) {
-                        Text(
-                            text = displayTitle,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 2,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(6.dp))
                         Row(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
+                            verticalAlignment = Alignment.Top,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            val metaSummary = buildDetailMetaLine(
-                                creatorName = displayCreatorName,
-                                likeCount = displayLikeCount,
-                                viewCount = displayViewCount,
-                                publishedAtEpochSeconds = displayPublishedAt,
-                            )
                             Text(
-                                text = metaSummary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
+                                text = displayTitle,
+                                style = MaterialTheme.typography.titleLarge,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = if (descriptionExpanded) Int.MAX_VALUE else 2,
                                 overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
-                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                imageVector = SmdafIcons.ChevronDown,
+                                contentDescription = if (descriptionExpanded) "收起简介" else "展开简介",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier
+                                    .padding(top = 4.dp)
+                                    .size(18.dp)
+                                    .graphicsLayer { rotationZ = chevronRotation },
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        val metaSummary = buildDetailMetaLine(
+                            creatorName = displayCreatorName,
+                            likeCount = displayLikeCount,
+                            viewCount = displayViewCount,
+                            publishedAtEpochSeconds = displayPublishedAt,
+                        )
+                        Text(
+                            text = metaSummary,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = if (descriptionExpanded) Int.MAX_VALUE else 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+
+                    AnimatedVisibility(
+                        visible = descriptionExpanded,
+                        enter = expandVertically(
+                            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
+                        ) + fadeIn(animationSpec = tween(durationMillis = 160)),
+                        exit = shrinkVertically(
+                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+                        ) + fadeOut(animationSpec = tween(durationMillis = 120)),
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(top = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        clipboard?.setPrimaryClip(ClipData.newPlainText("BV号", bvid))
+                                        Toast.makeText(context, "已复制 $bvid", Toast.LENGTH_SHORT).show()
+                                    },
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = SmdafIcons.Copy,
+                                        contentDescription = "复制 BV 号",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        text = bvid,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                            val desc = state.detail?.description?.trim().orEmpty()
                             Text(
-                                text = "更多",
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.onSurface,
+                                text = desc.ifBlank { "暂无视频简介" },
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
@@ -744,84 +790,6 @@ private fun CompactDetailActionPill(
                 style = MaterialTheme.typography.labelMedium,
                 color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 1,
-            )
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-private fun VideoDescriptionSheet(
-    bvid: String,
-    title: String,
-    detail: VideoDetail?,
-    creatorName: String,
-    publishedAtEpochSeconds: Long,
-    viewCount: Long,
-    onDismiss: () -> Unit,
-) {
-    val context = LocalContext.current
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(start = 18.dp, end = 18.dp, bottom = 28.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "视频简介",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                TextButton(
-                    onClick = {
-                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                        clipboard?.setPrimaryClip(ClipData.newPlainText("BV号", bvid))
-                        Toast.makeText(context, "已复制 $bvid", Toast.LENGTH_SHORT).show()
-                    },
-                ) {
-                    Icon(SmdafIcons.Copy, contentDescription = null, modifier = Modifier.size(15.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(bvid)
-                }
-            }
-            Spacer(Modifier.height(6.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
-            Spacer(Modifier.height(8.dp))
-            val stats = buildList {
-                if (creatorName.isNotBlank()) add("@$creatorName")
-                if (viewCount > 0L) add("${formatViewCount(viewCount)} 次观看")
-                val likes = detail?.stat?.like ?: 0L
-                if (likes > 0L) add("${formatViewCount(likes)} 赞")
-                if (publishedAtEpochSeconds > 0L) add(relativePublishedTime(publishedAtEpochSeconds))
-            }.joinToString(" · ")
-            if (stats.isNotBlank()) {
-                Text(
-                    text = stats,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Spacer(Modifier.height(12.dp))
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-            )
-            Spacer(Modifier.height(12.dp))
-            val desc = detail?.description?.trim().orEmpty()
-            Text(
-                text = desc.ifBlank { "暂无视频简介" },
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurface,
             )
         }
     }

@@ -3,39 +3,52 @@ package com.smdaf.app.ui
 import androidx.compose.animation.core.Spring
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Density
+import androidx.navigation3.runtime.NavEntry
+import androidx.navigation3.scene.OverlayScene
+import androidx.navigation3.scene.SceneStrategyScope
 import com.smdaf.app.feature.home.StripRevealMode
+import com.smdaf.app.feature.home.TopStripMode
 import com.smdaf.app.feature.home.computeStripRevealAction
 import com.smdaf.app.feature.home.resolveFeedTabSlideDirection
-import com.smdaf.app.feature.video.CLOSE_TOUCH_RELEASE_PROGRESS
-import com.smdaf.app.feature.video.EXPAND_TOUCH_RELEASE_PROGRESS
+import com.smdaf.app.feature.home.resolveTopStripMode
 import com.smdaf.app.feature.video.VIDEO_CLOSE_DURATION_MS
 import com.smdaf.app.feature.video.VIDEO_EXPAND_DURATION_MS
-import com.smdaf.app.feature.video.VideoOverlayPhase
-import com.smdaf.app.feature.video.VideoOverlayTouchMode
 import com.smdaf.app.feature.video.computeDefaultMiniPlayerRect
 import com.smdaf.app.feature.video.computeVideoCloseFrame
 import com.smdaf.app.feature.video.computeVideoExpandFrame
-import com.smdaf.app.feature.video.resolveVideoOverlayTouchMode
 import com.smdaf.app.feature.video.player.clampMiniPlayerPosition
+import com.smdaf.app.navigation.AppNavigator
+import com.smdaf.app.navigation.AppRoute
 import com.smdaf.app.navigation.VideoLaunchRect
 import com.smdaf.app.ui.components.DoubleTapTracker
 import com.smdaf.app.ui.components.FEED_CACHE_WINDOW_AHEAD_FRACTION
 import com.smdaf.app.ui.components.FEED_CACHE_WINDOW_BEHIND_FRACTION
 import com.smdaf.app.ui.components.FeedChromeState
+import com.smdaf.app.ui.components.IndexedNavKey
+import com.smdaf.app.ui.components.PageMotion
 import com.smdaf.app.ui.components.PagerSwitchAction
+import com.smdaf.app.ui.components.ROUTE_METADATA
+import com.smdaf.app.ui.components.SheetEnterEasing
+import com.smdaf.app.ui.components.SheetExitEasing
+import com.smdaf.app.ui.components.VideoOverlayStrategy
 import com.smdaf.app.ui.components.YouTubeFeedFlingConfig
+import com.smdaf.app.ui.components.buildIndexedNavStack
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
 import com.smdaf.app.ui.components.formatYouTubeVideoMeta
 import com.smdaf.app.ui.components.isHorizontalSlopExceeded
+import com.smdaf.app.ui.components.pageMotion
 import com.smdaf.app.ui.components.resolveBottomBarVisibility
 import com.smdaf.app.ui.components.resolvePagerSwitchAction
 import com.smdaf.app.ui.components.shouldCollapseTopBar
 import com.smdaf.app.ui.components.shouldTriggerFeedLoadMore
+import com.smdaf.app.ui.components.sheetContentColor
 import com.smdaf.app.ui.designsystem.SmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.theme.Ink
 import com.smdaf.app.ui.theme.NightMuted
 import com.smdaf.app.ui.theme.NightText
 import com.smdaf.app.ui.theme.SmdafTypography
+import com.smdaf.app.ui.theme.smdafColorScheme
 import io.iamjosephmj.flinger.flings.FlingCalculator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -280,6 +293,21 @@ class UiCoreTest {
     }
 
     @Test
+    fun `bottom sheet content color adapts to light and dark color schemes`() {
+        val darkScheme = smdafColorScheme(darkTheme = true)
+        val darkText = sheetContentColor(darkScheme)
+        assertEquals(NightText, darkText)
+        assertTrue("Dark sheet text should stay bright on dark container", darkText.luminance() >= 0.98f)
+        assertTrue("Dark sheet surface should stay dark", darkScheme.surfaceContainerLow.luminance() < 0.2f)
+
+        val lightScheme = smdafColorScheme(darkTheme = false)
+        val lightText = sheetContentColor(lightScheme)
+        assertEquals(Ink, lightText)
+        assertTrue("Light sheet text should stay dark on light container", lightText.luminance() < 0.1f)
+        assertTrue("Light sheet surface should stay bright", lightScheme.surfaceContainerLow.luminance() > 0.8f)
+    }
+
+    @Test
     fun `scroll chrome visibility collapse and double tap detection behave predictably`() {
         // 下滑超过阈值隐藏底栏，上划超过阈值显现，到顶强制显示
         val (v1, acc1) = resolveBottomBarVisibility(true, 0f, -20f, isAtTop = false, thresholdPx = 50f)
@@ -299,6 +327,12 @@ class UiCoreTest {
         assertTrue(shouldCollapseTopBar(firstVisibleItemIndex = 0, firstVisibleItemScrollOffset = 101, thresholdPx = 100f))
         assertTrue(shouldCollapseTopBar(firstVisibleItemIndex = 1, firstVisibleItemScrollOffset = 0, thresholdPx = 100f))
 
+        // 头像栏三态：未越过首个视频恒展开，越过后随回滑信号隐藏/紧凑弹出
+        assertEquals(TopStripMode.EXPANDED, resolveTopStripMode(pastFirstVideo = false, revealed = true))
+        assertEquals(TopStripMode.EXPANDED, resolveTopStripMode(pastFirstVideo = false, revealed = false))
+        assertEquals(TopStripMode.HIDDEN, resolveTopStripMode(pastFirstVideo = true, revealed = false))
+        assertEquals(TopStripMode.COMPACT, resolveTopStripMode(pastFirstVideo = true, revealed = true))
+
         // FeedChromeState 跨路由保活顶栏折叠态，双击回顶刷新重置
         val chrome = FeedChromeState()
         assertFalse(chrome.topBarCollapsed)
@@ -307,6 +341,28 @@ class UiCoreTest {
         chrome.requestCurrentTabRefresh()
         assertFalse(chrome.topBarCollapsed)
         assertTrue(chrome.bottomBarVisible)
+        chrome.onVerticalScrollDelta(deltaY = -80f, isAtTop = false, thresholdPx = 40f)
+        assertFalse(chrome.bottomBarVisible)
+        val beforeReveal = chrome.bottomBarReturnRevealNonce
+        chrome.revealBottomBarFromReturn()
+        assertTrue(chrome.bottomBarVisible)
+        assertEquals(beforeReveal + 1, chrome.bottomBarReturnRevealNonce)
+
+        // 统一底部弹层动画曲线：弹出前程近匀速、末段快减速并微过冲回落，消失先快加速再匀速滑出
+        assertEquals(0f, SheetEnterEasing.transform(0f), 0.0001f)
+        assertEquals(1f, SheetEnterEasing.transform(1f), 0.0001f)
+        assertEquals(
+            SheetEnterEasing.transform(0.30f) / 0.30f,
+            SheetEnterEasing.transform(0.60f) / 0.60f,
+            0.001f,
+        )
+        assertTrue(SheetEnterEasing.transform(0.84f) > 1.005f)
+        assertTrue(SheetEnterEasing.transform(0.84f) < 1.03f)
+        assertEquals(0f, SheetExitEasing.transform(0f), 0.0001f)
+        assertEquals(1f, SheetExitEasing.transform(1f), 0.0001f)
+        val exitCruise1 = SheetExitEasing.transform(0.60f) - SheetExitEasing.transform(0.30f)
+        val exitCruise2 = SheetExitEasing.transform(0.90f) - SheetExitEasing.transform(0.60f)
+        assertEquals(exitCruise1, exitCruise2, 0.001f)
 
         // 零延迟双击追踪器
         val tracker = DoubleTapTracker(windowMillis = 300L)
@@ -359,7 +415,7 @@ class UiCoreTest {
     }
 
     @Test
-    fun `video overlay expand close geometry and free draggable miniplayer clamp behave cleanly`() {
+    fun `video expand geometry and free draggable miniplayer clamp behave cleanly`() {
         val launch = VideoLaunchRect(leftPx = 0f, topPx = 700f, widthPx = 1080f, heightPx = 607.5f)
         val start = computeVideoExpandFrame(
             progress = 0f,
@@ -398,7 +454,8 @@ class UiCoreTest {
             minWidthPx = 528f,
             maxWidthPx = 684f,
         )
-        // 默认关闭 MiniPlayer：详情在前 36% 淡出、画布向右下圆角收起并渐隐
+        assertEquals(1080f - 36f, miniRect.leftPx + miniRect.widthPx, 0.01f)
+
         val closeDismissMid = computeVideoCloseFrame(
             progress = 0.4f,
             screenWidthPx = 1080f,
@@ -449,28 +506,59 @@ class UiCoreTest {
         assertEquals(36f, clampedX, 0.01f)
         assertEquals(1900f, clampedY, 0.01f)
 
-        // 转场时长放缓、展开/关闭中途短暂禁触控并在尾段提前释放
-        assertTrue(VIDEO_EXPAND_DURATION_MS >= 440)
-        assertTrue(VIDEO_CLOSE_DURATION_MS >= 400)
-        assertEquals(
-            VideoOverlayTouchMode.BLOCK_ALL,
-            resolveVideoOverlayTouchMode(VideoOverlayPhase.EXPANDING, EXPAND_TOUCH_RELEASE_PROGRESS - 0.1f),
-        )
-        assertEquals(
-            VideoOverlayTouchMode.INTERACTIVE,
-            resolveVideoOverlayTouchMode(VideoOverlayPhase.EXPANDING, EXPAND_TOUCH_RELEASE_PROGRESS),
-        )
-        assertEquals(
-            VideoOverlayTouchMode.INTERACTIVE,
-            resolveVideoOverlayTouchMode(VideoOverlayPhase.SETTLED, 1f),
-        )
-        assertEquals(
-            VideoOverlayTouchMode.BLOCK_ALL,
-            resolveVideoOverlayTouchMode(VideoOverlayPhase.CLOSING, CLOSE_TOUCH_RELEASE_PROGRESS - 0.1f),
-        )
-        assertEquals(
-            VideoOverlayTouchMode.PASS_THROUGH_UNDERLYING,
-            resolveVideoOverlayTouchMode(VideoOverlayPhase.CLOSING, CLOSE_TOUCH_RELEASE_PROGRESS),
-        )
+        assertEquals(460, VIDEO_EXPAND_DURATION_MS)
+        assertEquals(420, VIDEO_CLOSE_DURATION_MS)
+        val noCard = computeVideoExpandFrame(0f, VideoLaunchRect(), false, 1080f, 2400f, 96f, 607.5f)
+        assertEquals(0f, noCard.videoAlpha, 0.001f)
+        assertTrue(noCard.videoTopPx > 96f)
+        val movedMini = miniRect.copy(leftPx = 50f, topPx = 280f)
+        val fromMini = computeVideoExpandFrame(0f, movedMini, true, 1080f, 2400f, 96f, 607.5f)
+        assertEquals(50f, fromMini.videoLeftPx, 0.01f)
+        assertEquals(280f, fromMini.videoTopPx, 0.01f)
+        assertEquals(12f, fromMini.videoCornerRadiusDp, 0.01f)
+    }
+
+    @Test
+    fun `all tab pairs and subscriptions to discover use push and pop`() {
+        val tabs = listOf(AppRoute.Following, AppRoute.Search, AppRoute.Library)
+        for (from in tabs) for (to in tabs.filter { it != from }) {
+            val nav = AppNavigator()
+            nav.selectRoot(from)
+            val before = nav.routes.value.size
+            nav.selectRoot(to)
+            val after = nav.routes.value.size
+            assertEquals(if (after < before) PageMotion.POP else PageMotion.PUSH, pageMotion(before, after, false, switchingTabs = true))
+        }
+        val nav = AppNavigator()
+        nav.push(AppRoute.AllSubscriptions)
+        val before = nav.routes.value.size
+        nav.selectRoot(AppRoute.Search)
+        val after = nav.routes.value.size
+        assertEquals(PageMotion.PUSH, pageMotion(before, after, false, switchingTabs = true))
+        nav.back()
+        assertEquals(AppRoute.AllSubscriptions, nav.current)
+        assertEquals(PageMotion.PUSH, pageMotion(2, 2, false, switchingTabs = true))
+        assertEquals(PageMotion.POP, pageMotion(after, nav.routes.value.size, true, switchingTabs = true))
+    }
+
+    @Test
+    fun `video overlay holds its actual parent while author pages push inside that overlay`() {
+        val scope = SceneStrategyScope<IndexedNavKey<AppRoute>>()
+        val strategy = VideoOverlayStrategy {}
+        val routes = listOf(AppRoute.Search, AppRoute.Video("A"), AppRoute.Author(7), AppRoute.Video("B"))
+        val entries = buildIndexedNavStack(routes) { it }.map { key ->
+            NavEntry(key, contentKey = key.contentKey, metadata = mapOf(ROUTE_METADATA to key.entry)) {}
+        }
+        with(strategy) {
+            val nested = scope.calculateScene(entries) as OverlayScene
+            assertEquals(entries.take(3), nested.overlaidEntries)
+            assertEquals(listOf(entries.last()), nested.entries)
+            val author = scope.calculateScene(nested.overlaidEntries) as OverlayScene
+            val first = scope.calculateScene(entries.take(2)) as OverlayScene
+            assertEquals(first.key, author.key)
+            assertEquals(entries.subList(1, 3), author.entries)
+            assertEquals(listOf(entries.first()), author.overlaidEntries)
+            assertNull(scope.calculateScene(author.overlaidEntries))
+        }
     }
 }

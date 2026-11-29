@@ -84,7 +84,7 @@ data class SearchHistoryEntity(
     val searchedAtEpochMillis: Long,
 )
 
-/** 预留表：断点续播进度记录（当前仅建表与 DAO，后续播放器功能直接接入）。 */
+/** 视频断点续播记录。 */
 @Entity(
     tableName = "playback_progress",
     indices = [Index(value = ["updated_at_epoch_millis"])],

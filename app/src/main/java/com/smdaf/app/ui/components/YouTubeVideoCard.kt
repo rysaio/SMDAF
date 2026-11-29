@@ -20,12 +20,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -102,6 +100,7 @@ fun YouTubeVideoCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onCreatorClick: (() -> Unit)? = null,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
 ) {
     val density = LocalDensity.current
     val screenWidth = with(density) { LocalWindowInfo.current.containerSize.width.toDp() }
@@ -136,7 +135,7 @@ fun YouTubeVideoCard(
 
     Surface(
         onClick = handleCardClick,
-        color = MaterialTheme.colorScheme.surface,
+        color = containerColor,
         shape = YouTubeCardShape,
         modifier = modifier.fillMaxWidth(),
     ) {
@@ -320,9 +319,12 @@ private fun PlayCountTriangleIcon(
 
 /** 与 [YouTubeVideoCard] 同比例的全宽加载骨架卡片。 */
 @Composable
-fun YouTubeVideoCardSkeleton(modifier: Modifier = Modifier) {
+fun YouTubeVideoCardSkeleton(
+    modifier: Modifier = Modifier,
+    containerColor: Color = MaterialTheme.colorScheme.surface,
+) {
     Surface(
-        color = MaterialTheme.colorScheme.surface,
+        color = containerColor,
         shape = YouTubeCardShape,
         modifier = modifier.fillMaxWidth(),
     ) {
@@ -376,8 +378,7 @@ fun YouTubeVideoCardSkeleton(modifier: Modifier = Modifier) {
     }
 }
 
-/** 卡片右下角 `•••` 弹出的 Material 3 默认选项抽屉：收藏/分类、前往 UP 主页、复制 BV 号。 */
-@OptIn(ExperimentalMaterial3Api::class)
+/** 卡片右下角 `•••` 弹出的统一单态底部选项面板：收藏/分类、前往 UP 主页、复制 BV 号。 */
 @Composable
 fun VideoCardOptionsSheet(
     bvid: String,
@@ -448,7 +449,7 @@ fun VideoCardOptionsSheet(
         return
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    SmdafBottomSheet(onDismissRequest = onDismiss) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

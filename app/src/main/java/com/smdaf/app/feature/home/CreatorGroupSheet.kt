@@ -21,12 +21,10 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -45,14 +43,14 @@ import androidx.compose.ui.unit.dp
 import com.smdaf.app.data.feed.CreatorGroup
 import com.smdaf.app.domain.FollowedCreator
 import com.smdaf.app.ui.components.AuthorAvatar
+import com.smdaf.app.ui.components.SmdafBottomSheet
 import com.smdaf.app.ui.designsystem.SmdafIcons
 
 /**
- * 关注页聚合 UP 分类管理弹窗（Material 3 默认 `ModalBottomSheet`）：
+ * 关注页聚合 UP 分类管理弹窗（统一单态底部弹层）：
  * - 列表态：新建分类、重命名、删除、点击进入成员勾选；
  * - 成员勾选态：按关键字筛选已加载的关注 UP、复选即时保存归属、支持底部加载更多关注 UP。
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CreatorGroupSheet(
     groups: List<CreatorGroup>,
@@ -75,7 +73,7 @@ internal fun CreatorGroupSheet(
 
     val activeEditingGroup = editingGroupId?.let { id -> groups.firstOrNull { it.id == id } }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    SmdafBottomSheet(onDismissRequest = onDismiss, scrollable = false) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

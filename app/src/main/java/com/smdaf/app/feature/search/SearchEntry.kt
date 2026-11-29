@@ -31,9 +31,10 @@ fun SearchEntry(
     onOpenRecommendLab: () -> Unit = {},
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
-    @Suppress("UNUSED_PARAMETER") onSettings: () -> Unit = {},
+    onBack: () -> Unit,
 ) {
     SearchScreen(
+        onBack = onBack,
         viewModel = viewModel,
         contentPadding = contentPadding,
         onOpenSearchResults = onOpenSearchResults,

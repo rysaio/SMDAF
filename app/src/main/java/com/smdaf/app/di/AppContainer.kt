@@ -21,16 +21,23 @@ import com.smdaf.app.data.local.SmdafDatabase
 import com.smdaf.app.data.playlist.PlaybackQueueStore
 import com.smdaf.app.data.recommend.PreferenceProfileStore
 import com.smdaf.app.data.recommend.RecommendationRepository
+import com.smdaf.app.feature.video.continuePlaybackQueue
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.PlaybackRuntime
+import com.smdaf.app.feature.video.toLibraryVideo
 import com.smdaf.app.navigation.AppNavigator
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
-import java.util.concurrent.TimeUnit
 
 class AppContainer(context: Context) {
     val json = Json {
@@ -74,7 +81,6 @@ class AppContainer(context: Context) {
         .build()
     val bilibiliApi = BilibiliApi(httpClient, json)
     val playbackRuntime = PlaybackRuntime(context)
-    val activePlayback = ActivePlaybackHost(context, playbackRuntime)
     val playbackResolver = PlaybackResolver(
         api = bilibiliApi,
         cdnOptimizer = playbackRuntime.cdnOptimizer,
@@ -84,6 +90,19 @@ class AppContainer(context: Context) {
     val creatorGroups: CreatorGroupStore = RoomCreatorGroupStore(database)
     val authors = AuthorRepository(bilibiliApi)
     val playbackQueue = PlaybackQueueStore()
+    private val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val activePlayback = ActivePlaybackHost(
+        context, playbackRuntime, playbackProgressDao, playbackScope,
+        loadMiniMedia = { bvid, refresh ->
+            val detail = bilibiliApi.videoDetail(bvid)
+            val source = playbackResolver.resolve(detail.bvid, detail.cid, forceRefresh = refresh)
+            if (!refresh) playbackScope.launch {
+                runCatching { library.record(detail.toLibraryVideo(System.currentTimeMillis())) }
+            }
+            detail to source
+        },
+        onVideoEnded = ::onVideoEnded,
+    )
     val recommendPrefs = PreferenceProfileStore(context, json)
     val recommendations = RecommendationRepository(
         api = bilibiliApi,
@@ -102,7 +121,7 @@ class AppContainer(context: Context) {
 
     /**
      * 清理当前 B 站登录会话与网络/推荐内存缓存；保留本机 Room 片库（历史/收藏/点赞/搜索）、
-     * 应用设置以及预留的播放进度数据。未来接入账号级页面快照时可在此异步清理 `page_state_snapshots`。
+     * 应用设置以及播放进度数据。未来接入账号级页面快照时可在此异步清理 `page_state_snapshots`。
      */
     fun clearBilibiliSession() {
         cookieManager.removeAllCookies(null)
@@ -115,6 +134,15 @@ class AppContainer(context: Context) {
         activePlayback.stopAndClear()
         recommendations.clearSession()
         mutableSessionCleared.tryEmit(Unit)
+    }
+
+    private fun onVideoEnded(bvid: String) {
+        playbackScope.launch {
+            val preferences = settings.settings.first()
+            if (activePlayback.isAtEnd(bvid)) {
+                continuePlaybackQueue(bvid, preferences, playbackQueue, navigator, activePlayback::openMiniItem)
+            }
+        }
     }
 
     fun finishLogin() {

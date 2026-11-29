@@ -20,9 +20,8 @@ SMDAF/
 │   ├── config.example.json
 │   └── README.md
 ├── scripts/
-│   ├── test/scope.ps1             按 Scope 定向单测与可选构建/出包
+│   ├── test/scope.ps1             按 Scope 定向单测与构建出包
 │   ├── test/check.ps1             完整工程验证
-│   ├── test/emulator.ps1          Android 16 模拟器安装与验收
 │   └── release/archive.ps1        按版本归档 APK
 ├── docs/
 │   ├── product/                  产品范围、规格与场景
@@ -90,9 +89,7 @@ Agent 骨架仍位于应用源码树，生产装配和它双向隔离，由 `Age
 
 - JVM 测试按被测包放在 `app/src/test/java`，共享测试工具放在 `testing`，fixture 放在 `src/test/resources/fixtures`。
 - Python 适配器的实现与测试共同归属 `integrations/agent-bridge`。
-- 设备仪器测试出现后使用 Gradle 标准目录 `app/src/androidTest`；跨模块验收出现后再建立根 `tests`。
 - 阶段目录使用稳定名称，包含本阶段的范围、验证命令与结论；通用验收标准通过链接复用。
-- 设备记录、截图等本地证据放在 `docs/delivery/stages/<stage>/evidence/<run>/`，由 Git 忽略。
 - 需要审阅的脱敏结论写入阶段 Markdown；Cookie、密钥、Token、签名 URL 与敏感日志留在仓库外。
 - APK 使用 `artifacts/<version>/smdaf-<version>-<variant>.apk`；未签名 Release 保留 `-unsigned` 后缀。
 

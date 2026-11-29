@@ -266,32 +266,25 @@ class BilibiliApi(
 
     suspend fun relatedVideos(bvid: String): List<RecommendationCandidate> = withContext(Dispatchers.IO) {
         val key = bvid.trim()
-        relatedVideosCache.get(key)?.let { return@withContext it }
+        // 仅消费 `view/detail` 单 RTT 预热交接数据，长缓存统一由上层 RecommendationRepository 管理
+        relatedVideosCache.take(key)?.let { return@withContext it }
         val data = getDataArray(
             path = "x/web-interface/archive/related",
             query = mapOf("bvid" to key),
             referer = "https://www.bilibili.com/video/$key/",
         )
-        mapRelatedVideos(data).also { items ->
-            if (items.isNotEmpty()) {
-                relatedVideosCache.put(key, items, VIDEO_DETAIL_CACHE_TTL_MS)
-            }
-        }
+        mapRelatedVideos(data)
     }
 
     suspend fun videoTags(bvid: String): List<String> = withContext(Dispatchers.IO) {
         val key = bvid.trim()
-        videoTagsCache.get(key)?.let { return@withContext it }
+        videoTagsCache.take(key)?.let { return@withContext it }
         val data = getDataArray(
             path = "x/tag/archive/tags",
             query = mapOf("bvid" to key),
             referer = "https://www.bilibili.com/video/$key/",
         )
-        mapVideoTags(data).also { tags ->
-            if (tags.isNotEmpty()) {
-                videoTagsCache.put(key, tags, VIDEO_DETAIL_CACHE_TTL_MS)
-            }
-        }
+        mapVideoTags(data)
     }
 
     suspend fun searchRecommendationCandidates(

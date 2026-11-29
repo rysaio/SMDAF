@@ -19,11 +19,9 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -43,6 +41,7 @@ import androidx.compose.ui.unit.sp
 import com.smdaf.app.data.feed.CreatorGroup
 import com.smdaf.app.domain.FollowedCreator
 import com.smdaf.app.ui.components.AuthorAvatar
+import com.smdaf.app.ui.components.SmdafBottomSheet
 import com.smdaf.app.ui.designsystem.SmdafIcons
 
 @Composable
@@ -150,7 +149,6 @@ internal fun SubscriptionCreatorRow(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CreatorManageSheet(
     creator: FollowedCreator,
@@ -165,7 +163,7 @@ internal fun CreatorManageSheet(
 ) {
     var draftName by remember { mutableStateOf("") }
 
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    SmdafBottomSheet(onDismissRequest = onDismiss, scrollable = false) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()

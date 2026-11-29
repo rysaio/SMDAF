@@ -41,9 +41,18 @@ data class VideoTransitionSeed(
 }
 
 @Serializable
+enum class LibrarySubPage { HISTORY, FAVORITES, LIKED, FOLLOWINGS }
+
+@Serializable
 sealed interface AppRoute : NavKey {
     @Serializable
     data object Following : AppRoute
+
+    @Serializable
+    data object AllSubscriptions : AppRoute
+
+    @Serializable
+    data class LibraryPage(val page: LibrarySubPage) : AppRoute
 
     @Serializable
     data object Search : AppRoute
@@ -68,10 +77,11 @@ sealed interface AppRoute : NavKey {
         val bvid: String,
         val blockedAuthorMid: Long? = null,
         val initialCoverUrl: String = "",
-        val autoPlay: Boolean = false,
+        val autoPlay: Boolean? = null,
         val sharedTransitionKey: String = "",
         val coverPlaceholderKey: String = "",
         val transitionSeed: VideoTransitionSeed = VideoTransitionSeed(),
+        val visit: Long = 0,
     ) : AppRoute {
         val effectiveCoverTransitionKey: String
             get() = transitionSeed.coverTransitionKey.ifBlank { sharedTransitionKey }
@@ -95,6 +105,14 @@ sealed interface AppRoute : NavKey {
     ) : AppRoute
 }
 
+internal val AppRoute.tab: AppRoute?
+    get() = when (this) {
+        AppRoute.Following, AppRoute.AllSubscriptions -> AppRoute.Following
+        AppRoute.Library, is AppRoute.LibraryPage -> AppRoute.Library
+        AppRoute.Search -> AppRoute.Search
+        else -> null
+    }
+
 private data class PendingVideoTransition(
     val bvid: String,
     val seed: VideoTransitionSeed,
@@ -104,33 +122,10 @@ class AppNavigator {
     private val backStack = MutableStateFlow<List<AppRoute>>(listOf(AppRoute.Following))
     val routes: StateFlow<List<AppRoute>> = backStack.asStateFlow()
     private var pendingVideoTransition: PendingVideoTransition? = null
-    private var closingTopVideoBvid: String? = null
+    private var videoVisit = 0L
 
     val current: AppRoute
         get() = backStack.value.last()
-
-    /** 标记当前栈顶视频进入关闭收尾动画；若用户在动画结束前提前触发新导航，可无痕丢弃该关闭中路由。 */
-    fun markTopVideoClosing(bvid: String) {
-        if ((current as? AppRoute.Video)?.bvid == bvid) {
-            closingTopVideoBvid = bvid
-        }
-    }
-
-    /** 关闭动画正常结束时弹出对应的关闭中视频路由（若已被提前导航替换则幂等返回 false）。 */
-    fun finishTopVideoClosing(bvid: String): Boolean {
-        val matches = (current as? AppRoute.Video)?.bvid == bvid && closingTopVideoBvid == bvid
-        if (!matches) return false
-        closingTopVideoBvid = null
-        return back()
-    }
-
-    private fun dropClosingTopVideoIfNeeded() {
-        val closing = closingTopVideoBvid ?: return
-        closingTopVideoBvid = null
-        if ((current as? AppRoute.Video)?.bvid == closing && backStack.value.size > 1) {
-            backStack.value = backStack.value.dropLast(1)
-        }
-    }
 
     fun prepareVideoTransition(
         bvid: String,
@@ -179,35 +174,29 @@ class AppNavigator {
     }
 
     fun selectRoot(route: AppRoute) {
-        require(
-            route == AppRoute.Following ||
-                route == AppRoute.Search ||
-                route == AppRoute.Library ||
-                route == AppRoute.Settings,
-        )
+        require(route.tab == route)
         pendingVideoTransition = null
-        closingTopVideoBvid = null
-        backStack.value = listOf(route)
+        val stack = backStack.value
+        val previous = stack.indexOfLast { it.tab == route }
+        backStack.value = if (previous >= 0) stack.take(previous + 1) else stack + route
     }
 
     fun push(route: AppRoute) {
-        dropClosingTopVideoIfNeeded()
         backStack.value = backStack.value + route
     }
 
     fun openVideo(bvid: String, coverUrl: String = "") {
-        openVideo(bvid = bvid, coverUrl = coverUrl, autoPlay = false)
+        openVideo(bvid = bvid, coverUrl = coverUrl, autoPlay = null)
     }
 
     fun openVideo(
         bvid: String,
         coverUrl: String,
-        autoPlay: Boolean,
+        autoPlay: Boolean?,
         sharedTransitionKey: String = "",
         coverPlaceholderKey: String = "",
         transitionSeed: VideoTransitionSeed? = null,
     ) {
-        dropClosingTopVideoIfNeeded()
         val pending = consumePendingVideoTransition(bvid)
         val active = current
         if (active is AppRoute.Video && active.bvid == bvid) return
@@ -222,6 +211,7 @@ class AppNavigator {
         push(
             AppRoute.Video(
                 bvid = bvid,
+                visit = ++videoVisit,
                 blockedAuthorMid = parentAuthorMid,
                 initialCoverUrl = coverUrl,
                 autoPlay = autoPlay,
@@ -239,7 +229,6 @@ class AppNavigator {
         isSelf: Boolean = false,
     ) {
         if (mid <= 0L) return
-        dropClosingTopVideoIfNeeded()
         val active = current
         if (active is AppRoute.Author && active.mid == mid && active.isSelf == isSelf) return
         if (!isSelf && blockedAuthorMidForCurrentVideo() == mid) return
@@ -257,33 +246,31 @@ class AppNavigator {
         (current as? AppRoute.Video)?.blockedAuthorMid
 
     fun openLogin() {
-        dropClosingTopVideoIfNeeded()
         if (current == AppRoute.Login) return
         push(AppRoute.Login)
     }
 
     fun openRecommendLab() {
-        dropClosingTopVideoIfNeeded()
         if (current == AppRoute.RecommendLab) return
         push(AppRoute.RecommendLab)
     }
 
     fun replaceTopVideo(bvid: String, coverUrl: String = "") {
-        replaceTopVideo(bvid = bvid, coverUrl = coverUrl, autoPlay = false)
+        replaceTopVideo(bvid = bvid, coverUrl = coverUrl, autoPlay = null)
     }
 
     fun replaceTopVideo(
         bvid: String,
         coverUrl: String,
-        autoPlay: Boolean,
+        autoPlay: Boolean?,
     ) {
-        dropClosingTopVideoIfNeeded()
         pendingVideoTransition = null
         val active = current
         if (active is AppRoute.Video) {
             if (active.bvid == bvid) return
             backStack.value = backStack.value.dropLast(1) + AppRoute.Video(
                 bvid = bvid,
+                visit = ++videoVisit,
                 blockedAuthorMid = active.blockedAuthorMid,
                 initialCoverUrl = coverUrl,
                 autoPlay = autoPlay,
@@ -296,7 +283,6 @@ class AppNavigator {
     fun openSearchResults(query: String) {
         val trimmed = query.trim()
         if (trimmed.isBlank()) return
-        dropClosingTopVideoIfNeeded()
         val active = current
         if (active is AppRoute.SearchResults) {
             if (active.query == trimmed) return
@@ -308,7 +294,6 @@ class AppNavigator {
 
     fun back(): Boolean {
         pendingVideoTransition = null
-        closingTopVideoBvid = null
         if (backStack.value.size <= 1) return false
         backStack.value = backStack.value.dropLast(1)
         return true
@@ -319,6 +304,8 @@ class AppNavigator {
         AppRoute.Search -> "search"
         is AppRoute.SearchResults -> "search_results"
         AppRoute.RecommendLab -> "recommend_lab"
+        AppRoute.AllSubscriptions -> "all_subscriptions"
+        is AppRoute.LibraryPage -> "library_page"
         AppRoute.Library -> "library"
         AppRoute.Settings -> "settings"
         AppRoute.Login -> "login"

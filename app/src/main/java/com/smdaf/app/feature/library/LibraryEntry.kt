@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.smdaf.app.navigation.LibrarySubPage
 import com.smdaf.app.di.AppContainer
 import com.smdaf.app.di.SimpleViewModelFactory
 
@@ -19,6 +20,9 @@ fun rememberLibraryViewModel(container: AppContainer): LibraryViewModel = viewMo
 fun LibraryEntry(
     viewModel: LibraryViewModel,
     contentPadding: PaddingValues,
+    page: LibrarySubPage?,
+    onOpenPage: (LibrarySubPage) -> Unit,
+    onBack: () -> Unit,
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String, Boolean) -> Unit = { _, _, _, _ -> },
     onLogin: () -> Unit = {},
@@ -27,6 +31,9 @@ fun LibraryEntry(
     LibraryScreen(
         viewModel = viewModel,
         contentPadding = contentPadding,
+        page = page,
+        onOpenPage = onOpenPage,
+        onBack = onBack,
         onOpenVideo = onOpenVideo,
         onOpenAuthor = onOpenAuthor,
         onLogin = onLogin,

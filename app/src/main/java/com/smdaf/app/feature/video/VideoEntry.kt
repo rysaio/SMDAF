@@ -2,6 +2,7 @@ package com.smdaf.app.feature.video
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.smdaf.app.di.AppContainer
 import com.smdaf.app.di.SimpleViewModelFactory
@@ -16,11 +17,13 @@ fun VideoEntry(
     blockedAuthorMid: Long? = null,
     initialCoverUrl: String = "",
     autoPlay: Boolean = false,
+    ownsDisplay: Boolean = true,
+    exitFrame: ImageBitmap? = null,
+    closeTarget: VideoCloseTarget? = null,
+    onFolded: () -> Unit = {},
     sharedTransitionKey: String = "",
     coverPlaceholderKey: String = "",
     transitionSeed: VideoTransitionSeed = VideoTransitionSeed(),
-    bottomBarRestoredVisible: Boolean = true,
-    onClosingStart: () -> Unit = {},
     onBack: () -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
     onOpenSettings: () -> Unit,
@@ -42,11 +45,13 @@ fun VideoEntry(
         blockedAuthorMid = blockedAuthorMid,
         initialCoverUrl = initialCoverUrl,
         autoPlay = autoPlay,
+        ownsDisplay = ownsDisplay,
+        exitFrame = exitFrame,
+        closeTarget = closeTarget,
+        onFolded = onFolded,
         sharedTransitionKey = sharedTransitionKey,
         coverPlaceholderKey = coverPlaceholderKey,
         transitionSeed = transitionSeed,
-        bottomBarRestoredVisible = bottomBarRestoredVisible,
-        onClosingStart = onClosingStart,
         onBack = onBack,
         onOpenSettings = onOpenSettings,
         onOpenAuthor = onOpenAuthor,

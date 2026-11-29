@@ -37,13 +37,13 @@ Android SDK 由项目 `local.properties` 指定：
 sdk.dir=<Android SDK 目录>
 ```
 
-### 依赖与按需测试
+### 依赖、测试与构建
 
 依赖版本集中声明在 `gradle/libs.versions.toml`（单模块 `:app`，Room + KSP Schema 导出至 `app/schemas/`）。
 
 Debug APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。
 
-具体gradle测试、构建、编译命令约定，本机 Gradle 路径、设备记录和产物归档参数见 [脚本说明](scripts/README.md)。
+具体gradle测试、构建、编译命令约定，本机 Gradle 路径和产物归档参数见 [脚本说明](scripts/README.md)。
 
 ## 项目布局
 
@@ -51,13 +51,12 @@ Debug APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。
 | --- | --- |
 | `app/src/main`、`app/src/test` | Android 实现、JVM 测试与脱敏 fixture |
 | `integrations` | 外部适配器及其专属测试 |
-| `scripts` | 工程验证、设备记录与产物归档 |
+| `scripts` | 工程验证与产物归档 |
 | `docs` | 产品、架构、交付、调研与决策 |
 | `artifacts/<version>` | 本地交付产物 |
 | `tools`、`.tmp` | 本机工具链与按用途组织的临时文件 |
 
 包职责和依赖方向见 [项目结构](docs/architecture/structure.md)。
-设备证据归入 `docs/delivery/stages/<stage>/evidence/<run>`，原始记录保持 Git 忽略。
 
 ## Agent 功能状态(目前弃置不管)
 
