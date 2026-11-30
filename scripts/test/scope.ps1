@@ -105,12 +105,7 @@ if ($unknown.Count -gt 0) {
 }
 
 if (-not $GradlePath) {
-    $bundledGradle = Join-Path $projectRoot 'tools\gradle-8.13\bin\gradle.bat'
-    if (Test-Path $bundledGradle) {
-        $GradlePath = $bundledGradle
-    } else {
-        $GradlePath = Join-Path $projectRoot 'gradlew.bat'
-    }
+    $GradlePath = Join-Path $projectRoot 'gradlew.bat'
 }
 
 $testFilters = New-Object System.Collections.Generic.List[string]

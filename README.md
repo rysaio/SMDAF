@@ -18,32 +18,15 @@ SMDAF 不展示热搜、排行榜、直播、分区或。视频使用原生 Medi
 
 ## 环境与构建
 
-支持 Windows 11、PowerShell 7、完整 JDK 17/21、Android Platform 36、Build Tools
-36.0.0 和 Python 3。
+使用 JDK 17（本机 Zulu 17）、Gradle Wrapper 8.14.8、Android SDK 36 和 Build Tools 36.0.0。
+开发机与 CI 通过 `JAVA_HOME` 选择 JDK，Android Studio 的 Gradle JDK 同样选择 `JAVA_HOME`。
 
-构建 JDK 由项目根 `gradle.properties` 指定给 Gradle daemon：
-
-```properties
-org.gradle.java.home=<完整 JDK 目录，使用正斜杠>
+```powershell
+.\gradlew.bat :app:assembleDebug
 ```
 
-Windows 用户级 `JAVA_HOME` 默认指向同一套 JDK 21，Gradle Wrapper 启动器直接使用该值。
-`org.gradle.java.home` 负责 Gradle daemon，`JAVA_HOME` 负责启动器。
-修改用户环境变量后，重新打开终端或 Codex，让新进程继承配置；随后直接执行项目命令。
-
-Android SDK 由项目 `local.properties` 指定：
-
-```properties
-sdk.dir=<Android SDK 目录>
-```
-
-### 依赖、测试与构建
-
-依赖版本集中声明在 `gradle/libs.versions.toml`（单模块 `:app`，Room + KSP Schema 导出至 `app/schemas/`）。
-
-Debug APK 输出到 `app/build/outputs/apk/debug/app-debug.apk`。
-
-具体gradle测试、构建、编译命令约定，本机 Gradle 路径和产物归档参数见 [脚本说明](scripts/README.md)。
+Debug APK：`app/build/outputs/apk/debug/app-debug.apk`。
+环境配置、依赖兼容性、测试和归档流程见 [构建说明](scripts/README.md)。
 
 ## 项目布局
 

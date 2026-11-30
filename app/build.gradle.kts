@@ -63,6 +63,11 @@ ksp {
 }
 
 dependencies {
+    constraints {
+        implementation(libs.guava) {
+            because("CVE-2026-102554")
+        }
+    }
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
