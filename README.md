@@ -18,8 +18,8 @@ SMDAF 不展示热搜、排行榜、直播、分区或。视频使用原生 Medi
 
 ## 环境与构建
 
-使用 JDK 17（本机 Zulu 17）、Gradle Wrapper 8.14.8、Android SDK 36 和 Build Tools 36.0.0。
-开发机与 CI 通过 `JAVA_HOME` 选择 JDK，Android Studio 的 Gradle JDK 同样选择 `JAVA_HOME`。
+使用 JDK 17、Gradle Wrapper 8.14.8、Android SDK 36 和 Build Tools 36.0.0。
+开发机与 CI 通过 `JAVA_HOME` 选择 JDK 版本。
 
 ```powershell
 .\gradlew.bat :app:assembleDebug

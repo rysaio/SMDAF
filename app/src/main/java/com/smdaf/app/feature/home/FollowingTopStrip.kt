@@ -12,18 +12,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -41,10 +36,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
@@ -58,21 +57,16 @@ import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.DoubleTapTracker
 import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.designsystem.SmdafIcons
-import com.smdaf.app.ui.designsystem.smdafTranslucentBar
 import dev.chrisbanes.haze.HazeState
 import kotlin.math.roundToInt
 
-internal val TOP_STRIP_EXPANDED_HEIGHT: Dp = 82.dp
-internal val TOP_STRIP_COMPACT_HEIGHT: Dp = 52.dp
-
-/** 顶部展开态下头像栏与首个视频顶部之间的留白。 */
-internal val TOP_STRIP_CONTENT_GAP: Dp = 8.dp
 private val TOP_STRIP_AVATAR_OUTER_SIZE: Dp = 58.dp
 private val TOP_STRIP_AVATAR_DECODE_SIZE: Dp = 50.dp
-private val TOP_STRIP_RING_WIDTH: Dp = 2.dp
-private val TOP_STRIP_ITEM_WIDTH: Dp = 60.dp
-private val TOP_STRIP_COMPACT_ITEM_WIDTH: Dp = 39.dp
-private val TOP_STRIP_AVATAR_SHIFT: Dp = 22.dp
+private val TOP_STRIP_RING_WIDTH: Dp = 2.dp * (10f / 7f)
+private val TOP_STRIP_RING_GAP: Dp = 2.dp
+private val TOP_STRIP_ITEM_WIDTH: Dp = 65.dp
+private val TOP_STRIP_COMPACT_ITEM_WIDTH: Dp = 43.dp
+private val TOP_STRIP_AVATAR_SHIFT: Dp = 18.dp
 private val TOP_STRIP_ALL_LABEL_SHIFT: Dp = 15.dp
 private const val TOP_STRIP_AVATAR_COMPACT_SCALE: Float = 0.62f
 private const val TOP_STRIP_MODE_MILLIS: Int = 200
@@ -98,10 +92,10 @@ internal fun resolveTopStripMode(pastFirstVideo: Boolean, revealed: Boolean): To
 
 /**
  * 关注页顶部微透模糊头像栏（对照 YouTube 参考图）：
- * - 布局高度恒定（`statusBars + 82.dp`），三态切换仅在离散 `mode` 翻转时触发一次动画；
+ * - 布局高度恒定（`statusBars + 86.dp`），三态切换仅在离散 `mode` 翻转时触发一次动画；
  *   上移、缩放、淡出在 `graphicsLayer` 绘制阶段完成，仅紧凑态的头像间距收窄在布局阶段读取动画值；
  * - 隐藏态整体上移至仅保留状态栏模糊带，紧凑态收窄头像间距以展示更多右侧头像；
- * - 选中圈为黑（深色模式为白）细环，环与头像间留出透明缝隙透出底层 Haze 模糊，选中切换时渐隐渐显；
+ * - 选中圈为深灰（深色模式为白）纯色圆环，环与头像间留出透明缝隙透出底层磨砂，选中切换时渐隐渐显；
  * - 右侧渐变遮罩承接 YouTube 风格「全部」入口，单击当前头像回顶，双击其他头像切换并回顶。
  */
 @Composable
@@ -130,124 +124,116 @@ internal fun FollowingTopStrip(
     )
     val compactProgress: () -> Float = remember(compactState) { { compactState.value } }
     val density = LocalDensity.current
-    val compactDeltaPx = remember(density) {
-        with(density) { (TOP_STRIP_EXPANDED_HEIGHT - TOP_STRIP_COMPACT_HEIGHT).toPx() }
-    }
-    val compactHeightPx = remember(density) { with(density) { TOP_STRIP_COMPACT_HEIGHT.toPx() } }
     val avatarShiftPx = remember(density) { with(density) { TOP_STRIP_AVATAR_SHIFT.toPx() } }
     val allShiftPx = remember(density) { with(density) { TOP_STRIP_ALL_LABEL_SHIFT.toPx() } }
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val edgeMask = remember { Brush.verticalGradient(0.0f to Color.Black, 0.90f to Color.Black, 1f to Color.Transparent) }
-    val edgeFadeColor = if (isDark) Color(0xFF0A0A0C) else Color(0xFFFAFAFC)
-    val ringColor = if (isDark) Color.White.copy(alpha = 0.94f) else Color.Black.copy(alpha = 0.88f)
+    val ringColor = if (isDark) Color.White.copy(alpha = 0.94f) else Color(0xFF55555B)
     val interactive = mode != TopStripMode.HIDDEN
     val doubleTapTracker = remember { DoubleTapTracker() }
     var lastTapSwitched by remember { mutableStateOf(false) }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .graphicsLayer {
-                translationY = -(compactDeltaPx * compactState.value + compactHeightPx * hiddenState.value)
-            }
-            .smdafTranslucentBar(hazeState = hazeState, mask = edgeMask)
-            .windowInsetsPadding(
-                WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
-            ),
+    FollowSelectedAuthor(authors, selectedKey, listState, mode, compactProgress)
+
+    FollowingTopStripFrame(
+        hazeState = hazeState,
+        compactProgress = compactProgress,
+        hiddenProgress = { hiddenState.value },
+        modifier = modifier,
     ) {
-        Box(
+        LazyRow(
+            state = listState,
             modifier = Modifier
-                .fillMaxWidth()
-                .height(TOP_STRIP_EXPANDED_HEIGHT)
-                .graphicsLayer { alpha = 1f - hiddenState.value },
-        ) {
-            LazyRow(
-                state = listState,
-                modifier = Modifier.fillMaxSize(),
-                contentPadding = PaddingValues(start = 8.dp, end = 56.dp),
-                horizontalArrangement = Arrangement.Start,
-                verticalAlignment = Alignment.CenterVertically,
-                userScrollEnabled = interactive,
-            ) {
-                itemsIndexed(
-                    items = authors,
-                    key = { _, author -> author.sectionKey },
-                    contentType = { _, author -> author.kind.name },
-                ) { _, author ->
-                    val selected = author.sectionKey == selectedKey
-                    FollowingAvatarItem(
-                        section = author,
-                        selected = selected,
-                        enabled = interactive,
-                        ringColor = ringColor,
-                        compactProgress = compactProgress,
-                        avatarShiftPx = avatarShiftPx,
-                        onClick = {
-                            val now = SystemClock.uptimeMillis()
-                            val isDoubleTap = doubleTapTracker.registerTap(author.sectionKey, now)
-                            if (isDoubleTap && lastTapSwitched || selected && !isDoubleTap) {
-                                onScrollToTop(author)
-                            } else if (!selected) {
-                                onSelect(author)
-                            }
-                            lastTapSwitched = !selected && !isDoubleTap
-                        },
+                .fillMaxSize()
+                .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+                .drawWithCache {
+                    val trailingMask = Brush.horizontalGradient(
+                        0.0f to Color.Black,
+                        0.36f to Color.Black.copy(alpha = 0.12f),
+                        1.0f to Color.Black.copy(alpha = 0.04f),
+                        startX = size.width - TOP_STRIP_ALL_WIDTH.toPx(),
+                        endX = size.width,
                     )
-                }
-                if (loadingMore) {
-                    item(key = "authors-loading-more") {
-                        Box(
-                            modifier = Modifier
-                                .size(TOP_STRIP_AVATAR_OUTER_SIZE)
-                                .padding(horizontal = 8.dp)
-                                .graphicsLayer {
-                                    translationY = allShiftPx * compactProgress()
-                                },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(16.dp),
-                                strokeWidth = 1.8.dp,
-                            )
+                    onDrawWithContent {
+                        drawContent()
+                        drawRect(brush = trailingMask, blendMode = BlendMode.DstIn)
+                    }
+                },
+            contentPadding = PaddingValues(start = 8.dp, end = TOP_STRIP_ALL_WIDTH),
+            horizontalArrangement = Arrangement.Start,
+            verticalAlignment = Alignment.CenterVertically,
+            userScrollEnabled = interactive,
+        ) {
+            itemsIndexed(
+                items = authors,
+                key = { _, author -> author.sectionKey },
+                contentType = { _, author -> author.kind.name },
+            ) { _, author ->
+                val selected = author.sectionKey == selectedKey
+                FollowingAvatarItem(
+                    section = author,
+                    selected = selected,
+                    enabled = interactive,
+                    ringColor = ringColor,
+                    compactProgress = compactProgress,
+                    avatarShiftPx = avatarShiftPx,
+                    onClick = {
+                        val now = SystemClock.uptimeMillis()
+                        val isDoubleTap = doubleTapTracker.registerTap(author.sectionKey, now)
+                        if (isDoubleTap && lastTapSwitched || selected && !isDoubleTap) {
+                            onScrollToTop(author)
+                        } else if (!selected) {
+                            onSelect(author)
                         }
+                        lastTapSwitched = !selected && !isDoubleTap
+                    },
+                )
+            }
+            if (loadingMore) {
+                item(key = "authors-loading-more") {
+                    Box(
+                        modifier = Modifier
+                            .size(TOP_STRIP_AVATAR_OUTER_SIZE)
+                            .padding(horizontal = 8.dp)
+                            .graphicsLayer {
+                                translationY = allShiftPx * compactProgress()
+                            },
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 1.8.dp,
+                        )
                     }
                 }
             }
+        }
 
-            // 右侧 YouTube 风格渐隐「全部」边栏入口
-            Box(
+        // 头像在右侧渐隐，「全部」与头像栏共用整条磨砂背景。
+        Box(
+            modifier = Modifier
+                .align(Alignment.CenterEnd)
+                .fillMaxHeight()
+                .width(TOP_STRIP_ALL_WIDTH)
+                .clickable(
+                    enabled = interactive,
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onOpenAllSubscriptions,
+                ),
+            contentAlignment = Alignment.CenterEnd,
+        ) {
+            Text(
+                text = "全部",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1,
                 modifier = Modifier
-                    .align(Alignment.CenterEnd)
-                    .fillMaxHeight()
-                    .width(62.dp)
-                    .background(
-                        Brush.horizontalGradient(
-                            0.0f to Color.Transparent,
-                            0.36f to edgeFadeColor.copy(alpha = 0.88f),
-                            1.0f to edgeFadeColor.copy(alpha = 0.96f),
-                        ),
-                    )
-                    .clickable(
-                        enabled = interactive,
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = onOpenAllSubscriptions,
-                    ),
-                contentAlignment = Alignment.CenterEnd,
-            ) {
-                Text(
-                    text = "全部",
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary,
-                    maxLines = 1,
-                    modifier = Modifier
-                        .padding(end = 13.dp)
-                        .graphicsLayer {
-                            translationY = allShiftPx * compactProgress()
-                        },
-                )
-            }
+                    .padding(end = 13.dp)
+                    .graphicsLayer {
+                        translationY = allShiftPx * compactProgress()
+                    },
+            )
         }
     }
 }
@@ -297,12 +283,12 @@ private fun FollowingAvatarItem(
                     placeable.place((slotWidth - fullWidth) / 2, 0)
                 }
             }
+            .graphicsLayer { alpha = contentAlphaState.value }
             .padding(start = 2.dp, end = 2.dp, top = 5.dp, bottom = 3.dp)
             .graphicsLayer {
                 val s = selectionScaleState.value
                 scaleX = s
                 scaleY = s
-                alpha = contentAlphaState.value
             },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
@@ -323,7 +309,8 @@ private fun FollowingAvatarItem(
                         val strokePx = TOP_STRIP_RING_WIDTH.toPx()
                         drawCircle(
                             color = ringColor,
-                            radius = (size.minDimension - strokePx) / 2f,
+                            radius = TOP_STRIP_AVATAR_DECODE_SIZE.toPx() / 2f +
+                                TOP_STRIP_RING_GAP.toPx() + strokePx / 2f,
                             alpha = ringAlpha,
                             style = Stroke(width = strokePx),
                         )
@@ -382,7 +369,7 @@ private fun FollowingAvatarItem(
                 color = if (selected) {
                     MaterialTheme.colorScheme.onSurface
                 } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant
+                    lerp(MaterialTheme.colorScheme.onSurfaceVariant, Color.White, 0.15f)
                 },
                 textAlign = TextAlign.Center,
                 maxLines = 1,

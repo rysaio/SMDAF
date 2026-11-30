@@ -10,7 +10,6 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
-import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -85,44 +84,6 @@ private data class FollowingTabTarget(
     val sectionKey: String,
     val index: Int,
 )
-
-internal enum class StripRevealMode {
-    NONE,
-    SCROLL_BY,
-    ANIMATE_TO_ITEM,
-}
-
-internal data class StripRevealAction(
-    val mode: StripRevealMode,
-    val deltaPx: Float = 0f,
-)
-
-/**
- * 计算头像条滚入视口的动作：
- * - 已完整位于视口内时不滚动，避免连点头像时触发 `LazyRow` 滚动动画吞掉下一次点击；
- * - 仅边缘被裁切时同步按最小差值补齐，避免惯性动画阻断连续点击；
- * - 完全不在视口内时平滑滚入。
- */
-internal fun computeStripRevealAction(
-    itemOffset: Int?,
-    itemSize: Int,
-    viewportStart: Int,
-    viewportEnd: Int,
-): StripRevealAction {
-    if (itemOffset == null) return StripRevealAction(StripRevealMode.ANIMATE_TO_ITEM)
-    val itemEnd = itemOffset + itemSize
-    return when {
-        itemOffset < viewportStart -> StripRevealAction(
-            mode = StripRevealMode.SCROLL_BY,
-            deltaPx = (itemOffset - viewportStart).toFloat(),
-        )
-        itemEnd > viewportEnd -> StripRevealAction(
-            mode = StripRevealMode.SCROLL_BY,
-            deltaPx = (itemEnd - viewportEnd).toFloat(),
-        )
-        else -> StripRevealAction(StripRevealMode.NONE)
-    }
-}
 
 @Composable
 fun FollowingScreen(
@@ -361,28 +322,6 @@ private fun HomeFeedContent(
         if (currentBottomNonce > lastHandledBottomNonce) {
             lastHandledBottomNonce = currentBottomNonce
             triggerScrollToTopAndRefresh(activeAuthor)
-        }
-    }
-
-    LaunchedEffect(activeAuthorIndex) {
-        if (activeAuthorIndex !in state.authorSections.indices || authorRowState.isScrollInProgress) {
-            return@LaunchedEffect
-        }
-        val info = authorRowState.layoutInfo
-        if (info.totalItemsCount == 0 || info.visibleItemsInfo.isEmpty()) {
-            return@LaunchedEffect
-        }
-        val visible = info.visibleItemsInfo.firstOrNull { it.index == activeAuthorIndex }
-        val action = computeStripRevealAction(
-            itemOffset = visible?.offset,
-            itemSize = visible?.size ?: 0,
-            viewportStart = info.viewportStartOffset,
-            viewportEnd = info.viewportEndOffset,
-        )
-        when (action.mode) {
-            StripRevealMode.NONE -> Unit
-            StripRevealMode.SCROLL_BY -> authorRowState.scrollBy(action.deltaPx)
-            StripRevealMode.ANIMATE_TO_ITEM -> authorRowState.animateScrollToItem(activeAuthorIndex)
         }
     }
 
@@ -662,7 +601,7 @@ private fun AuthorVideosPage(
             top = topPadding,
             bottom = bottomPadding,
         ),
-        verticalArrangement = Arrangement.spacedBy(FEED_CARD_SPACING),
+        verticalArrangement = Arrangement.spacedBy(FEED_CARD_SPACING * (4f / 3f)),
         isRefreshing = isRefreshing || section.refreshing,
         onRefresh = onRefresh,
         refreshIndicatorTopPadding = refreshIndicatorTopPadding,

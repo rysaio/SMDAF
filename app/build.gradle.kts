@@ -94,6 +94,7 @@ dependencies {
     implementation(libs.lucide.icons)
     implementation(libs.flinger)
     implementation(libs.haze)
+    implementation(libs.haze.materials)
     debugImplementation(libs.compose.ui.tooling)
 
     implementation(libs.okhttp)

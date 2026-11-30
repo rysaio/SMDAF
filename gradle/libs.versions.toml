@@ -55,6 +55,7 @@ compose-shimmer = { module = "com.valentinilk.shimmer:compose-shimmer", version.
 lucide-icons = { module = "com.composables:icons-lucide-cmp", version.ref = "lucideIcons" }
 flinger = { module = "com.github.iamjosephmj:flinger", version.ref = "flinger" }
 haze = { module = "dev.chrisbanes.haze:haze", version.ref = "haze" }
+haze-materials = { module = "dev.chrisbanes.haze:haze-materials", version.ref = "haze" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }
