@@ -34,7 +34,8 @@ Debug APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。
 | `core` | 共享模型、数据、导航、界面与播放器模块 |
 | `feature` | 首页、作者、搜索、片库、视频、设置与登录模块 |
 | `agent` | 独立构建的休眠实现，未接入应用 |
-| `app/src/test` | 原有 JVM 测试与脱敏 fixture，模块迁移另行处理 |
+| 各模块 `src/test` | 所属业务的 JVM 测试；应用保留跨模块架构检查 |
+| `core/model/src/testFixtures` | 共享协程测试工具 |
 | `integrations` | 外部适配器及其专属测试 |
 | `scripts` | 工程验证与产物归档 |
 | `docs` | 产品、架构、交付、调研与决策 |

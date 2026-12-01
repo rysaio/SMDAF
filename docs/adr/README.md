@@ -4,10 +4,10 @@
 | --- | --- | --- |
 | [0001](0001-subscription-feed-as-home.md) | 关注动态作为首页唯一内容来源 | accepted |
 | [0002](0002-native-media3-playback.md) | 使用原生 Media3，不使用网页播放器 | accepted |
-| [0003](0003-explicit-filtered-comments.md) | 评论显式读取并统一筛选 | accepted |
+| [0003](0003-explicit-filtered-comments.md) | 评论显式读取并统一筛选 | accepted(frozen) |
 | [0004](0004-loopback-agent-gateway.md) | 本机回环 Agent Gateway 与语义工具白名单 | superseded |
 | [0005](0005-single-gradle-module-with-package-boundaries.md) | v0.1 保持单 Gradle 模块并按业务包分层 | superseded |
-| [0006](0006-first-page-in-memory-following.md) | v0.1 只保留关注流首屏与进程内状态 | accepted |
+| [0006](0006-first-page-in-memory-following.md) | v0.1 只保留关注流首屏与进程内状态 | suspended |
 | [0007](0007-suspend-and-isolate-agent.md) | Agent 暂停并从生产应用隔离 | accepted |
 | [0008](0008-multi-module-build-and-state-ownership.md) | 按业务拆分构建模块并限定页面状态作用域 | accepted |
 

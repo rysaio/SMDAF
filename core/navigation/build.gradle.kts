@@ -9,6 +9,8 @@ android {
 }
 
 dependencies {
+    testImplementation(libs.junit)
+
     api(libs.androidx.navigation3.runtime)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.kotlinx.serialization.json)

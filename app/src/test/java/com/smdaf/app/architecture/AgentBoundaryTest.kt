@@ -8,10 +8,13 @@ import org.junit.Test
 class AgentBoundaryTest {
     @Test
     fun `production code outside agent package cannot reference agent`() {
-        val sourceRoot = mainSourceRoot()
-        val violations = sourceRoot.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" }
-            .filter { it.relativeTo(sourceRoot).invariantSeparatorsPath.startsWith("agent/").not() }
+        val root = projectRoot()
+        val modules = listOf(root.resolve("app")) + listOf("core", "feature").flatMap { group ->
+            checkNotNull(root.resolve(group).listFiles())
+                .filter { it.resolve("build.gradle.kts").isFile }
+        }
+        val violations = modules.asSequence()
+            .flatMap { kotlinSources(it.resolve("src/main")) }
             .flatMap { file ->
                 file.readLines()
                     .withIndex()
@@ -28,7 +31,7 @@ class AgentBoundaryTest {
 
     @Test
     fun `agent package cannot reference application modules`() {
-        val agentRoot = mainSourceRoot().resolve("agent")
+        val agentRoot = projectRoot().resolve("agent/src/main")
         val forbiddenReferences = listOf(
             "com.smdaf.app.data",
             "com.smdaf.app.di",
@@ -40,8 +43,7 @@ class AgentBoundaryTest {
             "DiscussionService",
             "BilibiliApi",
         )
-        val violations = agentRoot.walkTopDown()
-            .filter { it.isFile && it.extension == "kt" }
+        val violations = kotlinSources(agentRoot)
             .flatMap { file ->
                 file.readLines()
                     .withIndex()
@@ -58,11 +60,12 @@ class AgentBoundaryTest {
 
     @Test
     fun `production host has no agent entry or token`() {
-        val appRoot = mainSourceRoot()
-        val appContainer = appRoot.resolve("di/AppContainer.kt").readText()
-        val settingsScreen = appRoot.resolve("feature/settings/SettingsScreen.kt").readText()
-        val settingsModel = appRoot.resolve("feature/settings/SettingsViewModel.kt").readText()
-        val secretVault = appRoot.resolve("core/security/SecretVault.kt").readText()
+        val root = projectRoot()
+        val appContainer = root.resolve("app/src/main/java/com/smdaf/app/di/AppContainer.kt").readText()
+        val settings = root.resolve("feature/settings/src/main/java/com/smdaf/app/feature/settings")
+        val settingsScreen = settings.resolve("SettingsScreen.kt").readText()
+        val settingsModel = settings.resolve("SettingsViewModel.kt").readText()
+        val secretVault = root.resolve("core/data/src/main/java/com/smdaf/app/core/security/SecretVault.kt").readText()
 
         assertFalse(appContainer.contains("AgentGateway"))
         assertFalse(appContainer.contains("8747"))
@@ -73,13 +76,15 @@ class AgentBoundaryTest {
         assertFalse(secretVault.contains("agent_token"))
     }
 
-    private fun mainSourceRoot(): File {
-        val workingDirectory = File(checkNotNull(System.getProperty("user.dir")))
-        val candidates = listOf(
-            workingDirectory.resolve("app/src/main/java/com/smdaf/app"),
-            workingDirectory.resolve("src/main/java/com/smdaf/app"),
-        )
-        return candidates.firstOrNull(File::isDirectory)
-            ?: error("Cannot locate app main sources from $workingDirectory")
+    private fun projectRoot(): File {
+        val workingDirectory = File(checkNotNull(System.getProperty("user.dir"))).absoluteFile
+        return generateSequence(workingDirectory) { it.parentFile }
+            .first { it.resolve("settings.gradle.kts").isFile }
+    }
+
+    private fun kotlinSources(sourceRoot: File): List<File> {
+        val files = sourceRoot.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        check(files.isNotEmpty()) { "No Kotlin sources in $sourceRoot" }
+        return files
     }
 }

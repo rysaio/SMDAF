@@ -9,6 +9,8 @@ android {
 }
 
 dependencies {
+    testImplementation(libs.junit)
+
     implementation(project(":core:model"))
     implementation(project(":core:data"))
     implementation(project(":core:navigation"))

@@ -13,7 +13,7 @@ if (!$GradlePath) {
 }
 $buildArguments = @(
     '-p', $projectRoot,
-    ':app:testDebugUnitTest', ':app:lintDebug',
+    'testDebugUnitTest', ':agent:test', ':core:model:test', ':app:lintDebug',
     ':app:assembleDebug', ':app:assembleRelease',
     '--console=plain'
 )

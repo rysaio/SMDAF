@@ -56,8 +56,9 @@
 
 ## 本轮验证范围
 
-生产源码与资源完成模块迁移，原有单测仍在应用目录，模块归属和可见性迁移另行处理。
-本轮以模块编译、APK、Lint 与依赖解析核查验收，记录见 [构建说明](../../scripts/README.md)。
+生产源码、资源与单测按模块归属组织，跨模块架构检查留在应用。
+共享测试工具使用 [Gradle 原生测试夹具](https://docs.gradle.org/8.14.8/userguide/java_testing.html#sec:java_test_fixtures)。
+按域测试与构建入口见 [构建说明](../../scripts/README.md)。
 
 本次决策见 [ADR-0008](../adr/0008-multi-module-build-and-state-ownership.md)；
 Agent 恢复仍遵循 [ADR-0007](../adr/0007-suspend-and-isolate-agent.md)。

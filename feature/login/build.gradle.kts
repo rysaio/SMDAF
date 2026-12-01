@@ -9,6 +9,8 @@ android {
 }
 
 dependencies {
+    testImplementation(libs.junit)
+
     implementation(project(":core:ui"))
     implementation(libs.kotlinx.coroutines.android)
 }

@@ -9,6 +9,10 @@ android {
 }
 
 dependencies {
+    testImplementation(testFixtures(project(":core:model")))
+    testImplementation(libs.androidx.arch.core.testing)
+    testImplementation(libs.okhttp)
+
     implementation(project(":core:model"))
     implementation(project(":core:data"))
     implementation(project(":core:ui"))

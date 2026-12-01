@@ -19,6 +19,7 @@ subprojects {
             compileSdk = 36
             buildToolsVersion = "36.0.0"
             defaultConfig.minSdk = 26
+            testOptions.unitTests.isReturnDefaultValues = true
             compileOptions {
                 sourceCompatibility = JavaVersion.VERSION_17
                 targetCompatibility = JavaVersion.VERSION_17
@@ -30,6 +31,7 @@ subprojects {
             compileSdk = 36
             buildToolsVersion = "36.0.0"
             defaultConfig.minSdk = 26
+            testOptions.unitTests.isReturnDefaultValues = true
             compileOptions {
                 sourceCompatibility = JavaVersion.VERSION_17
                 targetCompatibility = JavaVersion.VERSION_17

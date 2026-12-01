@@ -40,7 +40,9 @@
 | `core/playback/src/main` | 播放代码及其资源 |
 | `feature/<功能>/src/main` | 功能入口、ViewModel 与页面 |
 | `agent/src/main` | 休眠 Agent |
-| `app/src/test` | 原有 JVM 测试、工具与脱敏 fixture，待按模块迁移 |
+| 各模块 `src/test` | 被测模块的 JVM 测试；`app` 保留跨模块架构检查 |
+| `core/data/src/test/resources` | B 站脱敏 fixture |
+| `core/model/src/testFixtures` | 通过 Gradle 测试夹具复用的协程测试工具 |
 | `integrations/agent-bridge` | 休眠外部适配器及其测试 |
 | `scripts`、`gradle` | 验证入口、共享构建约定、版本目录与 Wrapper |
 | `docs` | 产品、架构、设计、交付、调研与决策 |
@@ -68,9 +70,10 @@
 
 ## 验证与产物
 
-本轮完成生产模块迁移，单测仍位于原目录，暂未适配跨模块内部可见性。
-验证使用生产编译、Lint、Debug APK 与实际依赖解析；
-单测迁移后再恢复按功能模块执行，命令见 [脚本说明](../../scripts/README.md)。
+单测与被测实现同属构建模块；原有跨模块混合用例按职责拆分，内部实现保持模块封装。
+应用中的架构测试扫描实际生产源码目录，休眠 Agent 在独立 JVM 模块运行测试。
+共享测试工具使用 Gradle 原生测试夹具，仅进入测试依赖。
+按功能选择单测并构建 APK 的命令见 [脚本说明](../../scripts/README.md)。
 
 APK 继续输出至 `app/build/outputs/apk/`，归档规则保持
 `artifacts/<version>/smdaf-<version>-<variant>.apk`。

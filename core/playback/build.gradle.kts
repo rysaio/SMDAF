@@ -9,6 +9,9 @@ android {
 }
 
 dependencies {
+    testImplementation(libs.junit)
+    testImplementation(libs.kotlinx.coroutines.test)
+
     implementation(libs.compose.ui.tooling.preview)
     implementation(project(":core:model"))
     implementation(project(":core:data"))

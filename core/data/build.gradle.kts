@@ -14,6 +14,8 @@ ksp {
 }
 
 dependencies {
+    testImplementation(testFixtures(project(":core:model")))
+
     implementation(project(":core:model"))
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.datastore.preferences)
