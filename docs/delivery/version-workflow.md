@@ -18,23 +18,20 @@
 
 ## 构建与干净检出
 
-先按根 README 配置 JDK 21。以下命令在仓库根运行：
+先设置 JDK 17 的 `JAVA_HOME` 和 Android SDK 的 `ANDROID_HOME`，再在仓库根目录运行。 [构建说明](../../scripts/README.md)
 
 ```powershell
-.\scripts\test\check.ps1 -Offline
+.\scripts\test\check.ps1
 git status --short
 ```
 
-Wrapper 分发不可用时可使用本机已安装的 Gradle 8.13，明确记录实际命令。
+干净检出共用环境变量指定的工具链，并通过仓库的 Gradle Wrapper 构建。
 
 ```powershell
-$baselinePath = Join-Path $PWD '.tmp/version-clean-alpha1'
+$baselinePath = Join-Path $PWD '.tmp/version-clean'
 git clone --no-hardlinks --no-checkout . $baselinePath
 git -C $baselinePath checkout --detach main
-Copy-Item -LiteralPath ./local.properties -Destination $baselinePath
-$gradlePath = Join-Path $PWD 'tools/gradle-8.13/bin/gradle.bat'
-& (Join-Path $baselinePath 'scripts/test/check.ps1') -Offline -GradlePath $gradlePath `
-  -GradleArguments @('--no-daemon', '-Pkotlin.compiler.execution.strategy=in-process')
+& (Join-Path $baselinePath 'scripts/test/check.ps1')
 ```
 
 每次复验使用新目录。提交清单通过后执行 `git add`、`git commit`，最终使用

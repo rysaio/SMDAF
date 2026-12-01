@@ -2,7 +2,6 @@ package com.smdaf.app.ui
 
 import androidx.compose.animation.core.Spring
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.unit.Density
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.scene.OverlayScene
 import androidx.navigation3.scene.SceneStrategyScope
@@ -31,7 +30,6 @@ import com.smdaf.app.ui.components.ROUTE_METADATA
 import com.smdaf.app.ui.components.SheetEnterEasing
 import com.smdaf.app.ui.components.SheetExitEasing
 import com.smdaf.app.ui.components.VideoOverlayStrategy
-import com.smdaf.app.ui.components.YouTubeFeedFlingConfig
 import com.smdaf.app.ui.components.buildIndexedNavStack
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
 import com.smdaf.app.ui.components.formatYouTubeVideoMeta
@@ -49,7 +47,6 @@ import com.smdaf.app.ui.theme.NightMuted
 import com.smdaf.app.ui.theme.NightText
 import com.smdaf.app.ui.theme.SmdafTypography
 import com.smdaf.app.ui.theme.smdafColorScheme
-import io.iamjosephmj.flinger.flings.FlingCalculator
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -382,20 +379,7 @@ class UiCoreTest {
     }
 
     @Test
-    fun `youtube feed fling config matches Android OverScroller coasting instead of multi-second drift`() {
-        assertEquals(0.015f, YouTubeFeedFlingConfig.scrollFriction, 0.0001f)
-        assertEquals(0.84f, YouTubeFeedFlingConfig.decelerationFriction, 0.0001f)
-        assertEquals(0.35f, YouTubeFeedFlingConfig.splineInflection, 0.0001f)
-        assertEquals(0.5f, YouTubeFeedFlingConfig.splineStartTension, 0.0001f)
-
-        val calculator = FlingCalculator(
-            density = Density(density = 3f, fontScale = 1f),
-            flingConfiguration = YouTubeFeedFlingConfig,
-        )
-        val briskDurationMs = calculator.flingDuration(8_000f)
-        val briskDistancePx = calculator.flingDistance(8_000f)
-        assertTrue("Expected crisp ~1.1s deceleration, got ${briskDurationMs}ms", briskDurationMs in 900L..1_400L)
-        assertTrue("Expected full-feed glide ~3200px, got ${briskDistancePx}px", briskDistancePx in 2_500f..4_000f)
+    fun `feed prefetch window stays within one viewport`() {
         assertTrue(FEED_CACHE_WINDOW_AHEAD_FRACTION in 0.25f..1.0f)
         assertTrue(FEED_CACHE_WINDOW_BEHIND_FRACTION in 0.2f..0.75f)
     }

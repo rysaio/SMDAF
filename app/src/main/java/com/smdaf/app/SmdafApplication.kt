@@ -6,14 +6,19 @@ import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.smdaf.app.di.AppContainer
+import com.smdaf.app.feature.video.player.ActivePlaybackHost
+import com.smdaf.app.feature.video.player.PlaybackService
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
-class SmdafApplication : Application(), ImageLoaderFactory {
+class SmdafApplication : Application(), ImageLoaderFactory, PlaybackService.Host {
     lateinit var container: AppContainer
         private set
+
+    override val activePlayback: ActivePlaybackHost
+        get() = container.activePlayback
 
     override fun onCreate() {
         super.onCreate()

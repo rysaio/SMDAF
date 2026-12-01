@@ -1,6 +1,6 @@
 # v0.1 保持单 Gradle 模块并按业务包分层
 
-状态：accepted
+状态：superseded by [ADR-0008](0008-multi-module-build-and-state-ownership.md)
 
 v0.1 保持单一 `:app` Gradle 模块，以 `core`、`domain`、`data`、`feature`、`agent`、`ui` 和 `di` 包表达依赖边界。Now in Android 等参考项目展示了模块化对构建和测试隔离的收益，但当前工程先以功能纵切片和可重复测试稳定边界，避免在团队、复用宿主和构建收益尚不明确时承担多模块配置成本。
 

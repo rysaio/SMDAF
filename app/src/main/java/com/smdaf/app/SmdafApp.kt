@@ -28,33 +28,36 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.createSavedStateHandle
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import com.smdaf.app.di.AppContainer
+import com.smdaf.app.di.PageViewModels
+import com.smdaf.app.di.NavigationViewModel
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.feature.author.AuthorEntry
 import com.smdaf.app.feature.home.AllSubscriptionsEntry
 import com.smdaf.app.feature.home.HomeEntry
 import com.smdaf.app.feature.home.HomeViewModel
-import com.smdaf.app.feature.home.rememberHomeViewModel
 import com.smdaf.app.feature.library.LibraryEntry
 import com.smdaf.app.feature.library.LibraryViewModel
-import com.smdaf.app.feature.library.rememberLibraryViewModel
 import com.smdaf.app.feature.login.LoginEntry
 import com.smdaf.app.feature.search.RecommendLabEntry
 import com.smdaf.app.feature.search.SearchEntry
 import com.smdaf.app.feature.search.SearchResultsEntry
-import com.smdaf.app.feature.search.SearchViewModel
-import com.smdaf.app.feature.search.rememberRecommendLabViewModel
-import com.smdaf.app.feature.search.rememberSearchViewModel
 import com.smdaf.app.feature.settings.SettingsEntry
 import com.smdaf.app.feature.settings.SettingsViewModel
-import com.smdaf.app.feature.settings.rememberSettingsViewModel
 import com.smdaf.app.feature.video.VideoEntry
 import com.smdaf.app.feature.video.VideoExit
 import com.smdaf.app.feature.video.player.FloatingMiniPlayerOverlay
 import com.smdaf.app.feature.video.popWithVideoFrame
 import com.smdaf.app.feature.video.shouldKeepMiniPlayerOnExit
+import com.smdaf.app.navigation.AppNavigator
 import com.smdaf.app.navigation.AppRoute
 import com.smdaf.app.navigation.VideoTransitionSeed
 import com.smdaf.app.navigation.tab
@@ -69,25 +72,26 @@ import com.smdaf.app.ui.components.SmdafNavHost
 import com.smdaf.app.ui.components.SmdafSheetHost
 import com.smdaf.app.ui.components.SmdafSheetHostState
 import com.smdaf.app.ui.designsystem.LocalFeedHazeState
-import com.smdaf.app.ui.designsystem.LocalTopBarHazeState
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
 @Composable
 fun SmdafApp(container: AppContainer) {
-    val routes by container.navigator.routes.collectAsStateWithLifecycle()
+    val pages = remember(container) { PageViewModels(container) }
+    val rootOwner = checkNotNull(LocalViewModelStoreOwner.current)
+    val navigation: NavigationViewModel = viewModel(
+        factory = viewModelFactory { initializer { NavigationViewModel(createSavedStateHandle(), container) } },
+    )
+    val navigator = navigation.navigator
+    val routes by navigator.routes.collectAsStateWithLifecycle()
     val current = routes.last()
     val latestCurrent by rememberUpdatedState(current)
-    val homeViewModel = rememberHomeViewModel(container)
-    val searchViewModel = rememberSearchViewModel(container)
-    val recommendLabViewModel = rememberRecommendLabViewModel(container)
-    val libraryViewModel = rememberLibraryViewModel(container)
-    val settingsViewModel = rememberSettingsViewModel(container)
+    val homeViewModel: HomeViewModel = viewModel { pages.home() }
+    val settingsViewModel: SettingsViewModel = viewModel { pages.settings() }
     val settingsState by settingsViewModel.state.collectAsStateWithLifecycle()
     // 托管于 SmdafNavHost 之上，避免路由切换时重建 HazeState 或重置上下栏折叠态
     val rootHazeState = rememberHazeState()
-    val topBarHazeState = rememberHazeState()
     val feedChromeState = remember { FeedChromeState() }
     val sheetHostState = remember { SmdafSheetHostState() }
     var hadBackgrounded by remember { mutableStateOf(false) }
@@ -144,7 +148,7 @@ fun SmdafApp(container: AppContainer) {
     var videoExit by remember { mutableStateOf<VideoExit<ImageBitmap>?>(null) }
     val goBack: () -> Unit = {
         videoExit = popWithVideoFrame(
-            navigator = container.navigator,
+            navigator = navigator,
             miniEnabled = settingsState.settings.miniPlayerOnExit,
             canShowMini = container.activePlayback::canShowMini,
             freezeAndStop = container.activePlayback::freezeAndStop,
@@ -154,10 +158,10 @@ fun SmdafApp(container: AppContainer) {
     val openPlaylistWithAutoPlay: (PlaybackPlaylist, Int, Boolean) -> Unit = { playlist, startIndex, autoPlay ->
         val picked = container.playbackQueue.startPlaylist(playlist, startIndex = startIndex)
         if (picked != null) {
-            if (container.navigator.current is AppRoute.Video) {
-                container.navigator.replaceTopVideo(picked.bvid, picked.coverUrl, autoPlay = autoPlay)
+            if (navigator.current is AppRoute.Video) {
+                navigator.replaceTopVideo(picked.bvid, picked.coverUrl, autoPlay = autoPlay)
             } else {
-                container.navigator.openVideo(picked.bvid, picked.coverUrl, autoPlay = autoPlay)
+                navigator.openVideo(picked.bvid, picked.coverUrl, autoPlay = autoPlay)
             }
         }
     }
@@ -181,11 +185,10 @@ fun SmdafApp(container: AppContainer) {
     }
 
     CompositionLocalProvider(
-        LocalPrepareVideoTransition provides container.navigator::prepareVideoTransition,
-        LocalPrepareVideoTransitionSeed provides container.navigator::prepareVideoTransition,
+        LocalPrepareVideoTransition provides navigator::prepareVideoTransition,
+        LocalPrepareVideoTransitionSeed provides navigator::prepareVideoTransition,
         LocalLibraryStore provides container.library,
         LocalFeedHazeState provides rootHazeState,
-        LocalTopBarHazeState provides topBarHazeState,
         LocalSmdafSheetHost provides sheetHostState,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
@@ -195,7 +198,7 @@ fun SmdafApp(container: AppContainer) {
                 entryKey = ::routeAnimationKey,
                 onPop = goBack,
                 bottomBar = {
-                    RootTabsBar(current, routes.last { it.tab != null }, feedChromeState, container.navigator)
+                    RootTabsBar(current, routes.last { it.tab != null }, feedChromeState, navigator)
                 },
                 modifier = Modifier.fillMaxSize(),
             ) { route ->
@@ -209,8 +212,9 @@ fun SmdafApp(container: AppContainer) {
                             route.autoPlay ?: settingsState.settings.autoPlayOnOpen
                         }
                         VideoEntry(
-                            container = container,
-                            bvid = route.bvid,
+                            viewModel = viewModel { pages.video(route.bvid) },
+                            playbackRuntime = container.playbackRuntime,
+                            activePlayback = container.activePlayback,
                             blockedAuthorMid = route.blockedAuthorMid,
                             initialCoverUrl = route.initialCoverUrl,
                             autoPlay = openAutoPlay,
@@ -221,62 +225,63 @@ fun SmdafApp(container: AppContainer) {
                             sharedTransitionKey = route.effectiveCoverTransitionKey,
                             coverPlaceholderKey = route.effectiveCoverPlaceholderKey,
                             transitionSeed = route.transitionSeed,
-                            onBack = { if (container.navigator.current == route) goBack() },
+                            onBack = { if (navigator.current == route) goBack() },
                             onOpenAuthor = { mid, name, avatar ->
-                                container.navigator.openAuthor(mid, name, avatar)
+                                navigator.openAuthor(mid, name, avatar)
                             },
-                            onOpenSettings = { container.navigator.push(AppRoute.Settings) },
-                            onLogin = container.navigator::openLogin,
-                            onOpenVideo = container.navigator::openVideo,
+                            onOpenSettings = { navigator.push(AppRoute.Settings) },
+                            onLogin = navigator::openLogin,
+                            onOpenVideo = navigator::openVideo,
                             onSwitchVideo = { bvid, coverUrl, autoPlay ->
-                                container.navigator.replaceTopVideo(bvid, coverUrl, autoPlay = autoPlay)
+                                navigator.replaceTopVideo(bvid, coverUrl, autoPlay = autoPlay)
                             },
                             onOpenPlaylist = openPlaylistWithAutoPlay,
                         )
                     }
                     is AppRoute.Author -> AuthorEntry(
-                        container = container,
-                        mid = route.mid,
-                        initialName = route.initialName,
-                        initialAvatar = route.initialAvatar,
-                        isSelf = route.isSelf,
-                        onBack = { container.navigator.back() },
-                        onOpenVideo = container.navigator::openVideo,
+                        viewModel = viewModel { pages.author(route) },
+                        onBack = { navigator.back() },
+                        onOpenVideo = navigator::openVideo,
                         onOpenPlaylist = openPlaylist,
-                        onLogin = container.navigator::openLogin,
+                        onLogin = navigator::openLogin,
                     )
                     AppRoute.RecommendLab -> RecommendLabEntry(
-                        viewModel = recommendLabViewModel,
-                        onBack = { container.navigator.back() },
-                        onOpenVideo = container.navigator::openVideo,
+                        viewModel = viewModel { pages.recommendLab() },
+                        onBack = { navigator.back() },
+                        onOpenVideo = navigator::openVideo,
                         onOpenPlaylist = openPlaylist,
                     )
-                    AppRoute.Login -> LoginEntry(
-                        onClose = { container.navigator.back() },
-                        onLoggedIn = {
-                            container.finishLogin()
-                            homeViewModel.onLoginCompleted()
-                            libraryViewModel.refreshAccount()
-                            container.navigator.back()
-                        },
-                    )
+                    AppRoute.Login -> {
+                        val libraryViewModel: LibraryViewModel = viewModel(viewModelStoreOwner = rootOwner) {
+                            pages.library(createSavedStateHandle())
+                        }
+                        LoginEntry(
+                            onClose = { navigator.back() },
+                            onLoggedIn = {
+                                container.finishLogin()
+                                homeViewModel.onLoginCompleted()
+                                libraryViewModel.refreshAccount()
+                                navigator.back()
+                            },
+                        )
+                    }
                     AppRoute.Settings -> SettingsEntry(
                         viewModel = settingsViewModel,
                         onBack = {
-                            if (!container.navigator.back()) {
-                                container.navigator.selectRoot(AppRoute.Following)
+                            if (!navigator.back()) {
+                                navigator.selectRoot(AppRoute.Following)
                             }
                         },
-                        onLogin = container.navigator::openLogin,
+                        onLogin = navigator::openLogin,
                     )
                     is AppRoute.SearchResults -> SearchResultsEntry(
-                        viewModel = searchViewModel,
+                        viewModel = viewModel { pages.search(createSavedStateHandle()) },
                         query = route.query,
-                        onBack = { container.navigator.back() },
-                        onUpdateQueryRoute = container.navigator::openSearchResults,
-                        onOpenVideo = container.navigator::openVideo,
+                        onBack = { navigator.back() },
+                        onUpdateQueryRoute = navigator::openSearchResults,
+                        onOpenVideo = navigator::openVideo,
                         onOpenAuthor = { mid, name, avatar ->
-                            container.navigator.openAuthor(mid, name, avatar)
+                            navigator.openAuthor(mid, name, avatar)
                         },
                     )
                     AppRoute.Following, AppRoute.AllSubscriptions, AppRoute.Search,
@@ -284,10 +289,10 @@ fun SmdafApp(container: AppContainer) {
                         selected = route,
                         hazeState = rootHazeState,
                         chromeState = feedChromeState,
-                        container = container,
+                        navigator = navigator,
+                        pages = pages,
+                        rootOwner = rootOwner,
                         homeViewModel = homeViewModel,
-                        searchViewModel = searchViewModel,
-                        libraryViewModel = libraryViewModel,
                         settingsViewModel = settingsViewModel,
                     )
                 }
@@ -298,7 +303,7 @@ fun SmdafApp(container: AppContainer) {
                 visible = showFloatingMiniPlayer && dockingVisit == null,
                 bottomBarVisible = current.tab != null && feedChromeState.bottomBarVisible,
                 onExpand = { snap, rect ->
-                    container.navigator.prepareVideoTransition(
+                    navigator.prepareVideoTransition(
                         bvid = snap.bvid,
                         seed = VideoTransitionSeed(
                             title = snap.title,
@@ -311,7 +316,7 @@ fun SmdafApp(container: AppContainer) {
                             isFromMiniPlayer = true,
                         ),
                     )
-                    container.navigator.openVideo(
+                    navigator.openVideo(
                         bvid = snap.bvid,
                         coverUrl = snap.coverUrl,
                         autoPlay = snap.playWhenReady,
@@ -344,21 +349,22 @@ private fun RootContent(
     selected: AppRoute,
     hazeState: HazeState,
     chromeState: FeedChromeState,
-    container: AppContainer,
+    navigator: AppNavigator,
+    pages: PageViewModels,
+    rootOwner: ViewModelStoreOwner,
     homeViewModel: HomeViewModel,
-    searchViewModel: SearchViewModel,
-    libraryViewModel: LibraryViewModel,
     settingsViewModel: SettingsViewModel,
 ) {
     val openSettings = {
         settingsViewModel.refreshAccount()
-        container.navigator.push(AppRoute.Settings)
+        navigator.push(AppRoute.Settings)
     }
     val navBottomInset = WindowInsets.navigationBars.only(WindowInsetsSides.Bottom)
         .asPaddingValues()
         .calculateBottomPadding()
     val rootContentPadding = PaddingValues(bottom = ROOT_BOTTOM_BAR_HEIGHT + navBottomInset)
-    Box(Modifier.fillMaxSize().hazeSource(state = hazeState)) {
+    val rootSource = if (selected == AppRoute.Following) Modifier else Modifier.hazeSource(hazeState)
+    Box(Modifier.fillMaxSize().then(rootSource)) {
         when (selected) {
             AppRoute.Following -> Surface(
                 modifier = Modifier.fillMaxSize(),
@@ -368,19 +374,19 @@ private fun RootContent(
                     viewModel = homeViewModel,
                     contentPadding = rootContentPadding,
                     chromeState = chromeState,
-                    onOpenVideo = container.navigator::openVideo,
+                    onOpenVideo = navigator::openVideo,
                     onOpenAuthor = { mid, name, avatar ->
-                        container.navigator.openAuthor(mid, name, avatar)
+                        navigator.openAuthor(mid, name, avatar)
                     },
-                    onLogin = container.navigator::openLogin,
-                    onOpenAllSubscriptions = { container.navigator.push(AppRoute.AllSubscriptions) },
+                    onLogin = navigator::openLogin,
+                    onOpenAllSubscriptions = { navigator.push(AppRoute.AllSubscriptions) },
                 )
             }
             AppRoute.AllSubscriptions -> AllSubscriptionsEntry(
                 viewModel = homeViewModel,
                 contentPadding = rootContentPadding,
-                onBack = { container.navigator.back() },
-                onOpenAuthor = { mid, name, avatar -> container.navigator.openAuthor(mid, name, avatar) },
+                onBack = { navigator.back() },
+                onOpenAuthor = { mid, name, avatar -> navigator.openAuthor(mid, name, avatar) },
             )
             AppRoute.Search -> Surface(
                 modifier = Modifier
@@ -393,14 +399,14 @@ private fun RootContent(
                 color = MaterialTheme.colorScheme.background,
             ) {
                 SearchEntry(
-                    onBack = { container.navigator.back() },
-                    viewModel = searchViewModel,
+                    onBack = { navigator.back() },
+                    viewModel = viewModel { pages.search(createSavedStateHandle()) },
                     contentPadding = rootContentPadding,
-                    onOpenSearchResults = container.navigator::openSearchResults,
-                    onOpenRecommendLab = container.navigator::openRecommendLab,
-                    onOpenVideo = container.navigator::openVideo,
+                    onOpenSearchResults = navigator::openSearchResults,
+                    onOpenRecommendLab = navigator::openRecommendLab,
+                    onOpenVideo = navigator::openVideo,
                     onOpenAuthor = { mid, name, avatar ->
-                        container.navigator.openAuthor(mid, name, avatar)
+                        navigator.openAuthor(mid, name, avatar)
                     },
                 )
             }
@@ -415,14 +421,16 @@ private fun RootContent(
                 color = MaterialTheme.colorScheme.background,
             ) {
                 LibraryEntry(
-                    viewModel = libraryViewModel,
+                    viewModel = viewModel(viewModelStoreOwner = rootOwner) {
+                        pages.library(createSavedStateHandle())
+                    },
                     page = (selected as? AppRoute.LibraryPage)?.page,
-                    onOpenPage = { container.navigator.push(AppRoute.LibraryPage(it)) },
-                    onBack = { container.navigator.back() },
+                    onOpenPage = { navigator.push(AppRoute.LibraryPage(it)) },
+                    onBack = { navigator.back() },
                     contentPadding = rootContentPadding,
-                    onOpenVideo = container.navigator::openVideo,
-                    onOpenAuthor = container.navigator::openAuthor,
-                    onLogin = container.navigator::openLogin,
+                    onOpenVideo = navigator::openVideo,
+                    onOpenAuthor = navigator::openAuthor,
+                    onLogin = navigator::openLogin,
                     onSettings = openSettings,
                 )
             }

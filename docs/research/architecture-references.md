@@ -1,6 +1,6 @@
 # Android 架构参考与 SMDAF 适配
 
-访问日期：2026-10-28。
+访问日期：2026-12-01。
 
 本文只记录可核验的一手资料，以及它们对 SMDAF 结构推进的直接启发。当前工程事实以仓库代码和现有架构文档为准；建议项属于后续承载方案。
 
@@ -17,7 +17,7 @@
 
 1. 将 `FollowingRepository`、搜索、播放和讨论视为业务能力入口，页面只订阅状态并发送用户意图。
 2. 把 B 站 DTO、Cookie、播放源等实现模型留在 `data` 区域，用领域模型作为跨层契约。
-3. 先在现有 `:app` 内保持 `core`、`domain`、`data`、`feature` 包边界；当边界拥有独立测试和复用场景，再映射为 Gradle 模块。
+3. 按稳定职责划分 `core` 与 `feature` 构建模块，应用壳集中装配，共享模块承载跨页面能力。
 4. 将网络同步、缓存与本地存储作为仓库内部策略；v0.1 先使用进程内首屏状态，持久化缓存和离线能力进入独立范围。
 
 ### Android Architecture Samples
@@ -36,74 +36,28 @@
 
 ## 对照当前工程
 
-当前 `settings.gradle.kts` 只包含 `:app`；`app/src/main/java/com/smdaf/app` 已经按 `core`、`domain`、`data.*`、`feature.*`、`agent`、`navigation`、`ui` 划分。`app/build.gradle.kts` 集中声明 Compose、Media3、OkHttp、DataStore、WebKit 与测试依赖。[项目结构](../architecture/structure.md) 定义依赖方向和拆分条件，这与两个参考项目的增量演进方式一致。
+工程已按应用壳、五个共享模块、七个业务功能和休眠 Agent 分为 14 个 Gradle 模块，
+具体依赖见 [项目结构](../architecture/structure.md)。
+页面依赖由应用壳注入；收藏弹层与公共布局计算从视频功能提取到公共界面。
+播放器模块通过宿主契约与应用联动，保留 Media3 媒体服务。
 
-结合当前包名迁移，建议的承载关系保持如下形状：
+## 页面状态与观察
 
-```text
-app（组合根、Android 入口）
-├── com.smdaf.app    SmdafApplication、SmdafApp、MainActivity
-├── di               AppContainer、ViewModelFactory
-├── core
-│   ├── settings      SettingsStore
-│   └── security      SecretVault
-├── domain            跨功能领域模型
-├── data
-│   ├── bilibili      接口、DTO、Cookie、播放解析
-│   ├── feed          关注流仓库与进程内状态
-│   ├── comments      讨论服务与本地筛选
-│   └── ai            OpenAI 兼容客户端
-├── feature
-│   ├── home          FollowingScreen、HomeViewModel
-│   ├── search        SearchScreen、SearchViewModel
-│   ├── video         VideoScreen、VideoViewModel、player
-│   ├── settings      SettingsScreen、SettingsViewModel
-│   └── login         LoginScreen
-├── navigation        顶层路由与返回栈
-├── agent
-│   ├── gateway       休眠协议骨架
-│   └── tools         休眠 Provider 契约
-└── ui                共享 Compose 组件、主题、格式化
-```
+| 官方依据 | 工程采用方式 |
+| --- | --- |
+| [ViewModel 概览](https://developer.android.google.cn/topic/libraries/architecture/viewmodel) | ViewModel 管理页面业务，界面对象与生命周期观察留在界面 |
+| [ViewModel 作用域](https://developer.android.google.cn/topic/libraries/architecture/viewmodel/viewmodel-apis) | 根页面共享状态限定到宿主，详情状态限定到导航条目 |
+| [Navigation 3 保存状态](https://developer.android.google.cn/guide/navigation/navigation-3/save-state) | 组合保存状态装饰器与 ViewModel 条目装饰器，导航栈和轻量条件由系统状态恢复 |
+| [LiveData](https://developer.android.google.cn/topic/libraries/architecture/livedata) | Room 查询保留 Flow，在 ViewModel 转为 LiveData，由界面按生命周期观察 |
+| [应用模块化](https://developer.android.google.cn/topic/modularization) | 按职责独立构建，应用壳装配功能模块，公共模块保持单向依赖 |
 
-`agent` 与生产模块双向隔离；`feature` 复用 `ui` 的呈现组件；`ui` 只依赖 Compose
-和领域显示模型；`domain` 保存跨页面稳定的业务语言。该边界见
-[ADR-0007](../adr/0007-suspend-and-isolate-agent.md)。
+返回栈保存稳定路由信息，排除临时视频过渡坐标；搜索输入、已提交条件与片库筛选使用 SavedStateHandle。
+历史、收藏、分类与播放进度继续保存在 Room，页面恢复时从仓库重新读取。
 
-## 分阶段结构推进
+## 本轮验证范围
 
-| 阶段 | 结构动作 | 可验证产物 |
-| --- | --- | --- |
-| S0 基线 | 固定包依赖方向，补齐架构边界图和组件责任表 | 编译、现有单测、模块地图同步 |
-| S1 纵切片 | 以 `Home`、`Search`、`Video`、`Settings` 为功能单元整理状态、事件和测试夹具 | 每个功能拥有 UI state、ViewModel 测试入口 |
-| S2 数据契约 | 固定 B 站 DTO fixture，冻结首屏、内存状态、退出清理和分页延期语义 | 映射回归集、范围决策 |
-| S3 观看与讨论 | 抽出播放源选择契约，沉淀评论筛选语料 | 播放矩阵、筛选回归集 |
-| S4 Agent 隔离 | 将 Agent 从生产容器、设置和依赖图中移除 | 双向边界测试、模拟器无端口证据 |
-| S5 模块评估 | 完成包名迁移后，以构建时间、测试隔离和复用需求评估 `:core:model`、`:data:comments` 等提取面 | Gradle 依赖图、迁移评估记录 |
-| S6 设备发布 | 在 Android 16 模拟器验证登录、播放、后台与 Release 安装；按需引入运行数据源变体 | 设备证据、发布候选、可重复演示 |
+生产源码与资源完成模块迁移，原有单测仍在应用目录，模块归属和可见性迁移另行处理。
+本轮以模块编译、APK、Lint 与依赖解析核查验收，记录见 [构建说明](../../scripts/README.md)。
 
-每一阶段沿着一个用户任务完成闭环，结构变化由可观测的测试、构建或复用收益驱动。
-
-## 待决 ADR 与 issue
-
-### ADR 候选
-
-| 编号建议 | 决策主题 | 触发时机 |
-| --- | --- | --- |
-| ADR-0011 | 关注流缓存的 source of truth 与刷新策略 | 持久化缓存或离线能力进入范围时 |
-| ADR-0012 | `:core:model` 与纯 Kotlin 数据模块的拆分面 | S5 首次 Gradle 拆分前 |
-| ADR-0013 | Agent 恢复时的独立宿主与权限边界 | 正式恢复 Agent 前 |
-| ADR-0014 | mock/prod 数据源与构建变体命名 | S6 引入第二套运行数据源时 |
-
-### Issue 候选
-
-- 为 `HomeViewModel`、`SearchViewModel`、`VideoViewModel`、`SettingsViewModel` 建立状态转移与事件测试夹具。
-- 为 B 站 DTO 到领域模型的映射补充固定 JSON fixture，记录字段变更时的兼容决策。
-- 为播放解析器建立 DASH、渐进流、备用 URL 的纯 JVM 选择矩阵。
-- 持续检查生产包不引用 Agent、Agent 包不引用应用模块。
-- 评估关注流分页、缓存失效和退出登录清理所需的本地存储接口。
-- 在首次多模块迁移前采集 Gradle 构建时间、测试耗时和依赖图基线。
-
-## 结论
-
-SMDAF 当前的包结构已经承载了参考项目的核心思想：单 Activity/Compose UI、ViewModel 状态、仓库数据入口、共享 UI 和纯领域模型。推进重点放在纵向功能闭环、可重复测试夹具和数据契约；v0.1 继续使用内存首屏，Gradle 模块化沿稳定边界逐段提取，确保每次结构变化都带来明确的构建、复用或验证收益。
+本次决策见 [ADR-0008](../adr/0008-multi-module-build-and-state-ownership.md)；
+Agent 恢复仍遵循 [ADR-0007](../adr/0007-suspend-and-isolate-agent.md)。

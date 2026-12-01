@@ -1,0 +1,188 @@
+package com.smdaf.app.di
+
+import androidx.lifecycle.SavedStateHandle
+import com.smdaf.app.feature.author.AuthorViewModel
+import com.smdaf.app.feature.home.HomeViewModel
+import com.smdaf.app.feature.library.LibraryViewModel
+import com.smdaf.app.feature.search.RecommendLabViewModel
+import com.smdaf.app.feature.search.SearchViewModel
+import com.smdaf.app.feature.settings.SettingsViewModel
+import com.smdaf.app.feature.video.VideoViewModel
+import com.smdaf.app.navigation.AppRoute
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOn
+
+internal class PageViewModels(private val container: AppContainer) {
+    fun home() = HomeViewModel(
+        readAccount = container.bilibiliApi::nav,
+        followingState = container.following.state,
+        refreshFollowing = {},
+        clearFollowing = container.following::clear,
+        sessionCleared = container.sessionCleared,
+        loadMoreFollowing = { excludedMid -> container.following.loadMore(excludedMid) },
+        loadMoreDynamicFeedAction = container.following::loadMoreDynamicFeed,
+        loadAuthorVideos = { mid, page, pageSize ->
+            container.authors.videosPage(mid = mid, page = page, pageSize = pageSize)
+        },
+        hasSessionCookie = container.bilibiliApi::hasSessionCookie,
+        loadAuthorVideosWithProfile = { mid, page, pageSize, fallback ->
+            container.authors.videosPage(
+                mid = mid,
+                page = page,
+                pageSize = pageSize,
+                fallbackProfile = fallback,
+            )
+        },
+        creatorAffinitiesFlow = combine(
+            container.library.history,
+            container.library.favorites,
+            container.library.likedVideos,
+            container.recommendPrefs.config,
+        ) { history, favorites, liked, config ->
+            HomeViewModel.computeCreatorAffinities(
+                history = history,
+                favorites = favorites,
+                likedVideos = liked,
+                favoriteCreatorMids = config.favoriteCreatorMids,
+            )
+        }.flowOn(Dispatchers.Default),
+        creatorGroupStore = container.creatorGroups,
+        setCreatorFollowing = container.authors::setFollowing,
+        creatorFollowStatesFlow = container.authors.followStates,
+        forceRefreshAuthorFirstPage = { mid, pageSize, fallback ->
+            container.authors.videosPage(
+                mid = mid,
+                page = 1,
+                pageSize = pageSize,
+                fallbackProfile = fallback,
+                forceRefresh = true,
+            )
+        },
+        refreshForUser = { mid -> container.following.refresh(currentUserMid = mid) },
+        refreshWithUserProvider = { provider -> container.following.refresh(userMidProvider = provider) },
+    )
+
+    fun author(route: AppRoute.Author) = AuthorViewModel(
+        mid = route.mid,
+        initialName = route.initialName,
+        initialAvatar = route.initialAvatar,
+        loadProfile = { id, force -> container.authors.profile(id, forceRefresh = force) },
+        loadVideos = { id, page, pageSize, fallback, force ->
+            container.authors.videosPage(id, page, pageSize, fallback, forceRefresh = force)
+        },
+        loadDynamics = container.authors::dynamicsPage,
+        followStates = container.authors.followStates,
+        setFollowing = container.authors::setFollowing,
+        isSelf = route.isSelf,
+        loadCollections = { id, name, force ->
+            container.authors.collections(id, creatorName = name, forceRefresh = force)
+        },
+        loadCollectionVideos = { id, collectionId, isSeries, name ->
+            container.authors.collectionVideos(
+                mid = id,
+                collectionId = collectionId,
+                isSeries = isSeries,
+                page = 1,
+                creatorName = name,
+            )
+        },
+    )
+
+    fun search(savedState: SavedStateHandle) = SearchViewModel(
+        searchVideos = { query -> container.bilibiliApi.search(query) },
+        searchCreators = { query -> container.bilibiliApi.searchCreators(query) },
+        searchHistoryFlow = container.library.searchHistory,
+        recordSearchQuery = container.library::recordSearch,
+        removeSearchQuery = container.library::removeSearch,
+        clearSearchQueries = container.library::clearSearchHistory,
+        savedState = savedState,
+    )
+
+    fun recommendLab() = RecommendLabViewModel(
+        configFlow = container.recommendPrefs.config,
+        historyFlow = container.library.history,
+        favoritesFlow = container.library.favorites,
+        addSeedsAction = container.recommendPrefs::addSeedBvids,
+        removeSeedAction = container.recommendPrefs::removeSeedBvid,
+        clearSeedsAction = container.recommendPrefs::clearSeedBvids,
+        toggleFavoriteCreatorAction = container.recommendPrefs::toggleFavoriteCreator,
+        updateRatiosAction = container.recommendPrefs::updateRatios,
+        setFilterShortsAction = container.recommendPrefs::setFilterShortsAndClips,
+        toggleTopicRuleAction = container.recommendPrefs::toggleTopicRule,
+        upsertTopicRuleAction = container.recommendPrefs::upsertTopicRule,
+        runProfileTestAction = container.recommendations::runProfileTest,
+    )
+
+    fun video(bvid: String) = VideoViewModel(
+        bvid = bvid,
+        loadVideoDetail = container.bilibiliApi::videoDetail,
+        loadPlayback = { detail ->
+            container.playbackResolver.resolve(detail.bvid, detail.cid)
+        },
+        loadFilteredComments = { detail -> container.discussions.loadFiltered(detail) },
+        summarizeDiscussion = { detail -> container.discussions.summarize(detail) },
+        followStates = container.authors.followStates,
+        loadFollowState = container.authors::loadFollowState,
+        setFollowing = container.authors::setFollowing,
+        recordHistory = container.library::record,
+        isFavoriteFlow = container.library.isFavorite(bvid),
+        saveFavorite = { video, enabled -> container.library.setFavorite(video, enabled) },
+        settingsFlow = container.settings.settings,
+        saveSingleLoop = container.settings::setPlayerSingleLoop,
+        saveAutoPlayOnOpen = container.settings::setAutoPlayOnOpen,
+        saveMiniPlayerOnExit = container.settings::setMiniPlayerOnExit,
+        saveAutoPlayPlaylistSwitch = container.settings::setAutoPlayPlaylistSwitch,
+        saveAspectMode = container.settings::setPlayerAspectMode,
+        saveBackgroundPlayback = container.settings::setBackgroundPlayback,
+        isLikedFlow = container.library.isLiked(bvid),
+        saveLiked = container.library::setLiked,
+        favoriteCategoryFlow = container.library.favoriteCategoryOf(bvid),
+        favoriteCategoriesFlow = container.library.favoriteCategories,
+        saveFavoriteWithCategory = container.library::setFavorite,
+        assignFavoriteCategoryAction = container.library::assignFavoriteCategory,
+        createCategoryAction = container.library::createCategory,
+        refreshPlayback = { detail ->
+            container.playbackResolver.resolve(detail.bvid, detail.cid, forceRefresh = true)
+        },
+        activePlaylistFlow = container.playbackQueue.activePlaylist,
+        startPlaylistAction = { playlist, startIndex ->
+            container.playbackQueue.startPlaylist(playlist, startIndex = startIndex)
+        },
+        toggleReverseOrderAction = container.playbackQueue::toggleReverseOrder,
+        syncQueueOnOpen = container.playbackQueue::syncStandaloneOpen,
+        loadRecommendations = { detail, force ->
+            container.recommendations.recommendForVideo(
+                bvid = detail.bvid,
+                fallbackTitle = detail.title,
+                fallbackDurationSeconds = detail.durationSeconds,
+                fallbackCreatorMid = detail.creatorId,
+                forceRefresh = force,
+            )
+        },
+        loadRecommendationsProgressive = { detail, force, onPreliminary ->
+            container.recommendations.recommendForVideo(
+                bvid = detail.bvid,
+                fallbackTitle = detail.title,
+                fallbackDurationSeconds = detail.durationSeconds,
+                fallbackCreatorMid = detail.creatorId,
+                forceRefresh = force,
+                onPreliminary = onPreliminary,
+            )
+        },
+    )
+
+    fun settings() = SettingsViewModel(
+        settings = container.settings,
+        secrets = container.secrets,
+        readAccount = container.bilibiliApi::nav,
+        clearSession = container::clearBilibiliSession,
+    )
+
+    fun library(savedState: SavedStateHandle) = LibraryViewModel(
+        store = container.library,
+        api = container.bilibiliApi,
+        sessionCleared = container.sessionCleared,
+        savedState = savedState,
+    )
+}

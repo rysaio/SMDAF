@@ -8,7 +8,7 @@ SMDAF 前端设计系统优先复用业界成熟的 Jetpack Compose 官方组件
 | --- | --- | --- |
 | 通用组件与排版系统 | `androidx.compose.material3`（Compose BOM `2026.05.00` / Compose `1.11.1`） | 提供标准 Material 3 色彩系统、`ModalBottomSheet`、`PullToRefreshBox` 与统一 `SmdafTypography` 排版体系 |
 | 页面转场 | Jetpack Navigation 3（1.0.1）与 Compose | 页面保留列表位置。栏目正文水平推入与回退，普通子页向右退出，视频由独立画布展开与折叠 |
-| 竖向惯性渐停 | `com.github.iamjosephmj:flinger`（`2.1.1`） | 独立收口于 `FeedFling.kt`，配置对齐 YouTube / Android `OverScroller` 的 `YouTubeFeedFlingConfig`（`scrollFriction = 0.015f`、`decelerationFriction = 0.84f`、`splineInflection = 0.35f`、`splineStartTension = 0.5f`），避免 `smoothCurve()` 的 5s+ 长拖尾 |
+| 竖向惯性渐停 | AndroidX Compose Foundation | 视频列表继承平台样条衰减和高刷帧采样，关注页只通过无状态适配器降低松手速度 15% |
 | 上下微透模糊栏 | `dev.chrisbanes.haze:haze`（`1.7.1`） | 独立收口于 `TranslucentBar.kt`，深色模式下以基本纯黑（`#0A0A0C`）叠轻微高斯模糊隐约透出底层视频色彩，`hazeSource` 与 `hazeEffect` 严格兄弟隔离 |
 | 骨架屏微光动效 | `com.valentinilk.shimmer:compose-shimmer` | `1.3.3`；标准 Compose Shimmer 渲染管线，承载全宽视频卡片首帧占位 |
 | 细线条扁平矢量图标 | `com.composables:icons-lucide-cmp` | `2.2.1`；统一 Lucide 细线条矢量图标入口 |
@@ -25,8 +25,8 @@ SMDAF 前端设计系统优先复用业界成熟的 Jetpack Compose 官方组件
 - [SmdafIcons.kt](../../app/src/main/java/com/smdaf/app/ui/designsystem/SmdafIcons.kt)：统一导出 `SmdafIcons` 语义图标映射（含 `MoreHorizontal`、`MoreVertical`、`Minimize`、`Copy` 等）。
 - [YouTubeVideoCard.kt](../../app/src/main/java/com/smdaf/app/ui/components/YouTubeVideoCard.kt)：全宽紧贴两侧的 YouTube 风格视频卡片（标准 `16:9` 封面容器 + `biliFitThumbnailUrl` 不裁切宽缩略图 + `ContentScale.Fit` 纯黑底，与播放页默认适应模式 1:1 匹配；左下 `34.dp` 高清头像点击直达作者页、圆顶略高于标题顶缘 + 两行高明度标题与无圆点播放三角元信息 + 与标题同色居中微移的竖向三点 `⋮` + 底部 `14.dp` 双圆角，卡片间距 `6.dp`）、`YouTubeVideoCardSkeleton` 与 `LocalLibraryStore`。
 - [SharedVideoCover.kt](../../app/src/main/java/com/smdaf/app/ui/components/SharedVideoCover.kt)、[NavHost.kt](../../app/src/main/java/com/smdaf/app/ui/components/NavHost.kt) & [VideoTransitionHost.kt](../../app/src/main/java/com/smdaf/app/feature/video/VideoTransitionHost.kt)：卡片提供封面坐标，导航宿主负责页面切换，视频画布负责从卡片位置展开。
-- [FeedFling.kt](../../app/src/main/java/com/smdaf/app/ui/components/FeedFling.kt)：独立承载基于 `flinger:2.1.1` 的 YouTube / `OverScroller` 对齐物理配置（`YouTubeFeedFlingConfig`、`rememberYouTubeFeedFlingBehavior()`）。
-- [VerticalFeedList.kt](../../app/src/main/java/com/smdaf/app/ui/components/VerticalFeedList.kt)：统一竖向信息流容器（接入 `rememberYouTubeFeedFlingBehavior()`、`rememberFeedListState()` 的 Compose 1.11 `LazyLayoutCacheWindow` 预取窗口、标准 M3 `PullToRefreshBox` 与触底续载）。
+- [FeedFling.kt](../../app/src/main/java/com/smdaf/app/ui/components/FeedFling.kt)：复用 AndroidX 平台惯性，只对关注页松手速度做无状态比例调整。
+- [VerticalFeedList.kt](../../app/src/main/java/com/smdaf/app/ui/components/VerticalFeedList.kt)：统一竖向信息流容器，提供 Compose 原生惯性、列表预取、Material 3 下拉刷新与触底续载。
 
 ## 3. 核心视觉与交互准则
 
@@ -42,6 +42,4 @@ SMDAF 前端设计系统优先复用业界成熟的 Jetpack Compose 官方组件
    - 播放器全屏态隐藏底部常驻细进度条（仅呼出控件层时展示可拖动进度条）。
 3. **滚动与触控稳定性**
    - 关注、发现和「我的」共用页面历史。切换栏目时底栏固定，只切换图标选中态；正文水平推入或回退。「全部关注」和片库列表各自保存筛选与滚动位置；底栏切回已访问栏目时回到其最近一层，发现页内左滑与系统返回均回到来源页。
-   - 所有竖向视频信息流统一接入 `SmdafVerticalFeedList` + `rememberFeedListState()`（`LazyLayoutCacheWindow` + `PausableComposition` 分帧预组合 + `YouTubeFeedFlingConfig` 利落渐停），确保帧率平稳且惯性渐停手感一致。
-4. **工具链稳定基线**
-   - 保持 `compileSdk = 36` / `AGP 8.13.2` / `Kotlin 2.2.21` 与 Compose BOM `2026.05.00` 稳定基线不变。
+   - 竖向视频信息流共用 `SmdafVerticalFeedList`，由 Compose 管理惯性滑行和预组合。

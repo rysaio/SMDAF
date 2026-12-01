@@ -1,6 +1,9 @@
 package com.smdaf.app.data.feed
 
 import com.smdaf.app.data.bilibili.BilibiliApi
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -14,6 +17,30 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FollowingRepositoryTest {
+    @Test
+    fun `first videos are visible before pagination is ready`() = runTest {
+        val mid = CompletableDeferred<Long>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val body = if ("feed/all" in chain.request().url.encodedPath) {
+                dynamicPage("next", true, """{"bvid":"BV1A","title":"A1","mid":10,"name":"作者A","ts":500}""")
+            } else {
+                """{"code":0,"data":{"list":[],"total":0}}"""
+            }
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200)
+                .message("OK").body(body.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val repo = FollowingRepository(BilibiliApi(client, Json { ignoreUnknownKeys = true }))
+        val refresh = async { repo.refresh(userMidProvider = { mid.await() }) }
+        val firstPage = repo.state.first { it.videos.isNotEmpty() }
+        mid.complete(999L)
+        refresh.await()
+
+        assertFalse(firstPage.loading)
+        assertFalse(firstPage.hasMore)
+        assertFalse(firstPage.dynamicHasMore)
+        assertTrue(repo.state.value.dynamicHasMore)
+    }
+
     @Test
     fun `loadMore coalesces pages until a new author appears without looping`() = runTest {
         var requests = 0

@@ -26,7 +26,8 @@ UI 只消费状态和发出意图。ViewModels 将用户意图转为用例调用
 负责网络、筛选与 AI。Agent 休眠骨架不连接此数据流。
 
 `MainActivity` 提供 Android 入口，`SmdafApplication` 创建 `AppContainer`，
-`SmdafApp` 绑定导航、ViewModel 和 Compose 主题。目录与包依赖见 [项目结构](structure.md)。
+`SmdafApp` 绑定导航、ViewModel 和 Compose 主题。页面依赖由 `app/di` 装配，
+功能模块接收状态与回调。目录与模块依赖见 [项目结构](structure.md)。
 
 ## 关键数据流
 
@@ -62,17 +63,17 @@ Agent Token 或跨模块调用路径。休眠 Agent 包也不能引用应用数�
 ## 线程与生命周期
 
 - 网络请求在 `Dispatchers.IO` 执行。
-- Compose 状态通过 `StateFlow` 暴露。
-- ExoPlayer 与视频页组合生命周期绑定，离开页面时释放。
+- 详情页 ViewModel 绑定 Navigation 3 条目；首页、片库与设置按宿主范围共享。
+- 轻量页面状态通过 SavedStateHandle 恢复，Room 数据经 Flow 与 LiveData 驱动界面。
+- ExoPlayer 由应用播放宿主复用，视频详情、小窗与后台服务共享会话。
 - Agent 不随应用启动，不占用进程生命周期或网络端口。
 - 评论筛选是纯本地同步计算，在 IO 请求返回后执行。
 
 ## 当前模块策略
 
-v0.1 使用单 `:app` Gradle 模块，内部按 feature、data、domain 分包。Agent
-保持休眠且与生产包双向隔离。Agent 边界由源码边界测试保护；出现独立宿主、
-测试隔离或可量化构建收益时，再评估模块拆分。该取舍见
-[ADR-0005](../adr/0005-single-gradle-module-with-package-boundaries.md)。
+应用壳、五个共享模块、七个业务模块与休眠 Agent 分别构建，共 14 个模块。
+功能模块经共享能力协作，应用壳负责装配；生产依赖图不包含 Agent。
+该取舍见 [ADR-0008](../adr/0008-multi-module-build-and-state-ownership.md)。
 
 ## 质量属性
 

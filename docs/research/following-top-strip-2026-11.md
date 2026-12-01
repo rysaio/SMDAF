@@ -8,6 +8,8 @@
 
 头像横向渐隐作用于头像内容，背景保持连续。头像间距、圆环内侧缝隙、纯色圆环宽度分别控制，保留头像与名称的对应关系。[3][4]
 
+关注页的上下栏共用一次列表背景录制。页面切换期间，顶栏只采样关注列表，底栏沿用根页面采样。
+
 ## 方案比较
 
 | 方案 | 判断 |
@@ -56,9 +58,33 @@
 
 深灰是结合现有中性灰和白昼背景选择的本项目色值；实际视频色彩透过磨砂后的辨识度仍需设备观感确认。
 
+## 冷启动首滑复查（2026-12-01）
+
+实机反馈为首屏出现后立刻拖动有卡顿，等待约两秒再滑明显改善，推迟其他页面初始化后仍可复现。当前没有首滑帧耗时记录。
+
+头像槽原先在 200 毫秒的收放过程中逐帧改变测量宽度。现按目标形态取 65dp 或 43dp，通过 Compose 列表的位置动画横移。头像与名称仍按展开宽度测量，中心偏移随同一收放进度更新。
+
+| 候选方案 | 适用条件与取舍 |
+| --- | --- |
+| Haze 自适应采样 | 现有顶栏按全分辨率计算磨砂。1.7.1 对当前带遮罩的大半径模糊支持半宽、半高采样，输入像素约为四分之一。可优先对照超时帧及 2dp 渐隐边缘的外观。[2][7] |
+| Compose 原生惯性 | 关注页已直接使用 Compose Foundation 的平台惯性，只保留无状态速度缩放。AndroidX 自己处理衰减和高刷帧采样，手指拖动阶段仍需单独观察布局与绘制。[8][9] |
+| MotionLayout、BlurView | MotionLayout 可表达顶栏展开与收起，现有 Compose 列表已支持头像横移。BlurView 需要原生视图采样容器，迁移前应先确认磨砂确实占用帧预算。[10][11] |
+| Coil 3 | 可复用现有 OkHttp 网络栈，需迁移图片请求及缓存配置。若帧轨迹指向封面解码或纹理上传，先用相同封面与解码尺寸做对照。[12] |
+| 应用 Baseline Profile | 若首次进入列表时主线程耗在类加载后的代码执行或 JIT 编译，可为启动、首次拖动与收栏生成预编译配置。[13] |
+
+建议在同一台 120 Hz 真机上，用可分析的非调试包、相同视频和相同磁盘缓存，分别重复「首屏出现即滑」和「两秒后滑」。用 Macrobenchmark 记录超时帧占比和第 95 百分位帧超时，结合 Perfetto 分看手指拖动、收栏和松手惯性。一次只更换一个候选项。[14]
+
 [1]: https://github.com/chrisbanes/haze/blob/1.7.1/haze-materials/src/commonMain/kotlin/dev/chrisbanes/haze/materials/HazeMaterials.kt
 [2]: https://github.com/chrisbanes/haze/blob/1.7.1/haze/src/commonMain/kotlin/dev/chrisbanes/haze/HazeChild.kt
 [3]: https://developer.android.com/develop/ui/compose/graphics/draw/modifiers
 [4]: https://www.nngroup.com/articles/gestalt-proximity/
 [5]: https://www.nngroup.com/articles/principles-visual-design/
 [6]: https://developer.android.com/reference/kotlin/androidx/compose/foundation/lazy/LazyListState
+[7]: https://github.com/chrisbanes/haze/blob/1.7.1/haze/src/commonMain/kotlin/dev/chrisbanes/haze/HazeEffectNode.kt
+[8]: https://developer.android.com/reference/kotlin/androidx/compose/foundation/gestures/ScrollableDefaults
+[9]: https://github.com/androidx/androidx/blob/androidx-main/compose/foundation/foundation/src/commonMain/kotlin/androidx/compose/foundation/gestures/Scrollable.kt
+[10]: https://developer.android.com/develop/ui/views/animations/motionlayout
+[11]: https://github.com/Dimezis/BlurView
+[12]: https://coil-kt.github.io/coil/upgrading_to_coil3/
+[13]: https://developer.android.com/topic/performance/baselineprofiles/overview
+[14]: https://developer.android.com/topic/performance/benchmarking/macrobenchmark-metrics

@@ -19,14 +19,18 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        maven(url = "https://maven.aliyun.com/repository/google")
-        maven(url = "https://maven.aliyun.com/repository/public")
         google()
         mavenCentral()
-        maven(url = "https://jitpack.io")
+        maven(url = "https://maven.aliyun.com/repository/google")
+        maven(url = "https://maven.aliyun.com/repository/public")
     }
 }
 
 rootProject.name = "SMDAF"
-include(":app")
+include(
+    ":app", ":agent",
+    ":core:model", ":core:data", ":core:navigation", ":core:ui", ":core:playback",
+    ":feature:home", ":feature:author", ":feature:search", ":feature:library",
+    ":feature:video", ":feature:settings", ":feature:login",
+)
 

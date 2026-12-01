@@ -18,21 +18,23 @@ SMDAF 不展示热搜、排行榜、直播、分区或。视频使用原生 Medi
 
 ## 环境与构建
 
-使用 JDK 17、Gradle Wrapper 8.14.8、Android SDK 36 和 Build Tools 36.0.0。
-开发机与 CI 通过 `JAVA_HOME` 选择 JDK 版本。
+安装 JDK 17、Android SDK Platform 36 和 Build Tools 36.0.0。SDK 配置和各平台的命令见 [构建说明](scripts/README.md)。
 
 ```powershell
 .\gradlew.bat :app:assembleDebug
 ```
 
-Debug APK：`app/build/outputs/apk/debug/app-debug.apk`。
-环境配置、依赖兼容性、测试和归档流程见 [构建说明](scripts/README.md)。
+Debug APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。
 
 ## 项目布局
 
 | 目录 | 职责 |
 | --- | --- |
-| `app/src/main`、`app/src/test` | Android 实现、JVM 测试与脱敏 fixture |
+| `app/src/main` | Android 入口、应用装配与页面工厂 |
+| `core` | 共享模型、数据、导航、界面与播放器模块 |
+| `feature` | 首页、作者、搜索、片库、视频、设置与登录模块 |
+| `agent` | 独立构建的休眠实现，未接入应用 |
+| `app/src/test` | 原有 JVM 测试与脱敏 fixture，模块迁移另行处理 |
 | `integrations` | 外部适配器及其专属测试 |
 | `scripts` | 工程验证与产物归档 |
 | `docs` | 产品、架构、交付、调研与决策 |
@@ -47,8 +49,7 @@ Agent 代码仅作为隔离的休眠实现保留，不属于当前生产功能�
 
 - 不进入 `AppContainer`，没有可启动入口或设置界面。
 - 不启动 HTTP/MCP 端口，不生成或读取 Agent Token。
-- Agent 包不得依赖数据、导航、功能页、依赖注入或应用容器。
-- 其他生产代码不得引用 Agent 包；边界由 JVM 架构测试持续检查。
+- Agent 模块独立编译，应用及功能模块的生产依赖图不包含它。
 - `docs/agent` 与 `integrations/agent-bridge` 仅保留设计记录，不代表当前可用能力。
 
 ## 文档

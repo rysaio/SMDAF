@@ -21,14 +21,17 @@ import com.smdaf.app.data.local.SmdafDatabase
 import com.smdaf.app.data.playlist.PlaybackQueueStore
 import com.smdaf.app.data.recommend.PreferenceProfileStore
 import com.smdaf.app.data.recommend.RecommendationRepository
+import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.video.continuePlaybackQueue
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.feature.video.toLibraryVideo
-import com.smdaf.app.navigation.AppNavigator
+import com.smdaf.app.navigation.AppRoute
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -55,7 +58,11 @@ class AppContainer(context: Context) {
         legacyMigrator = LegacyLibraryMigrator(context, json),
     )
     val secrets = SecretVault(context)
-    val navigator = AppNavigator()
+    internal data class PlaybackAdvance(val endedBvid: String, val item: PlaylistItem, val autoPlay: Boolean)
+
+    private val playbackAdvance = Channel<PlaybackAdvance>(Channel.CONFLATED)
+    internal val playbackAdvances = playbackAdvance.receiveAsFlow()
+    internal var playbackRoute: AppRoute? = null
     private val mutableSessionCleared = MutableSharedFlow<Unit>(
         replay = 1,
         extraBufferCapacity = 1,
@@ -136,19 +143,25 @@ class AppContainer(context: Context) {
         mutableSessionCleared.tryEmit(Unit)
     }
 
-    private fun onVideoEnded(bvid: String) {
-        playbackScope.launch {
-            val preferences = settings.settings.first()
-            if (activePlayback.isAtEnd(bvid)) {
-                continuePlaybackQueue(bvid, preferences, playbackQueue, navigator, activePlayback::openMiniItem)
-            }
-        }
-    }
-
     fun finishLogin() {
         cookieManager.flush()
         bilibiliApi.clearSessionHints()
         playbackResolver.clearCache()
+    }
+
+    private fun onVideoEnded(bvid: String) {
+        playbackScope.launch {
+            val preferences = settings.settings.first()
+            if (!activePlayback.isAtEnd(bvid)) return@launch
+            continuePlaybackQueue(
+                endedBvid = bvid,
+                settings = preferences,
+                queue = playbackQueue,
+                route = playbackRoute,
+                openDetailItem = { item, autoPlay -> playbackAdvance.trySend(PlaybackAdvance(bvid, item, autoPlay)) },
+                openMiniItem = activePlayback::openMiniItem,
+            )
+        }
     }
 }
 
