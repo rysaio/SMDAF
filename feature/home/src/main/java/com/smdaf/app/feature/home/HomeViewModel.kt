@@ -117,6 +117,9 @@ class HomeViewModel(
     private val forceRefreshAuthorFirstPage: (suspend (Long, Int, AuthorProfile?) -> AuthorVideosPage)? = null,
     private val refreshForUser: (suspend (Long) -> Unit)? = null,
     private val refreshWithUserProvider: (suspend (suspend () -> Long) -> Unit)? = null,
+    private val refreshForUserWithMode: (suspend (Long, Boolean) -> Unit)? = null,
+    private val restoreFollowingSnapshot: (suspend (Long) -> Boolean)? = null,
+    private val clearFollowingPersistedCache: (suspend () -> Unit)? = null,
 ) : ViewModel() {
     constructor(
         readAccount: suspend () -> NavData,
@@ -188,10 +191,10 @@ class HomeViewModel(
                 resetSessionState()
             }
         }
-        refresh()
+        refresh(forceRefresh = false)
     }
 
-    fun refresh() {
+    fun refresh(forceRefresh: Boolean = true) {
         if (refreshJob?.isActive == true) return
         val generation = ++refreshGeneration
         val cachedMid = if (mutableState.value.loggedIn) mutableState.value.currentUserMid else 0L
@@ -201,8 +204,8 @@ class HomeViewModel(
             }
             val navDeferred = async { runCatching { readAccount() } }
             val speculativeFeedDeferred = when {
-                cachedMid > 0L -> async { triggerFollowingRefresh(cachedMid) }
-                hasSessionCookie() && refreshWithUserProvider != null -> async {
+                cachedMid > 0L -> async { triggerFollowingRefresh(cachedMid, forceRefresh) }
+                forceRefresh && hasSessionCookie() && refreshWithUserProvider != null -> async {
                     refreshWithUserProvider?.invoke {
                         val nav = navDeferred.await().getOrNull()
                         if (nav?.isLogin == true) nav.mid else 0L
@@ -226,6 +229,12 @@ class HomeViewModel(
                 return@launch
             }
             val resolvedMid = if (nav.isLogin) nav.mid else 0L
+            if (cachedMid > 0L && resolvedMid != cachedMid) {
+                clearAuthorMemory()
+            }
+            if (nav.isLogin && resolvedMid > 0L && followingState.value.videos.isEmpty()) {
+                restoreFollowingSnapshot?.invoke(resolvedMid)
+            }
             mutableState.update {
                 it.copy(
                     checkingAccount = false,
@@ -241,18 +250,19 @@ class HomeViewModel(
                     speculativeFeedDeferred.await()
                 } else {
                     speculativeFeedDeferred?.cancel()
-                    triggerFollowingRefresh(resolvedMid)
+                    triggerFollowingRefresh(resolvedMid, forceRefresh)
                 }
             } else {
                 speculativeFeedDeferred?.cancel()
                 clearAuthorMemory()
                 clearFollowing()
+                clearFollowingPersistedCache?.invoke()
             }
         }
     }
 
     fun onLoginCompleted() {
-        refresh()
+        refresh(forceRefresh = true)
     }
 
     /** 轻量化切签：仅更新选中 key 并按需触发单 UP 懒加载，不再同步全量重算分组。 */
@@ -484,12 +494,13 @@ class HomeViewModel(
         }
     }
 
-    private suspend fun triggerFollowingRefresh(mid: Long) {
+    private suspend fun triggerFollowingRefresh(mid: Long, forceRefresh: Boolean) {
+        val modeRefresh = refreshForUserWithMode
         val refreshCall = refreshForUser
-        if (refreshCall != null) {
-            refreshCall(mid)
-        } else {
-            refreshFollowing()
+        when {
+            modeRefresh != null -> modeRefresh(mid, forceRefresh)
+            refreshCall != null -> refreshCall(mid)
+            else -> refreshFollowing()
         }
     }
 

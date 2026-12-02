@@ -35,9 +35,3 @@ internal fun dragAxis(dx: Float, dy: Float): DragAxis? = when {
 
 internal fun dragPosition(startMs: Long, durationMs: Long, widthFraction: Float): Long =
     (startMs + (widthFraction * minOf(durationMs, 90_000L)).roundToLong()).coerceIn(0, durationMs)
-
-internal fun shouldToggleFullscreenOnVerticalDrag(
-    fullscreen: Boolean,
-    offsetY: Float,
-    threshold: Float,
-): Boolean = (!fullscreen && offsetY > threshold) || (fullscreen && offsetY < -threshold)

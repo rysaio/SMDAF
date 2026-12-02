@@ -217,9 +217,9 @@ fun FloatingMiniPlayerOverlay(
                             .fillMaxSize()
                             .background(Color.Black.copy(alpha = 0.36f)),
                     ) {
-                        // 右上角：关闭迷你播放器
+                        // 右上角：关闭迷你播放器（清除唯一小窗占位，允许后续层视频接管小窗）
                         IconButton(
-                            onClick = activePlayback::stopAndClear,
+                            onClick = activePlayback::dismissMiniPlayer,
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(2.dp)

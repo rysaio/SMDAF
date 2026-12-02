@@ -6,10 +6,11 @@
 
 - **不要全站包 `SharedTransitionLayout`**：它会把 `LookaheadScope` 双遍测量带给整个信息流；搭配 `RemeasureToBounds` 在重列表上极易折叠顿挫。
 - **底层保活靠 Navigation 3 原生 `OverlayScene`**：视频页以覆层叠加在底层页面之上，底层列表、`RootBottomBar` 和 `HazeState` 全程不销毁，自然消除返回时顶栏重刷闪烁和底栏延迟弹出。
-- **封面与播放画布分离渲染**：点击横版卡片时用非响应式对象采一次 `boundsInRoot()`，视频页用独立画布按纯 GPU `graphicsLayer`（平移/缩放/圆角）+ `clipRect`（底边与顶区背景展开）驱动，动画全程零 `LazyColumn` 重测。
+- **封面与播放画布分离渲染**：点击横版卡片时用非响应式对象采一次 `boundsInRoot()`，视频页用独立画布按纯 GPU `graphicsLayer`（平移/缩放/圆角）+ `clipRect`（底边详情展开）驱动，动画全程零 `LazyColumn` 重测；顶部状态栏底条全程保持纯黑无延伸/无渐变动画，底层页面随展开进度柔和渐消。
+- **到位后再显现与列表直切**：无论直接播放还是封面模式，媒体与封面均提前加载但严格等待画布落位后再自黑底显现；播放列表/合集内部切换通过 `replaceTopVideo` 携带 `skipExpandAnimation = true` 直接进入稳态，无需展开过渡动画。
 - **缩放下的圆角补偿**：给被 `scaleX/scaleY` 缩小的节点裁切 `RoundedCornerShape` 时，圆角会被一起缩小；按 `targetDp / min(scaleX, scaleY)` 反算可保证视觉圆角一致。
 - **缓动曲线与提前释放触控**：
-  - 避免强前冲曲线（容易 100ms 瞬移显得太快），用接近均速 + 收尾轻缓冲（展开 `460ms` / 关闭 `420ms`）观感最顺。
+  - 避免强前冲曲线（容易 100ms 瞬移显得太快），用接近均速 + 收尾轻缓冲（展开 `400ms` / 关闭 `420ms`）观感最顺。
   - 展开/关闭中途短暂拦截触控防误触；关闭尾段优先于收缩结束提前释放触控透传底层，并在 `AppNavigator` 标记“关闭中栈顶视频”，允许用户在收尾前直接滚动或点开新页面而不会残留旧路由。
 - **悬浮 MiniPlayer**：直接复用 `ActivePlaybackHost.movablePlayerSurface`（`movableContentOf`），与关闭落位共用同一矩形计算公式实现 0px 无缝交接；自由拖动仅做安全区限幅（不吸边）、保持界面极简（无进度条）。
 

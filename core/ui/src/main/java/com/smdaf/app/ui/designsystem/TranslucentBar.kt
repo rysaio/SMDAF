@@ -30,8 +30,8 @@ val LocalFeedHazeState = staticCompositionLocalOf<HazeState?> { null }
 
 object FollowingFeedHazeKey
 
-private val DarkTranslucentBase = Color(0xFF0A0A0C)
-private val LightTranslucentBase = Color(0xFFFAFAFC)
+private val DarkTranslucentBase = Color(0xFF080808)
+private val LightTranslucentBase = Color(0xFFFAFAFA)
 
 /**
  * 底栏微透模糊材质：

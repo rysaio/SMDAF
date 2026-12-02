@@ -82,6 +82,7 @@ fun SettingsScreen(
     var model by rememberSaveable { mutableStateOf("") }
     var apiKey by rememberSaveable { mutableStateOf("") }
     var sliderFontScale by remember { mutableFloatStateOf(settings.fontScale) }
+    var sliderPlayerVolume by remember { mutableFloatStateOf(settings.playerVolume) }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission(),
@@ -100,6 +101,9 @@ fun SettingsScreen(
     }
     LaunchedEffect(settings.fontScale) {
         sliderFontScale = settings.fontScale
+    }
+    LaunchedEffect(settings.playerVolume) {
+        sliderPlayerVolume = settings.playerVolume
     }
 
     Scaffold(
@@ -267,6 +271,36 @@ fun SettingsScreen(
                         subtitle = "播放过程中切换合集内其他视频时自动播放",
                         checked = settings.autoPlayPlaylistSwitch,
                         onCheckedChange = viewModel::setAutoPlayPlaylistSwitch,
+                    )
+                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "播放器音量",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Text(
+                            text = "${(sliderPlayerVolume * 100f).roundToInt()}%",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = MaterialTheme.colorScheme.primary,
+                        )
+                    }
+                    Slider(
+                        value = sliderPlayerVolume,
+                        onValueChange = { sliderPlayerVolume = it },
+                        onValueChangeFinished = { viewModel.setPlayerVolume(sliderPlayerVolume) },
+                        valueRange = 0f..1f,
+                    )
+                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                    SettingsSwitchRow(
+                        title = "音量均衡",
+                        subtitle = "自动平滑不同视频响度差异，收敛突发爆音并提升轻声细节",
+                        checked = settings.volumeEqualizerEnabled,
+                        onCheckedChange = viewModel::setVolumeEqualizerEnabled,
                     )
                     HorizontalDivider(Modifier.padding(vertical = 10.dp))
                     Text(

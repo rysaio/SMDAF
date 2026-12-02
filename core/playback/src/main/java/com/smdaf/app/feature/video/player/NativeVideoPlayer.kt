@@ -3,6 +3,7 @@ package com.smdaf.app.feature.video.player
 import android.view.LayoutInflater
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -47,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -69,7 +71,6 @@ import com.smdaf.app.ui.biliFitThumbnailUrl
 import com.smdaf.app.ui.components.LocalIsTopRoute
 import com.smdaf.app.ui.computeHighResThumbnailSizePx
 import com.smdaf.app.ui.designsystem.SmdafIcons
-import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
 @OptIn(UnstableApi::class)
@@ -85,9 +86,11 @@ fun NativeVideoPlayer(
     videoBvid: String = "",
     coverUrl: String = "",
     coverPlaceholderKey: String = "",
-    animateInitialCover: Boolean = true,
+    revealReady: Boolean = true,
     autoPlay: Boolean = false,
     ownsDisplay: Boolean = true,
+    blockedByMiniPlayer: Boolean = false,
+    onRequestManualTakeover: () -> Unit = {},
     exitFrame: ImageBitmap? = null,
     videoCid: Long = 0L,
     interactive: Boolean = true,
@@ -95,6 +98,8 @@ fun NativeVideoPlayer(
     singleLoop: Boolean = false,
     aspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
     backgroundPlayback: Boolean = false,
+    playerVolume: Float = 1f,
+    volumeEqualizerEnabled: Boolean = false,
     onOpenPlayerSettings: () -> Unit = {},
     isLoading: Boolean = false,
     onRetry: (() -> Unit)? = null,
@@ -119,11 +124,15 @@ fun NativeVideoPlayer(
         videoBvid.isNotBlank() &&
         activePlayback.hasStartedVideo(videoBvid)
     var playRequested by rememberSaveable(videoBvid, resetPositionKey) {
-        mutableStateOf(autoPlay || hasStartedThis)
+        mutableStateOf((autoPlay && !blockedByMiniPlayer) || hasStartedThis)
     }
 
-    LaunchedEffect(autoPlay, hasStartedThis, resetPositionKey) {
-        if (autoPlay || hasStartedThis) playRequested = true
+    LaunchedEffect(autoPlay, hasStartedThis, blockedByMiniPlayer, resetPositionKey) {
+        if (blockedByMiniPlayer && !hasStartedThis) {
+            playRequested = false
+        } else if ((autoPlay && !blockedByMiniPlayer) || hasStartedThis) {
+            playRequested = true
+        }
     }
 
     if (ownedSession != null) {
@@ -150,21 +159,28 @@ fun NativeVideoPlayer(
         }
     }
 
-    LaunchedEffect(session, singleLoop, isTopRoute) {
-        if (isTopRoute) session.setSingleLoop(singleLoop)
+    val canControlSession = isTopRoute && !blockedByMiniPlayer
+    LaunchedEffect(session, singleLoop, canControlSession) {
+        if (canControlSession) session.setSingleLoop(singleLoop)
     }
-    LaunchedEffect(session, backgroundPlayback, isTopRoute) {
-        if (!isTopRoute) return@LaunchedEffect
+    LaunchedEffect(session, playerVolume, volumeEqualizerEnabled, canControlSession) {
+        if (canControlSession && activePlayback == null) {
+            session.setPlayerVolume(playerVolume)
+            session.setVolumeEqualizerEnabled(volumeEqualizerEnabled)
+        }
+    }
+    LaunchedEffect(session, backgroundPlayback, canControlSession) {
+        if (!canControlSession) return@LaunchedEffect
         if (activePlayback != null) {
             activePlayback.setBackgroundPlayback(backgroundPlayback)
         } else {
             session.allowBackgroundPlayback = backgroundPlayback
         }
     }
-    DisposableEffect(session, onRetry, isTopRoute) {
-        if (isTopRoute) session.onExpiredUrlRefresh = onRetry
+    DisposableEffect(session, onRetry, canControlSession) {
+        if (canControlSession) session.onExpiredUrlRefresh = onRetry
         onDispose {
-            if (isTopRoute && session.onExpiredUrlRefresh === onRetry) {
+            if (canControlSession && session.onExpiredUrlRefresh === onRetry) {
                 session.onExpiredUrlRefresh = null
             }
         }
@@ -178,9 +194,22 @@ fun NativeVideoPlayer(
     }
     var loadedLocalVideo by remember(session) { mutableStateOf<Any?>(null) }
     var localRevision by remember(session) { mutableStateOf<Int?>(null) }
-    LaunchedEffect(session, activePlayback, videoBvid, videoCid, source, revision, resetPositionKey, isTopRoute, playRequested, resumePosition) {
+    LaunchedEffect(
+        session,
+        activePlayback,
+        videoBvid,
+        videoCid,
+        source,
+        revision,
+        resetPositionKey,
+        canControlSession,
+        playRequested,
+        revealReady,
+        resumePosition,
+    ) {
         val positionMs = resumePosition ?: return@LaunchedEffect
-        if (source != null && isTopRoute) {
+        if (source != null && canControlSession) {
+            val effectiveAutoPlay = playRequested && revealReady
             if (activePlayback != null && videoBvid.isNotBlank()) {
                 activePlayback.ensureSourceLoaded(
                     bvid = videoBvid,
@@ -188,11 +217,14 @@ fun NativeVideoPlayer(
                     resumePositionMs = positionMs,
                     source = source,
                     revision = revision,
-                    autoPlay = playRequested,
+                    autoPlay = effectiveAutoPlay,
                 )
             } else {
                 val sameVideo = loadedLocalVideo == resetPositionKey
                 if (sameVideo && localRevision == revision && session.currentSource == source && session.failure == null) {
+                    if (effectiveAutoPlay && !session.hasStartedPlayback) {
+                        player.play()
+                    }
                     return@LaunchedEffect
                 }
                 if (!sameVideo && loadedLocalVideo != null) session.stopAndReset()
@@ -201,7 +233,7 @@ fun NativeVideoPlayer(
                 session.open(
                     source = source,
                     startPositionMs = if (sameVideo) player.currentPosition else 0L,
-                    autoPlay = playOnSourceLoad(sameVideo, player.playWhenReady, playRequested),
+                    autoPlay = playOnSourceLoad(sameVideo, player.playWhenReady, effectiveAutoPlay),
                 )
             }
         }
@@ -215,9 +247,12 @@ fun NativeVideoPlayer(
         PlayerAspectMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
     }
     val ownsSource = activePlayback?.ownsSource(videoBvid) ?: (loadedLocalVideo == resetPositionKey)
-    val displayPlayer = playRequested && ownsSource && ownsDisplay
+    val displayPlayer = playRequested && ownsSource && ownsDisplay && !blockedByMiniPlayer && revealReady
     val hasError = (ownsSource && session.failure != null) || (source == null && !isLoading && !fallbackMessage.isNullOrBlank())
     val startPlayback: () -> Unit = {
+        if (blockedByMiniPlayer) {
+            onRequestManualTakeover()
+        }
         playRequested = true
         if (activePlayback?.ownsSource(videoBvid) ?: ownsSource) {
             if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
@@ -283,6 +318,12 @@ fun NativeVideoPlayer(
             }
         }
 
+        val coverRevealAlpha by animateFloatAsState(
+            targetValue = if (revealReady) 1f else 0f,
+            animationSpec = tween(durationMillis = 160),
+            label = "player-cover-reveal",
+        )
+
         if (!playRequested && exitFrame == null) {
             val density = LocalDensity.current
             val containerWidthPx = LocalWindowInfo.current.containerSize.width
@@ -303,37 +344,27 @@ fun NativeVideoPlayer(
                     }
                 }
             }
-            val fadeCover = animateInitialCover && !autoPlay
-            var coverRevealed by rememberSaveable(videoBvid) { mutableStateOf(!fadeCover) }
-            LaunchedEffect(videoBvid) {
-                if (!coverRevealed) {
-                    delay(90)
-                    coverRevealed = true
-                }
-            }
-            val coverRequest = remember(context, resolvedCoverUrl, coverPlaceholderKey, fadeCover) {
+            val coverRequest = remember(context, resolvedCoverUrl, coverPlaceholderKey) {
                 ImageRequest.Builder(context).data(resolvedCoverUrl)
                     .apply {
-                        if (!fadeCover && coverPlaceholderKey.isNotBlank()) placeholderMemoryCacheKey(coverPlaceholderKey)
-                        if (fadeCover) crossfade(160) else crossfade(false)
+                        if (coverPlaceholderKey.isNotBlank()) placeholderMemoryCacheKey(coverPlaceholderKey)
+                        crossfade(false)
                     }.build()
             }
-            AnimatedVisibility(
-                visible = coverRevealed,
-                enter = fadeIn(tween(180)),
-                modifier = Modifier.fillMaxSize(),
-            ) {
-                AsyncImage(
-                    model = coverRequest,
-                    contentDescription = "视频封面",
-                    contentScale = ContentScale.Fit,
-                    modifier = Modifier.fillMaxSize().background(Color.Black),
-                )
-            }
+            // 展开期间先挂载加载封面但不显示，待画布位置到位后直接自黑底显现
+            AsyncImage(
+                model = coverRequest,
+                contentDescription = "视频封面",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer { alpha = coverRevealAlpha }
+                    .background(Color.Black),
+            )
         }
         val showVideoLive = displayPlayer && session.hasRenderedFirstFrame
 
-        if (interactive) {
+        if (interactive && revealReady) {
             when {
                 hasError -> PlayerErrorOverlay(
                     message = if (source == null) fallbackMessage else session.failure,
@@ -364,12 +395,15 @@ fun NativeVideoPlayer(
                     onOpenPlayerSettings = onOpenPlayerSettings,
                 )
                 else -> PlayerCoverOverlay(
-                    showPlayIcon = !playRequested,
+                    showPlayIcon = !playRequested || blockedByMiniPlayer,
                     fullscreen = fullscreen,
                     minimizeOnBack = minimizeOnBack,
                     onBack = onBack,
                     onPlay = startPlayback,
-                    modifier = Modifier.fillMaxSize().then(safeControls),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = coverRevealAlpha }
+                        .then(safeControls),
                 )
             }
         }

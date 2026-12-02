@@ -811,6 +811,98 @@ class VideoViewModelTest {
         assertEquals(listOf("BV1FAST", "BV1ENRICH"), viewModel.state.value.recommendations?.items?.map { it.candidate.bvid })
     }
 
+    @Test
+    fun `session trail playlist includes only videos that actually started playback`() {
+        val store = PlaybackQueueStore()
+        val a = PlaylistItem("BV1A", "视频A", "UP1", 1L, "https://a.jpg")
+        val b = PlaylistItem("BV1B", "视频B", "UP2", 2L, "https://b.jpg")
+        val c = PlaylistItem("BV1C", "", "", 0L, "https://c.jpg")
+        val d = PlaylistItem("BV1D", "视频D", "UP4", 4L, "https://d.jpg")
+
+        // 单纯依次进入 A -> B -> C 但从未播放，均不应放入本次播放列表
+        store.recordVideoOpen(a, fromVideo = false)
+        store.recordVideoOpen(b, fromVideo = true)
+        store.recordVideoOpen(c, fromVideo = true)
+        assertNull(store.activePlaylist.value)
+
+        // 仅实际播放 A：单视频暂不展示本次播放列表
+        store.recordVideoPlayed(a)
+        assertNull(store.activePlaylist.value)
+
+        // 详情先补全 C 元数据后起播 C：仅包含实际播放过的 [A, C]，未播放的 B 不会被纳入
+        store.updateItemMetadata(c.copy(title = "视频C完整标题", creatorName = "UP3", durationText = "03:20"))
+        store.recordVideoPlayed(PlaylistItem("BV1C", "", "", 0L, ""))
+        val afterC = checkNotNull(store.activePlaylist.value)
+        assertEquals(PlaylistSourceType.SESSION_TRAIL, afterC.sourceType)
+        assertEquals(listOf("BV1A", "BV1C"), afterC.orderedItems().map { it.bvid })
+        assertEquals("BV1C", afterC.currentItem()?.bvid)
+        assertEquals("视频C完整标题", afterC.currentItem()?.title)
+        assertEquals("03:20", afterC.currentItem()?.durationText)
+
+        // 继续跳进 D 但不播放：当前页不展示无关列表且不纳入 D，退回 C 或 A 时完整恢复 [A, C]
+        store.recordVideoOpen(d, fromVideo = true)
+        assertNull(store.activePlaylist.value)
+        store.syncStandaloneOpen("BV1C")
+        val backOnC = checkNotNull(store.activePlaylist.value)
+        assertEquals(listOf("BV1A", "BV1C"), backOnC.orderedItems().map { it.bvid })
+        assertEquals("BV1C", backOnC.currentItem()?.bvid)
+
+        store.syncStandaloneOpen("BV1A")
+        val backOnA = checkNotNull(store.activePlaylist.value)
+        assertEquals(listOf("BV1A", "BV1C"), backOnA.orderedItems().map { it.bvid })
+        assertEquals("BV1A", backOnA.currentItem()?.bvid)
+    }
+
+    @Test
+    fun `starting a collection without playback does not pollute session trail`() {
+        val store = PlaybackQueueStore()
+        val ep1 = PlaylistItem("BV1EP1", "第一集", "UP", 1L, "")
+        val ep2 = PlaylistItem("BV1EP2", "第二集", "UP", 1L, "")
+        val outside = PlaylistItem("BV1OUT", "外部视频", "UP2", 2L, "")
+        val collection = PlaybackPlaylist(
+            id = "col-1",
+            title = "测试合集",
+            sourceType = PlaylistSourceType.AUTHOR_COLLECTION,
+            items = listOf(ep1, ep2),
+            reverseOrder = false,
+        )
+
+        store.startPlaylist(collection, startIndex = 0)
+        store.recordVideoOpen(outside, fromVideo = true)
+        store.recordVideoPlayed(outside)
+        // ep1 未实际播放，因此会话链仅含 outside（1 项），不会生成包含 ep1 的本次播放列表
+        assertNull(store.activePlaylist.value)
+    }
+
+    @Test
+    fun `player volume and volume equalizer settings sync and persist cleanly`() = runTest {
+        val settingsFlow = MutableStateFlow(SmdafSettings())
+        val viewModel = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() },
+            summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, follow -> follow },
+            settingsFlow = settingsFlow,
+            savePlayerVolume = { v -> settingsFlow.value = settingsFlow.value.copy(playerVolume = v) },
+            saveVolumeEqualizerEnabled = { e -> settingsFlow.value = settingsFlow.value.copy(volumeEqualizerEnabled = e) },
+        )
+        advanceUntilIdle()
+        assertEquals(1f, viewModel.state.value.playerVolume, 0.001f)
+        assertFalse(viewModel.state.value.volumeEqualizerEnabled)
+
+        viewModel.setPlayerVolume(0.45f)
+        viewModel.setVolumeEqualizerEnabled(true)
+        advanceUntilIdle()
+        assertEquals(0.45f, viewModel.state.value.playerVolume, 0.001f)
+        assertTrue(viewModel.state.value.volumeEqualizerEnabled)
+        assertEquals(0.45f, settingsFlow.value.playerVolume, 0.001f)
+        assertTrue(settingsFlow.value.volumeEqualizerEnabled)
+    }
+
     private fun viewModel(
         loadDetail: suspend (String) -> VideoDetail = { DETAIL },
         loadPlayback: suspend (VideoDetail) -> PlaybackSource = { SOURCE },

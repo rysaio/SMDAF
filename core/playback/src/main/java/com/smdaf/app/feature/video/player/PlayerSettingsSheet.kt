@@ -17,10 +17,17 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -33,6 +40,7 @@ import androidx.compose.ui.unit.dp
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.ui.components.SmdafBottomSheet
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import kotlin.math.roundToInt
 
 /** 类比哔哩哔哩播放器设置的底部面板，所有选项均对接全局设置模块。 */
 @OptIn(ExperimentalLayoutApi::class)
@@ -44,16 +52,25 @@ fun PlayerSettingsSheet(
     autoPlayPlaylistSwitch: Boolean,
     backgroundPlayback: Boolean,
     aspectMode: PlayerAspectMode,
+    playerVolume: Float = 1f,
+    volumeEqualizerEnabled: Boolean = false,
     onAutoPlayOnOpenChange: (Boolean) -> Unit,
     onMiniPlayerOnExitChange: (Boolean) -> Unit,
     onSingleLoopChange: (Boolean) -> Unit,
     onAutoPlayPlaylistSwitchChange: (Boolean) -> Unit,
     onBackgroundPlaybackChange: (Boolean) -> Unit,
     onAspectModeChange: (PlayerAspectMode) -> Unit,
+    onPlayerVolumeChange: (Float) -> Unit = {},
+    onVolumeEqualizerEnabledChange: (Boolean) -> Unit = {},
     onOpenGlobalSettings: () -> Unit,
     onDismiss: () -> Unit,
     anchorTopPx: Int? = null,
 ) {
+    var sliderVolume by remember { mutableFloatStateOf(playerVolume.coerceIn(0f, 1f)) }
+    LaunchedEffect(playerVolume) {
+        sliderVolume = playerVolume.coerceIn(0f, 1f)
+    }
+
     SmdafBottomSheet(onDismissRequest = onDismiss, anchorTopPx = anchorTopPx) {
         Column(
             modifier = Modifier
@@ -217,6 +234,83 @@ fun PlayerSettingsSheet(
                         Switch(
                             checked = autoPlayPlaylistSwitch,
                             onCheckedChange = onAutoPlayPlaylistSwitchChange,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "音量与均衡",
+                style = MaterialTheme.typography.titleSmall,
+                fontWeight = FontWeight.SemiBold,
+            )
+            Spacer(Modifier.height(8.dp))
+            Surface(
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
+                shape = RoundedCornerShape(14.dp),
+                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+            ) {
+                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Text(
+                            text = "播放器音量",
+                            style = MaterialTheme.typography.bodyLarge,
+                            fontWeight = FontWeight.Medium,
+                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        ) {
+                            Text(
+                                text = "${(sliderVolume * 100f).roundToInt()}%",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                            )
+                            TextButton(
+                                onClick = {
+                                    val next = if (sliderVolume > 0.01f) 0f else 1f
+                                    sliderVolume = next
+                                    onPlayerVolumeChange(next)
+                                },
+                            ) {
+                                Text(if (sliderVolume > 0.01f) "静音" else "恢复")
+                            }
+                        }
+                    }
+                    Slider(
+                        value = sliderVolume,
+                        onValueChange = {
+                            sliderVolume = it
+                            onPlayerVolumeChange(it)
+                        },
+                        valueRange = 0f..1f,
+                    )
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(
+                                text = "音量均衡",
+                                style = MaterialTheme.typography.bodyLarge,
+                                fontWeight = FontWeight.Medium,
+                            )
+                            Text(
+                                text = "自动平滑不同视频响度差异，拉升轻声并抑制突发爆音",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                        Switch(
+                            checked = volumeEqualizerEnabled,
+                            onCheckedChange = onVolumeEqualizerEnabledChange,
                         )
                     }
                 }

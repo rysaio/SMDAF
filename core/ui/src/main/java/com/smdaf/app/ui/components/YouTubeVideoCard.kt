@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.widget.Toast
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,6 +26,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -36,12 +36,14 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onPlaced
@@ -52,10 +54,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.data.library.LibraryStore
 import com.smdaf.app.domain.LibraryVideo
+import com.smdaf.app.ui.designsystem.LocalSmdafShimmer
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafShimmerBox
 import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
+import com.smdaf.app.ui.theme.VideoCardTitleBarDark
+import com.smdaf.app.ui.theme.VideoCardTitleBarLight
+import com.valentinilk.shimmer.ShimmerBounds
+import com.valentinilk.shimmer.rememberShimmer
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
@@ -65,9 +72,9 @@ val LocalLibraryStore = staticCompositionLocalOf<LibraryStore?> { null }
 /** 全宽视频卡片封面比例（标准 `16:9`，与播放页非全屏默认画布严格 1:1 等宽等高）。 */
 internal const val YOUTUBE_CARD_COVER_ASPECT_RATIO = 16f / 9f
 private val YOUTUBE_CARD_AVATAR_SIZE = 34.dp
-/** 头像容器轻微下移，使头像圆顶仅比标题字体视觉顶缘高出约 1~1.5dp。 */
-private val YOUTUBE_CARD_AVATAR_TOP_OFFSET = 0.5.dp
-private val YOUTUBE_CARD_TITLE_TOP_OFFSET = 2.dp
+/** 头像与标题栏整体微沉 2dp，与上方视频封面拉开更舒展的呼吸感。 */
+private val YOUTUBE_CARD_AVATAR_TOP_OFFSET = 2.5.dp
+private val YOUTUBE_CARD_TITLE_TOP_OFFSET = 4.dp
 
 private val YouTubeCardShape = RoundedCornerShape(
     topStart = 0.dp,
@@ -75,6 +82,13 @@ private val YouTubeCardShape = RoundedCornerShape(
     bottomStart = 14.dp,
     bottomEnd = 14.dp,
 )
+
+/** 视频卡片标题栏统一低纯度中性底色：深色模式紧贴纯黑画布无色偏，浅色模式柔和灰白不刺眼。 */
+@Composable
+fun youTubeVideoCardContainerColor(): Color {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    return if (isDark) VideoCardTitleBarDark else VideoCardTitleBarLight
+}
 
 /**
  * 统一全宽 YouTube 风格视频卡片：
@@ -97,7 +111,7 @@ fun YouTubeVideoCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     onCreatorClick: (() -> Unit)? = null,
-    containerColor: Color = MaterialTheme.colorScheme.surface,
+    containerColor: Color = youTubeVideoCardContainerColor(),
 ) {
     val screenWidth = videoCardCoverWidth()
     val coverHeight = screenWidth / YOUTUBE_CARD_COVER_ASPECT_RATIO
@@ -156,7 +170,7 @@ fun YouTubeVideoCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 10.dp, end = 12.dp, top = 7.dp, bottom = 11.dp),
+                    .padding(start = 10.dp, end = 12.dp, top = 7.dp, bottom = 9.dp),
                 verticalAlignment = Alignment.Top,
             ) {
                 Box(
@@ -294,79 +308,83 @@ private fun PlayCountTriangleIcon(
     color: Color,
     modifier: Modifier = Modifier,
 ) {
-    Canvas(modifier = modifier) {
-        val w = size.width
-        val h = size.height
-        val path = Path().apply {
-            moveTo(w * 0.20f, h * 0.14f)
-            lineTo(w * 0.88f, h * 0.50f)
-            lineTo(w * 0.20f, h * 0.86f)
-            close()
-        }
-        drawPath(path = path, color = color, style = Fill)
-        drawPath(
-            path = path,
-            color = color,
-            style = Stroke(width = w * 0.12f, join = StrokeJoin.Round),
-        )
-    }
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val w = size.width
+            val h = size.height
+            val path = Path().apply {
+                moveTo(w * 0.20f, h * 0.14f)
+                lineTo(w * 0.88f, h * 0.50f)
+                lineTo(w * 0.20f, h * 0.86f)
+                close()
+            }
+            val stroke = Stroke(width = w * 0.12f, join = StrokeJoin.Round)
+            onDrawBehind {
+                drawPath(path = path, color = color, style = Fill)
+                drawPath(path = path, color = color, style = stroke)
+            }
+        },
+    )
 }
 
-/** 与 [YouTubeVideoCard] 同比例的全宽加载骨架卡片。 */
+/** 与 [YouTubeVideoCard] 同比例的全宽加载骨架卡片（整卡共享单一 Shimmer 动画实例）。 */
 @Composable
 fun YouTubeVideoCardSkeleton(
     modifier: Modifier = Modifier,
-    containerColor: Color = MaterialTheme.colorScheme.surface,
+    containerColor: Color = youTubeVideoCardContainerColor(),
 ) {
-    Surface(
-        color = containerColor,
-        shape = YouTubeCardShape,
-        modifier = modifier.fillMaxWidth(),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            SmdafShimmerBox(
-                shape = RectangleShape,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .aspectRatio(YOUTUBE_CARD_COVER_ASPECT_RATIO),
-            )
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.Top,
-            ) {
+    val sharedShimmer = LocalSmdafShimmer.current ?: rememberShimmer(shimmerBounds = ShimmerBounds.Window)
+    CompositionLocalProvider(LocalSmdafShimmer provides sharedShimmer) {
+        Surface(
+            color = containerColor,
+            shape = YouTubeCardShape,
+            modifier = modifier.fillMaxWidth(),
+        ) {
+            Column(modifier = Modifier.fillMaxWidth()) {
                 SmdafShimmerBox(
-                    shape = CircleShape,
+                    shape = RectangleShape,
                     modifier = Modifier
-                        .padding(top = YOUTUBE_CARD_AVATAR_TOP_OFFSET)
-                        .size(YOUTUBE_CARD_AVATAR_SIZE),
+                        .fillMaxWidth()
+                        .aspectRatio(YOUTUBE_CARD_COVER_ASPECT_RATIO),
                 )
-                Spacer(Modifier.width(10.dp))
-                Column(
+                Row(
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(end = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp),
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.Top,
                 ) {
                     SmdafShimmerBox(
-                        shape = RoundedCornerShape(4.dp),
+                        shape = CircleShape,
                         modifier = Modifier
-                            .fillMaxWidth(0.92f)
-                            .height(15.dp),
+                            .padding(top = YOUTUBE_CARD_AVATAR_TOP_OFFSET)
+                            .size(YOUTUBE_CARD_AVATAR_SIZE),
                     )
-                    SmdafShimmerBox(
-                        shape = RoundedCornerShape(4.dp),
+                    Spacer(Modifier.width(10.dp))
+                    Column(
                         modifier = Modifier
-                            .fillMaxWidth(0.68f)
-                            .height(15.dp),
-                    )
-                    SmdafShimmerBox(
-                        shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier
-                            .fillMaxWidth(0.46f)
-                            .height(12.dp),
-                    )
+                            .weight(1f)
+                            .padding(top = YOUTUBE_CARD_TITLE_TOP_OFFSET - 2.dp, end = 6.dp),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        SmdafShimmerBox(
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth(0.92f)
+                                .height(15.dp),
+                        )
+                        SmdafShimmerBox(
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth(0.68f)
+                                .height(15.dp),
+                        )
+                        SmdafShimmerBox(
+                            shape = RoundedCornerShape(4.dp),
+                            modifier = Modifier
+                                .fillMaxWidth(0.46f)
+                                .height(12.dp),
+                        )
+                    }
                 }
             }
         }

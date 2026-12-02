@@ -6,6 +6,7 @@ enum class PlaylistSourceType(val label: String) {
     AUTHOR_COLLECTION("UP 主合集"),
     AUTHOR_SERIES("UP 主系列"),
     RECOMMENDED_MIX("推荐播放合集"),
+    SESSION_TRAIL("本次播放列表"),
 }
 
 /** 播放列表中的单条视频项。 */

@@ -19,6 +19,8 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
 import com.smdaf.app.data.bilibili.PlaybackSource
 
 internal fun playOnSourceLoad(sameVideo: Boolean, playWhenReady: Boolean, autoPlay: Boolean): Boolean =
@@ -29,8 +31,21 @@ internal class PlaybackSession(
     context: Context,
     private val runtime: PlaybackRuntime? = null,
 ) : Player.Listener {
+    private val volumeEqualizer = VolumeEqualizerAudioProcessor()
+
     val player: ExoPlayer = ExoPlayer.Builder(context)
-        .setRenderersFactory(DefaultRenderersFactory(context).setEnableDecoderFallback(true))
+        .setRenderersFactory(
+            object : DefaultRenderersFactory(context) {
+                override fun buildAudioSink(
+                    context: Context,
+                    enableFloatOutput: Boolean,
+                    enableAudioTrackPlaybackParams: Boolean,
+                ): AudioSink = DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setAudioProcessors(arrayOf(volumeEqualizer))
+                    .build()
+            }.setEnableDecoderFallback(true),
+        )
         .apply { runtime?.bandwidthMeter?.let(::setBandwidthMeter) }
         .setLoadControl(
             DefaultLoadControl.Builder()
@@ -70,6 +85,7 @@ internal class PlaybackSession(
         private set
     var allowBackgroundPlayback: Boolean = false
     var onExpiredUrlRefresh: (() -> Unit)? = null
+    var onPlaybackStarted: (() -> Unit)? = null
     var onPlaybackEnded: (() -> Unit)? = null
 
     private var source: PlaybackSource? = null
@@ -89,6 +105,7 @@ internal class PlaybackSession(
         autoPlay: Boolean = false,
         mediaMetadata: MediaMetadata = MediaMetadata.EMPTY,
     ) {
+        val wasStarted = hasStartedPlayback
         this.source = source
         currentMetadata = mediaMetadata
         media = PlaybackMediaSource(source, runtime)
@@ -99,6 +116,9 @@ internal class PlaybackSession(
         endedNotified = false
         player.playWhenReady = autoPlay
         prepareAtCurrentPosition(startPositionMs)
+        if (!wasStarted && hasStartedPlayback) {
+            onPlaybackStarted?.invoke()
+        }
     }
 
     fun updateMediaMetadata(metadata: MediaMetadata) {
@@ -119,7 +139,10 @@ internal class PlaybackSession(
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-        if (playWhenReady && source != null) hasStartedPlayback = true
+        if (playWhenReady && source != null && !hasStartedPlayback) {
+            hasStartedPlayback = true
+            onPlaybackStarted?.invoke()
+        }
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
@@ -139,6 +162,17 @@ internal class PlaybackSession(
         if (player.repeatMode != target) {
             player.repeatMode = target
         }
+    }
+
+    fun setPlayerVolume(volume: Float) {
+        val target = volume.coerceIn(0f, 1f)
+        if (player.volume != target) {
+            player.volume = target
+        }
+    }
+
+    fun setVolumeEqualizerEnabled(enabled: Boolean) {
+        volumeEqualizer.enabled = enabled
     }
 
     private fun prepareAtCurrentPosition(position: Long = player.currentPosition) {

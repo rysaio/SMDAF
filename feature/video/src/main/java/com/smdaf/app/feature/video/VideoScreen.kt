@@ -63,7 +63,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
@@ -77,9 +76,9 @@ import com.smdaf.app.feature.video.player.PlayerFullscreen
 import com.smdaf.app.feature.video.player.PlayerSettingsIcon
 import com.smdaf.app.feature.video.player.PlayerSettingsSheet
 import com.smdaf.app.navigation.VideoTransitionSeed
-import com.smdaf.app.ui.components.FavoriteCategorySheet
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.FEED_CARD_SPACING
+import com.smdaf.app.ui.components.FavoriteCategorySheet
 import com.smdaf.app.ui.components.LocalIsTopRoute
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SmdafVerticalFeedList
@@ -106,6 +105,8 @@ fun VideoScreen(
     initialCoverUrl: String = "",
     autoPlay: Boolean = false,
     ownsDisplay: Boolean = true,
+    blockedByMiniPlayer: Boolean = false,
+    onRequestManualTakeover: () -> Unit = {},
     exitFrame: ImageBitmap? = null,
     closeTarget: VideoCloseTarget? = null,
     onFolded: () -> Unit = {},
@@ -154,6 +155,7 @@ fun VideoScreen(
     LaunchedEffect(
         activePlayback,
         isTopRoute,
+        blockedByMiniPlayer,
         viewModel.videoBvid,
         displayTitle,
         displayCreatorName,
@@ -163,7 +165,7 @@ fun VideoScreen(
         displayPublishedAt,
         displayViewCount,
     ) {
-        if (isTopRoute && activePlayback != null) {
+        if (isTopRoute && activePlayback != null && !blockedByMiniPlayer) {
             activePlayback.updateMetadata(
                 bvid = viewModel.videoBvid,
                 title = displayTitle,
@@ -205,16 +207,17 @@ fun VideoScreen(
         bvid = viewModel.videoBvid,
         launchRect = transitionSeed.launchRect,
         isFromMiniPlayer = transitionSeed.isFromMiniPlayer,
+        skipExpandAnimation = transitionSeed.skipExpandAnimation,
         bottomBarRestoredVisible = closeTarget?.aboveBottomBar == true,
         onClosingStart = {},
         onCloseComplete = { latestOnFolded() },
-        contentController = { controller ->
+        contentController = { overlayController ->
             LaunchedEffect(closeTarget) {
-                if (closeTarget != null) controller.close(closeTarget.toMiniPlayer)
+                if (closeTarget != null) overlayController.close(closeTarget.toMiniPlayer)
             }
         },
         fullscreen = fullscreen,
-        videoCanvas = { canvasModifier, folding ->
+        videoCanvas = { canvasModifier, folding, revealReady ->
             NativeVideoPlayer(
                 source = state.playback,
                 revision = state.playbackRevision,
@@ -225,9 +228,11 @@ fun VideoScreen(
                 videoBvid = viewModel.videoBvid,
                 coverUrl = activeCoverUrl,
                 coverPlaceholderKey = effectivePlaceholderKey,
-                animateInitialCover = !transitionSeed.isFromMiniPlayer,
+                revealReady = revealReady,
                 autoPlay = autoPlay,
                 ownsDisplay = ownsDisplay,
+                blockedByMiniPlayer = blockedByMiniPlayer,
+                onRequestManualTakeover = onRequestManualTakeover,
                 exitFrame = exitFrame,
                 videoCid = state.detail?.cid ?: 0L,
                 interactive = isTopRoute && !folding,
@@ -235,6 +240,8 @@ fun VideoScreen(
                 singleLoop = state.playerSingleLoop,
                 aspectMode = state.playerAspectMode,
                 backgroundPlayback = state.backgroundPlayback,
+                playerVolume = state.playerVolume,
+                volumeEqualizerEnabled = state.volumeEqualizerEnabled,
                 onOpenPlayerSettings = { playerSettingsVisible = true },
                 isLoading = state.loading,
                 onRetry = if (state.detail != null && !state.loading) viewModel::retryPlayback else null,
@@ -321,7 +328,7 @@ fun VideoScreen(
                                 viewModel.togglePlaylistReverse()
                             },
                             onSelectPlaylistItem = { item ->
-                                if (item.bvid == state.detail?.bvid) {
+                                if (item.bvid == state.detail?.bvid || item.bvid == viewModel.videoBvid) {
                                     playlistExpanded = false
                                     return@YouTubeVideoDetailFeed
                                 }
@@ -363,12 +370,16 @@ fun VideoScreen(
             autoPlayPlaylistSwitch = state.autoPlayPlaylistSwitch,
             backgroundPlayback = state.backgroundPlayback,
             aspectMode = state.playerAspectMode,
+            playerVolume = state.playerVolume,
+            volumeEqualizerEnabled = state.volumeEqualizerEnabled,
             onAutoPlayOnOpenChange = viewModel::setAutoPlayOnOpen,
             onMiniPlayerOnExitChange = viewModel::setMiniPlayerOnExit,
             onSingleLoopChange = viewModel::setSingleLoop,
             onAutoPlayPlaylistSwitchChange = viewModel::setAutoPlayPlaylistSwitch,
             onBackgroundPlaybackChange = viewModel::setBackgroundPlayback,
             onAspectModeChange = viewModel::setAspectMode,
+            onPlayerVolumeChange = viewModel::setPlayerVolume,
+            onVolumeEqualizerEnabledChange = viewModel::setVolumeEqualizerEnabled,
             onOpenGlobalSettings = onOpenSettings,
             onDismiss = { playerSettingsVisible = false },
             anchorTopPx = settingsAnchorTopPx,

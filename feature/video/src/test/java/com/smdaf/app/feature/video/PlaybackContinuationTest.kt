@@ -48,19 +48,64 @@ class PlaybackContinuationTest {
     }
 
     @Test
-    fun `consecutive back actions return to the direct parent during a fold`() {
+    fun `consecutive back actions keep deepest mini player until dismissed then allow current video mini`() {
         nav.selectRoot(AppRoute.Search)
         nav.openVideo("A")
         nav.openVideo("B")
-        val before = nav.routes.value
-        val second = checkNotNull(popWithVideoFrame(nav, true, { true }) { it })
+        nav.openVideo("C")
+        var pinnedMini: String? = null
+        val stopped = mutableListOf<String>()
+
+        // 退出最深层 C 回到 B：创建唯一内层 MiniPlayer = C
+        val exitC = checkNotNull(
+            popWithVideoFrame(
+                navigator = nav,
+                miniEnabled = true,
+                canShowMini = { it == "C" || it == "B" },
+                pinnedMiniBvid = pinnedMini,
+                onPinMini = { pinnedMini = it },
+                freezeAndStop = { stopped += it; it },
+            ),
+        )
+        assertEquals("B", nav.currentVideoBvid())
+        assertEquals(VideoCloseTarget(toMiniPlayer = true, aboveBottomBar = false), exitC.target)
+        assertNull(exitC.frame)
+        assertEquals("C", pinnedMini)
+        assertTrue(stopped.isEmpty())
+
+        // 保持 C 的 MiniPlayer 不关，继续退出 B 回到 A：不创建第二个 MiniPlayer，也不停掉 C
+        val exitBWithC = checkNotNull(
+            popWithVideoFrame(
+                navigator = nav,
+                miniEnabled = true,
+                canShowMini = { true },
+                pinnedMiniBvid = pinnedMini,
+                onPinMini = { pinnedMini = it },
+                freezeAndStop = { stopped += it; it },
+            ),
+        )
         assertEquals("A", nav.currentVideoBvid())
-        assertEquals(before, second.displayStack(nav.routes.value))
-        assertEquals(VideoCloseTarget(false, false), second.target)
-        val first = checkNotNull(popWithVideoFrame(nav, true, { false }) { it })
-        assertEquals("A", first.route.bvid)
-        assertEquals(nav.routes.value, second.displayStack(nav.routes.value))
+        assertEquals(VideoCloseTarget(toMiniPlayer = false, aboveBottomBar = false), exitBWithC.target)
+        assertNull(exitBWithC.frame)
+        assertEquals("C", pinnedMini)
+        assertTrue(stopped.isEmpty())
+
+        // 在 A 层关闭内层 MiniPlayer C 后，再退出正在播放的 A 回到最外层 Search：A 成为新的唯一 MiniPlayer
+        pinnedMini = null
+        val exitA = checkNotNull(
+            popWithVideoFrame(
+                navigator = nav,
+                miniEnabled = true,
+                canShowMini = { it == "A" },
+                pinnedMiniBvid = pinnedMini,
+                onPinMini = { pinnedMini = it },
+                freezeAndStop = { stopped += it; it },
+            ),
+        )
         assertEquals(AppRoute.Search, nav.current)
+        assertEquals(VideoCloseTarget(toMiniPlayer = true, aboveBottomBar = true), exitA.target)
+        assertEquals("A", pinnedMini)
+        assertTrue(stopped.isEmpty())
     }
 
     @Test

@@ -20,6 +20,7 @@ navigation3 = "1.2.2"
 composeShimmer = "1.5.0"
 lucideIcons = "2.2.1"
 haze = "1.7.2"
+profileinstaller = "1.4.1"
 
 [libraries]
 androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtx" }
@@ -60,6 +61,7 @@ compose-shimmer = { module = "com.valentinilk.shimmer:compose-shimmer", version.
 lucide-icons = { module = "com.composables:icons-lucide-cmp", version.ref = "lucideIcons" }
 haze = { module = "dev.chrisbanes.haze:haze", version.ref = "haze" }
 haze-materials = { module = "dev.chrisbanes.haze:haze-materials", version.ref = "haze" }
+androidx-profileinstaller = { module = "androidx.profileinstaller:profileinstaller", version.ref = "profileinstaller" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

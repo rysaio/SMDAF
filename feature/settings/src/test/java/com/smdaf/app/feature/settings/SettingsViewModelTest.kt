@@ -160,6 +160,8 @@ class SettingsViewModelTest {
         viewModel.setPlayerSingleLoop(true)
         viewModel.setAutoPlayPlaylistSwitch(false)
         viewModel.setPlayerAspectMode(PlayerAspectMode.FILL)
+        viewModel.setPlayerVolume(0.65f)
+        viewModel.setVolumeEqualizerEnabled(true)
         advanceUntilIdle()
 
         val updated = viewModel.state.value.settings
@@ -171,6 +173,8 @@ class SettingsViewModelTest {
         assertTrue(updated.playerSingleLoop)
         assertFalse(updated.autoPlayPlaylistSwitch)
         assertEquals(PlayerAspectMode.FILL, updated.playerAspectMode)
+        assertEquals(0.65f, updated.playerVolume, 0.001f)
+        assertTrue(updated.volumeEqualizerEnabled)
     }
 
     private fun viewModel(
@@ -234,6 +238,14 @@ class SettingsViewModelTest {
 
         override suspend fun setPlayerAspectMode(mode: PlayerAspectMode) {
             this.settings.value = this.settings.value.copy(playerAspectMode = mode)
+        }
+
+        override suspend fun setPlayerVolume(volume: Float) {
+            this.settings.value = this.settings.value.copy(playerVolume = volume)
+        }
+
+        override suspend fun setVolumeEqualizerEnabled(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(volumeEqualizerEnabled = enabled)
         }
 
         override fun putAiKey(apiKey: String?) {

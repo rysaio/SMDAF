@@ -77,6 +77,7 @@ data class SearchCreator(
 )
 
 /** 已关注的 UP 主基础信息（用于补全近期未更新的长尾作者）。 */
+@kotlinx.serialization.Serializable
 data class FollowedCreator(
     val mid: Long,
     val name: String,

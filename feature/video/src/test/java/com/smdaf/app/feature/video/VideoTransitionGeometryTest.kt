@@ -20,7 +20,10 @@ class VideoTransitionGeometryTest {
             playerHeightPx = 607.5f,
         )
         assertEquals(700f, start.videoTopPx, 0.1f)
-        assertEquals(0f, start.topBackdropAlpha, 0.01f)
+        assertEquals(0f, start.topBackdropTopPx, 0.01f)
+        assertEquals(96f, start.topBackdropBottomPx, 0.01f)
+        assertEquals(1f, start.topBackdropAlpha, 0.01f)
+        assertEquals(0f, start.veilAlpha, 0.01f)
 
         val lateExpand = computeVideoExpandFrame(
             progress = 0.8f,
@@ -31,11 +34,10 @@ class VideoTransitionGeometryTest {
             statusBarPx = 96f,
             playerHeightPx = 607.5f,
         )
-        assertTrue("Top backdrop should expand in second half", lateExpand.topBackdropAlpha > 0.5f)
-        assertTrue(
-            "Top backdrop should sit immediately above rising video canvas",
-            lateExpand.topBackdropBottomPx > lateExpand.topBackdropTopPx,
-        )
+        assertEquals(0f, lateExpand.topBackdropTopPx, 0.01f)
+        assertEquals(96f, lateExpand.topBackdropBottomPx, 0.01f)
+        assertEquals(1f, lateExpand.topBackdropAlpha, 0.01f)
+        assertTrue("Background veil should gently fade during expand", lateExpand.veilAlpha in 0.5f..0.7f)
         assertTrue("Detail visible height should grow downward", lateExpand.detailVisibleHeightPx > start.detailVisibleHeightPx)
 
         val miniRect = computeDefaultMiniPlayerRect(
@@ -91,7 +93,7 @@ class VideoTransitionGeometryTest {
         assertEquals(12f, closeMiniEnd.videoCornerRadiusDp, 0.01f)
         assertEquals(1f, closeMiniEnd.videoAlpha, 0.01f)
 
-        assertEquals(460, VIDEO_EXPAND_DURATION_MS)
+        assertEquals(400, VIDEO_EXPAND_DURATION_MS)
         assertEquals(420, VIDEO_CLOSE_DURATION_MS)
         val noCard = computeVideoExpandFrame(0f, VideoLaunchRect(), false, 1080f, 2400f, 96f, 607.5f)
         assertEquals(0f, noCard.videoAlpha, 0.001f)

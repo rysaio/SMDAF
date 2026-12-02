@@ -6,6 +6,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.smdaf.app.navigation.AppNavigator
 import com.smdaf.app.navigation.AppRoute
+import com.smdaf.app.navigation.VideoTransitionSeed
 import kotlinx.coroutines.launch
 
 internal class NavigationViewModel(
@@ -24,7 +25,18 @@ internal class NavigationViewModel(
         viewModelScope.launch {
             container.playbackAdvances.collect { advance ->
                 if ((navigator.current as? AppRoute.Video)?.bvid == advance.endedBvid) {
-                    navigator.replaceTopVideo(advance.item.bvid, advance.item.coverUrl, advance.autoPlay)
+                    navigator.replaceTopVideo(
+                        bvid = advance.item.bvid,
+                        coverUrl = advance.item.coverUrl,
+                        autoPlay = advance.autoPlay,
+                        transitionSeed = VideoTransitionSeed(
+                            title = advance.item.title,
+                            creatorName = advance.item.creatorName,
+                            creatorId = advance.item.creatorId,
+                            publishedAtEpochSeconds = advance.item.publishedAtEpochSeconds,
+                            skipExpandAnimation = true,
+                        ),
+                    )
                 }
             }
         }

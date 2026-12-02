@@ -49,6 +49,7 @@ private val DarkColors = darkColorScheme(
     onSurface = NightText,
     surfaceVariant = NightLow,
     onSurfaceVariant = NightMuted,
+    surfaceContainerLow = NightSurfaceContainerLow,
     outline = NightHairline,
     error = ErrorDark,
 )

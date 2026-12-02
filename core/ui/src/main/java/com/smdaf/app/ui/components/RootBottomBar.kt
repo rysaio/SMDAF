@@ -64,6 +64,7 @@ fun RootBottomBar(
     onSelectSearch: () -> Unit,
     onSelectLibrary: () -> Unit,
     modifier: Modifier = Modifier,
+    enabled: Boolean = true,
 ) {
     Column(
         modifier = modifier
@@ -86,18 +87,21 @@ fun RootBottomBar(
         ) {
             CompactBottomNavItem(
                 selected = selected == AppRoute.Following,
+                enabled = enabled,
                 icon = SmdafIcons.Home,
                 contentDescription = "关注",
                 onClick = onSelectFollowing,
             )
             CompactBottomNavItem(
                 selected = selected == AppRoute.Search,
+                enabled = enabled,
                 icon = SmdafIcons.Discover,
                 contentDescription = "发现",
                 onClick = onSelectSearch,
             )
             CompactBottomNavItem(
                 selected = selected == AppRoute.Library,
+                enabled = enabled,
                 icon = SmdafIcons.Profile,
                 contentDescription = "我的",
                 onClick = onSelectLibrary,
@@ -109,6 +113,7 @@ fun RootBottomBar(
 @Composable
 private fun RowScope.CompactBottomNavItem(
     selected: Boolean,
+    enabled: Boolean,
     icon: ImageVector,
     contentDescription: String,
     onClick: () -> Unit,
@@ -123,6 +128,7 @@ private fun RowScope.CompactBottomNavItem(
             .weight(1f)
             .height(ROOT_BOTTOM_BAR_HEIGHT)
             .clickable(
+                enabled = enabled,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
@@ -211,7 +217,9 @@ fun BoxScope.RootTabsBar(
     }
 
     val barOnscreen by remember { derivedStateOf { bottomBarOffsetFraction.value < 0.99f } }
-    if (bottomBarShown || barOnscreen) {
+    // 位于根 Tab 页期间保持底栏与 Haze 节点常驻，仅滑出屏外并禁用点击，消除藏起后再呼出的重建闪烁
+    val keepMounted = current.tab != null || bottomBarShown || barOnscreen
+    if (keepMounted) {
         val barHeightPx = if (measuredBarHeightPx > 0) measuredBarHeightPx.toFloat() else fallbackBarHeightPx
         Box(
             modifier = Modifier
@@ -224,6 +232,7 @@ fun BoxScope.RootTabsBar(
         ) {
             RootBottomBar(
                 selected = selected.tab ?: selected,
+                enabled = bottomBarShown,
                 onSelectFollowing = {
                     if (selected == AppRoute.Following) chromeState.requestCurrentTabRefresh()
                     else if (selected == AppRoute.AllSubscriptions) navigator.back()

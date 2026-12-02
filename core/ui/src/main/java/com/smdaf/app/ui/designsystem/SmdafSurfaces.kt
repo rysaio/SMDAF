@@ -9,6 +9,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
@@ -25,6 +26,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.valentinilk.shimmer.Shimmer
 import com.valentinilk.shimmer.ShimmerBounds
 import com.valentinilk.shimmer.rememberShimmer
 import com.valentinilk.shimmer.shimmer
@@ -128,17 +130,21 @@ fun Modifier.smdafSoftTopShadow(
     }
 }
 
+/** 骨架屏父容器可向下共享单个 Shimmer 动画源，避免同屏多个占位块各自启动独立无限动画。 */
+val LocalSmdafShimmer = compositionLocalOf<Shimmer?> { null }
+
 /** 基于 Compose Shimmer 的柔和骨架占位块，避免加载前后产生高度跳变与灰底闪烁。 */
 @Composable
 fun SmdafShimmerBox(
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(LocalSmdafDesignTokens.current.radius.media),
+    shimmer: Shimmer? = LocalSmdafShimmer.current,
 ) {
-    val shimmer = rememberShimmer(shimmerBounds = ShimmerBounds.Window)
+    val activeShimmer = shimmer ?: rememberShimmer(shimmerBounds = ShimmerBounds.Window)
     Box(
         modifier = modifier
             .clip(shape)
-            .shimmer(shimmer)
+            .shimmer(activeShimmer)
             .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)),
     )
 }

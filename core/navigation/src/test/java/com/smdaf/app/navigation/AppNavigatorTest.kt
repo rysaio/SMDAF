@@ -194,17 +194,34 @@ class AppNavigatorTest {
         assertEquals(key, opened.sharedTransitionKey)
         assertEquals("https://i0.hdslb.com/bfs/a.jpg@960w_540h_1c.webp", opened.coverPlaceholderKey)
 
-        // Switching episode in-place must clear sharedTransitionKey so back will not morph wrong video
-        navigator.replaceTopVideo("BV1NEXT", coverUrl = "https://i0.hdslb.com/bfs/b.jpg")
+        // Switching episode in-place must clear sharedTransitionKey and skip expand animation while preserving metadata
+        navigator.replaceTopVideo(
+            bvid = "BV1NEXT",
+            coverUrl = "https://i0.hdslb.com/bfs/b.jpg",
+            autoPlay = true,
+            transitionSeed = VideoTransitionSeed(
+                title = "下一集",
+                creatorName = "UP主",
+                creatorId = 99L,
+                launchRect = VideoLaunchRect(10f, 20f, 300f, 168f),
+                coverTransitionKey = "stale-key",
+            ),
+        )
         val replaced = navigator.current as AppRoute.Video
         assertEquals("", replaced.sharedTransitionKey)
         assertEquals("", replaced.coverPlaceholderKey)
+        assertTrue(replaced.transitionSeed.skipExpandAnimation)
+        assertFalse(replaced.transitionSeed.launchRect.isValid)
+        assertEquals("下一集", replaced.transitionSeed.title)
+        assertEquals("UP主", replaced.transitionSeed.creatorName)
+        assertEquals(99L, replaced.transitionSeed.creatorId)
 
         // Mismatched pending transition is ignored and cleared
         navigator.prepareVideoTransition(bvid = "BV1OTHER", key = "video-cover:search:BV1OTHER")
         navigator.openVideo("BV1DIRECT", coverUrl = "https://i0.hdslb.com/bfs/c.jpg")
         val direct = navigator.current as AppRoute.Video
         assertEquals("", direct.sharedTransitionKey)
+        assertFalse(direct.transitionSeed.skipExpandAnimation)
     }
 
     @Test

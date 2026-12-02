@@ -9,7 +9,6 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import java.time.Instant
 
 data class FollowingState(
     val videos: List<SubscriptionVideo> = emptyList(),
@@ -22,27 +21,101 @@ data class FollowingState(
     val nextOffset: String = "",
     val lastRefreshedEpochMillis: Long? = null,
     val loadingMore: Boolean = false,
+    val fromCache: Boolean = false,
 )
 
-class FollowingRepository(private val api: BilibiliApi) {
+class FollowingRepository(
+    private val api: BilibiliApi,
+    private val snapshotStore: FollowingSnapshotStore = NoOpFollowingSnapshotStore,
+    private val nowMs: () -> Long = System::currentTimeMillis,
+    private val freshTtlMs: Long = DEFAULT_FRESH_TTL_MS,
+    private val snapshotTtlMs: Long = DEFAULT_SNAPSHOT_TTL_MS,
+    private val maxVideosInMemory: Int = DEFAULT_MAX_MEMORY_VIDEOS,
+) {
     private val mutableState = MutableStateFlow(FollowingState())
     val state: StateFlow<FollowingState> = mutableState.asStateFlow()
+
+    private var activeUserMid = 0L
+    private var lastRefreshAtMs = 0L
     private var dynamicNextPage = 2
     private var dynamicHasMore = false
     private var dynamicFeedHasMore = false
     private var dynamicNextOffset = ""
+    private var persistedDynamicNextPage = 2
+    private var persistedDynamicHasMore = false
+    private var persistedDynamicNextOffset = ""
     private var followingsNextPage = 1
     private var followingsHasMore = false
     private var followingsAuthoritative = false
     private val pendingCreators = ArrayDeque<FollowedCreator>()
 
+    /** 仅恢复该账号的本地持久化快照（冷启动无感秒开，不发起网络请求）。 */
+    suspend fun restoreSnapshot(userMid: Long): Boolean {
+        if (userMid <= 0L) return false
+        if (activeUserMid > 0L && activeUserMid != userMid) {
+            clearInMemory()
+        }
+        if (mutableState.value.videos.isNotEmpty() && activeUserMid == userMid) {
+            return true
+        }
+        val now = nowMs()
+        val snapshot = snapshotStore.read(userMid, now) ?: return false
+        if (snapshot.videos.isEmpty() && snapshot.followedCreators.isEmpty()) return false
+        activeUserMid = userMid
+        lastRefreshAtMs = snapshot.savedAtEpochMillis
+        dynamicNextPage = snapshot.dynamicNextPage.coerceAtLeast(2)
+        dynamicNextOffset = snapshot.dynamicNextOffset
+        dynamicFeedHasMore = snapshot.dynamicHasMore && snapshot.dynamicNextOffset.isNotBlank()
+        dynamicHasMore = dynamicFeedHasMore
+        persistedDynamicNextPage = dynamicNextPage
+        persistedDynamicNextOffset = dynamicNextOffset
+        persistedDynamicHasMore = dynamicFeedHasMore
+        followingsAuthoritative = false
+        followingsNextPage = 1
+        followingsHasMore = true
+        pendingCreators.clear()
+        mutableState.value = FollowingState(
+            videos = snapshot.videos.take(maxVideosInMemory),
+            followedCreators = snapshot.followedCreators,
+            loading = false,
+            hasMore = dynamicHasMore || followingsHasMore,
+            dynamicHasMore = dynamicFeedHasMore,
+            loadingMoreDynamic = false,
+            nextOffset = dynamicNextOffset,
+            lastRefreshedEpochMillis = snapshot.savedAtEpochMillis,
+            loadingMore = false,
+            fromCache = true,
+        )
+        return true
+    }
+
     suspend fun refresh(
         page: Int = 1,
         currentUserMid: Long = 0L,
         userMidProvider: (suspend () -> Long)? = null,
+        forceRefresh: Boolean = true,
     ) {
+        val now = nowMs()
+        if (page == 1 && currentUserMid > 0L) {
+            if (activeUserMid > 0L && activeUserMid != currentUserMid) {
+                clearInMemory()
+            }
+            if (mutableState.value.videos.isEmpty()) {
+                restoreSnapshot(currentUserMid)
+            }
+            val current = mutableState.value
+            val isFresh = current.videos.isNotEmpty() &&
+                current.error == null &&
+                activeUserMid == currentUserMid &&
+                (now - lastRefreshAtMs) in 0L until freshTtlMs
+            if (!forceRefresh && isFresh) {
+                return
+            }
+        }
+
+        val showLoadingSpinner = forceRefresh || mutableState.value.videos.isEmpty()
         mutableState.value = mutableState.value.copy(
-            loading = true,
+            loading = showLoadingSpinner,
             loadingMore = false,
             error = null,
         )
@@ -79,17 +152,18 @@ class FollowingRepository(private val api: BilibiliApi) {
                 }
 
                 val feedResult = feedDeferred.await()
-                val refreshTimestamp = Instant.now().toEpochMilli()
+                val refreshTimestamp = nowMs()
                 // 若动态流先于关注总表返回，先立即推送首屏活跃视频，避免首次进入干等全部接口
                 if (!followingsDeferred.isCompleted) {
                     mutableState.value = mutableState.value.copy(
-                        videos = feedResult.videos,
+                        videos = feedResult.videos.take(maxVideosInMemory),
                         loading = false,
                         hasMore = false,
                         dynamicHasMore = false,
                         nextOffset = feedResult.nextOffset,
                         lastRefreshedEpochMillis = refreshTimestamp,
                         loadingMore = false,
+                        fromCache = false,
                         error = null,
                     )
                 }
@@ -107,6 +181,8 @@ class FollowingRepository(private val api: BilibiliApi) {
                 val (resolvedMid, followingsOutcome) = midAndFollowings
                 val (whisperCreators, refreshTimestamp) = whispersAndTime
                 pendingCreators.clear()
+                if (resolvedMid > 0L) activeUserMid = resolvedMid
+                lastRefreshAtMs = refreshTimestamp
                 dynamicNextPage = page + 1
                 dynamicNextOffset = result.nextOffset
 
@@ -114,8 +190,14 @@ class FollowingRepository(private val api: BilibiliApi) {
                 val privacyBlocked = (followingsOutcome?.exceptionOrNull() as? BilibiliApiException)
                     ?.code == PRIVACY_BLOCKED_CODE
 
-                val feedCanContinue = result.hasMore && result.nextOffset.isNotBlank()
+                val boundedVideos = result.videos.take(maxVideosInMemory)
+                val feedCanContinue = result.hasMore &&
+                    result.nextOffset.isNotBlank() &&
+                    boundedVideos.size < maxVideosInMemory
                 dynamicFeedHasMore = feedCanContinue
+                persistedDynamicNextPage = dynamicNextPage
+                persistedDynamicNextOffset = dynamicNextOffset
+                persistedDynamicHasMore = dynamicFeedHasMore
 
                 if (followingsPage != null) {
                     followingsAuthoritative = true
@@ -123,7 +205,7 @@ class FollowingRepository(private val api: BilibiliApi) {
                     followingsNextPage = 2
                     followingsHasMore = followingsPage.hasMore
 
-                    val activeMids = result.videos
+                    val activeMids = boundedVideos
                         .mapNotNull { it.creatorId.takeIf { id -> id > 0L && id != resolvedMid } }
                         .toHashSet()
                     val dormantAll = (followingsPage.creators + whisperCreators)
@@ -135,7 +217,7 @@ class FollowingRepository(private val api: BilibiliApi) {
                     val initialCreators = popPendingCreators(initialTake)
 
                     mutableState.value = FollowingState(
-                        videos = result.videos,
+                        videos = boundedVideos,
                         followedCreators = initialCreators,
                         loading = false,
                         hasMore = pendingCreators.isNotEmpty() || followingsHasMore,
@@ -144,6 +226,7 @@ class FollowingRepository(private val api: BilibiliApi) {
                         nextOffset = dynamicNextOffset,
                         lastRefreshedEpochMillis = refreshTimestamp,
                         loadingMore = false,
+                        fromCache = false,
                     )
                 } else {
                     followingsAuthoritative = false
@@ -155,7 +238,7 @@ class FollowingRepository(private val api: BilibiliApi) {
                         .distinctBy { it.mid }
 
                     mutableState.value = FollowingState(
-                        videos = result.videos,
+                        videos = boundedVideos,
                         followedCreators = initialCreators,
                         loading = false,
                         hasMore = dynamicHasMore || followingsHasMore,
@@ -164,8 +247,10 @@ class FollowingRepository(private val api: BilibiliApi) {
                         nextOffset = dynamicNextOffset,
                         lastRefreshedEpochMillis = refreshTimestamp,
                         loadingMore = false,
+                        fromCache = false,
                     )
                 }
+                persistCurrentSnapshot(refreshTimestamp)
             }
             .onFailure { error ->
                 mutableState.value = mutableState.value.copy(
@@ -222,22 +307,8 @@ class FollowingRepository(private val api: BilibiliApi) {
                     excludedCreatorId > 0L &&
                     followingsPages < MAX_COALESCE_PAGES
                 ) {
-                    val page = try {
-                        api.followings(
-                            vmid = excludedCreatorId,
-                            page = followingsNextPage,
-                            pageSize = FOLLOWINGS_PAGE_SIZE,
-                        )
-                    } catch (error: BilibiliApiException) {
-                        if (error.code == PRIVACY_BLOCKED_CODE) {
-                            followingsHasMore = false
-                            break
-                        }
-                        throw error
-                    }
-                    followingsNextPage += 1
+                    val page = fetchFollowingsOrStop(excludedCreatorId) ?: break
                     followingsPages += 1
-
                     val freshCreators = page.creators.filter { creator ->
                         creator.mid > 0L &&
                             creator.mid != excludedCreatorId &&
@@ -260,10 +331,10 @@ class FollowingRepository(private val api: BilibiliApi) {
                 return
             }
 
-            // 回退路径（未拿到关注总表或匿名/单测模式）：先合并视频动态直到出现新作者
             while (pagesFetched < MAX_COALESCE_PAGES &&
                 dynamicHasMore &&
                 dynamicNextOffset.isNotBlank() &&
+                accumulatedVideos.size < maxVideosInMemory &&
                 !foundNewAuthor
             ) {
                 val result = api.followingFeed(page = dynamicNextPage, offset = dynamicNextOffset)
@@ -271,7 +342,9 @@ class FollowingRepository(private val api: BilibiliApi) {
                 pagesFetched += 1
 
                 val beforeCount = accumulatedVideos.size
-                accumulatedVideos = (accumulatedVideos + result.videos).distinctBy { it.bvid }
+                accumulatedVideos = (accumulatedVideos + result.videos)
+                    .distinctBy { it.bvid }
+                    .take(maxVideosInMemory)
                 val addedNewVideo = accumulatedVideos.size > beforeCount
                 foundNewAuthor = result.videos.any { video ->
                     (excludedCreatorId <= 0L || video.creatorId != excludedCreatorId) &&
@@ -279,12 +352,14 @@ class FollowingRepository(private val api: BilibiliApi) {
                 }
                 val offsetAdvanced = result.nextOffset.isNotBlank() && result.nextOffset != dynamicNextOffset
                 dynamicNextOffset = result.nextOffset
-                val moreDynamic = result.hasMore && offsetAdvanced && (addedNewVideo || result.videos.isNotEmpty())
+                val moreDynamic = result.hasMore &&
+                    offsetAdvanced &&
+                    accumulatedVideos.size < maxVideosInMemory &&
+                    (addedNewVideo || result.videos.isNotEmpty())
                 dynamicHasMore = moreDynamic
                 dynamicFeedHasMore = moreDynamic
             }
 
-            // 连续 MAX_COALESCE_PAGES 页都无新作者且无法回落关注列表时及时停转
             if (!foundNewAuthor && (!followingsHasMore || excludedCreatorId <= 0L)) {
                 dynamicHasMore = false
             }
@@ -295,22 +370,8 @@ class FollowingRepository(private val api: BilibiliApi) {
                 excludedCreatorId > 0L &&
                 followingsPages < MAX_COALESCE_PAGES
             ) {
-                val page = try {
-                    api.followings(
-                        vmid = excludedCreatorId,
-                        page = followingsNextPage,
-                        pageSize = FOLLOWINGS_PAGE_SIZE,
-                    )
-                } catch (error: BilibiliApiException) {
-                    if (error.code == PRIVACY_BLOCKED_CODE) {
-                        followingsHasMore = false
-                        break
-                    }
-                    throw error
-                }
-                followingsNextPage += 1
+                val page = fetchFollowingsOrStop(excludedCreatorId) ?: break
                 followingsPages += 1
-
                 val freshCreators = page.creators.filter { creator ->
                     creator.mid > 0L &&
                         creator.mid != excludedCreatorId &&
@@ -339,6 +400,8 @@ class FollowingRepository(private val api: BilibiliApi) {
                 nextOffset = dynamicNextOffset,
                 error = null,
             )
+            updatePersistedCursorIfWithinWindow(accumulatedVideos.size)
+            persistCurrentSnapshot(nowMs())
         } catch (error: Exception) {
             mutableState.value = mutableState.value.copy(
                 videos = accumulatedVideos,
@@ -358,50 +421,139 @@ class FollowingRepository(private val api: BilibiliApi) {
         }
     }
 
-    /** 专为「所有」与自定义聚合分类提供的动态流翻页通道，不依赖关注作者总表状态。 */
-    suspend fun loadMoreDynamicFeed() {
+    /**
+     * 可持续动态流翻页通道：
+     * 向下浏览到达触发阈值后连续拉取，单次最多合并 [MAX_COALESCE_PAGES] 页以稳定补充至少 [minNewVideos] 条新视频，
+     * 受内存上限 [maxVideosInMemory] 与游标防重保护，并在快照窗口内同步落盘最新分页进度。
+     */
+    suspend fun loadMoreDynamicFeed(minNewVideos: Int = DEFAULT_DYNAMIC_BATCH_TARGET) {
         val current = mutableState.value
         if (current.loading || current.loadingMoreDynamic || !dynamicFeedHasMore || dynamicNextOffset.isBlank()) {
             return
         }
+        if (current.videos.size >= maxVideosInMemory) {
+            dynamicFeedHasMore = false
+            mutableState.value = current.copy(dynamicHasMore = false, loadingMoreDynamic = false)
+            return
+        }
         mutableState.value = current.copy(loadingMoreDynamic = true, error = null)
+        var accumulatedVideos = current.videos
+        val initialCount = accumulatedVideos.size
+        val targetNewCount = minNewVideos.coerceAtLeast(1)
+        var pagesFetched = 0
         try {
-            val result = api.followingFeed(page = dynamicNextPage, offset = dynamicNextOffset)
-            dynamicNextPage += 1
-            val beforeCount = current.videos.size
-            val mergedVideos = (current.videos + result.videos).distinctBy { it.bvid }
-            val addedNewVideo = mergedVideos.size > beforeCount
-            val offsetAdvanced = result.nextOffset.isNotBlank() && result.nextOffset != dynamicNextOffset
-            dynamicNextOffset = result.nextOffset
-            dynamicFeedHasMore = result.hasMore && offsetAdvanced && (addedNewVideo || result.videos.isNotEmpty())
-            if (!followingsAuthoritative) {
-                dynamicHasMore = dynamicFeedHasMore
+            while (pagesFetched < MAX_DYNAMIC_COALESCE_PAGES &&
+                dynamicFeedHasMore &&
+                dynamicNextOffset.isNotBlank() &&
+                accumulatedVideos.size < maxVideosInMemory &&
+                (accumulatedVideos.size - initialCount) < targetNewCount
+            ) {
+                val result = api.followingFeed(page = dynamicNextPage, offset = dynamicNextOffset)
+                dynamicNextPage += 1
+                pagesFetched += 1
+                val beforeCount = accumulatedVideos.size
+                accumulatedVideos = (accumulatedVideos + result.videos)
+                    .distinctBy { it.bvid }
+                    .take(maxVideosInMemory)
+                val addedNewVideo = accumulatedVideos.size > beforeCount
+                val offsetAdvanced = result.nextOffset.isNotBlank() && result.nextOffset != dynamicNextOffset
+                dynamicNextOffset = result.nextOffset
+                dynamicFeedHasMore = result.hasMore &&
+                    offsetAdvanced &&
+                    accumulatedVideos.size < maxVideosInMemory &&
+                    (addedNewVideo || result.videos.isNotEmpty())
+                if (!followingsAuthoritative) {
+                    dynamicHasMore = dynamicFeedHasMore
+                }
+                updatePersistedCursorIfWithinWindow(accumulatedVideos.size)
             }
             mutableState.value = mutableState.value.copy(
-                videos = mergedVideos,
+                videos = accumulatedVideos,
                 dynamicHasMore = dynamicFeedHasMore && dynamicNextOffset.isNotBlank(),
                 loadingMoreDynamic = false,
                 nextOffset = dynamicNextOffset,
+                fromCache = false,
                 error = null,
             )
+            persistCurrentSnapshot(nowMs())
         } catch (error: Exception) {
             mutableState.value = mutableState.value.copy(
+                videos = accumulatedVideos,
+                dynamicHasMore = dynamicFeedHasMore && dynamicNextOffset.isNotBlank(),
                 loadingMoreDynamic = false,
+                nextOffset = dynamicNextOffset,
                 error = error.message ?: "更多关注动态加载失败",
             )
         }
     }
 
     fun clear() {
+        clearInMemory()
+    }
+
+    suspend fun clearPersistedCache() {
+        val mid = activeUserMid
+        clearInMemory()
+        if (mid > 0L) snapshotStore.clearUser(mid)
+        snapshotStore.clearAll()
+    }
+
+    private fun clearInMemory() {
+        activeUserMid = 0L
+        lastRefreshAtMs = 0L
         dynamicNextPage = 2
         dynamicHasMore = false
         dynamicFeedHasMore = false
         dynamicNextOffset = ""
+        persistedDynamicNextPage = 2
+        persistedDynamicHasMore = false
+        persistedDynamicNextOffset = ""
         followingsNextPage = 1
         followingsHasMore = false
         followingsAuthoritative = false
         pendingCreators.clear()
         mutableState.value = FollowingState()
+    }
+
+    private suspend fun fetchFollowingsOrStop(excludedCreatorId: Long) = try {
+        api.followings(
+            vmid = excludedCreatorId,
+            page = followingsNextPage,
+            pageSize = FOLLOWINGS_PAGE_SIZE,
+        ).also { followingsNextPage += 1 }
+    } catch (error: BilibiliApiException) {
+        if (error.code == PRIVACY_BLOCKED_CODE) {
+            followingsHasMore = false
+            null
+        } else {
+            throw error
+        }
+    }
+
+    private fun updatePersistedCursorIfWithinWindow(videoCount: Int) {
+        if (videoCount <= RoomFollowingSnapshotStore.MAX_PERSISTED_VIDEOS) {
+            persistedDynamicNextPage = dynamicNextPage
+            persistedDynamicNextOffset = dynamicNextOffset
+            persistedDynamicHasMore = dynamicFeedHasMore
+        }
+    }
+
+    private suspend fun persistCurrentSnapshot(savedAtMs: Long) {
+        if (activeUserMid <= 0L) return
+        val current = mutableState.value
+        if (current.videos.isEmpty() && current.followedCreators.isEmpty()) return
+        snapshotStore.save(
+            snapshot = FollowingFeedSnapshot(
+                userMid = activeUserMid,
+                videos = current.videos.take(RoomFollowingSnapshotStore.MAX_PERSISTED_VIDEOS),
+                followedCreators = current.followedCreators.take(RoomFollowingSnapshotStore.MAX_PERSISTED_CREATORS),
+                dynamicHasMore = persistedDynamicHasMore,
+                dynamicNextOffset = persistedDynamicNextOffset,
+                dynamicNextPage = persistedDynamicNextPage,
+                savedAtEpochMillis = savedAtMs,
+            ),
+            expiresAtMs = savedAtMs + snapshotTtlMs,
+        )
     }
 
     private fun popPendingCreators(limit: Int): List<FollowedCreator> {
@@ -418,9 +570,14 @@ class FollowingRepository(private val api: BilibiliApi) {
 
     companion object {
         private const val MAX_COALESCE_PAGES = 3
+        private const val MAX_DYNAMIC_COALESCE_PAGES = 4
         private const val FOLLOWINGS_PAGE_SIZE = 50
         private const val AUTHOR_BATCH_SIZE = 20
         private const val MIN_INITIAL_BACKFILL = 8
         private const val PRIVACY_BLOCKED_CODE = 22115
+        const val DEFAULT_DYNAMIC_BATCH_TARGET = 30
+        const val DEFAULT_FRESH_TTL_MS = 3L * 60L * 1000L
+        const val DEFAULT_SNAPSHOT_TTL_MS = 24L * 60L * 60L * 1000L
+        const val DEFAULT_MAX_MEMORY_VIDEOS = 300
     }
 }

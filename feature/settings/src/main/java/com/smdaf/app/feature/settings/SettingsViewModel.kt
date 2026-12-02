@@ -35,6 +35,8 @@ internal interface SettingsGateway {
     suspend fun setPlayerSingleLoop(enabled: Boolean)
     suspend fun setAutoPlayPlaylistSwitch(enabled: Boolean)
     suspend fun setPlayerAspectMode(mode: PlayerAspectMode)
+    suspend fun setPlayerVolume(volume: Float)
+    suspend fun setVolumeEqualizerEnabled(enabled: Boolean)
     fun putAiKey(apiKey: String?)
 }
 
@@ -80,6 +82,14 @@ private class StoreSettingsGateway(
 
     override suspend fun setPlayerAspectMode(mode: PlayerAspectMode) {
         store.setPlayerAspectMode(mode)
+    }
+
+    override suspend fun setPlayerVolume(volume: Float) {
+        store.setPlayerVolume(volume)
+    }
+
+    override suspend fun setVolumeEqualizerEnabled(enabled: Boolean) {
+        store.setVolumeEqualizerEnabled(enabled)
     }
 
     override fun putAiKey(apiKey: String?) {
@@ -159,6 +169,19 @@ class SettingsViewModel internal constructor(
     fun setPlayerAspectMode(mode: PlayerAspectMode) {
         updateSetting("画面比例设置保存失败") {
             gateway.setPlayerAspectMode(mode)
+        }
+    }
+
+    fun setPlayerVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        updateSetting("播放器音量设置保存失败") {
+            gateway.setPlayerVolume(clamped)
+        }
+    }
+
+    fun setVolumeEqualizerEnabled(enabled: Boolean) {
+        updateSetting("音量均衡设置保存失败") {
+            gateway.setVolumeEqualizerEnabled(enabled)
         }
     }
 

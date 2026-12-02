@@ -22,6 +22,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
@@ -106,8 +107,11 @@ fun CompactTabRow(
     val tabBounds = remember(titles.size) { mutableStateMapOf<Int, Pair<Float, Float>>() }
     val density = LocalDensity.current
     val indicatorWidthPx = with(density) { 22.dp.toPx() }
+    val containerHorizontalPaddingPx = with(density) { (if (fillWidth) 8.dp else 12.dp).toPx() }
     val scope = rememberCoroutineScope()
-    val activeIndex = pagerState?.targetPage ?: selectedIndex
+    val activeIndex by remember(pagerState, selectedIndex) {
+        derivedStateOf { pagerState?.targetPage ?: selectedIndex }
+    }
 
     Surface(
         color = MaterialTheme.colorScheme.surface,
@@ -186,25 +190,30 @@ fun CompactTabRow(
                     }
                 }
 
-                val indicatorOffsetX = computeIndicatorOffsetX(
-                    tabCenters = tabBounds,
-                    selectedIndex = activeIndex,
-                    pagerState = pagerState,
-                    indicatorWidthPx = indicatorWidthPx,
-                    containerHorizontalPaddingPx = with(density) { (if (fillWidth) 8.dp else 12.dp).toPx() },
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .graphicsLayer {
+                            val offsetX = computeIndicatorOffsetX(
+                                tabCenters = tabBounds,
+                                selectedIndex = activeIndex,
+                                pagerState = pagerState,
+                                indicatorWidthPx = indicatorWidthPx,
+                                containerHorizontalPaddingPx = containerHorizontalPaddingPx,
+                            )
+                            if (offsetX != null) {
+                                alpha = 1f
+                                translationX = offsetX
+                            } else {
+                                alpha = 0f
+                            }
+                        }
+                        .padding(bottom = 2.dp)
+                        .width(22.dp)
+                        .height(2.5.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .background(MaterialTheme.colorScheme.primary),
                 )
-                if (indicatorOffsetX != null) {
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomStart)
-                            .graphicsLayer { translationX = indicatorOffsetX }
-                            .padding(bottom = 2.dp)
-                            .width(22.dp)
-                            .height(2.5.dp)
-                            .clip(RoundedCornerShape(2.dp))
-                            .background(MaterialTheme.colorScheme.primary),
-                    )
-                }
             }
             HorizontalDivider(
                 thickness = 0.5.dp,

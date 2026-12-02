@@ -16,7 +16,7 @@ SMDAF 前端设计系统优先复用业界成熟的 Jetpack Compose 官方组件
 
 ## 2. 模块组织与文件职责
 
-- [Typography.kt](../../app/src/main/java/com/smdaf/app/ui/theme/Typography.kt)、[Color.kt](../../app/src/main/java/com/smdaf/app/ui/theme/Color.kt) & [Theme.kt](../../app/src/main/java/com/smdaf/app/ui/theme/Theme.kt)：基于系统 `FontFamily.SansSerif` 注入 `SmdafTypography`（关闭 `includeFontPadding`、`LineHeightStyle` 收紧行距，视频详情主标题 `titleLarge = 17sp/22sp`、列表视频卡片标题 `titleMedium = 16sp/19sp` + `letterSpacing = 0.35sp`、`bodySmall = 12sp/16sp`）；深色模式字色对齐 YouTube 高明度中性白/浅灰（`NightText = #FFFFFF`、`NightMuted = #AEAEAE`），并在 `SmdafTheme` 根部向下提供 `LocalContentColor = onBackground`。
+- [Typography.kt](../../core/ui/src/main/java/com/smdaf/app/ui/theme/Typography.kt)、[Color.kt](../../core/ui/src/main/java/com/smdaf/app/ui/theme/Color.kt) & [Theme.kt](../../core/ui/src/main/java/com/smdaf/app/ui/theme/Theme.kt)：基于系统 `FontFamily.SansSerif` 注入 `SmdafTypography`（关闭 `includeFontPadding`、`LineHeightStyle` 收紧行距，视频详情主标题 `titleLarge = 17sp/22sp`、列表视频卡片标题 `titleMedium = 16sp/19sp` + `letterSpacing = 0.35sp`、`bodySmall = 12sp/16sp`）；深色模式背景采用略淡于纯黑的中性近纯黑（`Night = #080808`）与清淡中性暗灰表面，主/次字色保持柔和中高明度（`NightText = #EEEEEE`、`NightMuted = #A2A2A2`），浅色模式同步中性柔和（`Ink = #181818`、`InkMuted = #636363`），视频卡片标题栏统一低纯度清淡底色（深色 `#121212` / 浅色 `#F8F8F8`）且头像与标题元信息整体下沉 2dp，并在 `SmdafTheme` 根部向下提供 `LocalContentColor = onBackground`。
 - [TranslucentBar.kt](../../app/src/main/java/com/smdaf/app/ui/designsystem/TranslucentBar.kt)：统一上下栏微透模糊原语（`smdafTranslucentBar`、`LocalFeedHazeState`）。
 - [FeedChromeScroll.kt](../../app/src/main/java/com/smdaf/app/ui/components/FeedChromeScroll.kt) & [RootBottomBar.kt](../../app/src/main/java/com/smdaf/app/ui/components/RootBottomBar.kt)：解耦上下栏滚动联动（顶栏通过 `derivedStateOf` + `shouldCollapseTopBar` 在首个视频顶部越过屏幕顶部时触发离散布尔翻转，再与底栏共享的回滑显隐信号经 `resolveTopStripMode` 组合为「展开 / 隐藏（仅留状态栏模糊带）/ 紧凑弹出（头像缩小、间距收窄、多展示右侧头像）」三态，回到顶部复原展开态；上移/缩放/淡出在 `FollowingTopStrip` 的 `graphicsLayer` 绘制阶段完成，仅紧凑态槽位收窄于布局阶段读取动画值；选中圈为黑（深色模式为白）细环并渐隐渐显；底栏按滚动方向防抖显隐，从视频页、二级页或应用外回到最外层首页时通过 `revealBottomBarFromReturn` 沿底部均匀滑出且不阻断触控）、主页键重选、当前头像单击和其他头像双击回顶与 `44.dp` 纯图标微透底栏。
 - [SmdafBottomSheet.kt](../../app/src/main/java/com/smdaf/app/ui/components/SmdafBottomSheet.kt)：全站统一单态底部弹层（无半展开中间态，与主页面共用窗口由根级 `SmdafSheetHost` 渲染，退场瞬间释放遮罩触控消除关闭后无响应期；面板按 `surfaceContainerLow` 显式提供 `LocalContentColor`（回落 `onSurface`）以确保深浅色模式文本与图标对比度；入场前程近匀速、末段快减速微阻尼回落卡位，退场快加速后匀速滑出；默认随内容定高并支持面板内滚动，视频详情页播放器设置传入 `anchorTopPx` 使其顶部对齐视频信息卡底沿；视频简介取消弹层改为页内原地展开）。
@@ -36,6 +36,8 @@ SMDAF 前端设计系统优先复用业界成熟的 Jetpack Compose 官方组件
    - 仅片库（历史/收藏/赞过）维持紧凑横卡。
 2. **独立画布视频转场、触控释放与上游加速策略**
    - 视频画布用 460 毫秒从卡片或小窗的实际位置展开，详情贴着画面下沿逐步显现，后半程展开顶部背景。无卡片坐标时从播放位下方淡入。手动播放时封面从黑底淡入，点击后连接视频画面；自动播放直接起播。
+   - 连续跳转视频与合集播放自动沉淀「本次播放列表」，退回上级视频页可查看并快速切回已播视频；支持将最底层视频的唯一 MiniPlayer 沿连续退出保留至最外层，内层关闭后可由当前层视频接管，且当 MiniPlayer 存在并播放时上层视频默认暂停。
+   - 播放器支持应用内音量调节与基于 Media3 `BaseAudioProcessor` 的实时响度均衡（不提供播放器音量手势）；已去除手势全屏，统一通过全屏键切换全屏。
    - 视频页通过按钮或系统返回立即退栈，画布用 420 毫秒向右下圆角折叠，详情先淡出。关闭小窗时末帧随画布收缩渐隐；开启小窗且已开始播放时，画布收至小窗并交接原播放器。
    - 每次进入视频建立独立页面记录，续播进度按视频保存。
    - 清晰度与加载速度并重：保留卡片高清 WebP（`1.15×` / `720px` 下限）与头像清晰度（`1.6×` / `200px` 下限）；Coil 使用独立无 Cookie `OkHttpClient`（单域名 `16` 并发、零 WebView `CookieManager` IPC）；B 站视频页优先走 `x/web-interface/view/detail` 单 RTT 聚合（同步预热详情、关联推荐、标签与关注态）、现代 WBI `x/player/wbi/playurl`、两段式秒出推荐与并行化作者页接口。

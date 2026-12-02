@@ -1,5 +1,6 @@
 package com.smdaf.app.domain
 
+@kotlinx.serialization.Serializable
 data class SubscriptionVideo(
     val bvid: String,
     val title: String,
@@ -115,6 +116,8 @@ data class SmdafSettings(
     val playerSingleLoop: Boolean = false,
     val autoPlayPlaylistSwitch: Boolean = true,
     val playerAspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
+    val playerVolume: Float = 1f,
+    val volumeEqualizerEnabled: Boolean = false,
 )
 
 data class FeedPage(

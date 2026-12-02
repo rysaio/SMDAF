@@ -34,6 +34,7 @@ import com.smdaf.app.ui.components.videoCoverTransitionKey
 import com.smdaf.app.ui.designsystem.SmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.theme.Ink
+import com.smdaf.app.ui.theme.Night
 import com.smdaf.app.ui.theme.NightMuted
 import com.smdaf.app.ui.theme.NightText
 import com.smdaf.app.ui.theme.SmdafTypography
@@ -232,6 +233,34 @@ class UiCoreTest {
         assertFalse(shouldTriggerFeedLoadMore(lastVisibleIndex = 9, totalItemsCount = 10, buffer = 4, enabled = false))
         assertFalse(shouldTriggerFeedLoadMore(lastVisibleIndex = -1, totalItemsCount = 10, buffer = 4, enabled = true))
         assertFalse(shouldTriggerFeedLoadMore(lastVisibleIndex = 0, totalItemsCount = 0, buffer = 4, enabled = true))
+        // 向下浏览未达到最低阈值且未触底时不提前触发；达到阈值或短列表触底时触发
+        assertFalse(
+            shouldTriggerFeedLoadMore(
+                lastVisibleIndex = 2,
+                totalItemsCount = 7,
+                buffer = 6,
+                enabled = true,
+                minLastVisibleIndex = 4,
+            ),
+        )
+        assertTrue(
+            shouldTriggerFeedLoadMore(
+                lastVisibleIndex = 4,
+                totalItemsCount = 10,
+                buffer = 6,
+                enabled = true,
+                minLastVisibleIndex = 4,
+            ),
+        )
+        assertTrue(
+            shouldTriggerFeedLoadMore(
+                lastVisibleIndex = 2,
+                totalItemsCount = 3,
+                buffer = 6,
+                enabled = true,
+                minLastVisibleIndex = 4,
+            ),
+        )
     }
 
     @Test
@@ -246,8 +275,18 @@ class UiCoreTest {
         assertEquals(0.35f, SmdafTypography.titleMedium.letterSpacing.value, 0.01f)
         assertEquals(17f, SmdafTypography.titleLarge.fontSize.value, 0.01f)
         assertEquals(22f, SmdafTypography.titleLarge.lineHeight.value, 0.01f)
-        assertTrue("Dark primary text should match crisp YouTube brightness", NightText.luminance() >= 0.98f)
-        assertTrue("Dark secondary text should stay bright and readable", NightMuted.luminance() >= 0.40f)
+        assertTrue(
+            "Dark background should sit slightly above pure black while darker than previous #0F1012",
+            Night.luminance() > 0f && Night.luminance() < 0.004f,
+        )
+        assertTrue(
+            "Dark primary text should sit between softened #E0E0E0 and harsh pure white",
+            NightText.luminance() in 0.80f..0.92f,
+        )
+        assertTrue(
+            "Dark secondary text should stay balanced and readable on near-black background",
+            NightMuted.luminance() in 0.32f..0.40f,
+        )
     }
 
     @Test
@@ -255,7 +294,7 @@ class UiCoreTest {
         val darkScheme = smdafColorScheme(darkTheme = true)
         val darkText = sheetContentColor(darkScheme)
         assertEquals(NightText, darkText)
-        assertTrue("Dark sheet text should stay bright on dark container", darkText.luminance() >= 0.98f)
+        assertTrue("Dark sheet text should stay legible and softly toned on dark container", darkText.luminance() in 0.80f..0.92f)
         assertTrue("Dark sheet surface should stay dark", darkScheme.surfaceContainerLow.luminance() < 0.2f)
 
         val lightScheme = smdafColorScheme(darkTheme = false)

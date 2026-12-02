@@ -34,8 +34,17 @@ fun continuePlaybackQueue(
 
 data class VideoCloseTarget(val toMiniPlayer: Boolean, val aboveBottomBar: Boolean)
 
-internal fun videoCloseTarget(parent: AppRoute?, hasMini: Boolean) = VideoCloseTarget(
-    toMiniPlayer = hasMini && parent != null && parent !is AppRoute.Video &&
+/**
+ * 判定关闭视频页时的收缩目标：
+ * - 允许连续跳转视频退出到上一层 `AppRoute.Video` 时保留内层 MiniPlayer，一路带回最外层；
+ * - 若已存在另一个活跃的内层 MiniPlayer（`hasOtherPinnedMini == true`），则不再创建第二个 MiniPlayer，维持唯一小窗约束。
+ */
+internal fun videoCloseTarget(
+    parent: AppRoute?,
+    hasMini: Boolean,
+    hasOtherPinnedMini: Boolean = false,
+) = VideoCloseTarget(
+    toMiniPlayer = hasMini && !hasOtherPinnedMini && parent != null &&
         parent != AppRoute.Settings && parent != AppRoute.Login,
     aboveBottomBar = parent?.tab != null,
 )
@@ -54,13 +63,27 @@ fun <Frame : Any> popWithVideoFrame(
     navigator: AppNavigator,
     miniEnabled: Boolean,
     canShowMini: (String) -> Boolean,
+    pinnedMiniBvid: String? = null,
+    onPinMini: (String) -> Unit = {},
     freezeAndStop: (String) -> Frame?,
 ): VideoExit<Frame>? {
     val stack = navigator.routes.value
     val leaving = stack.last()
     val exit = if (leaving is AppRoute.Video) {
-        val target = videoCloseTarget(stack.getOrNull(stack.lastIndex - 1), miniEnabled && canShowMini(leaving.bvid))
-        val frame = if (target.toMiniPlayer) null else freezeAndStop(leaving.bvid)
+        val hasOtherPinnedMini = pinnedMiniBvid != null && pinnedMiniBvid != leaving.bvid
+        val target = videoCloseTarget(
+            parent = stack.getOrNull(stack.lastIndex - 1),
+            hasMini = miniEnabled && canShowMini(leaving.bvid),
+            hasOtherPinnedMini = hasOtherPinnedMini,
+        )
+        val frame = when {
+            target.toMiniPlayer -> {
+                onPinMini(leaving.bvid)
+                null
+            }
+            hasOtherPinnedMini -> null
+            else -> freezeAndStop(leaving.bvid)
+        }
         VideoExit(leaving, stack.dropLast(1), target, frame)
     } else null
     navigator.back()

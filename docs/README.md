@@ -32,6 +32,7 @@
 - [第三方播放实践与 CDN 403 对照](research/third-party-playback-practices-2026-10.md)
 - [播放器界面与控制层实现调研](research/player-ui-references-2026-10.md)
 - [关注页顶部磨砂与选中态调研](research/following-top-strip-2026-11.md)
+- [YouTube 接入可行性与逆向风险分级](research/youtube-integration-2026-11.md)
 
 ## 计划与交付
 

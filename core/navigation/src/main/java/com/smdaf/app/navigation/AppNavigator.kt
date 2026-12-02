@@ -36,6 +36,7 @@ data class VideoTransitionSeed(
     val coverPlaceholderKey: String = "",
     val launchRect: VideoLaunchRect = VideoLaunchRect(),
     val isFromMiniPlayer: Boolean = false,
+    val skipExpandAnimation: Boolean = false,
 ) {
     val hasSharedTransition: Boolean
         get() = cardTransitionKey.isNotBlank() || coverTransitionKey.isNotBlank() || launchRect.isValid
@@ -276,17 +277,27 @@ class AppNavigator(savedStack: String? = null) {
         bvid: String,
         coverUrl: String,
         autoPlay: Boolean?,
+        transitionSeed: VideoTransitionSeed = VideoTransitionSeed(),
     ) {
         pendingVideoTransition = null
         val active = current
         if (active is AppRoute.Video) {
             if (active.bvid == bvid) return
+            val settledSeed = transitionSeed.copy(
+                cardTransitionKey = "",
+                coverTransitionKey = "",
+                coverPlaceholderKey = "",
+                launchRect = VideoLaunchRect(),
+                isFromMiniPlayer = false,
+                skipExpandAnimation = true,
+            )
             backStack.value = backStack.value.dropLast(1) + AppRoute.Video(
                 bvid = bvid,
                 visit = ++videoVisit,
                 blockedAuthorMid = active.blockedAuthorMid,
                 initialCoverUrl = coverUrl,
                 autoPlay = autoPlay,
+                transitionSeed = settledSeed,
             )
         } else {
             openVideo(bvid, coverUrl, autoPlay = autoPlay)

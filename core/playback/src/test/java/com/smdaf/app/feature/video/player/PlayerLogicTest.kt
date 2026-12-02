@@ -1,6 +1,13 @@
 package com.smdaf.app.feature.video.player
 
 import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor.AudioFormat
+import androidx.media3.common.audio.AudioProcessor.StreamMetadata
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
+import kotlin.math.abs
+import kotlin.math.sin
+import kotlin.math.sqrt
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -58,15 +65,48 @@ class PlayerLogicTest {
     }
 
     @Test
-    fun `vertical drag enters fullscreen on swipe down and exits on swipe up`() {
-        val threshold = 50f
-        assertTrue(shouldToggleFullscreenOnVerticalDrag(fullscreen = false, offsetY = 60f, threshold = threshold))
-        assertFalse(shouldToggleFullscreenOnVerticalDrag(fullscreen = false, offsetY = -60f, threshold = threshold))
-        assertFalse(shouldToggleFullscreenOnVerticalDrag(fullscreen = false, offsetY = 40f, threshold = threshold))
+    fun `volume equalizer boosts quiet audio tames loud peaks and never clips`() {
+        val processor = VolumeEqualizerAudioProcessor()
+        processor.configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
+        processor.flush(StreamMetadata.DEFAULT)
+        processor.enabled = true
 
-        assertTrue(shouldToggleFullscreenOnVerticalDrag(fullscreen = true, offsetY = -60f, threshold = threshold))
-        assertFalse(shouldToggleFullscreenOnVerticalDrag(fullscreen = true, offsetY = 60f, threshold = threshold))
-        assertFalse(shouldToggleFullscreenOnVerticalDrag(fullscreen = true, offsetY = -40f, threshold = threshold))
+        fun feedSine(amplitude: Float, blocks: Int = 16): Float {
+            var lastRms = 0f
+            repeat(blocks) {
+                val samples = 1024
+                val input = ByteBuffer.allocateDirect(samples * 2).order(ByteOrder.nativeOrder())
+                for (i in 0 until samples) {
+                    val value = (sin(2.0 * Math.PI * i / 48.0) * amplitude * 32767.0).toInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    input.putShort(value.toShort())
+                }
+                input.flip()
+                processor.queueInput(input)
+                val out = processor.output
+                var sumSq = 0.0
+                var count = 0
+                while (out.remaining() >= 2) {
+                    val s = out.short / 32768f
+                    assertTrue(abs(s) <= 1.0f)
+                    sumSq += s * s
+                    count += 1
+                }
+                lastRms = sqrt(sumSq / count.coerceAtLeast(1)).toFloat()
+            }
+            return lastRms
+        }
+
+        val quietInputRms = 0.05f / sqrt(2f)
+        val quietOutRms = feedSine(amplitude = 0.05f)
+        assertTrue("Quiet audio should be lifted toward target loudness", quietOutRms > quietInputRms * 1.5f)
+
+        val loudInputRms = 0.92f / sqrt(2f)
+        val loudOutRms = feedSine(amplitude = 0.92f)
+        assertTrue("Loud audio should be attenuated without clipping", loudOutRms < loudInputRms * 0.7f)
+        assertTrue(VolumeEqualizerAudioProcessor.softLimit(1.05f) in 0.86f..0.999f)
+        assertTrue(VolumeEqualizerAudioProcessor.softLimit(3.5f) <= 1f)
+        assertTrue(VolumeEqualizerAudioProcessor.softLimit(-3.5f) >= -1f)
     }
 
     @Test

@@ -37,9 +37,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import com.smdaf.app.di.AppContainer
-import com.smdaf.app.di.PageViewModels
 import com.smdaf.app.di.NavigationViewModel
+import com.smdaf.app.di.PageViewModels
 import com.smdaf.app.domain.PlaybackPlaylist
+import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.author.AuthorEntry
 import com.smdaf.app.feature.home.AllSubscriptionsEntry
 import com.smdaf.app.feature.home.HomeEntry
@@ -90,6 +91,8 @@ fun SmdafApp(container: AppContainer) {
     val homeViewModel: HomeViewModel = viewModel { pages.home() }
     val settingsViewModel: SettingsViewModel = viewModel { pages.settings() }
     val settingsState by settingsViewModel.state.collectAsStateWithLifecycle()
+    val pinnedMiniBvid by container.activePlayback.pinnedMiniBvid.collectAsStateWithLifecycle()
+
     // 托管于 SmdafNavHost 之上，避免路由切换时重建 HazeState 或重置上下栏折叠态
     val rootHazeState = rememberHazeState()
     val feedChromeState = remember { FeedChromeState() }
@@ -99,6 +102,12 @@ fun SmdafApp(container: AppContainer) {
 
     LaunchedEffect(settingsState.settings.backgroundPlayback) {
         container.activePlayback.setBackgroundPlayback(settingsState.settings.backgroundPlayback)
+    }
+    LaunchedEffect(settingsState.settings.playerVolume) {
+        container.activePlayback.setPlayerVolume(settingsState.settings.playerVolume)
+    }
+    LaunchedEffect(settingsState.settings.volumeEqualizerEnabled) {
+        container.activePlayback.setVolumeEqualizerEnabled(settingsState.settings.volumeEqualizerEnabled)
     }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -125,22 +134,35 @@ fun SmdafApp(container: AppContainer) {
         onDispose { lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(current, settingsState.settings.miniPlayerOnExit) {
+    LaunchedEffect(current, settingsState.settings.miniPlayerOnExit, pinnedMiniBvid) {
         if (previousRoute.tab == null && current.tab != null) {
             feedChromeState.revealBottomBarFromReturn()
         }
         previousRoute = current
         if (current == AppRoute.Settings) settingsViewModel.refreshAccount()
-        if (current !is AppRoute.Video) {
-            val playback = container.activePlayback
+        val playback = container.activePlayback
+        if (current is AppRoute.Video) {
+            if (pinnedMiniBvid == current.bvid) {
+                playback.unpinMiniPlayer()
+            }
+        } else {
+            val activeBvid = playback.snapshot.value.bvid
             val keepMini = shouldKeepMiniPlayerOnExit(
                 settingsState.settings.miniPlayerOnExit,
-                playback.canShowMini(playback.snapshot.value.bvid),
+                playback.canShowMini(activeBvid),
             )
             when {
                 current == AppRoute.Login || current == AppRoute.Settings -> playback.pauseForCover()
-                !keepMini && routes.any { it is AppRoute.Video } -> playback.pauseForCover()
-                !keepMini -> playback.stopAndClear()
+                keepMini -> {
+                    if (pinnedMiniBvid == null && activeBvid.isNotBlank()) {
+                        playback.pinMiniPlayer(activeBvid)
+                    }
+                }
+                routes.any { it is AppRoute.Video } -> playback.pauseForCover()
+                else -> playback.stopAndClear()
+            }
+            if (routes.none { it is AppRoute.Video } && playback.pinnedMiniBvid.value == null && current.tab != null) {
+                container.playbackQueue.clearSessionTrail()
             }
         }
     }
@@ -151,15 +173,50 @@ fun SmdafApp(container: AppContainer) {
             navigator = navigator,
             miniEnabled = settingsState.settings.miniPlayerOnExit,
             canShowMini = container.activePlayback::canShowMini,
+            pinnedMiniBvid = container.activePlayback.pinnedMiniBvid.value,
+            onPinMini = { bvid -> container.activePlayback.pinMiniPlayer(bvid) },
             freezeAndStop = container.activePlayback::freezeAndStop,
         )
+    }
+
+    val openVideoTracked: (String, String) -> Unit = { bvid, coverUrl ->
+        val prevRoute = navigator.current as? AppRoute.Video
+        val hasUnderlyingVideoOrMini = routes.any { it is AppRoute.Video } ||
+            container.activePlayback.pinnedMiniBvid.value != null
+        navigator.openVideo(bvid, coverUrl)
+        val opened = navigator.current as? AppRoute.Video
+        if (opened != null && opened.bvid == bvid) {
+            container.playbackQueue.recordVideoOpen(
+                item = PlaylistItem(
+                    bvid = opened.bvid,
+                    title = opened.transitionSeed.title,
+                    creatorName = opened.transitionSeed.creatorName,
+                    creatorId = opened.transitionSeed.creatorId,
+                    coverUrl = opened.initialCoverUrl,
+                    publishedAtEpochSeconds = opened.transitionSeed.publishedAtEpochSeconds,
+                ),
+                fromVideo = prevRoute != null,
+                preserveSessionTrail = hasUnderlyingVideoOrMini,
+            )
+        }
     }
 
     val openPlaylistWithAutoPlay: (PlaybackPlaylist, Int, Boolean) -> Unit = { playlist, startIndex, autoPlay ->
         val picked = container.playbackQueue.startPlaylist(playlist, startIndex = startIndex)
         if (picked != null) {
             if (navigator.current is AppRoute.Video) {
-                navigator.replaceTopVideo(picked.bvid, picked.coverUrl, autoPlay = autoPlay)
+                navigator.replaceTopVideo(
+                    bvid = picked.bvid,
+                    coverUrl = picked.coverUrl,
+                    autoPlay = autoPlay,
+                    transitionSeed = VideoTransitionSeed(
+                        title = picked.title,
+                        creatorName = picked.creatorName,
+                        creatorId = picked.creatorId,
+                        publishedAtEpochSeconds = picked.publishedAtEpochSeconds,
+                        skipExpandAnimation = true,
+                    ),
+                )
             } else {
                 navigator.openVideo(picked.bvid, picked.coverUrl, autoPlay = autoPlay)
             }
@@ -169,18 +226,22 @@ fun SmdafApp(container: AppContainer) {
         openPlaylistWithAutoPlay(playlist, startIndex, settingsState.settings.autoPlayOnOpen)
     }
 
+    val hasActivePinnedMini = pinnedMiniBvid != null &&
+        container.activePlayback.canShowMini(pinnedMiniBvid!!)
     val showFloatingMiniPlayer = settingsState.settings.miniPlayerOnExit &&
-        current !is AppRoute.Video &&
         current != AppRoute.Login &&
-        current != AppRoute.Settings
+        current != AppRoute.Settings &&
+        (current !is AppRoute.Video || (hasActivePinnedMini && current.bvid != pinnedMiniBvid))
 
     val exiting = videoExit?.takeIf { it.parents == routes }
     val displayStack = videoExit?.displayStack(routes) ?: routes
-    val dockingVisit = exiting?.takeIf { it.target.toMiniPlayer && container.activePlayback.canShowMini(it.route.bvid) }?.route?.visit
+    val dockingVisit = exiting?.takeIf {
+        it.target.toMiniPlayer && container.activePlayback.canShowMini(it.route.bvid)
+    }?.route?.visit
     val surfaceOwner = when {
-        current is AppRoute.Video -> current.visit
         dockingVisit != null && showFloatingMiniPlayer -> dockingVisit
         showFloatingMiniPlayer -> null
+        current is AppRoute.Video -> current.visit
         else -> (routes.lastOrNull { it is AppRoute.Video } as? AppRoute.Video)?.visit
     }
 
@@ -208,8 +269,9 @@ fun SmdafApp(container: AppContainer) {
                             onDispose { if (videoExit?.route == route) videoExit = null }
                         }
                         val closing = exiting?.takeIf { it.route == route }
-                        val openAutoPlay = remember(route) {
-                            route.autoPlay ?: settingsState.settings.autoPlayOnOpen
+                        val blockedByMini = hasActivePinnedMini && pinnedMiniBvid != route.bvid
+                        val openAutoPlay = remember(route, blockedByMini) {
+                            if (blockedByMini) false else (route.autoPlay ?: settingsState.settings.autoPlayOnOpen)
                         }
                         VideoEntry(
                             viewModel = viewModel { pages.video(route.bvid) },
@@ -219,6 +281,10 @@ fun SmdafApp(container: AppContainer) {
                             initialCoverUrl = route.initialCoverUrl,
                             autoPlay = openAutoPlay,
                             ownsDisplay = route.visit == surfaceOwner,
+                            blockedByMiniPlayer = blockedByMini,
+                            onRequestManualTakeover = {
+                                container.activePlayback.dismissMiniPlayer()
+                            },
                             exitFrame = closing?.frame,
                             closeTarget = closing?.target,
                             onFolded = { if (videoExit?.route == route) videoExit = null },
@@ -231,7 +297,7 @@ fun SmdafApp(container: AppContainer) {
                             },
                             onOpenSettings = { navigator.push(AppRoute.Settings) },
                             onLogin = navigator::openLogin,
-                            onOpenVideo = navigator::openVideo,
+                            onOpenVideo = openVideoTracked,
                             onSwitchVideo = { bvid, coverUrl, autoPlay ->
                                 navigator.replaceTopVideo(bvid, coverUrl, autoPlay = autoPlay)
                             },
@@ -241,14 +307,14 @@ fun SmdafApp(container: AppContainer) {
                     is AppRoute.Author -> AuthorEntry(
                         viewModel = viewModel { pages.author(route) },
                         onBack = { navigator.back() },
-                        onOpenVideo = navigator::openVideo,
+                        onOpenVideo = openVideoTracked,
                         onOpenPlaylist = openPlaylist,
                         onLogin = navigator::openLogin,
                     )
                     AppRoute.RecommendLab -> RecommendLabEntry(
                         viewModel = viewModel { pages.recommendLab() },
                         onBack = { navigator.back() },
-                        onOpenVideo = navigator::openVideo,
+                        onOpenVideo = openVideoTracked,
                         onOpenPlaylist = openPlaylist,
                     )
                     AppRoute.Login -> {
@@ -279,7 +345,7 @@ fun SmdafApp(container: AppContainer) {
                         query = route.query,
                         onBack = { navigator.back() },
                         onUpdateQueryRoute = navigator::openSearchResults,
-                        onOpenVideo = navigator::openVideo,
+                        onOpenVideo = openVideoTracked,
                         onOpenAuthor = { mid, name, avatar ->
                             navigator.openAuthor(mid, name, avatar)
                         },
@@ -294,6 +360,7 @@ fun SmdafApp(container: AppContainer) {
                         rootOwner = rootOwner,
                         homeViewModel = homeViewModel,
                         settingsViewModel = settingsViewModel,
+                        onOpenVideo = openVideoTracked,
                     )
                 }
             }
@@ -303,6 +370,7 @@ fun SmdafApp(container: AppContainer) {
                 visible = showFloatingMiniPlayer && dockingVisit == null,
                 bottomBarVisible = current.tab != null && feedChromeState.bottomBarVisible,
                 onExpand = { snap, rect ->
+                    container.activePlayback.unpinMiniPlayer()
                     navigator.prepareVideoTransition(
                         bvid = snap.bvid,
                         seed = VideoTransitionSeed(
@@ -354,6 +422,7 @@ private fun RootContent(
     rootOwner: ViewModelStoreOwner,
     homeViewModel: HomeViewModel,
     settingsViewModel: SettingsViewModel,
+    onOpenVideo: (String, String) -> Unit,
 ) {
     val openSettings = {
         settingsViewModel.refreshAccount()
@@ -374,7 +443,7 @@ private fun RootContent(
                     viewModel = homeViewModel,
                     contentPadding = rootContentPadding,
                     chromeState = chromeState,
-                    onOpenVideo = navigator::openVideo,
+                    onOpenVideo = onOpenVideo,
                     onOpenAuthor = { mid, name, avatar ->
                         navigator.openAuthor(mid, name, avatar)
                     },
@@ -404,7 +473,7 @@ private fun RootContent(
                     contentPadding = rootContentPadding,
                     onOpenSearchResults = navigator::openSearchResults,
                     onOpenRecommendLab = navigator::openRecommendLab,
-                    onOpenVideo = navigator::openVideo,
+                    onOpenVideo = onOpenVideo,
                     onOpenAuthor = { mid, name, avatar ->
                         navigator.openAuthor(mid, name, avatar)
                     },
@@ -428,7 +497,7 @@ private fun RootContent(
                     onOpenPage = { navigator.push(AppRoute.LibraryPage(it)) },
                     onBack = { navigator.back() },
                     contentPadding = rootContentPadding,
-                    onOpenVideo = navigator::openVideo,
+                    onOpenVideo = onOpenVideo,
                     onOpenAuthor = navigator::openAuthor,
                     onLogin = navigator::openLogin,
                     onSettings = openSettings,

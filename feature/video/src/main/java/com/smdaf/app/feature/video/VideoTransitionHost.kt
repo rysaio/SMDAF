@@ -22,6 +22,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -45,8 +46,9 @@ import com.smdaf.app.feature.video.player.computeDefaultMiniPlayerRect
 import com.smdaf.app.navigation.VideoLaunchRect
 import com.smdaf.app.ui.components.ROOT_BOTTOM_BAR_HEIGHT
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
-internal const val VIDEO_EXPAND_DURATION_MS = 460
+internal const val VIDEO_EXPAND_DURATION_MS = 400
 internal const val VIDEO_CLOSE_DURATION_MS = 420
 internal const val EXPAND_TOUCH_RELEASE_PROGRESS = 0.72f
 internal const val CLOSE_TOUCH_RELEASE_PROGRESS = 0.54f
@@ -111,7 +113,7 @@ internal data class VideoOverlayFrame(
  * 展开过渡逐帧几何：
  * - 独立视频画布从外部横版封面位置（或小窗位置）平滑移动至顶部播放位；
  * - 下方详情区紧贴移动中的视频下沿向下展开（GPU 裁切、零 LazyColumn 重测）；
- * - 展开后程（`progress > 0.45f`）上方背景底同步向上合拢填充屏幕顶区。
+ * - 顶部状态栏边框保持纯黑不延伸、无渐变动画，底层背景随展开进度柔和渐消。
  */
 internal fun computeVideoExpandFrame(
     progress: Float,
@@ -149,11 +151,6 @@ internal fun computeVideoExpandFrame(
         ((p - 0.15f) / 0.55f).coerceIn(0f, 1f)
     }
 
-    // 展开后程在视频画布上方同步展开顶部背景底，填充封面初始位置上方的屏幕空间
-    val topBackdropStage = ((p - 0.42f) / 0.58f).coerceIn(0f, 1f)
-    val topBackdropBottom = videoTop.coerceAtLeast(statusBarPx)
-    val topBackdropTop = lerp(topBackdropBottom, 0f, topBackdropStage)
-
     return VideoOverlayFrame(
         videoLeftPx = videoLeft,
         videoTopPx = videoTop,
@@ -164,10 +161,10 @@ internal fun computeVideoExpandFrame(
         detailTopPx = videoBottom,
         detailVisibleHeightPx = detailVisible,
         detailAlpha = detailAlpha,
-        topBackdropTopPx = topBackdropTop,
-        topBackdropBottomPx = topBackdropBottom,
-        topBackdropAlpha = topBackdropStage,
-        veilAlpha = (p * 0.22f).coerceIn(0f, 0.22f),
+        topBackdropTopPx = 0f,
+        topBackdropBottomPx = statusBarPx,
+        topBackdropAlpha = 1f,
+        veilAlpha = (p * 0.72f).coerceIn(0f, 0.72f),
     )
 }
 
@@ -251,11 +248,12 @@ internal fun VideoTransitionHost(
     bvid: String,
     launchRect: VideoLaunchRect,
     isFromMiniPlayer: Boolean,
+    skipExpandAnimation: Boolean = false,
     fullscreen: Boolean,
     bottomBarRestoredVisible: Boolean,
     onClosingStart: (keepMiniPlayer: Boolean) -> Unit,
     onCloseComplete: (keepMiniPlayer: Boolean) -> Unit,
-    videoCanvas: @Composable (Modifier, Boolean) -> Unit,
+    videoCanvas: @Composable (Modifier, Boolean, Boolean) -> Unit,
     detailContent: @Composable (Modifier) -> Unit,
     contentController: @Composable (VideoOverlayController) -> Unit,
 ) {
@@ -272,7 +270,7 @@ internal fun VideoTransitionHost(
     val miniMinWidthPx = with(density) { 176.dp.toPx() }
     val miniMaxWidthPx = with(density) { 228.dp.toPx() }
 
-    var hasExpandedOnce by rememberSaveable(bvid) { mutableStateOf(false) }
+    var hasExpandedOnce by rememberSaveable(bvid) { mutableStateOf(skipExpandAnimation) }
     val progress = remember(bvid) { Animatable(if (hasExpandedOnce) 1f else 0f) }
     var phase by remember(bvid) {
         mutableStateOf(if (hasExpandedOnce) VideoOverlayPhase.SETTLED else VideoOverlayPhase.EXPANDING)
@@ -317,13 +315,19 @@ internal fun VideoTransitionHost(
     contentController(controller)
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val veilColor = if (isDark) Color(0xFF2E2F34) else Color(0xFFEAECEF)
+    val closeVeilColor = if (isDark) Color(0xFF2E2F34) else Color(0xFFEAECEF)
     val backgroundColor = MaterialTheme.colorScheme.background
-    val currentProgress = progress.value
-    val touchMode = if (fullscreen) {
-        VideoOverlayTouchMode.INTERACTIVE
-    } else {
-        resolveVideoOverlayTouchMode(phase = phase, progress = currentProgress)
+    val veilColor = if (phase == VideoOverlayPhase.EXPANDING) backgroundColor else closeVeilColor
+    val revealReady = phase != VideoOverlayPhase.EXPANDING || isFromMiniPlayer
+    // 仅在跨过触控释放阈值时触发一次重组，避免动画每帧在 Composition 阶段读取 progress.value
+    val touchMode by remember(fullscreen, phase, progress) {
+        derivedStateOf {
+            if (fullscreen) {
+                VideoOverlayTouchMode.INTERACTIVE
+            } else {
+                resolveVideoOverlayTouchMode(phase = phase, progress = progress.value)
+            }
+        }
     }
 
     val touchModifier = when (touchMode) {
@@ -360,33 +364,33 @@ internal fun VideoTransitionHost(
                     .fillMaxSize()
                     .background(Color.Black),
             ) {
-                videoCanvas(Modifier.fillMaxSize(), false)
+                videoCanvas(Modifier.fillMaxSize(), false, true)
             }
             return@BoxWithConstraints
         }
 
         val bottomOffsetPx = navBottomPx + if (bottomBarRestoredVisible) bottomBarPx else 0f
-        val targetMiniRect = computeDefaultMiniPlayerRect(
-            screenWidthPx = screenWidthPx,
-            screenHeightPx = screenHeightPx,
-            statusBarPx = statusBarPx,
-            bottomOffsetPx = bottomOffsetPx,
-            marginPx = miniMarginPx,
-            minWidthPx = miniMinWidthPx,
-            maxWidthPx = miniMaxWidthPx,
-        )
-
-        val frame = when (phase) {
-            VideoOverlayPhase.EXPANDING -> computeVideoExpandFrame(
-                progress = currentProgress,
-                launchRect = launchRect,
-                isFromMiniPlayer = isFromMiniPlayer,
+        val targetMiniRect = remember(
+            screenWidthPx,
+            screenHeightPx,
+            statusBarPx,
+            bottomOffsetPx,
+            miniMarginPx,
+            miniMinWidthPx,
+            miniMaxWidthPx,
+        ) {
+            computeDefaultMiniPlayerRect(
                 screenWidthPx = screenWidthPx,
                 screenHeightPx = screenHeightPx,
                 statusBarPx = statusBarPx,
-                playerHeightPx = playerHeightPx,
+                bottomOffsetPx = bottomOffsetPx,
+                marginPx = miniMarginPx,
+                minWidthPx = miniMinWidthPx,
+                maxWidthPx = miniMaxWidthPx,
             )
-            VideoOverlayPhase.SETTLED -> VideoOverlayFrame(
+        }
+        val settledFrame = remember(screenWidthPx, screenHeightPx, statusBarPx, playerHeightPx) {
+            VideoOverlayFrame(
                 videoLeftPx = 0f,
                 videoTopPx = statusBarPx,
                 videoWidthPx = screenWidthPx,
@@ -401,96 +405,111 @@ internal fun VideoTransitionHost(
                 topBackdropAlpha = 1f,
                 veilAlpha = 0f,
             )
-            VideoOverlayPhase.CLOSING -> computeVideoCloseFrame(
-                progress = currentProgress,
-                screenWidthPx = screenWidthPx,
-                screenHeightPx = screenHeightPx,
-                statusBarPx = statusBarPx,
-                playerHeightPx = playerHeightPx,
-                targetMiniRect = targetMiniRect,
-                keepMiniPlayer = closingKeepMiniPlayer,
-            )
+        }
+        val cornerShapeCache = remember { HashMap<Int, RoundedCornerShape>() }
+
+        // 将每帧几何计算延迟至 Draw / Layer 阶段执行，过渡期间零整树重组
+        val resolveFrame: () -> VideoOverlayFrame = {
+            when (phase) {
+                VideoOverlayPhase.EXPANDING -> computeVideoExpandFrame(
+                    progress = progress.value,
+                    launchRect = launchRect,
+                    isFromMiniPlayer = isFromMiniPlayer,
+                    screenWidthPx = screenWidthPx,
+                    screenHeightPx = screenHeightPx,
+                    statusBarPx = statusBarPx,
+                    playerHeightPx = playerHeightPx,
+                )
+                VideoOverlayPhase.SETTLED -> settledFrame
+                VideoOverlayPhase.CLOSING -> computeVideoCloseFrame(
+                    progress = progress.value,
+                    screenWidthPx = screenWidthPx,
+                    screenHeightPx = screenHeightPx,
+                    statusBarPx = statusBarPx,
+                    playerHeightPx = playerHeightPx,
+                    targetMiniRect = targetMiniRect,
+                    keepMiniPlayer = closingKeepMiniPlayer,
+                )
+            }
         }
 
-        // 1. 浅色背景柔幕（关闭时透出浅色底幕，让存活于底层的上级页面迅速淡入）
-        if (frame.veilAlpha > 0.002f) {
+        // 1. 过渡背景渐消层（展开期随进度柔和渐消底层，落定后卸载零过度绘制）
+        if (phase != VideoOverlayPhase.SETTLED) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = frame.veilAlpha }
+                    .graphicsLayer { alpha = resolveFrame().veilAlpha }
                     .background(veilColor),
             )
         }
 
-        // 2. 视频上方状态栏/顶区背景底（纯 GPU 裁切，展开后程从视频画布顶边向上铺满，关闭时原地快速淡出）
-        if (frame.topBackdropAlpha > 0.002f && frame.topBackdropBottomPx - frame.topBackdropTopPx > 0.5f) {
+        // 2. 顶部状态栏纯黑边框（展开与稳态直接保持纯黑无渐变动画，关闭时随详情淡出）
+        if (statusBarPx > 0.5f) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = frame.topBackdropAlpha
-                    }
-                    .drawWithContent {
-                        clipRect(
-                            top = frame.topBackdropTopPx.coerceAtLeast(0f),
-                            bottom = frame.topBackdropBottomPx.coerceAtLeast(0f),
-                        ) {
-                            this@drawWithContent.drawContent()
-                        }
-                    }
+                    .width(maxWidth)
+                    .height(with(density) { statusBarPx.toDp() })
+                    .graphicsLayer { alpha = resolveFrame().topBackdropAlpha }
                     .background(Color.Black),
             )
         }
 
-        // 3. 下方详情区（固定最终高度测量一次，展开仅 GPU 位移 + 底边裁切，关闭仅快速淡出）
-        if (frame.detailAlpha > 0.002f) {
-            Box(
-                modifier = Modifier
-                    .width(maxWidth)
-                    .height(detailHeightDp)
-                    .graphicsLayer {
-                        translationY = frame.detailTopPx
-                        alpha = frame.detailAlpha
-                    }
-                    .drawWithContent {
-                        if (phase == VideoOverlayPhase.EXPANDING) {
-                            clipRect(bottom = frame.detailVisibleHeightPx.coerceAtLeast(0f)) {
-                                this@drawWithContent.drawContent()
-                            }
-                        } else {
+        // 3. 下方详情区（全程常驻挂载，固定最终高度测量一次，消除展开第 1 帧突变挂载卡顿；纯 GPU 位移 + 底边裁切）
+        Box(
+            modifier = Modifier
+                .width(maxWidth)
+                .height(detailHeightDp)
+                .graphicsLayer {
+                    val frame = resolveFrame()
+                    translationY = frame.detailTopPx
+                    alpha = frame.detailAlpha
+                }
+                .drawWithContent {
+                    val frame = resolveFrame()
+                    if (frame.detailAlpha <= 0.002f) return@drawWithContent
+                    if (phase == VideoOverlayPhase.EXPANDING) {
+                        clipRect(bottom = frame.detailVisibleHeightPx.coerceAtLeast(0f)) {
                             this@drawWithContent.drawContent()
                         }
+                    } else {
+                        this@drawWithContent.drawContent()
                     }
-                    .background(backgroundColor),
-            ) {
-                detailContent(Modifier.fillMaxSize())
-            }
+                }
+                .background(backgroundColor),
+        ) {
+            detailContent(Modifier.fillMaxSize())
         }
 
-        // 4. 独立视频画布（固定目标尺寸测量，纯 GPU 缩放平移 + 视觉等比圆角裁切）
-        val scaleXFactor = (frame.videoWidthPx / screenWidthPx).coerceAtLeast(0.01f)
-        val scaleYFactor = (frame.videoHeightPx / playerHeightPx).coerceAtLeast(0.01f)
-        val compensatedCornerDp = if (frame.videoCornerRadiusDp > 0f) {
-            (frame.videoCornerRadiusDp / minOf(scaleXFactor, scaleYFactor)).dp
-        } else {
-            0.dp
-        }
+        // 4. 独立视频画布（固定目标尺寸测量，纯 GPU 缩放平移 + 缓存化等比圆角裁切）
         Box(
             modifier = Modifier
                 .width(maxWidth)
                 .height(normalPlayerHeightDp)
                 .graphicsLayer {
+                    val frame = resolveFrame()
+                    val scaleXFactor = (frame.videoWidthPx / screenWidthPx).coerceAtLeast(0.01f)
+                    val scaleYFactor = (frame.videoHeightPx / playerHeightPx).coerceAtLeast(0.01f)
+                    val compensatedCornerDp = if (frame.videoCornerRadiusDp > 0f) {
+                        frame.videoCornerRadiusDp / minOf(scaleXFactor, scaleYFactor)
+                    } else {
+                        0f
+                    }
                     transformOrigin = TransformOrigin(0f, 0f)
                     translationX = frame.videoLeftPx
                     translationY = frame.videoTopPx
                     scaleX = scaleXFactor
                     scaleY = scaleYFactor
                     alpha = frame.videoAlpha
-                    shape = if (compensatedCornerDp > 0.dp) RoundedCornerShape(compensatedCornerDp) else RectangleShape
+                    shape = if (compensatedCornerDp > 0.25f) {
+                        val halfDpBucket = (compensatedCornerDp * 2f).roundToInt().coerceAtLeast(1)
+                        cornerShapeCache.getOrPut(halfDpBucket) { RoundedCornerShape((halfDpBucket / 2f).dp) }
+                    } else {
+                        RectangleShape
+                    }
                     clip = true
                 },
         ) {
-            videoCanvas(Modifier.fillMaxSize(), phase == VideoOverlayPhase.CLOSING)
+            videoCanvas(Modifier.fillMaxSize(), phase == VideoOverlayPhase.CLOSING, revealReady)
         }
     }
 }

@@ -14,6 +14,7 @@ import com.smdaf.app.data.comments.DiscussionService
 import com.smdaf.app.data.feed.CreatorGroupStore
 import com.smdaf.app.data.feed.FollowingRepository
 import com.smdaf.app.data.feed.RoomCreatorGroupStore
+import com.smdaf.app.data.feed.RoomFollowingSnapshotStore
 import com.smdaf.app.data.library.LibraryStore
 import com.smdaf.app.data.local.LegacyLibraryMigrator
 import com.smdaf.app.data.local.RoomLibraryLocalDataSource
@@ -25,6 +26,7 @@ import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.video.continuePlaybackQueue
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.PlaybackRuntime
+import com.smdaf.app.feature.video.player.playerTime
 import com.smdaf.app.feature.video.toLibraryVideo
 import com.smdaf.app.navigation.AppRoute
 import java.util.concurrent.TimeUnit
@@ -93,7 +95,10 @@ class AppContainer(context: Context) {
         cdnOptimizer = playbackRuntime.cdnOptimizer,
         onPrepareCache = playbackRuntime.mediaCache::ensureReady,
     )
-    val following = FollowingRepository(bilibiliApi)
+    val following = FollowingRepository(
+        api = bilibiliApi,
+        snapshotStore = RoomFollowingSnapshotStore(pageStateSnapshotDao, json),
+    )
     val creatorGroups: CreatorGroupStore = RoomCreatorGroupStore(database)
     val authors = AuthorRepository(bilibiliApi)
     val playbackQueue = PlaybackQueueStore()
@@ -109,6 +114,19 @@ class AppContainer(context: Context) {
             detail to source
         },
         onVideoEnded = ::onVideoEnded,
+        onVideoStarted = { snap ->
+            playbackQueue.recordVideoPlayed(
+                PlaylistItem(
+                    bvid = snap.bvid,
+                    title = snap.title,
+                    creatorName = snap.creatorName,
+                    creatorId = snap.creatorId,
+                    coverUrl = snap.coverUrl,
+                    durationText = if (snap.durationMs > 0L) playerTime(snap.durationMs) else "",
+                    publishedAtEpochSeconds = snap.publishedAtEpochSeconds,
+                ),
+            )
+        },
     )
     val recommendPrefs = PreferenceProfileStore(context, json)
     val recommendations = RecommendationRepository(
@@ -127,8 +145,8 @@ class AppContainer(context: Context) {
     }
 
     /**
-     * 清理当前 B 站登录会话与网络/推荐内存缓存；保留本机 Room 片库（历史/收藏/点赞/搜索）、
-     * 应用设置以及播放进度数据。未来接入账号级页面快照时可在此异步清理 `page_state_snapshots`。
+     * 清理当前 B 站登录会话、网络/推荐内存缓存及账号级关注流持久化快照；
+     * 保留本机 Room 片库（历史/收藏/点赞/搜索）、应用设置以及播放进度数据。
      */
     fun clearBilibiliSession() {
         cookieManager.removeAllCookies(null)
@@ -136,6 +154,7 @@ class AppContainer(context: Context) {
         bilibiliApi.clearSessionHints()
         playbackResolver.clearCache()
         following.clear()
+        playbackScope.launch { following.clearPersistedCache() }
         authors.clear()
         playbackQueue.clear()
         activePlayback.stopAndClear()

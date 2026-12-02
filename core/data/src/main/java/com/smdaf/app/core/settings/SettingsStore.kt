@@ -30,6 +30,8 @@ class SettingsStore(private val context: Context) {
             playerSingleLoop = values[PLAYER_SINGLE_LOOP] ?: false,
             autoPlayPlaylistSwitch = values[AUTO_PLAY_PLAYLIST_SWITCH] ?: true,
             playerAspectMode = parseAspectMode(values[PLAYER_ASPECT_MODE]),
+            playerVolume = values[PLAYER_VOLUME]?.toFloatOrNull()?.coerceIn(0f, 1f) ?: 1f,
+            volumeEqualizerEnabled = values[VOLUME_EQUALIZER_ENABLED] ?: false,
         )
     }
 
@@ -96,6 +98,18 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setPlayerVolume(volume: Float) {
+        context.settingsDataStore.edit {
+            it[PLAYER_VOLUME] = volume.coerceIn(0f, 1f).toString()
+        }
+    }
+
+    suspend fun setVolumeEqualizerEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[VOLUME_EQUALIZER_ENABLED] = enabled
+        }
+    }
+
     private fun parseAspectMode(raw: String?): PlayerAspectMode =
         PlayerAspectMode.entries.firstOrNull { it.name == raw } ?: PlayerAspectMode.FIT
 
@@ -113,6 +127,8 @@ class SettingsStore(private val context: Context) {
         private val PLAYER_SINGLE_LOOP = booleanPreferencesKey("player_single_loop")
         private val AUTO_PLAY_PLAYLIST_SWITCH = booleanPreferencesKey("auto_play_playlist_switch")
         private val PLAYER_ASPECT_MODE = stringPreferencesKey("player_aspect_mode")
+        private val PLAYER_VOLUME = stringPreferencesKey("player_volume")
+        private val VOLUME_EQUALIZER_ENABLED = booleanPreferencesKey("volume_equalizer_enabled")
     }
 }
 

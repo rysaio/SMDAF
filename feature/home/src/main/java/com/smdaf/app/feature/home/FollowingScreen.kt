@@ -41,7 +41,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -59,6 +58,7 @@ import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SmdafVerticalFeedList
 import com.smdaf.app.ui.components.YouTubeVideoCard
 import com.smdaf.app.ui.components.YouTubeVideoCardSkeleton
+import com.smdaf.app.ui.components.youTubeVideoCardContainerColor
 import com.smdaf.app.ui.components.rememberFeedChromeNestedScroll
 import com.smdaf.app.ui.components.rememberFeedListState
 import com.smdaf.app.ui.components.shouldCollapseTopBar
@@ -71,6 +71,8 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 
 internal const val UNSELECTED_AUTHOR_ALPHA = 0.95f
+internal const val FOLLOWING_LOAD_MORE_REMAINING_THRESHOLD = 12
+internal const val FOLLOWING_LOAD_MORE_MIN_VISIBLE_INDEX = 29
 
 /**
  * 判定点击顶部头像切换关注页标签时的水平轻滑方向：
@@ -104,7 +106,7 @@ fun FollowingScreen(
         state = state,
         contentPadding = contentPadding,
         chromeState = chromeState,
-        onRefresh = viewModel::refresh,
+        onRefresh = { viewModel.refresh(forceRefresh = true) },
         onRefreshAuthor = viewModel::refreshAuthor,
         onRefreshCurrentSection = viewModel::refreshCurrentSection,
         onSelectAuthor = viewModel::selectAuthor,
@@ -574,8 +576,7 @@ private fun AuthorVideosPage(
         },
     )
 
-    val colors = MaterialTheme.colorScheme
-    val titleBackground = lerp(colors.background, colors.surface, 0.45f)
+    val titleBackground = youTubeVideoCardContainerColor()
     val isSingleAuthor = section.kind == FollowingTabKind.AUTHOR
     val awaitingInitialFetch = isSingleAuthor &&
         section.mid > 0L &&
@@ -613,7 +614,8 @@ private fun AuthorVideosPage(
         onRefresh = onRefresh,
         refreshIndicatorTopPadding = refreshIndicatorTopPadding,
         loadMoreEnabled = canLoadMore,
-        loadMoreBuffer = FEED_COVERS_AHEAD + 2,
+        loadMoreBuffer = FOLLOWING_LOAD_MORE_REMAINING_THRESHOLD,
+        loadMoreMinVisibleIndex = FOLLOWING_LOAD_MORE_MIN_VISIBLE_INDEX,
         onLoadMore = triggerLoadMore,
         blockHorizontalDragClick = true,
         flingBehavior = rememberFollowingFling(),

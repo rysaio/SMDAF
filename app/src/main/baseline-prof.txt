@@ -1,0 +1,31 @@
+# Cold startup and app shell
+Lcom/smdaf/app/SmdafApplication;
+HSPLcom/smdaf/app/SmdafApplication;->**(**)**
+Lcom/smdaf/app/MainActivity;
+HSPLcom/smdaf/app/MainActivity;->**(**)**
+Lcom/smdaf/app/SmdafAppKt;
+HSPLcom/smdaf/app/SmdafAppKt;->**(**)**
+Lcom/smdaf/app/di/**;
+HSPLcom/smdaf/app/di/**;->**(**)**
+
+# Navigation & core UI / feed scrolling / translucent bars
+Lcom/smdaf/app/navigation/**;
+HSPLcom/smdaf/app/navigation/**;->**(**)**
+Lcom/smdaf/app/ui/**;
+HSPLcom/smdaf/app/ui/**;->**(**)**
+
+# Home following feed & top strip animations
+Lcom/smdaf/app/feature/home/**;
+HSPLcom/smdaf/app/feature/home/**;->**(**)**
+Lcom/smdaf/app/data/feed/**;
+HSPLcom/smdaf/app/data/feed/**;->**(**)**
+
+# Video transition & miniplayer hot path
+Lcom/smdaf/app/feature/video/VideoTransitionHostKt;
+HSPLcom/smdaf/app/feature/video/VideoTransitionHostKt;->**(**)**
+Lcom/smdaf/app/feature/video/player/**;
+HSPLcom/smdaf/app/feature/video/player/**;->**(**)**
+
+# Haze backdrop blur rendering hot path
+Ldev/chrisbanes/haze/**;
+HSPLdev/chrisbanes/haze/**;->**(**)**

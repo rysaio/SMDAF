@@ -53,17 +53,23 @@ fun rememberFeedListState(): LazyListState {
 }
 
 /**
- * 判定竖向列表是否达到触底续载阈值。
+ * 判定竖向列表是否达到触底续载阈值：
+ * - 距列表末尾剩余条目不超过 `buffer`；
+ * - 且已向下浏览至少到 `minLastVisibleIndex`（或列表较短且已滚动至末项），避免首屏刚打开零滚动就提前打第二页。
  */
 internal fun shouldTriggerFeedLoadMore(
     lastVisibleIndex: Int,
     totalItemsCount: Int,
     buffer: Int = 4,
     enabled: Boolean = true,
+    minLastVisibleIndex: Int = 0,
 ): Boolean {
     if (!enabled || totalItemsCount <= 0 || lastVisibleIndex < 0) return false
     val safeBuffer = buffer.coerceAtLeast(1)
-    return lastVisibleIndex >= totalItemsCount - safeBuffer
+    val nearTail = lastVisibleIndex >= totalItemsCount - safeBuffer
+    if (!nearTail) return false
+    val safeMinIndex = minLastVisibleIndex.coerceAtLeast(0)
+    return lastVisibleIndex >= safeMinIndex || lastVisibleIndex >= totalItemsCount - 1
 }
 
 /**
@@ -84,6 +90,7 @@ fun SmdafVerticalFeedList(
     refreshIndicatorTopPadding: Dp = 0.dp,
     loadMoreEnabled: Boolean = false,
     loadMoreBuffer: Int = 4,
+    loadMoreMinVisibleIndex: Int = 0,
     onLoadMore: (() -> Unit)? = null,
     blockHorizontalDragClick: Boolean = false,
     flingBehavior: FlingBehavior = ScrollableDefaults.flingBehavior(),
@@ -98,19 +105,21 @@ fun SmdafVerticalFeedList(
     if (onLoadMore != null) {
         val latestOnLoadMore by rememberUpdatedState(onLoadMore)
         val latestLoadMoreEnabled by rememberUpdatedState(loadMoreEnabled)
-        LaunchedEffect(state, loadMoreBuffer) {
+        LaunchedEffect(state, loadMoreBuffer, loadMoreMinVisibleIndex) {
             snapshotFlow {
                 val info = state.layoutInfo
                 val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-                shouldTriggerFeedLoadMore(
+                val shouldTrigger = shouldTriggerFeedLoadMore(
                     lastVisibleIndex = lastVisible,
                     totalItemsCount = info.totalItemsCount,
                     buffer = loadMoreBuffer,
                     enabled = latestLoadMoreEnabled,
+                    minLastVisibleIndex = loadMoreMinVisibleIndex,
                 )
+                shouldTrigger to info.totalItemsCount
             }
                 .distinctUntilChanged()
-                .filter { it }
+                .filter { (shouldTrigger, _) -> shouldTrigger }
                 .collect { latestOnLoadMore() }
         }
     }

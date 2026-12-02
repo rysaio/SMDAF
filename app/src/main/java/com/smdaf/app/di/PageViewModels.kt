@@ -59,8 +59,15 @@ internal class PageViewModels(private val container: AppContainer) {
                 forceRefresh = true,
             )
         },
-        refreshForUser = { mid -> container.following.refresh(currentUserMid = mid) },
-        refreshWithUserProvider = { provider -> container.following.refresh(userMidProvider = provider) },
+        refreshForUser = { mid -> container.following.refresh(currentUserMid = mid, forceRefresh = true) },
+        refreshWithUserProvider = { provider ->
+            container.following.refresh(userMidProvider = provider, forceRefresh = true)
+        },
+        refreshForUserWithMode = { mid, force ->
+            container.following.refresh(currentUserMid = mid, forceRefresh = force)
+        },
+        restoreFollowingSnapshot = container.following::restoreSnapshot,
+        clearFollowingPersistedCache = container.following::clearPersistedCache,
     )
 
     fun author(route: AppRoute.Author) = AuthorViewModel(
@@ -135,6 +142,8 @@ internal class PageViewModels(private val container: AppContainer) {
         saveAutoPlayPlaylistSwitch = container.settings::setAutoPlayPlaylistSwitch,
         saveAspectMode = container.settings::setPlayerAspectMode,
         saveBackgroundPlayback = container.settings::setBackgroundPlayback,
+        savePlayerVolume = container.settings::setPlayerVolume,
+        saveVolumeEqualizerEnabled = container.settings::setVolumeEqualizerEnabled,
         isLikedFlow = container.library.isLiked(bvid),
         saveLiked = container.library::setLiked,
         favoriteCategoryFlow = container.library.favoriteCategoryOf(bvid),
@@ -151,6 +160,7 @@ internal class PageViewModels(private val container: AppContainer) {
         },
         toggleReverseOrderAction = container.playbackQueue::toggleReverseOrder,
         syncQueueOnOpen = container.playbackQueue::syncStandaloneOpen,
+        updatePlaylistMetadata = container.playbackQueue::updateItemMetadata,
         loadRecommendations = { detail, force ->
             container.recommendations.recommendForVideo(
                 bvid = detail.bvid,

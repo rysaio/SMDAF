@@ -214,7 +214,6 @@ private fun PlayerControlsContent(
     Box(modifier) {
         PlayerGestures(
             controlsVisible = controls.visible,
-            fullscreen = fullscreen,
             enabled = !failed,
             positionMs = playback.positionMs,
             durationMs = playback.durationMs,
@@ -223,7 +222,6 @@ private fun PlayerControlsContent(
             onPlayback = onTogglePlayback,
             onPreview = { controls = controls.copy(seekPositionMs = it) },
             onSeek = onSeek,
-            onFullscreen = onToggleFullscreen,
         )
         AnimatedVisibility(
             visible = controls.visible || failed,

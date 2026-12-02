@@ -47,6 +47,8 @@ data class VideoUiState(
     val autoPlayPlaylistSwitch: Boolean = true,
     val playerAspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
     val backgroundPlayback: Boolean = false,
+    val playerVolume: Float = 1f,
+    val volumeEqualizerEnabled: Boolean = false,
     val commentsVisible: Boolean = false,
     val commentsLoading: Boolean = false,
     val commentsLoaded: Boolean = false,
@@ -82,6 +84,8 @@ class VideoViewModel(
     private val saveAutoPlayPlaylistSwitch: suspend (Boolean) -> Unit = {},
     private val saveAspectMode: suspend (PlayerAspectMode) -> Unit = {},
     private val saveBackgroundPlayback: suspend (Boolean) -> Unit = {},
+    private val savePlayerVolume: suspend (Float) -> Unit = {},
+    private val saveVolumeEqualizerEnabled: suspend (Boolean) -> Unit = {},
     private val isLikedFlow: Flow<Boolean> = emptyFlow(),
     private val saveLiked: suspend (LibraryVideo, Boolean) -> Unit = { _, _ -> },
     private val favoriteCategoryFlow: Flow<String?> = emptyFlow(),
@@ -96,6 +100,7 @@ class VideoViewModel(
     private val startPlaylistAction: (PlaybackPlaylist, Int) -> Unit = { _, _ -> },
     private val toggleReverseOrderAction: () -> Unit = {},
     private val syncQueueOnOpen: (String) -> Unit = {},
+    private val updatePlaylistMetadata: (PlaylistItem) -> Unit = {},
     private val loadRecommendations: (suspend (VideoDetail, Boolean) -> RecommendationBatch)? = null,
     private val loadRecommendationsProgressive: (
         suspend (VideoDetail, Boolean, (RecommendationBatch) -> Unit) -> RecommendationBatch
@@ -194,6 +199,8 @@ class VideoViewModel(
                         autoPlayPlaylistSwitch = settings.autoPlayPlaylistSwitch,
                         playerAspectMode = settings.playerAspectMode,
                         backgroundPlayback = settings.backgroundPlayback,
+                        playerVolume = settings.playerVolume,
+                        volumeEqualizerEnabled = settings.volumeEqualizerEnabled,
                     )
                 }
             }
@@ -217,6 +224,8 @@ class VideoViewModel(
                     autoPlayPlaylistSwitch = current.autoPlayPlaylistSwitch,
                     playerAspectMode = current.playerAspectMode,
                     backgroundPlayback = current.backgroundPlayback,
+                    playerVolume = current.playerVolume,
+                    volumeEqualizerEnabled = current.volumeEqualizerEnabled,
                     activePlaylist = current.activePlaylist,
                 )
             }
@@ -229,6 +238,17 @@ class VideoViewModel(
                 }
             val initialFollow = followStates.value[detail.creatorId] ?: false
             mutableState.update { it.copy(detail = detail, isFollowed = initialFollow) }
+            updatePlaylistMetadata(
+                PlaylistItem(
+                    bvid = detail.bvid,
+                    title = detail.title,
+                    creatorName = detail.creatorName,
+                    creatorId = detail.creatorId,
+                    coverUrl = detail.coverUrl,
+                    durationText = if (detail.durationSeconds > 0) playerTime(detail.durationSeconds * 1000L) else "",
+                    publishedAtEpochSeconds = detail.publishedAtEpochSeconds,
+                ),
+            )
             launch {
                 runCatching { recordHistory(detail.toLibraryVideo(System.currentTimeMillis())) }
             }
@@ -358,6 +378,17 @@ class VideoViewModel(
     fun setBackgroundPlayback(enabled: Boolean) {
         mutableState.update { it.copy(backgroundPlayback = enabled) }
         viewModelScope.launch { saveBackgroundPlayback(enabled) }
+    }
+
+    fun setPlayerVolume(volume: Float) {
+        val clamped = volume.coerceIn(0f, 1f)
+        mutableState.update { it.copy(playerVolume = clamped) }
+        viewModelScope.launch { savePlayerVolume(clamped) }
+    }
+
+    fun setVolumeEqualizerEnabled(enabled: Boolean) {
+        mutableState.update { it.copy(volumeEqualizerEnabled = enabled) }
+        viewModelScope.launch { saveVolumeEqualizerEnabled(enabled) }
     }
 
     fun toggleFollow() {

@@ -258,6 +258,160 @@ class FollowingRepositoryTest {
         assertFalse(repo.state.value.loadingMoreDynamic)
     }
 
+    @Test
+    fun `persisted snapshot restores fresh feed without network and continues pagination from saved cursor`() = runTest {
+        var now = 1_000_000L
+        var dynamicCalls = 0
+        val store = InMemoryFollowingSnapshotStore()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val url = chain.request().url.toString()
+                val body = when {
+                    "web-dynamic" in url -> {
+                        dynamicCalls += 1
+                        if ("offset=off-2" !in url) {
+                            dynamicPage(
+                                offset = "off-2",
+                                hasMore = true,
+                                items = """{"bvid":"BV1P1","title":"首屏1","mid":10,"name":"UP甲","ts":500}""",
+                            )
+                        } else {
+                            dynamicPage(
+                                offset = "off-3",
+                                hasMore = false,
+                                items = """{"bvid":"BV1P2","title":"续载2","mid":20,"name":"UP乙","ts":400}""",
+                            )
+                        }
+                    }
+                    "relation/followings" in url -> """{"code":0,"data":{"total":1,"list":[{"mid":10,"uname":"UP甲","face":""}]}}"""
+                    else -> """{"code":0,"data":{"list":[]}}"""
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val api = BilibiliApi(client, Json { ignoreUnknownKeys = true })
+
+        val firstRepo = FollowingRepository(api = api, snapshotStore = store, nowMs = { now })
+        firstRepo.refresh(currentUserMid = 888L, forceRefresh = true)
+        assertEquals(1, dynamicCalls)
+        assertEquals(listOf("BV1P1"), firstRepo.state.value.videos.map { it.bvid })
+
+        // 模拟冷启动新仓库：1 分钟内（未超 3 分钟新鲜期）直接秒出快照且不重复打网
+        now += 60_000L
+        val restartedRepo = FollowingRepository(api = api, snapshotStore = store, nowMs = { now })
+        restartedRepo.refresh(currentUserMid = 888L, forceRefresh = false)
+        assertEquals(1, dynamicCalls)
+        assertTrue(restartedRepo.state.value.fromCache)
+        assertEquals(listOf("BV1P1"), restartedRepo.state.value.videos.map { it.bvid })
+        assertTrue(restartedRepo.state.value.dynamicHasMore)
+
+        // 基于快照恢复的游标直接向下续载下一页
+        restartedRepo.loadMoreDynamicFeed(minNewVideos = 1)
+        assertEquals(2, dynamicCalls)
+        assertFalse(restartedRepo.state.value.fromCache)
+        assertEquals(listOf("BV1P1", "BV1P2"), restartedRepo.state.value.videos.map { it.bvid })
+        assertFalse(restartedRepo.state.value.dynamicHasMore)
+    }
+
+    @Test
+    fun `stale snapshot stays visible on refresh failure and clears on logout or account switch`() = runTest {
+        var now = 1_000_000L
+        var shouldFail = false
+        val store = InMemoryFollowingSnapshotStore()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                if (shouldFail) throw java.io.IOException("网络不可达")
+                val url = chain.request().url.toString()
+                val body = when {
+                    "web-dynamic" in url -> dynamicPage(
+                        offset = "off-2",
+                        hasMore = true,
+                        items = """{"bvid":"BV1KEEP","title":"已缓存","mid":10,"name":"UP甲","ts":500}""",
+                    )
+                    "relation/followings" in url -> """{"code":0,"data":{"total":1,"list":[{"mid":10,"uname":"UP甲","face":""}]}}"""
+                    else -> """{"code":0,"data":{"list":[]}}"""
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val api = BilibiliApi(client, Json { ignoreUnknownKeys = true })
+
+        val repo = FollowingRepository(api = api, snapshotStore = store, nowMs = { now })
+        repo.refresh(currentUserMid = 100L, forceRefresh = true)
+        assertEquals(listOf("BV1KEEP"), repo.state.value.videos.map { it.bvid })
+
+        // 超过 3 分钟新鲜期但仍在 24 小时宽限期内：新实例先展示快照，远端失败时不白屏
+        now += 5L * 60L * 1000L
+        shouldFail = true
+        val restarted = FollowingRepository(api = api, snapshotStore = store, nowMs = { now })
+        restarted.refresh(currentUserMid = 100L, forceRefresh = false)
+        assertEquals(listOf("BV1KEEP"), restarted.state.value.videos.map { it.bvid })
+        assertTrue(restarted.state.value.fromCache)
+        assertEquals("网络连接失败，请稍后重试", restarted.state.value.error)
+
+        // 切换到另一个账号时不能读到 100L 的快照
+        assertFalse(restarted.restoreSnapshot(userMid = 200L))
+        assertTrue(restarted.state.value.videos.isEmpty())
+
+        // 退出账号清理持久化缓存
+        restarted.clearPersistedCache()
+        assertFalse(restarted.restoreSnapshot(userMid = 100L))
+    }
+
+    @Test
+    fun `loadMoreDynamicFeed coalesces sparse pages up to batch target and caps memory size`() = runTest {
+        var pageCall = 0
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val url = chain.request().url.toString()
+                val body = when {
+                    "web-dynamic" in url -> {
+                        pageCall += 1
+                        when (pageCall) {
+                            1 -> dynamicPage("off-2", true, """{"bvid":"BV1","title":"1","mid":10,"name":"A","ts":500}""")
+                            2 -> dynamicPage("off-3", true, """{"bvid":"BV1","title":"重复","mid":10,"name":"A","ts":500};{"bvid":"BV2","title":"2","mid":10,"name":"A","ts":490}""")
+                            3 -> dynamicPage("off-4", true, """{"bvid":"BV3","title":"3","mid":10,"name":"A","ts":480};{"bvid":"BV4","title":"4","mid":10,"name":"A","ts":470}""")
+                            else -> dynamicPage("off-5", true, """{"bvid":"BV5","title":"5","mid":10,"name":"A","ts":460}""")
+                        }
+                    }
+                    else -> """{"code":0,"data":{"list":[],"total":0}}"""
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+
+        val repo = FollowingRepository(
+            api = BilibiliApi(client, Json { ignoreUnknownKeys = true }),
+            maxVideosInMemory = 4,
+        )
+        repo.refresh(currentUserMid = 999L, forceRefresh = true)
+        assertEquals(listOf("BV1"), repo.state.value.videos.map { it.bvid })
+
+        // 单次续载自动跨过包含重复项的第 2 页并继续拉第 3 页，触达内存上限 4 条后停止
+        repo.loadMoreDynamicFeed(minNewVideos = 3)
+        assertEquals(3, pageCall)
+        assertEquals(listOf("BV1", "BV2", "BV3", "BV4"), repo.state.value.videos.map { it.bvid })
+        assertFalse(repo.state.value.dynamicHasMore)
+    }
+
     private fun dynamicPage(offset: String, hasMore: Boolean, items: String): String {
         val entries = items.split(";").joinToString(",") { raw ->
             val parts = raw.removePrefix("{").removeSuffix("}")

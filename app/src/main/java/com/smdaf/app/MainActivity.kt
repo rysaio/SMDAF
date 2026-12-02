@@ -8,6 +8,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.runtime.getValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.SmdafSettings
+import com.smdaf.app.ui.ShaderPrewarmer
 import com.smdaf.app.ui.applyPreferredHighRefreshRate
 import com.smdaf.app.ui.theme.SmdafTheme
 
@@ -16,6 +17,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         applyPreferredHighRefreshRate()
+        ShaderPrewarmer.scheduleOnceOnIdle(this, BuildConfig.VERSION_CODE.toLong())
         val container = (application as SmdafApplication).container
         setContent {
             val settings by container.settings.settings.collectAsStateWithLifecycle(

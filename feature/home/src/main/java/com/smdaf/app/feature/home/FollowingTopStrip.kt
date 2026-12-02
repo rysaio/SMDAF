@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
@@ -61,7 +60,6 @@ import com.smdaf.app.ui.components.DoubleTapTracker
 import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import dev.chrisbanes.haze.HazeState
-import kotlin.math.roundToInt
 
 private val TOP_STRIP_AVATAR_OUTER_SIZE: Dp = 58.dp
 private val TOP_STRIP_AVATAR_DECODE_SIZE: Dp = 50.dp
@@ -114,7 +112,7 @@ internal fun FollowingTopStrip(
     onOpenAllSubscriptions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val modeSpec = tween<Float>(durationMillis = TOP_STRIP_MODE_MILLIS, easing = FastOutSlowInEasing)
+    val modeSpec = remember { tween<Float>(durationMillis = TOP_STRIP_MODE_MILLIS, easing = FastOutSlowInEasing) }
     val compactState = animateFloatAsState(
         targetValue = if (mode == TopStripMode.EXPANDED) 0f else 1f,
         animationSpec = modeSpec,
@@ -271,11 +269,6 @@ private fun FollowingAvatarItem(
         modifier = modifier
             .fillMaxHeight()
             .width(slotWidth)
-            .offset {
-                val widthDelta = TOP_STRIP_ITEM_WIDTH.roundToPx() - TOP_STRIP_COMPACT_ITEM_WIDTH.roundToPx()
-                val targetDelta = TOP_STRIP_ITEM_WIDTH.roundToPx() - slotWidth.roundToPx()
-                IntOffset(((targetDelta - widthDelta * compactProgress()) / 2f).roundToInt(), 0)
-            }
             .clickable(
                 enabled = enabled,
                 interactionSource = remember { MutableInteractionSource() },
@@ -284,14 +277,15 @@ private fun FollowingAvatarItem(
             )
             .requiredWidth(TOP_STRIP_ITEM_WIDTH)
             .graphicsLayer {
+                val widthDelta = TOP_STRIP_ITEM_WIDTH.toPx() - TOP_STRIP_COMPACT_ITEM_WIDTH.toPx()
+                val targetDelta = TOP_STRIP_ITEM_WIDTH.toPx() - slotWidth.toPx()
+                translationX = (targetDelta - widthDelta * compactProgress()) / 2f
                 alpha = UNSELECTED_AUTHOR_ALPHA + (1f - UNSELECTED_AUTHOR_ALPHA) * selectionProgress.value
-            }
-            .padding(start = 2.dp, end = 2.dp, top = 5.dp, bottom = 3.dp)
-            .graphicsLayer {
                 val scale = 1f + 0.015f * selectionProgress.value
                 scaleX = scale
                 scaleY = scale
-            },
+            }
+            .padding(start = 2.dp, end = 2.dp, top = 5.dp, bottom = 3.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {

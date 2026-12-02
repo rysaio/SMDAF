@@ -44,7 +44,6 @@ import kotlinx.coroutines.delay
 @Composable
 internal fun PlayerGestures(
     controlsVisible: Boolean,
-    fullscreen: Boolean,
     enabled: Boolean,
     seekable: Boolean,
     positionMs: Long,
@@ -53,11 +52,9 @@ internal fun PlayerGestures(
     onPlayback: () -> Unit,
     onPreview: (Long?) -> Unit,
     onSeek: (Long) -> Unit,
-    onFullscreen: () -> Unit,
 ) {
     val toggleControls by rememberUpdatedState(onControls)
     val togglePlayback by rememberUpdatedState(onPlayback)
-    val toggleFullscreen by rememberUpdatedState(onFullscreen)
     val seek by rememberUpdatedState(onSeek)
     val preview by rememberUpdatedState(onPreview)
     val position by rememberUpdatedState(positionMs)
@@ -91,8 +88,8 @@ internal fun PlayerGestures(
                     if (enabled) togglePlayback()
                 },
             )
-        }.pointerInput(enabled, seekable, durationMs, fullscreen) {
-            if (!enabled) return@pointerInput
+        }.pointerInput(enabled, seekable, durationMs) {
+            if (!enabled || !seekable || durationMs <= 0L) return@pointerInput
             val edge = 24.dp.toPx()
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
@@ -103,19 +100,17 @@ internal fun PlayerGestures(
                 val start = awaitTouchSlopOrCancellation(down.id) { change, _ ->
                     val offset = change.position - down.position
                     axis = dragAxis(offset.x, offset.y)
-                    if (axis != null || offset.getDistance() >= 2 * viewConfiguration.touchSlop) change.consume()
+                    if (axis == DragAxis.Horizontal) change.consume()
                 } ?: return@awaitEachGesture
+                if (axis != DragAxis.Horizontal) return@awaitEachGesture
                 val origin = position
                 var offset = start.position - down.position
-                val scrubbing = axis == DragAxis.Horizontal && seekable && durationMs > 0
                 fun updatePreview() {
-                    if (scrubbing) {
-                        val target = dragPosition(origin, durationMs, offset.x / size.width)
-                        preview(target)
-                        showTime(target)
-                    }
+                    val target = dragPosition(origin, durationMs, offset.x / size.width)
+                    preview(target)
+                    showTime(target)
                 }
-                dragging = scrubbing
+                dragging = true
                 try {
                     updatePreview()
                     val finished = drag(start.id) { change ->
@@ -123,19 +118,11 @@ internal fun PlayerGestures(
                         change.consume()
                         updatePreview()
                     }
-                    if (finished && scrubbing) seek(feedbackMs)
-                    if (finished && axis == DragAxis.Vertical) {
-                        val distance = minOf(56.dp.toPx(), size.height * 0.35f)
-                        if (shouldToggleFullscreenOnVerticalDrag(fullscreen, offset.y, distance)) {
-                            toggleFullscreen()
-                        }
-                    }
+                    if (finished) seek(feedbackMs)
                 } finally {
-                    if (scrubbing) {
-                        preview(null)
-                        dragging = false
-                        interaction++
-                    }
+                    preview(null)
+                    dragging = false
+                    interaction++
                 }
             }
         })
