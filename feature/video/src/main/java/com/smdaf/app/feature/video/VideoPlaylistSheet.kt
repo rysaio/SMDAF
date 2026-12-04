@@ -1,17 +1,21 @@
 package com.smdaf.app.feature.video
 
 import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -27,54 +31,76 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.feature.video.player.PlayerOverlaySidebar
 import com.smdaf.app.ui.components.SizedAsyncImage
+import com.smdaf.app.ui.components.SmdafBottomSheet
 import com.smdaf.app.ui.components.VideoDurationBadge
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
 
+private val QueueDarkText = Color(0xFFF1F1F1)
+private val QueueDarkMuted = Color(0xFFAAAAAA)
+private val QueueDarkDivider = Color(0xFF383838)
+private val QueueDarkActiveRow = Color(0xFF2B2B2B)
+private val QueueDarkDraggedRow = Color(0xFF353535)
+private val QueueDraggedShape = RoundedCornerShape(8.dp)
+
 /**
- * YouTube 风格单态可展开视频合集面板：
+ * B 站原生合集/系列可展开面板（与播放器右上角应用「播放队列」相互独立）：
  * - 收起态仅展示合集名称，无箭头与多余说明语；
- * - 展开态采用小曲率细边线方框，上部浅色头部 + 下方贴合背景的深色列表，当前播放项与头部同色并标示 ▶。
+ * - 展开态顶部提供「倒序/正序」切换与「按当前顺序播放」，下方展示当前排序的剧集列表。
  */
 @Composable
 internal fun VideoPlaylistCard(
     playlist: PlaybackPlaylist,
+    currentBvid: String,
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
     onSelectItem: (PlaylistItem) -> Unit,
     onToggleReverse: () -> Unit,
+    onPlayInCurrentOrder: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val ordered = playlist.orderedItems()
     if (ordered.isEmpty()) return
+
+    val activeIndex = ordered.indexOfFirst { it.bvid == currentBvid }
+        .takeIf { it >= 0 }
+        ?: playlist.currentIndex.coerceIn(0, ordered.lastIndex)
 
     val colors = MaterialTheme.colorScheme
     val motion = LocalSmdafDesignTokens.current.motion
     val isDark = colors.background.luminance() < 0.5f
     val headerBg = if (isDark) colors.surfaceVariant else colors.surface
     val listBg = colors.background
-    val activeRowBg = headerBg
     val borderColor = colors.outline.copy(alpha = if (isDark) 0.95f else 0.85f)
     val panelShape = RoundedCornerShape(6.dp)
     val creatorLabel = playlist.subtitle.ifBlank {
-        ordered.getOrNull(playlist.currentIndex)?.creatorName.orEmpty()
+        ordered.getOrNull(activeIndex)?.creatorName.orEmpty()
     }
     val progressMeta = if (creatorLabel.isNotBlank()) {
-        "$creatorLabel - ${playlist.currentIndex + 1} / ${ordered.size}"
+        "$creatorLabel - ${activeIndex + 1} / ${ordered.size}"
     } else {
-        "${playlist.currentIndex + 1} / ${ordered.size}"
+        "${activeIndex + 1} / ${ordered.size}"
     }
 
     Surface(
@@ -107,9 +133,9 @@ internal fun VideoPlaylistCard(
             }
         } else {
             val listState = rememberLazyListState()
-            LaunchedEffect(playlist.id, playlist.currentIndex, playlist.reverseOrder) {
-                if (playlist.currentIndex in ordered.indices) {
-                    listState.scrollToItem((playlist.currentIndex - 1).coerceAtLeast(0))
+            LaunchedEffect(playlist.id, activeIndex, playlist.reverseOrder) {
+                if (activeIndex in ordered.indices) {
+                    listState.scrollToItem((activeIndex - 1).coerceAtLeast(0))
                 }
             }
 
@@ -140,8 +166,11 @@ internal fun VideoPlaylistCard(
                         modifier = Modifier.padding(top = 3.dp),
                     )
                     Row(
-                        modifier = Modifier.padding(top = 8.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween,
                     ) {
                         Row(
                             modifier = Modifier
@@ -164,13 +193,36 @@ internal fun VideoPlaylistCard(
                                 color = colors.onSurface,
                             )
                         }
+                        Surface(
+                            color = colors.primaryContainer.copy(alpha = 0.72f),
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(onClick = onPlayInCurrentOrder),
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                            ) {
+                                Icon(
+                                    imageVector = SmdafIcons.Play,
+                                    contentDescription = null,
+                                    tint = colors.primary,
+                                    modifier = Modifier.size(13.dp),
+                                )
+                                Text(
+                                    text = "按当前顺序播放",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = colors.primary,
+                                )
+                            }
+                        }
                     }
                 }
 
-                HorizontalDivider(
-                    thickness = 0.75.dp,
-                    color = borderColor.copy(alpha = 0.75f),
-                )
+                HorizontalDivider(thickness = 0.75.dp, color = borderColor.copy(alpha = 0.75f))
 
                 LazyColumn(
                     state = listState,
@@ -183,82 +235,347 @@ internal fun VideoPlaylistCard(
                         items = ordered,
                         key = { idx, item -> "${playlist.id}-$idx-${item.bvid}" },
                     ) { index, item ->
-                        val isPlaying = index == playlist.currentIndex
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .background(if (isPlaying) activeRowBg else Color.Transparent)
-                                .clickable { onSelectItem(item) }
-                                .padding(start = 4.dp, end = 12.dp, top = 7.dp, bottom = 7.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Box(
-                                modifier = Modifier.width(24.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                if (isPlaying) {
-                                    Icon(
-                                        imageVector = SmdafIcons.Play,
-                                        contentDescription = null,
-                                        tint = colors.onSurface,
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                } else {
-                                    Text(
-                                        text = "${index + 1}",
-                                        fontSize = 12.sp,
-                                        color = colors.onSurfaceVariant,
-                                    )
-                                }
-                            }
-                            Spacer(Modifier.width(4.dp))
-                            Box(
-                                modifier = Modifier
-                                    .width(100.dp)
-                                    .aspectRatio(16f / 9f)
-                                    .clip(RoundedCornerShape(5.dp))
-                                    .background(colors.surfaceVariant),
-                            ) {
-                                SizedAsyncImage(
-                                    url = item.coverUrl,
-                                    widthDp = 100.dp,
-                                    heightDp = 56.dp,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                                VideoDurationBadge(
-                                    text = item.durationText,
-                                    compact = true,
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(3.dp),
-                                )
-                            }
-                            Spacer(Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = item.title,
-                                    fontSize = 13.5.sp,
-                                    lineHeight = 18.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colors.onSurface,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (item.creatorName.isNotBlank()) {
-                                    Text(
-                                        text = item.creatorName,
-                                        fontSize = 11.5.sp,
-                                        lineHeight = 15.sp,
-                                        color = colors.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.padding(top = 3.dp),
-                                    )
-                                }
-                            }
-                        }
+                        PlaylistEpisodeRow(
+                            index = index,
+                            item = item,
+                            active = index == activeIndex,
+                            activeBg = headerBg,
+                            primaryText = colors.onSurface,
+                            mutedText = colors.onSurfaceVariant,
+                            thumbPlaceholderBg = colors.surfaceVariant,
+                            thumbWidth = 100.dp,
+                            onClick = { onSelectItem(item) },
+                        )
                     }
                 }
+            }
+        }
+    }
+}
+
+/** 非全屏/竖屏全屏「播放队列」底部弹层（由 VideoScreen 在打开时按需挂载）。 */
+@Composable
+internal fun PlaybackQueueSheet(
+    playlist: PlaybackPlaylist?,
+    darkSurface: Boolean,
+    anchorTopPx: Int?,
+    heightFraction: Float?,
+    onSelectItem: (PlaylistItem) -> Unit,
+    onMoveItem: (Int, Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    SmdafBottomSheet(
+        onDismissRequest = onDismiss,
+        anchorTopPx = anchorTopPx,
+        heightFraction = heightFraction,
+        floating = true,
+        darkSurface = darkSurface,
+        scrollable = false,
+    ) {
+        PlaybackQueueContent(
+            playlist = playlist,
+            darkSurface = darkSurface,
+            onSelectItem = { item ->
+                onDismiss()
+                onSelectItem(item)
+            },
+            onMoveItem = onMoveItem,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = true),
+        )
+    }
+}
+
+/** 横屏全屏「播放队列」右侧滑出侧边栏（直接复用 PlayerOverlaySidebar 壳子）。 */
+@Composable
+internal fun PlaybackQueueSidebar(
+    visible: Boolean,
+    playlist: PlaybackPlaylist?,
+    onSelectItem: (PlaylistItem) -> Unit,
+    onMoveItem: (Int, Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    PlayerOverlaySidebar(
+        visible = visible,
+        onDismiss = onDismiss,
+        widthFraction = 0.46f,
+        scrollable = false,
+    ) {
+        PlaybackQueueContent(
+            playlist = playlist,
+            darkSurface = true,
+            onSelectItem = { item ->
+                onDismiss()
+                onSelectItem(item)
+            },
+            onMoveItem = onMoveItem,
+            modifier = Modifier.fillMaxSize(),
+        )
+    }
+}
+
+@Composable
+private fun PlaybackQueueContent(
+    playlist: PlaybackPlaylist?,
+    darkSurface: Boolean,
+    onSelectItem: (PlaylistItem) -> Unit,
+    onMoveItem: (Int, Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val ordered = playlist?.orderedItems().orEmpty()
+    val colors = MaterialTheme.colorScheme
+    val isDark = darkSurface || colors.background.luminance() < 0.5f
+    val primaryText = if (darkSurface) QueueDarkText else colors.onSurface
+    val mutedText = if (darkSurface) QueueDarkMuted else colors.onSurfaceVariant
+    val dividerColor = if (darkSurface) QueueDarkDivider else colors.outline.copy(alpha = 0.4f)
+    val activeRowBg = when {
+        darkSurface -> QueueDarkActiveRow
+        isDark -> colors.surfaceVariant.copy(alpha = 0.65f)
+        else -> colors.surfaceVariant.copy(alpha = 0.72f)
+    }
+    val draggedRowBg = when {
+        darkSurface -> QueueDarkDraggedRow
+        isDark -> colors.surfaceContainerHigh
+        else -> colors.surface
+    }
+    val thumbBg = if (darkSurface) Color(0xFF1F1F1F) else colors.surfaceVariant
+    val subtitle = when {
+        playlist == null || ordered.isEmpty() -> "暂无队列视频"
+        playlist.sourceType.isNativeCollectionOrSeries ->
+            "${playlist.title} · ${playlist.currentIndex.coerceIn(0, ordered.lastIndex) + 1} / ${ordered.size}"
+        else -> "${playlist.currentIndex.coerceIn(0, ordered.lastIndex) + 1} / ${ordered.size} 个视频"
+    }
+
+    Column(modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 8.dp),
+        ) {
+            Text(
+                text = "播放队列",
+                fontSize = 17.sp,
+                fontWeight = FontWeight.Bold,
+                color = primaryText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = subtitle,
+                fontSize = 12.5.sp,
+                color = mutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+
+        if (playlist == null || ordered.isEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = true)
+                    .padding(horizontal = 24.dp, vertical = 28.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "开始播放视频，或在视频卡片菜单点击「下一个播放」即可加入播放队列",
+                    fontSize = 13.sp,
+                    lineHeight = 19.sp,
+                    color = mutedText,
+                    textAlign = TextAlign.Center,
+                )
+            }
+            return
+        }
+
+        val listState = rememberLazyListState()
+        val reorderState = rememberQueueReorderState(listState = listState, onMove = onMoveItem)
+        val itemKeys = remember(ordered) { uniqueQueueKeys(ordered) }
+        LaunchedEffect(playlist.id) {
+            if (!reorderState.isDragging && playlist.currentIndex in ordered.indices) {
+                listState.scrollToItem((playlist.currentIndex - 1).coerceAtLeast(0))
+            }
+        }
+
+        val density = LocalDensity.current
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f, fill = true)
+                .queueDragReorderHandleArea(reorderState = reorderState),
+        ) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(vertical = 6.dp),
+            ) {
+                itemsIndexed(
+                    items = ordered,
+                    key = { idx, _ -> itemKeys[idx] },
+                ) { index, item ->
+                    val itemKey = itemKeys[index]
+                    val dragging = reorderState.draggingKey == itemKey
+                    val liftScale by animateFloatAsState(
+                        targetValue = if (dragging) 1.02f else 1f,
+                        label = "queue-drag-scale",
+                    )
+                    val liftElevation by animateDpAsState(
+                        targetValue = if (dragging) 10.dp else 0.dp,
+                        label = "queue-drag-elevation",
+                    )
+                    val itemModifier = if (dragging) {
+                        Modifier
+                            .zIndex(1f)
+                            .graphicsLayer {
+                                translationY = reorderState.offsetForKey(itemKey)
+                                scaleX = liftScale
+                                scaleY = liftScale
+                                shadowElevation = with(density) { liftElevation.toPx() }
+                                shape = QueueDraggedShape
+                                clip = true
+                            }
+                    } else {
+                        Modifier
+                            .animateItem()
+                            .graphicsLayer {
+                                shape = RectangleShape
+                                clip = false
+                            }
+                    }
+                    PlaylistEpisodeRow(
+                        index = index,
+                        item = item,
+                        active = index == playlist.currentIndex,
+                        activeBg = activeRowBg,
+                        primaryText = primaryText,
+                        mutedText = mutedText,
+                        thumbPlaceholderBg = thumbBg,
+                        thumbWidth = 92.dp,
+                        showDragHandle = true,
+                        dragging = dragging,
+                        draggedBg = draggedRowBg,
+                        onClick = { onSelectItem(item) },
+                        modifier = itemModifier,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlaylistEpisodeRow(
+    index: Int,
+    item: PlaylistItem,
+    active: Boolean,
+    activeBg: Color,
+    primaryText: Color,
+    mutedText: Color,
+    thumbPlaceholderBg: Color,
+    thumbWidth: Dp,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    showDragHandle: Boolean = false,
+    dragging: Boolean = false,
+    draggedBg: Color = activeBg,
+) {
+    val rowBg = when {
+        dragging -> draggedBg
+        active -> activeBg
+        else -> Color.Transparent
+    }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(rowBg)
+            .clickable(enabled = !dragging, onClick = onClick)
+            .padding(
+                start = 6.dp,
+                end = if (showDragHandle) 4.dp else 12.dp,
+                top = 7.dp,
+                bottom = 7.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.width(24.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (active) {
+                Icon(
+                    imageVector = SmdafIcons.Play,
+                    contentDescription = "当前播放",
+                    tint = primaryText,
+                    modifier = Modifier.size(14.dp),
+                )
+            } else {
+                Text(
+                    text = "${index + 1}",
+                    fontSize = 12.sp,
+                    color = mutedText,
+                )
+            }
+        }
+        Spacer(Modifier.width(4.dp))
+        Box(
+            modifier = Modifier
+                .width(thumbWidth)
+                .aspectRatio(16f / 9f)
+                .clip(RoundedCornerShape(5.dp))
+                .background(thumbPlaceholderBg),
+        ) {
+            SizedAsyncImage(
+                url = item.coverUrl,
+                widthDp = thumbWidth,
+                heightDp = thumbWidth * 9f / 16f,
+                modifier = Modifier.fillMaxSize(),
+            )
+            VideoDurationBadge(
+                text = item.durationText,
+                compact = true,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(3.dp),
+            )
+        }
+        Spacer(Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = item.title.ifBlank { item.bvid },
+                fontSize = 13.5.sp,
+                lineHeight = 18.sp,
+                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                color = primaryText,
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (item.creatorName.isNotBlank()) {
+                Text(
+                    text = item.creatorName,
+                    fontSize = 11.5.sp,
+                    lineHeight = 15.sp,
+                    color = mutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 3.dp),
+                )
+            }
+        }
+        if (showDragHandle) {
+            Spacer(Modifier.width(4.dp))
+            Box(
+                modifier = Modifier.size(width = 40.dp, height = 44.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = SmdafIcons.DragHandle,
+                    contentDescription = "拖动调整播放顺序",
+                    tint = if (dragging) primaryText else mutedText.copy(alpha = 0.78f),
+                    modifier = Modifier.size(18.dp),
+                )
             }
         }
     }

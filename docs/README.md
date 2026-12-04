@@ -7,18 +7,9 @@
 
 - [项目结构与包依赖](architecture/structure.md)
 - [架构总览与数据流](architecture/overview.md)
-- [当前状态](delivery/status.md)
-- [测试与验收标准](delivery/test-and-acceptance.md)
-- [版本流程](delivery/version-workflow.md)
-
-## 产品与设计
-
-- [愿景与边界](product/vision.md)、[需求规格](product/requirements.md)、[用户旅程](product/journeys.md)
-- [账号与关注](product/specs/account-and-following.md)
-- [主动搜索](product/specs/search.md)
-- [播放与讨论](product/specs/playback-and-discussion.md)
-- [Agent 与安全](product/specs/agent-and-security.md)
-- [体验与交互](design/experience.md)、[视觉系统](design/visual-system.md)
+- [版本与发布流程](delivery/version-workflow.md)
+- [开发经验记录](EXPERIENCE.md)
+- [设计系统](design/design-system.md) · [体验与交互](design/experience.md)
 
 ## 架构与调研
 
@@ -26,22 +17,11 @@
 - [评论筛选与 AI](architecture/comments-and-ai.md)
 - [Agent 隔离与安全](architecture/agent-gateway.md)
 - [架构决策索引](adr/README.md)
+- [参考来源](sources.md)
 - [Android 架构参考](research/architecture-references.md)
-- [DeepSeek 刷 B 站与手机独立运行](research/mobile-agent-projects-2026-10.md)
-- [接口探测记录](research/api-probes.md)、[来源与引用](research/sources.md)
 - [第三方播放实践与 CDN 403 对照](research/third-party-playback-practices-2026-10.md)
-- [播放器界面与控制层实现调研](research/player-ui-references-2026-10.md)
 - [关注页顶部磨砂与选中态调研](research/following-top-strip-2026-11.md)
 - [YouTube 接入可行性与逆向风险分级](research/youtube-integration-2026-11.md)
-
-## 计划与交付
-
-- [交付路线](delivery/agent-delivery-roadmap.md)
-- [风险](delivery/risks.md)、[需求与证据追踪](delivery/traceability.md)
-- [alpha.1 版本记录](delivery/releases/0.1.0-alpha.1.md)
-- [alpha.1 阶段验证](delivery/stages/alpha1/verification.md)
-- [alpha.2 播放修复验证](delivery/stages/playback-fix/verification.md)
-- [扁平播放器界面](delivery/stages/player-ui/verification.md)
 
 ## Agent 休眠设计
 

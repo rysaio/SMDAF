@@ -10,6 +10,7 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -39,7 +40,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -58,7 +58,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -73,8 +72,7 @@ import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.NativeVideoPlayer
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.feature.video.player.PlayerFullscreen
-import com.smdaf.app.feature.video.player.PlayerSettingsIcon
-import com.smdaf.app.feature.video.player.PlayerSettingsSheet
+import com.smdaf.app.feature.video.player.PlayerSettingsCallbacks
 import com.smdaf.app.navigation.VideoTransitionSeed
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.FEED_CARD_SPACING
@@ -106,6 +104,9 @@ fun VideoScreen(
     autoPlay: Boolean = false,
     ownsDisplay: Boolean = true,
     blockedByMiniPlayer: Boolean = false,
+    deferPlaybackTakeover: Boolean = false,
+    allowMinimizeOnBack: Boolean = true,
+    onExpandSettled: () -> Unit = {},
     onRequestManualTakeover: () -> Unit = {},
     exitFrame: ImageBitmap? = null,
     closeTarget: VideoCloseTarget? = null,
@@ -120,16 +121,20 @@ fun VideoScreen(
     onSwitchVideo: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onOpenVideo: (String, String) -> Unit = { id, cover -> onSwitchVideo(id, cover, false) },
     onOpenPlaylist: ((PlaybackPlaylist, Int, Boolean) -> Unit)? = null,
+    onSelectQueueItem: ((PlaylistItem, Boolean) -> Unit)? = null,
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val context = LocalContext.current
     val isTopRoute = LocalIsTopRoute.current
     var fullscreenPortrait by remember(viewModel) { mutableStateOf<Boolean?>(null) }
     var playerSettingsVisible by remember(viewModel) { mutableStateOf(false) }
+    var playbackQueueVisible by remember(viewModel) { mutableStateOf(false) }
     var categorySheetVisible by remember(viewModel) { mutableStateOf(false) }
     var descriptionExpanded by remember(viewModel) { mutableStateOf(false) }
     var playlistExpanded by remember(viewModel) { mutableStateOf(false) }
+    var collectionReverseOverride by remember(viewModel) { mutableStateOf<Boolean?>(null) }
     var detailTopPx by remember(viewModel) { mutableStateOf<Int?>(null) }
-    var headerCardBottomPx by remember(viewModel) { mutableStateOf<Int?>(null) }
+    var collapsedHeaderHeightPx by remember(viewModel) { mutableStateOf<Int?>(null) }
     val fullscreen = fullscreenPortrait != null
     val detailScroll = rememberFeedListState()
 
@@ -146,16 +151,11 @@ fun VideoScreen(
     val displayViewCount = state.detail?.stat?.view?.takeIf { it > 0L } ?: transitionSeed.viewCount
     val displayLikeCount = state.detail?.stat?.like ?: 0L
 
-    LaunchedEffect(viewModel, isTopRoute) {
-        if (isTopRoute) {
-            viewModel.syncActivePlaylistForCurrentVideo()
-        }
-    }
-
     LaunchedEffect(
         activePlayback,
         isTopRoute,
         blockedByMiniPlayer,
+        deferPlaybackTakeover,
         viewModel.videoBvid,
         displayTitle,
         displayCreatorName,
@@ -165,7 +165,7 @@ fun VideoScreen(
         displayPublishedAt,
         displayViewCount,
     ) {
-        if (isTopRoute && activePlayback != null && !blockedByMiniPlayer) {
+        if (isTopRoute && activePlayback != null && !blockedByMiniPlayer && !deferPlaybackTakeover) {
             activePlayback.updateMetadata(
                 bvid = viewModel.videoBvid,
                 title = displayTitle,
@@ -196,11 +196,38 @@ fun VideoScreen(
         }
     }
 
-    val displayPlaylist = state.activePlaylist
-        ?.takeIf { it.orderedItems().isNotEmpty() }
-        ?: remember(state.detail?.bvid, state.detail?.ugcSeason) {
-            viewModel.buildSeasonPlaylist()
+    val nativeCollection = remember(
+        state.detail?.bvid,
+        state.detail?.ugcSeason,
+        state.activeNativeCollection,
+        collectionReverseOverride,
+    ) {
+        viewModel.resolveNativeCollection(collectionReverseOverride)
+    }
+
+    val settingsAnchorTopPx = if (fullscreen) {
+        null
+    } else {
+        detailTopPx?.let { top -> collapsedHeaderHeightPx?.let { height -> top + height } ?: top }
+    }
+    val handleSelectQueueItem = remember(viewModel, activePlayback, onSelectQueueItem, onSwitchVideo) {
+        { item: PlaylistItem ->
+            val currentState = viewModel.state.value
+            if (item.bvid != currentState.detail?.bvid && item.bvid != viewModel.videoBvid) {
+                val wasPreviousPlaying = activePlayback?.isActivelyPlaying(viewModel.videoBvid) == true
+                val shouldAutoPlay = shouldAutoPlayOnPlaylistSwitch(
+                    sourceType = currentState.activePlaylist?.sourceType,
+                    wasPreviousPlaying = wasPreviousPlaying,
+                    autoPlayOnOpen = currentState.autoPlayOnOpen,
+                )
+                if (onSelectQueueItem != null) {
+                    onSelectQueueItem(item, shouldAutoPlay)
+                } else {
+                    onSwitchVideo(item.bvid, item.coverUrl, shouldAutoPlay)
+                }
+            }
         }
+    }
 
     val latestOnFolded by rememberUpdatedState(onFolded)
     VideoTransitionHost(
@@ -209,6 +236,7 @@ fun VideoScreen(
         isFromMiniPlayer = transitionSeed.isFromMiniPlayer,
         skipExpandAnimation = transitionSeed.skipExpandAnimation,
         bottomBarRestoredVisible = closeTarget?.aboveBottomBar == true,
+        onExpandSettled = onExpandSettled,
         onClosingStart = {},
         onCloseComplete = { latestOnFolded() },
         contentController = { overlayController ->
@@ -218,17 +246,41 @@ fun VideoScreen(
         },
         fullscreen = fullscreen,
         videoCanvas = { canvasModifier, folding, revealReady ->
+            val playerSettingsCallbacks = remember(viewModel, nativeCollection, onOpenSettings) {
+                PlayerSettingsCallbacks(
+                    onAspectModeChange = viewModel::setAspectMode,
+                    onSingleLoopChange = viewModel::setSingleLoop,
+                    onListLoopChange = { enabled ->
+                        val activeQueueSize = viewModel.state.value.activePlaylist?.orderedItems()?.size ?: 0
+                        if (enabled && activeQueueSize <= 1 && nativeCollection != null) {
+                            viewModel.activateNativeCollection(nativeCollection)
+                        }
+                        viewModel.setListLoop(enabled)
+                    },
+                    onBackgroundPlaybackChange = viewModel::setBackgroundPlayback,
+                    onOpenMorePlaybackSettings = {
+                        fullscreenPortrait = null
+                        onOpenSettings()
+                    },
+                )
+            }
             NativeVideoPlayer(
                 source = state.playback,
                 revision = state.playbackRevision,
                 fallbackMessage = state.playbackError,
                 onBack = { if (fullscreen) fullscreenPortrait = null else onBack() },
                 fullscreen = fullscreen,
-                onToggleFullscreen = { portrait -> fullscreenPortrait = if (fullscreen) null else portrait },
+                fullscreenPortrait = fullscreenPortrait == true,
+                onToggleFullscreen = { portrait ->
+                    playerSettingsVisible = false
+                    playbackQueueVisible = false
+                    fullscreenPortrait = if (fullscreen) null else portrait
+                },
                 videoBvid = viewModel.videoBvid,
                 coverUrl = activeCoverUrl,
                 coverPlaceholderKey = effectivePlaceholderKey,
                 revealReady = revealReady,
+                deferPlaybackTakeover = deferPlaybackTakeover,
                 autoPlay = autoPlay,
                 ownsDisplay = ownsDisplay,
                 blockedByMiniPlayer = blockedByMiniPlayer,
@@ -236,13 +288,35 @@ fun VideoScreen(
                 exitFrame = exitFrame,
                 videoCid = state.detail?.cid ?: 0L,
                 interactive = isTopRoute && !folding,
-                minimizeOnBack = state.miniPlayerOnExit,
+                minimizeOnBack = state.miniPlayerOnExit && allowMinimizeOnBack,
                 singleLoop = state.playerSingleLoop,
+                listLoop = state.playerListLoop,
                 aspectMode = state.playerAspectMode,
                 backgroundPlayback = state.backgroundPlayback,
                 playerVolume = state.playerVolume,
                 volumeEqualizerEnabled = state.volumeEqualizerEnabled,
-                onOpenPlayerSettings = { playerSettingsVisible = true },
+                playerSettingsVisible = playerSettingsVisible,
+                onPlayerSettingsVisibleChange = { visible ->
+                    if (visible) playbackQueueVisible = false
+                    playerSettingsVisible = visible
+                },
+                externalPanelVisible = playbackQueueVisible,
+                onOpenPlaybackQueue = {
+                    playerSettingsVisible = false
+                    playbackQueueVisible = true
+                },
+                fullscreenSidebarOverlay = {
+                    val queueState by viewModel.state.collectAsStateWithLifecycle()
+                    PlaybackQueueSidebar(
+                        visible = playbackQueueVisible,
+                        playlist = queueState.activePlaylist,
+                        onSelectItem = handleSelectQueueItem,
+                        onMoveItem = viewModel::moveQueueItem,
+                        onDismiss = { playbackQueueVisible = false },
+                    )
+                },
+                settingsAnchorTopPx = settingsAnchorTopPx,
+                playerSettingsCallbacks = playerSettingsCallbacks,
                 isLoading = state.loading,
                 onRetry = if (state.detail != null && !state.loading) viewModel::retryPlayback else null,
                 playbackRuntime = playbackRuntime,
@@ -250,13 +324,16 @@ fun VideoScreen(
                 resetPositionKey = viewModel.videoBvid,
                 onPlaybackEnded = if (activePlayback == null) ({
                     val playlist = state.activePlaylist
-                    val next = playlist?.nextIndex()
+                    val next = playlist?.nextIndex(wrapAround = state.playerListLoop)
                     if (!state.playerSingleLoop && playlist != null && next != null) {
+                        val autoPlayNext = state.playerListLoop ||
+                            playlist.sourceType.isNativeCollectionOrSeries ||
+                            state.autoPlayOnOpen
                         if (onOpenPlaylist != null) {
-                            onOpenPlaylist(playlist, next, state.autoPlayPlaylistSwitch)
+                            onOpenPlaylist(playlist, next, autoPlayNext)
                         } else {
                             val item = playlist.orderedItems()[next]
-                            onSwitchVideo(item.bvid, item.coverUrl, state.autoPlayPlaylistSwitch)
+                            onSwitchVideo(item.bvid, item.coverUrl, autoPlayNext)
                         }
                     }
                 }) else null,
@@ -299,49 +376,53 @@ fun VideoScreen(
                             displayPublishedAt = displayPublishedAt,
                             displayViewCount = displayViewCount,
                             displayLikeCount = displayLikeCount,
-                            displayPlaylist = displayPlaylist,
+                            nativeCollection = nativeCollection,
                             descriptionExpanded = descriptionExpanded,
                             playlistExpanded = playlistExpanded,
                             scroll = detailScroll,
                             blockedAuthorMid = blockedAuthorMid,
-                            onHeaderCardBottomChanged = { bottomPx -> headerCardBottomPx = bottomPx },
+                            onCollapsedHeaderHeightChanged = { heightPx -> collapsedHeaderHeightPx = heightPx },
                             onRetryDetail = viewModel::load,
                             onToggleDescriptionExpanded = { descriptionExpanded = !descriptionExpanded },
                             onToggleLike = viewModel::toggleLike,
                             onToggleFavorite = viewModel::toggleFavorite,
                             onOpenFavoriteCategories = { categorySheetVisible = true },
-                            onOpenPlayerSettings = { playerSettingsVisible = true },
                             onToggleFollow = viewModel::toggleFollow,
                             onClearFollowError = viewModel::clearFollowError,
                             onOpenAuthor = onOpenAuthor,
                             onLogin = onLogin,
                             onTogglePlaylistExpanded = {
-                                if (state.activePlaylist == null) {
-                                    viewModel.activateSeasonPlaylist()
-                                }
                                 playlistExpanded = !playlistExpanded
                             },
                             onTogglePlaylistReverse = {
-                                if (state.activePlaylist == null) {
-                                    viewModel.activateSeasonPlaylist()
-                                }
-                                viewModel.togglePlaylistReverse()
+                                val currentReverse = nativeCollection?.reverseOrder ?: true
+                                collectionReverseOverride = !currentReverse
+                            },
+                            onPlayCollectionInCurrentOrder = {
+                                val collection = nativeCollection ?: return@YouTubeVideoDetailFeed
+                                viewModel.activateNativeCollection(collection)
+                                val orderLabel = if (collection.reverseOrder) "倒序" else "正序"
+                                Toast.makeText(context, "已按${orderLabel}顺序播放", Toast.LENGTH_SHORT).show()
+                                playlistExpanded = false
                             },
                             onSelectPlaylistItem = { item ->
+                                val collection = nativeCollection ?: return@YouTubeVideoDetailFeed
                                 if (item.bvid == state.detail?.bvid || item.bvid == viewModel.videoBvid) {
+                                    viewModel.activateNativeCollection(collection)
                                     playlistExpanded = false
                                     return@YouTubeVideoDetailFeed
                                 }
-                                val playlist = state.activePlaylist
-                                    ?: viewModel.activateSeasonPlaylist()
-                                    ?: displayPlaylist
-                                val targetIdx = playlist?.orderedItems()
-                                    ?.indexOfFirst { it.bvid == item.bvid }
-                                    ?: -1
-                                val shouldAutoPlay = state.autoPlayPlaylistSwitch
+                                val targetIdx = collection.orderedItems()
+                                    .indexOfFirst { it.bvid == item.bvid }
+                                val wasPreviousPlaying = activePlayback?.isActivelyPlaying(viewModel.videoBvid) == true
+                                val shouldAutoPlay = shouldAutoPlayOnPlaylistSwitch(
+                                    sourceType = collection.sourceType,
+                                    wasPreviousPlaying = wasPreviousPlaying,
+                                    autoPlayOnOpen = state.autoPlayOnOpen,
+                                )
                                 playlistExpanded = false
-                                if (playlist != null && targetIdx >= 0 && onOpenPlaylist != null) {
-                                    onOpenPlaylist(playlist, targetIdx, shouldAutoPlay)
+                                if (targetIdx >= 0 && onOpenPlaylist != null) {
+                                    onOpenPlaylist(collection, targetIdx, shouldAutoPlay)
                                 } else {
                                     onSwitchVideo(item.bvid, item.coverUrl, shouldAutoPlay)
                                 }
@@ -355,34 +436,17 @@ fun VideoScreen(
         },
     )
 
-    if (playerSettingsVisible) {
-        val settingsAnchorTopPx = if (fullscreen) {
-            null
-        } else if (detailScroll.firstVisibleItemIndex == 0) {
-            headerCardBottomPx?.coerceAtLeast(detailTopPx ?: 0) ?: detailTopPx
-        } else {
-            detailTopPx
-        }
-        PlayerSettingsSheet(
-            autoPlayOnOpen = state.autoPlayOnOpen,
-            miniPlayerOnExit = state.miniPlayerOnExit,
-            singleLoop = state.playerSingleLoop,
-            autoPlayPlaylistSwitch = state.autoPlayPlaylistSwitch,
-            backgroundPlayback = state.backgroundPlayback,
-            aspectMode = state.playerAspectMode,
-            playerVolume = state.playerVolume,
-            volumeEqualizerEnabled = state.volumeEqualizerEnabled,
-            onAutoPlayOnOpenChange = viewModel::setAutoPlayOnOpen,
-            onMiniPlayerOnExitChange = viewModel::setMiniPlayerOnExit,
-            onSingleLoopChange = viewModel::setSingleLoop,
-            onAutoPlayPlaylistSwitchChange = viewModel::setAutoPlayPlaylistSwitch,
-            onBackgroundPlaybackChange = viewModel::setBackgroundPlayback,
-            onAspectModeChange = viewModel::setAspectMode,
-            onPlayerVolumeChange = viewModel::setPlayerVolume,
-            onVolumeEqualizerEnabledChange = viewModel::setVolumeEqualizerEnabled,
-            onOpenGlobalSettings = onOpenSettings,
-            onDismiss = { playerSettingsVisible = false },
-            anchorTopPx = settingsAnchorTopPx,
+    val useLandscapeSidebar = fullscreen && fullscreenPortrait != true
+    if (!useLandscapeSidebar && playbackQueueVisible && isTopRoute) {
+        val isPortraitFullscreen = fullscreen && fullscreenPortrait == true
+        PlaybackQueueSheet(
+            playlist = state.activePlaylist,
+            darkSurface = isPortraitFullscreen,
+            anchorTopPx = if (isPortraitFullscreen) null else settingsAnchorTopPx,
+            heightFraction = if (isPortraitFullscreen) 0.5f else null,
+            onSelectItem = handleSelectQueueItem,
+            onMoveItem = viewModel::moveQueueItem,
+            onDismiss = { playbackQueueVisible = false },
         )
     }
 
@@ -409,24 +473,24 @@ private fun YouTubeVideoDetailFeed(
     displayPublishedAt: Long,
     displayViewCount: Long,
     displayLikeCount: Long,
-    displayPlaylist: PlaybackPlaylist?,
+    nativeCollection: PlaybackPlaylist?,
     descriptionExpanded: Boolean,
     playlistExpanded: Boolean,
     scroll: LazyListState,
     blockedAuthorMid: Long?,
-    onHeaderCardBottomChanged: (Int) -> Unit,
+    onCollapsedHeaderHeightChanged: (Int) -> Unit,
     onRetryDetail: () -> Unit,
     onToggleDescriptionExpanded: () -> Unit,
     onToggleLike: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenFavoriteCategories: () -> Unit,
-    onOpenPlayerSettings: () -> Unit,
     onToggleFollow: () -> Unit,
     onClearFollowError: () -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit,
     onLogin: () -> Unit,
     onTogglePlaylistExpanded: () -> Unit,
     onTogglePlaylistReverse: () -> Unit,
+    onPlayCollectionInCurrentOrder: () -> Unit,
     onSelectPlaylistItem: (PlaylistItem) -> Unit,
     onRetryRecommendations: () -> Unit,
     onOpenRecommendedVideo: (String, String) -> Unit,
@@ -440,6 +504,7 @@ private fun YouTubeVideoDetailFeed(
     ) {
         item(key = "yt-detail-header", contentType = "detail-header") {
             val context = LocalContext.current
+            val descTransition = updateTransition(targetState = descriptionExpanded, label = "desc-expand")
             val chevronRotation by animateFloatAsState(
                 targetValue = if (descriptionExpanded) 180f else 0f,
                 animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
@@ -456,8 +521,8 @@ private fun YouTubeVideoDetailFeed(
                 modifier = Modifier
                     .fillMaxWidth()
                     .onGloballyPositioned { coords ->
-                        if (coords.isAttached) {
-                            onHeaderCardBottomChanged(coords.boundsInRoot().bottom.roundToInt())
+                        if (coords.isAttached && !descTransition.currentState && !descTransition.targetState) {
+                            onCollapsedHeaderHeightChanged(coords.size.height)
                         }
                     },
             ) {
@@ -513,8 +578,8 @@ private fun YouTubeVideoDetailFeed(
                         )
                     }
 
-                    AnimatedVisibility(
-                        visible = descriptionExpanded,
+                    descTransition.AnimatedVisibility(
+                        visible = { it },
                         enter = expandVertically(
                             animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
                         ) + fadeIn(animationSpec = tween(durationMillis = 160)),
@@ -569,7 +634,7 @@ private fun YouTubeVideoDetailFeed(
 
                     Spacer(Modifier.height(14.dp))
 
-                    // 2. YouTube 风格单行互动栏：左侧 UP 头像 + 关注胶囊，右侧紧凑点赞 / 收藏 / 播放器设置
+                    // 2. YouTube 风格单行互动栏：左侧 UP 头像 + 关注胶囊，右侧紧凑点赞 / 收藏
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
@@ -696,21 +761,6 @@ private fun YouTubeVideoDetailFeed(
                                 }
                             }
                         }
-
-                        IconButton(
-                            onClick = onOpenPlayerSettings,
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)),
-                        ) {
-                            Icon(
-                                imageVector = PlayerSettingsIcon,
-                                contentDescription = "播放器设置",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(16.dp),
-                            )
-                        }
                     }
 
                     if (state.followError != null) {
@@ -743,14 +793,16 @@ private fun YouTubeVideoDetailFeed(
             }
         }
 
-        if (displayPlaylist != null && displayPlaylist.orderedItems().isNotEmpty()) {
+        if (nativeCollection != null && nativeCollection.orderedItems().isNotEmpty()) {
             item(key = "intro-playlist", contentType = "playlist") {
                 VideoPlaylistCard(
-                    playlist = displayPlaylist,
+                    playlist = nativeCollection,
+                    currentBvid = state.detail?.bvid ?: bvid,
                     expanded = playlistExpanded,
                     onToggleExpanded = onTogglePlaylistExpanded,
                     onSelectItem = onSelectPlaylistItem,
                     onToggleReverse = onTogglePlaylistReverse,
+                    onPlayInCurrentOrder = onPlayCollectionInCurrentOrder,
                 )
             }
         }

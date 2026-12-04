@@ -44,13 +44,13 @@
 | `core/data/src/test/resources` | B 站脱敏 fixture |
 | `core/model/src/testFixtures` | 通过 Gradle 测试夹具复用的协程测试工具 |
 | `integrations/agent-bridge` | 休眠外部适配器及其测试 |
-| `scripts`、`gradle` | 验证入口、共享构建约定、版本目录与 Wrapper |
-| `docs` | 产品、架构、设计、交付、调研与决策 |
-| `artifacts/<version>` | 本地交付产物 |
+| `scripts`、`gradle`、`.github/workflows` | 验证/发版脚本、共享构建约定、版本目录与 GitHub Release 工作流 |
+| `docs` | 架构、设计、交付流程、调研与决策 |
+| `artifacts/dev`、`artifacts/releases/<tag>` | 本地日常测试包与正式版本归档（Git 忽略） |
 | `tools`、`.tmp/<purpose>` | 本机工具与临时文件 |
 
-根目录 Wrapper 是统一构建入口，`:app:assembleDebug` 联动编译所需模块。
-各模块的 `build/` 目录由 Gradle 管理，本机 SDK 位置由 `local.properties` 指定。
+根目录 Wrapper 是统一构建入口，日常测试与发布默认走 `:app:assembleRelease -PrequireReleaseSigning=true`。
+各模块的 `build/` 目录由 Gradle 管理，本机 SDK 位置与签名配置分别由 `local.properties`、`keystore.properties` 指定（均由 Git 忽略）。
 
 ## 状态与资源归属
 
@@ -75,8 +75,7 @@
 共享测试工具使用 Gradle 原生测试夹具，仅进入测试依赖。
 按功能选择单测并构建 APK 的命令见 [脚本说明](../../scripts/README.md)。
 
-APK 继续输出至 `app/build/outputs/apk/`，归档规则保持
-`artifacts/<version>/smdaf-<version>-<variant>.apk`。
+APK 由 Gradle 输出至 `app/build/outputs/apk/release/app-release.apk`；日常测试包同步至 `artifacts/dev/smdaf-dev.apk`，正式版本归档至 `artifacts/releases/v<version>/smdaf-v<version>.apk`（配套 `SHA256SUMS.txt`、`release-notes.md` 与 `mapping.txt`）。
 
 新增功能优先归入现有业务模块；共享能力按实际复用提取。
 Agent 恢复仍需按 [ADR-0007](../adr/0007-suspend-and-isolate-agent.md) 评估宿主接口与权限。

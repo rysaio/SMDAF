@@ -151,14 +151,18 @@ class SettingsViewModelTest {
         val saved = viewModel.state.value.settings
         assertFalse(saved.autoPlayOnOpen)
         assertFalse(saved.miniPlayerOnExit)
+        assertFalse(saved.keepMiniPlayerOnNewVideo)
+        assertFalse(saved.playerSingleLoop)
+        assertFalse(saved.playerListLoop)
 
         viewModel.updateFontScale(2.0f)
         viewModel.setNotificationsEnabled(false)
         viewModel.setBackgroundPlayback(true)
         viewModel.setAutoPlayOnOpen(true)
         viewModel.setMiniPlayerOnExit(true)
+        viewModel.setKeepMiniPlayerOnNewVideo(true)
         viewModel.setPlayerSingleLoop(true)
-        viewModel.setAutoPlayPlaylistSwitch(false)
+        viewModel.setPlayerListLoop(true)
         viewModel.setPlayerAspectMode(PlayerAspectMode.FILL)
         viewModel.setPlayerVolume(0.65f)
         viewModel.setVolumeEqualizerEnabled(true)
@@ -170,11 +174,17 @@ class SettingsViewModelTest {
         assertTrue(updated.backgroundPlayback)
         assertTrue(updated.autoPlayOnOpen)
         assertTrue(updated.miniPlayerOnExit)
-        assertTrue(updated.playerSingleLoop)
-        assertFalse(updated.autoPlayPlaylistSwitch)
+        assertTrue(updated.keepMiniPlayerOnNewVideo)
+        assertFalse(updated.playerSingleLoop)
+        assertTrue(updated.playerListLoop)
         assertEquals(PlayerAspectMode.FILL, updated.playerAspectMode)
         assertEquals(0.65f, updated.playerVolume, 0.001f)
         assertTrue(updated.volumeEqualizerEnabled)
+
+        viewModel.setPlayerSingleLoop(true)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.settings.playerSingleLoop)
+        assertFalse(viewModel.state.value.settings.playerListLoop)
     }
 
     private fun viewModel(
@@ -228,12 +238,22 @@ class SettingsViewModelTest {
             this.settings.value = this.settings.value.copy(miniPlayerOnExit = enabled)
         }
 
-        override suspend fun setPlayerSingleLoop(enabled: Boolean) {
-            this.settings.value = this.settings.value.copy(playerSingleLoop = enabled)
+        override suspend fun setKeepMiniPlayerOnNewVideo(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(keepMiniPlayerOnNewVideo = enabled)
         }
 
-        override suspend fun setAutoPlayPlaylistSwitch(enabled: Boolean) {
-            this.settings.value = this.settings.value.copy(autoPlayPlaylistSwitch = enabled)
+        override suspend fun setPlayerSingleLoop(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(
+                playerSingleLoop = enabled,
+                playerListLoop = if (enabled) false else this.settings.value.playerListLoop,
+            )
+        }
+
+        override suspend fun setPlayerListLoop(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(
+                playerListLoop = enabled,
+                playerSingleLoop = if (enabled) false else this.settings.value.playerSingleLoop,
+            )
         }
 
         override suspend fun setPlayerAspectMode(mode: PlayerAspectMode) {

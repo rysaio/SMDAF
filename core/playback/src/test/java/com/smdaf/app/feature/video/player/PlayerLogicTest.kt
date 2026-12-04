@@ -65,16 +65,32 @@ class PlayerLogicTest {
     }
 
     @Test
-    fun `volume equalizer boosts quiet audio tames loud peaks and never clips`() {
+    fun `long press speed boost switches to 2x and restores previous playback speed cleanly`() {
+        assertEquals(2f, resolveLongPressPlaybackSpeed(baseSpeed = 1f, boosting = true), 0.001f)
+        assertEquals(1f, resolveLongPressPlaybackSpeed(baseSpeed = 1f, boosting = false), 0.001f)
+        assertEquals(2f, resolveLongPressPlaybackSpeed(baseSpeed = 1.5f, boosting = true), 0.001f)
+        assertEquals(1.5f, resolveLongPressPlaybackSpeed(baseSpeed = 1.5f, boosting = false), 0.001f)
+        assertEquals(2f, resolveLongPressPlaybackSpeed(baseSpeed = 0.75f, boosting = true), 0.001f)
+        assertEquals(0.75f, resolveLongPressPlaybackSpeed(baseSpeed = 0.75f, boosting = false), 0.001f)
+        assertEquals(2f, resolveLongPressPlaybackSpeed(baseSpeed = 2f, boosting = false), 0.001f)
+    }
+
+    @Test
+    fun `volume equalizer normalizes loudness across videos while preserving intra-video dynamics`() {
         val processor = VolumeEqualizerAudioProcessor()
         processor.configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
         processor.flush(StreamMetadata.DEFAULT)
+        // 关闭时直接直通，不拦截音频帧
+        assertFalse(processor.isActive())
         processor.enabled = true
+        processor.flush(StreamMetadata.DEFAULT)
+        assertTrue(processor.isActive())
 
-        fun feedSine(amplitude: Float, blocks: Int = 16): Float {
+        // 每块 2400 采样 = 50ms（48kHz 单声道）
+        fun feedSine(amplitude: Float, blocks: Int = 60): Float {
             var lastRms = 0f
             repeat(blocks) {
-                val samples = 1024
+                val samples = 2400
                 val input = ByteBuffer.allocateDirect(samples * 2).order(ByteOrder.nativeOrder())
                 for (i in 0 until samples) {
                     val value = (sin(2.0 * Math.PI * i / 48.0) * amplitude * 32767.0).toInt()
@@ -97,14 +113,40 @@ class PlayerLogicTest {
             return lastRms
         }
 
+        // 1. 较轻视频整体响度被平滑拉升
         val quietInputRms = 0.05f / sqrt(2f)
-        val quietOutRms = feedSine(amplitude = 0.05f)
-        assertTrue("Quiet audio should be lifted toward target loudness", quietOutRms > quietInputRms * 1.5f)
+        val quietOutRms = feedSine(amplitude = 0.05f, blocks = 60)
+        assertTrue("Quiet video should be lifted toward target loudness", quietOutRms > quietInputRms * 1.8f)
 
+        // 2. 切换新视频后重置校准，较响视频整体响度被平滑压低
+        processor.resetForNewVideo()
         val loudInputRms = 0.92f / sqrt(2f)
-        val loudOutRms = feedSine(amplitude = 0.92f)
-        assertTrue("Loud audio should be attenuated without clipping", loudOutRms < loudInputRms * 0.7f)
-        assertTrue(VolumeEqualizerAudioProcessor.softLimit(1.05f) in 0.86f..0.999f)
+        val loudOutRms = feedSine(amplitude = 0.92f, blocks = 60)
+        assertTrue("Loud video should be attenuated without clipping", loudOutRms < loudInputRms * 0.55f)
+
+        // 3. 同一视频内部：先完成 3 秒稳态校准，再穿插轻声、静音、短促重音与进度 seek，增益保持稳定不抽吸
+        processor.resetForNewVideo()
+        feedSine(amplitude = 0.30f, blocks = 60) // ~3s 稳态校准
+        val calibratedGain = processor.currentGain
+        // 片内轻声段（-10dB 相对门控过滤）与静音段不拉高增益
+        feedSine(amplitude = 0.06f, blocks = 12)
+        feedSine(amplitude = 0.001f, blocks = 12)
+        assertEquals(calibratedGain, processor.currentGain, 0.04f)
+        // 片内短促重音（0.4s）不剧烈压缩增益，保留原声动态
+        feedSine(amplitude = 0.70f, blocks = 8)
+        assertEquals(calibratedGain, processor.currentGain, 0.08f)
+        // 同视频内 seek（onFlush）保留已校准增益
+        processor.flush(StreamMetadata.DEFAULT)
+        assertEquals(calibratedGain, processor.currentGain, 0.08f)
+
+        // 关闭并 flush 后重置增益并退出活跃态直通音频管线
+        processor.enabled = false
+        processor.flush(StreamMetadata.DEFAULT)
+        assertFalse(processor.isActive())
+        assertEquals(1f, processor.currentGain, 0.001f)
+
+        assertEquals(0.80f, VolumeEqualizerAudioProcessor.softLimit(0.80f), 0.0001f)
+        assertTrue(VolumeEqualizerAudioProcessor.softLimit(1.05f) in 0.94f..0.999f)
         assertTrue(VolumeEqualizerAudioProcessor.softLimit(3.5f) <= 1f)
         assertTrue(VolumeEqualizerAudioProcessor.softLimit(-3.5f) >= -1f)
     }

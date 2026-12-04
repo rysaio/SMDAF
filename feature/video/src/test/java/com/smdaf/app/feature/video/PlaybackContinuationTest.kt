@@ -7,7 +7,9 @@ import com.smdaf.app.domain.PlaylistSourceType
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.navigation.AppNavigator
 import com.smdaf.app.navigation.AppRoute
+import com.smdaf.app.navigation.SettingsCategory
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
@@ -56,13 +58,14 @@ class PlaybackContinuationTest {
         var pinnedMini: String? = null
         val stopped = mutableListOf<String>()
 
-        // 退出最深层 C 回到 B：创建唯一内层 MiniPlayer = C
+        // 退出最深层 C 回到 B：开启持久小窗时创建唯一内层 MiniPlayer = C
         val exitC = checkNotNull(
             popWithVideoFrame(
                 navigator = nav,
                 miniEnabled = true,
                 canShowMini = { it == "C" || it == "B" },
                 pinnedMiniBvid = pinnedMini,
+                keepMiniOnVideoParent = true,
                 onPinMini = { pinnedMini = it },
                 freezeAndStop = { stopped += it; it },
             ),
@@ -80,6 +83,7 @@ class PlaybackContinuationTest {
                 miniEnabled = true,
                 canShowMini = { true },
                 pinnedMiniBvid = pinnedMini,
+                keepMiniOnVideoParent = true,
                 onPinMini = { pinnedMini = it },
                 freezeAndStop = { stopped += it; it },
             ),
@@ -98,6 +102,7 @@ class PlaybackContinuationTest {
                 miniEnabled = true,
                 canShowMini = { it == "A" },
                 pinnedMiniBvid = pinnedMini,
+                keepMiniOnVideoParent = true,
                 onPinMini = { pinnedMini = it },
                 freezeAndStop = { stopped += it; it },
             ),
@@ -109,24 +114,82 @@ class PlaybackContinuationTest {
     }
 
     @Test
-    fun `mini advances in place across episodes and observes the autoplay setting`() {
+    fun `disabling keepMiniOnVideoParent stops child video on back to parent video while keeping outermost mini`() {
+        nav.selectRoot(AppRoute.Search)
+        nav.openVideo("A")
+        nav.openVideo("B")
+        var pinnedMini: String? = null
+        val stopped = mutableListOf<String>()
+
+        // 子视频 B 返回上级视频 A 且未开启“进入新视频时保持小窗”：不启用 B 的 MiniPlayer，直接定格停止 B
+        val exitB = checkNotNull(
+            popWithVideoFrame(
+                navigator = nav,
+                miniEnabled = true,
+                canShowMini = { true },
+                pinnedMiniBvid = pinnedMini,
+                keepMiniOnVideoParent = false,
+                onPinMini = { pinnedMini = it },
+                freezeAndStop = { stopped += it; "frame-$it" },
+            ),
+        )
+        assertEquals("A", nav.currentVideoBvid())
+        assertEquals(VideoCloseTarget(toMiniPlayer = false, aboveBottomBar = false), exitB.target)
+        assertEquals("frame-B", exitB.frame)
+        assertNull(pinnedMini)
+        assertEquals(listOf("B"), stopped)
+
+        // 最外层视频 A 返回到非视频页 Search：依然正常启用 A 的 MiniPlayer
+        val exitA = checkNotNull(
+            popWithVideoFrame(
+                navigator = nav,
+                miniEnabled = true,
+                canShowMini = { it == "A" },
+                pinnedMiniBvid = pinnedMini,
+                keepMiniOnVideoParent = false,
+                onPinMini = { pinnedMini = it },
+                freezeAndStop = { stopped += it; "frame-$it" },
+            ),
+        )
+        assertEquals(AppRoute.Search, nav.current)
+        assertEquals(VideoCloseTarget(toMiniPlayer = true, aboveBottomBar = true), exitA.target)
+        assertNull(exitA.frame)
+        assertEquals("A", pinnedMini)
+        assertEquals(listOf("B"), stopped)
+    }
+
+    @Test
+    fun `mini advances in place across episodes and wraps around when list loop is enabled`() {
         nav.push(AppRoute.AllSubscriptions)
         nav.selectRoot(AppRoute.Library)
         val before = nav.routes.value
         val calls = mutableListOf<Pair<String, Boolean>>()
         val unexpectedDetail: (PlaylistItem, Boolean) -> Unit = { _, _ -> fail() }
         val onMini: (PlaylistItem, Boolean) -> Unit = { item, play -> calls += item.bvid to play }
-        continuePlaybackQueue("A", settings.copy(autoPlayPlaylistSwitch = false), queue, nav.current, unexpectedDetail, onMini)
+        // 原生合集/系列播完切集时即使关闭 autoPlayOnOpen 也会直接播放下一集
+        continuePlaybackQueue("A", settings.copy(autoPlayOnOpen = false), queue, nav.current, unexpectedDetail, onMini)
         continuePlaybackQueue("A", settings, queue, nav.current, unexpectedDetail, onMini)
         continuePlaybackQueue("B", settings, queue, nav.current, unexpectedDetail, onMini)
-        continuePlaybackQueue("C", settings, queue, nav.current, unexpectedDetail, onMini)
-        assertEquals(listOf("B" to false, "C" to true), calls)
+        // 未开启列表循环时末集 C 结束不再回绕
+        continuePlaybackQueue("C", settings.copy(playerListLoop = false), queue, nav.current, unexpectedDetail, onMini)
+        assertEquals(listOf("B" to true, "C" to true), calls)
         assertEquals("C", queue.activePlaylist.value?.currentItem()?.bvid)
+        // 开启列表循环后末集 C 结束回绕到首集 A 并直接起播
+        continuePlaybackQueue(
+            "C",
+            settings.copy(autoPlayOnOpen = false, playerListLoop = true),
+            queue,
+            nav.current,
+            unexpectedDetail,
+            onMini,
+        )
+        assertEquals(listOf("B" to true, "C" to true, "A" to true), calls)
+        assertEquals("A", queue.activePlaylist.value?.currentItem()?.bvid)
         assertEquals(before, nav.routes.value)
     }
 
     @Test
-    fun `detail advances only its own video and keeps its parent`() {
+    fun `detail advances only its own video respects non-native autoplay and skips settings subpages`() {
         nav.selectRoot(AppRoute.Search)
         nav.openVideo("other")
         val onDetail: (PlaylistItem, Boolean) -> Unit = { item, play ->
@@ -136,10 +199,17 @@ class PlaybackContinuationTest {
         continuePlaybackQueue("A", settings, queue, nav.current, onDetail, unexpectedMini)
         assertEquals("A", queue.activePlaylist.value?.currentItem()?.bvid)
         nav.replaceTopVideo("A")
+
+        // 非原生合集的「本次播放列表」在未开启列表循环时遵循 autoPlayOnOpen
+        val sessionQueue = PlaybackQueueStore().apply {
+            startPlaylist(
+                PlaybackPlaylist("trail", "本次播放列表", sourceType = PlaylistSourceType.SESSION_TRAIL, items = items, reverseOrder = false),
+            )
+        }
         continuePlaybackQueue(
             "A",
-            settings.copy(autoPlayPlaylistSwitch = false),
-            queue,
+            settings.copy(autoPlayOnOpen = false, playerListLoop = false),
+            sessionQueue,
             nav.current,
             onDetail,
             unexpectedMini,
@@ -147,7 +217,89 @@ class PlaybackContinuationTest {
         val next = nav.current as AppRoute.Video
         assertEquals("B", next.bvid)
         assertEquals(false, next.autoPlay)
+
+        // 停留在二级设置页时不触发自动续播，也不允许视频向设置页收缩为小窗
+        continuePlaybackQueue(
+            "B",
+            settings.copy(playerListLoop = true),
+            sessionQueue,
+            AppRoute.SettingsPage(SettingsCategory.PLAYBACK),
+            onDetail,
+            unexpectedMini,
+        )
+        assertEquals("B", sessionQueue.activePlaylist.value?.currentItem()?.bvid)
+        assertFalse(
+            videoCloseTarget(
+                parent = AppRoute.SettingsPage(SettingsCategory.PLAYBACK),
+                hasMini = true,
+            ).toMiniPlayer,
+        )
+
         assertTrue(nav.back())
         assertEquals(AppRoute.Search, nav.current)
+    }
+
+    @Test
+    fun `native collection or series manual switch auto-plays iff previous video was playing else follows autoPlayOnOpen`() {
+        // B 站原生合集：上一个正在播放 -> 无论直接播开关如何均即播
+        assertTrue(
+            shouldAutoPlayOnPlaylistSwitch(
+                sourceType = PlaylistSourceType.AUTHOR_COLLECTION,
+                wasPreviousPlaying = true,
+                autoPlayOnOpen = false,
+            ),
+        )
+        // B 站原生系列：上一个正在播放 -> 无论直接播开关如何均即播
+        assertTrue(
+            shouldAutoPlayOnPlaylistSwitch(
+                sourceType = PlaylistSourceType.AUTHOR_SERIES,
+                wasPreviousPlaying = true,
+                autoPlayOnOpen = false,
+            ),
+        )
+        // B 站原生合集/系列：上一个未在播放 -> 遵循「进入视频直接播放」设置
+        assertFalse(
+            shouldAutoPlayOnPlaylistSwitch(
+                sourceType = PlaylistSourceType.AUTHOR_COLLECTION,
+                wasPreviousPlaying = false,
+                autoPlayOnOpen = false,
+            ),
+        )
+        assertTrue(
+            shouldAutoPlayOnPlaylistSwitch(
+                sourceType = PlaylistSourceType.AUTHOR_SERIES,
+                wasPreviousPlaying = false,
+                autoPlayOnOpen = true,
+            ),
+        )
+        // 非原生合集/系列（如本次播放列表、UP主顺序播放、推荐合集）：始终遵循「进入视频直接播放」设置
+        assertFalse(
+            shouldAutoPlayOnPlaylistSwitch(
+                sourceType = PlaylistSourceType.SESSION_TRAIL,
+                wasPreviousPlaying = true,
+                autoPlayOnOpen = false,
+            ),
+        )
+        assertFalse(
+            shouldAutoPlayOnPlaylistSwitch(
+                sourceType = PlaylistSourceType.AUTHOR_UPLOADS,
+                wasPreviousPlaying = true,
+                autoPlayOnOpen = false,
+            ),
+        )
+        assertFalse(
+            shouldAutoPlayOnPlaylistSwitch(
+                sourceType = PlaylistSourceType.RECOMMENDED_MIX,
+                wasPreviousPlaying = true,
+                autoPlayOnOpen = false,
+            ),
+        )
+        assertTrue(
+            shouldAutoPlayOnPlaylistSwitch(
+                sourceType = PlaylistSourceType.SESSION_TRAIL,
+                wasPreviousPlaying = true,
+                autoPlayOnOpen = true,
+            ),
+        )
     }
 }

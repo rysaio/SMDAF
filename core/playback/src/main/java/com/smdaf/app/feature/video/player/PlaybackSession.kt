@@ -23,8 +23,30 @@ import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import com.smdaf.app.data.bilibili.PlaybackSource
 
+internal const val LONG_PRESS_BOOST_SPEED = 2f
+
+internal fun resolveLongPressPlaybackSpeed(baseSpeed: Float, boosting: Boolean): Float =
+    if (boosting) LONG_PRESS_BOOST_SPEED else baseSpeed.coerceIn(0.25f, 3f)
+
 internal fun playOnSourceLoad(sameVideo: Boolean, playWhenReady: Boolean, autoPlay: Boolean): Boolean =
     if (sameVideo) playWhenReady else autoPlay
+
+/**
+ * 判断同一 `(bvid, cid)` 是否可直接复用当前健康播放流：
+ * - MiniPlayer 展开新建 ViewModel（`revision <= 1`）或 CDN 优选重排 URL 时，只要当前流无错误，一律零中断复用；
+ * - 仅在流已失败或显式触发刷新（`revision > 1 && revision != loadedRevision`）时重新 open。
+ */
+internal fun shouldReuseLoadedStream(
+    sameVideo: Boolean,
+    hasCurrentSource: Boolean,
+    hasFailure: Boolean,
+    revision: Int,
+    loadedRevision: Int?,
+): Boolean {
+    if (!sameVideo || !hasCurrentSource || hasFailure) return false
+    val explicitRefresh = revision > 1 && revision != loadedRevision
+    return !explicitRefresh
+}
 
 @OptIn(UnstableApi::class)
 internal class PlaybackSession(
@@ -79,6 +101,12 @@ internal class PlaybackSession(
         private set
     var preferredQuality by mutableStateOf<String?>(null)
         private set
+    var currentQualityLabel by mutableStateOf<String?>(null)
+        private set
+    var playbackSpeed by mutableStateOf(1f)
+        private set
+    var isLongPressBoosting by mutableStateOf(false)
+        private set
     var hasRenderedFirstFrame by mutableStateOf(false)
         private set
     var hasStartedPlayback by mutableStateOf(false)
@@ -88,6 +116,7 @@ internal class PlaybackSession(
     var onPlaybackStarted: (() -> Unit)? = null
     var onPlaybackEnded: (() -> Unit)? = null
 
+    private var preferredPlaybackSpeed: Float = 1f
     private var source: PlaybackSource? = null
     private var currentMetadata: MediaMetadata = MediaMetadata.EMPTY
     private lateinit var media: PlaybackMediaSource
@@ -125,17 +154,49 @@ internal class PlaybackSession(
         if (currentMetadata == metadata) return
         currentMetadata = metadata
         if (player.mediaItemCount == 0) return
-        val index = player.currentMediaItemIndex
-        val current = player.getMediaItemAt(index)
-        val updated = current.buildUpon().setMediaMetadata(metadata).build()
-        if (updated != current) {
-            player.replaceMediaItem(index, updated)
+        // 始终通过 playlistMetadata 更新媒体会话元信息，避免 replaceMediaItem 对无 URI 的 DASH 源触发重建与清缓冲
+        if (player.playlistMetadata != metadata) {
+            player.playlistMetadata = metadata
         }
     }
 
     override fun onRenderedFirstFrame() {
         hasRenderedFirstFrame = true
         expiredRefreshAttempted = false
+    }
+
+    override fun onEvents(player: Player, events: Player.Events) {
+        val formatLabel = this.player.videoFormat?.let { format ->
+            format.label ?: format.height.takeIf { it > 0 }?.let { "${it}p" }
+        }
+        if (formatLabel != currentQualityLabel) {
+            currentQualityLabel = formatLabel
+        }
+        val speed = this.player.playbackParameters.speed
+        if (!isLongPressBoosting && speed != playbackSpeed) {
+            preferredPlaybackSpeed = speed
+            playbackSpeed = speed
+        }
+    }
+
+    fun selectPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.25f, 3f)
+        preferredPlaybackSpeed = clamped
+        isLongPressBoosting = false
+        if (player.playbackParameters.speed != clamped) {
+            player.setPlaybackSpeed(clamped)
+        }
+        playbackSpeed = clamped
+    }
+
+    /** 长按临时 2 倍速加速，松手或异常中断时恢复用户选定倍速。 */
+    fun setLongPressBoost(active: Boolean) {
+        if (isLongPressBoosting == active) return
+        isLongPressBoosting = active
+        val target = resolveLongPressPlaybackSpeed(preferredPlaybackSpeed, active)
+        if (player.playbackParameters.speed != target) {
+            player.setPlaybackSpeed(target)
+        }
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
@@ -172,7 +233,12 @@ internal class PlaybackSession(
     }
 
     fun setVolumeEqualizerEnabled(enabled: Boolean) {
+        if (volumeEqualizer.enabled == enabled) return
         volumeEqualizer.enabled = enabled
+        // 音频管线仅在 flush 时重检 isActive()；在设置页暂停态切换后就地 flush 一次使其立即生效且无听感卡顿
+        if (player.mediaItemCount > 0 && !player.isPlaying) {
+            player.seekTo(player.currentPosition.coerceAtLeast(0L))
+        }
     }
 
     private fun prepareAtCurrentPosition(position: Long = player.currentPosition) {
@@ -239,6 +305,7 @@ internal class PlaybackSession(
             .thenByDescending { it.group.isTrackSelected(it.index) })
 
     fun background() {
+        setLongPressBoost(false)
         if (allowBackgroundPlayback) {
             resumeOnStart = false
             return
@@ -253,6 +320,7 @@ internal class PlaybackSession(
     }
 
     fun pauseForCover() {
+        setLongPressBoost(false)
         resumeOnStart = false
         if (player.playWhenReady) {
             player.pause()
@@ -260,6 +328,7 @@ internal class PlaybackSession(
     }
 
     fun stopAndReset() {
+        setLongPressBoost(false)
         resumeOnStart = false
         expiredRefreshAttempted = false
         endedNotified = false
@@ -269,10 +338,13 @@ internal class PlaybackSession(
         failure = null
         qualities = emptyList()
         preferredQuality = null
+        currentQualityLabel = null
         hasRenderedFirstFrame = false
         hasStartedPlayback = false
+        volumeEqualizer.resetForNewVideo()
         player.stop()
         player.clearMediaItems()
+        player.playlistMetadata = MediaMetadata.EMPTY
     }
 
     fun release() {

@@ -394,14 +394,7 @@ fun AuthorScreen(
                                                 publishedAtEpochSeconds = video.publishedAtEpochSeconds,
                                                 viewCount = video.viewCount,
                                                 transitionScene = "author-videos:${state.mid}",
-                                                onClick = {
-                                                    val playlist = viewModel.buildUploadsPlaylist(video.bvid)
-                                                    if (playlist != null && onOpenPlaylist != null) {
-                                                        onOpenPlaylist(playlist, playlist.currentIndex)
-                                                    } else {
-                                                        onOpenVideo(video.bvid, video.coverUrl)
-                                                    }
-                                                },
+                                                onClick = { onOpenVideo(video.bvid, video.coverUrl) },
                                             )
                                         }
                                         item(key = "videos-footer") {
@@ -422,6 +415,7 @@ fun AuthorScreen(
                                 state = state,
                                 onRetry = viewModel::retryCollections,
                                 onToggleCollection = viewModel::toggleCollection,
+                                onToggleCollectionReverse = viewModel::toggleCollectionReverse,
                                 onPlayCollection = { summary, startBvid ->
                                     val playlist = viewModel.buildCollectionPlaylist(summary, startBvid)
                                     if (playlist != null && onOpenPlaylist != null) {
@@ -456,6 +450,7 @@ private fun AuthorCollectionsTab(
     state: AuthorUiState,
     onRetry: () -> Unit,
     onToggleCollection: (AuthorCollectionSummary) -> Unit,
+    onToggleCollectionReverse: (AuthorCollectionSummary) -> Unit,
     onPlayCollection: (AuthorCollectionSummary, String?) -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -485,7 +480,11 @@ private fun AuthorCollectionsTab(
             ) { summary ->
                 val key = AuthorViewModel.collectionKey(summary)
                 val expanded = state.expandedCollectionKey == key
-                val episodes = state.collectionVideosByKey[key] ?: summary.previewVideos
+                val rawEpisodes = state.collectionVideosByKey[key] ?: summary.previewVideos
+                val reverseOrder = state.collectionReverseOrderByKey[key] ?: true
+                val episodes = remember(rawEpisodes, reverseOrder) {
+                    if (reverseOrder) rawEpisodes.asReversed() else rawEpisodes
+                }
                 val isLoadingEpisodes = state.loadingCollectionKey == key
 
                 SmdafFlatCard(
@@ -574,11 +573,37 @@ private fun AuthorCollectionsTab(
                                     horizontalArrangement = Arrangement.SpaceBetween,
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    Text(
-                                        text = "剧集目录 (${episodes.size})",
-                                        fontSize = 12.sp,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    ) {
+                                        Text(
+                                            text = "剧集目录 (${episodes.size})",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                        Row(
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .clickable { onToggleCollectionReverse(summary) }
+                                                .padding(horizontal = 5.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        ) {
+                                            Icon(
+                                                imageVector = SmdafIcons.ArrowUpDown,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.size(13.dp),
+                                            )
+                                            Text(
+                                                text = if (reverseOrder) "倒序" else "正序",
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                            )
+                                        }
+                                    }
                                     TextButton(
                                         onClick = { onPlayCollection(summary, episodes.first().bvid) },
                                         contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
@@ -590,7 +615,7 @@ private fun AuthorCollectionsTab(
                                             modifier = Modifier.size(13.dp),
                                         )
                                         Spacer(Modifier.width(4.dp))
-                                        Text("顺序播放合集", fontSize = 12.sp)
+                                        Text("按当前顺序播放", fontSize = 12.sp)
                                     }
                                 }
                                 episodes.forEachIndexed { idx, ep ->

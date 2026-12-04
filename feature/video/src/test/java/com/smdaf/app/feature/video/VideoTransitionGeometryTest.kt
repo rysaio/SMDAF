@@ -94,6 +94,7 @@ class VideoTransitionGeometryTest {
         assertEquals(1f, closeMiniEnd.videoAlpha, 0.01f)
 
         assertEquals(400, VIDEO_EXPAND_DURATION_MS)
+        assertEquals(350, VIDEO_EXPAND_REVEAL_DELAY_MS)
         assertEquals(420, VIDEO_CLOSE_DURATION_MS)
         val noCard = computeVideoExpandFrame(0f, VideoLaunchRect(), false, 1080f, 2400f, 96f, 607.5f)
         assertEquals(0f, noCard.videoAlpha, 0.001f)

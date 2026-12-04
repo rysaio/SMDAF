@@ -9,22 +9,38 @@ import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
 import java.nio.ByteBuffer
 import kotlin.math.abs
+import kotlin.math.exp
 import kotlin.math.sqrt
 import kotlin.math.tanh
 
 /**
- * 基于 Media3 原生 `BaseAudioProcessor` 的实时响度均衡器（AGC + 软限幅）：
- * - 不依赖厂商 AudioEffect HAL，跨扬声器/蓝牙/有线耳机一致生效；
- * - 追踪滑动 RMS 响度，将偏轻或偏响的视频平滑收敛至目标响度，并以 `tanh` 软限幅避免削波破音；
- * - 支持运行期热切换，开启/关闭无断流、无爆音。
+ * 基于 Media3 原生 `BaseAudioProcessor` 的跨视频整体响度均衡器（门控积分响度归一化）：
+ * - 参考 EBU R128 / ITU-R BS.1770 思路，通过绝对静音门控与 -10dB 相对门控累计视频整体节目响度；
+ * - 开播前约 2 秒平滑收敛至该视频的稳态增益，随后进入大时间常数 + 死区锁定态，
+ *   保留视频内部轻重对比与原声动态、不压缩也不抽吸，仅拉齐不同视频间的整体音量落差；
+ * - 同视频内拖动进度（`onFlush`）保留已校准增益，切换新视频调用 [resetForNewVideo] 重置。
  */
 @OptIn(UnstableApi::class)
 internal class VolumeEqualizerAudioProcessor : BaseAudioProcessor() {
     @Volatile
     var enabled: Boolean = false
 
-    private var smoothedGain: Float = 1f
-    private var smoothedRms: Float = TARGET_RMS
+    @Volatile
+    private var pendingReset: Boolean = false
+
+    private var windowEnergySum: Double = 0.0
+    private var windowSampleCount: Int = 0
+    private var integratedMeanSquare: Double = 0.0
+    private var activeFrameCount: Int = 0
+    private var targetGain: Float = 1f
+    private var appliedGain: Float = 1f
+
+    internal val currentGain: Float
+        get() = appliedGain
+
+    fun resetForNewVideo() {
+        pendingReset = true
+    }
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
         val encoding = inputAudioFormat.encoding
@@ -34,16 +50,17 @@ internal class VolumeEqualizerAudioProcessor : BaseAudioProcessor() {
         return inputAudioFormat
     }
 
-    override fun isActive(): Boolean = inputAudioFormat != AudioFormat.NOT_SET
+    override fun isActive(): Boolean =
+        inputAudioFormat != AudioFormat.NOT_SET && (enabled || abs(appliedGain - 1f) >= 0.001f)
 
     override fun queueInput(inputBuffer: ByteBuffer) {
         val remaining = inputBuffer.remaining()
         if (remaining == 0) return
 
+        consumePendingReset()
         val output = replaceOutputBuffer(remaining)
         if (!enabled) {
-            smoothedGain += (1f - smoothedGain) * 0.25f
-            output.put(inputBuffer)
+            bypassSmoothly(inputBuffer, output)
             output.flip()
             return
         }
@@ -57,13 +74,59 @@ internal class VolumeEqualizerAudioProcessor : BaseAudioProcessor() {
     }
 
     override fun onFlush(streamMetadata: StreamMetadata) {
-        smoothedGain = 1f
-        smoothedRms = TARGET_RMS
+        windowEnergySum = 0.0
+        windowSampleCount = 0
+        consumePendingReset()
+        if (!enabled) {
+            appliedGain = 1f
+            targetGain = 1f
+        }
     }
 
     override fun onReset() {
-        smoothedGain = 1f
-        smoothedRms = TARGET_RMS
+        pendingReset = false
+        resetMeasurementState()
+    }
+
+    private fun consumePendingReset() {
+        if (pendingReset) {
+            pendingReset = false
+            resetMeasurementState()
+        }
+    }
+
+    private fun resetMeasurementState() {
+        windowEnergySum = 0.0
+        windowSampleCount = 0
+        integratedMeanSquare = 0.0
+        activeFrameCount = 0
+        targetGain = 1f
+        appliedGain = 1f
+    }
+
+    private fun bypassSmoothly(input: ByteBuffer, output: ByteBuffer) {
+        if (abs(appliedGain - 1f) < 0.001f) {
+            appliedGain = 1f
+            output.put(input)
+            return
+        }
+        when (inputAudioFormat.encoding) {
+            C.ENCODING_PCM_16BIT -> {
+                val sampleCount = input.remaining() / 2
+                val startGain = appliedGain
+                val endGain = advanceGain(startGain, 1f, bufferDurationSec(sampleCount), TOGGLE_TAU_SEC)
+                appliedGain = endGain
+                applyLinearGainPcm16(input, output, startGain, endGain)
+            }
+            C.ENCODING_PCM_FLOAT -> {
+                val sampleCount = input.remaining() / 4
+                val startGain = appliedGain
+                val endGain = advanceGain(startGain, 1f, bufferDurationSec(sampleCount), TOGGLE_TAU_SEC)
+                appliedGain = endGain
+                applyLinearGainPcmFloat(input, output, startGain, endGain)
+            }
+            else -> output.put(input)
+        }
     }
 
     private fun processPcm16(input: ByteBuffer, output: ByteBuffer) {
@@ -72,30 +135,23 @@ internal class VolumeEqualizerAudioProcessor : BaseAudioProcessor() {
         val sampleCount = (limit - startPos) / 2
         if (sampleCount <= 0) return
 
-        var sumSquares = 0.0
+        val windowSamples = measurementWindowSamples()
         var pos = startPos
         while (pos + 1 < limit) {
             val normalized = input.getShort(pos) / 32768.0
-            sumSquares += normalized * normalized
+            windowEnergySum += normalized * normalized
+            windowSampleCount += 1
+            if (windowSampleCount >= windowSamples) {
+                flushMeasurementWindow()
+            }
             pos += 2
         }
-        val targetGain = computeTargetGain(sqrt(sumSquares / sampleCount).toFloat())
-        val startGain = smoothedGain
-        val endGain = advanceGain(startGain, targetGain)
-        smoothedGain = endGain
 
-        val gainStep = if (sampleCount > 1) (endGain - startGain) / (sampleCount - 1) else 0f
-        var currentGain = startGain
-        pos = startPos
-        while (pos + 1 < limit) {
-            val sample = input.getShort(pos) / 32768f
-            val equalized = softLimit(sample * currentGain)
-            val pcm = (equalized * 32767f).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-            output.putShort(pcm.toShort())
-            currentGain += gainStep
-            pos += 2
-        }
-        input.position(limit)
+        val startGain = appliedGain
+        val tau = if (activeFrameCount <= CALIBRATION_FRAMES) CALIBRATION_TAU_SEC else STEADY_TAU_SEC
+        val endGain = advanceGain(startGain, targetGain, bufferDurationSec(sampleCount), tau)
+        appliedGain = endGain
+        applyLinearGainPcm16(input, output, startGain, endGain)
     }
 
     private fun processPcmFloat(input: ByteBuffer, output: ByteBuffer) {
@@ -104,58 +160,133 @@ internal class VolumeEqualizerAudioProcessor : BaseAudioProcessor() {
         val sampleCount = (limit - startPos) / 4
         if (sampleCount <= 0) return
 
-        var sumSquares = 0.0
+        val windowSamples = measurementWindowSamples()
         var pos = startPos
         while (pos + 3 < limit) {
             val sample = input.getFloat(pos).toDouble()
-            sumSquares += sample * sample
+            windowEnergySum += sample * sample
+            windowSampleCount += 1
+            if (windowSampleCount >= windowSamples) {
+                flushMeasurementWindow()
+            }
             pos += 4
         }
-        val targetGain = computeTargetGain(sqrt(sumSquares / sampleCount).toFloat())
-        val startGain = smoothedGain
-        val endGain = advanceGain(startGain, targetGain)
-        smoothedGain = endGain
 
+        val startGain = appliedGain
+        val tau = if (activeFrameCount <= CALIBRATION_FRAMES) CALIBRATION_TAU_SEC else STEADY_TAU_SEC
+        val endGain = advanceGain(startGain, targetGain, bufferDurationSec(sampleCount), tau)
+        appliedGain = endGain
+        applyLinearGainPcmFloat(input, output, startGain, endGain)
+    }
+
+    private fun applyLinearGainPcm16(input: ByteBuffer, output: ByteBuffer, startGain: Float, endGain: Float) {
+        val startPos = input.position()
+        val limit = input.limit()
+        val sampleCount = (limit - startPos) / 2
+        if (sampleCount <= 0) return
         val gainStep = if (sampleCount > 1) (endGain - startGain) / (sampleCount - 1) else 0f
-        var currentGain = startGain
-        pos = startPos
+        var gain = startGain
+        var pos = startPos
+        while (pos + 1 < limit) {
+            val sample = input.getShort(pos) / 32768f
+            val equalized = softLimit(sample * gain)
+            val pcm = (equalized * 32767f).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+            output.putShort(pcm.toShort())
+            gain += gainStep
+            pos += 2
+        }
+        input.position(limit)
+    }
+
+    private fun applyLinearGainPcmFloat(input: ByteBuffer, output: ByteBuffer, startGain: Float, endGain: Float) {
+        val startPos = input.position()
+        val limit = input.limit()
+        val sampleCount = (limit - startPos) / 4
+        if (sampleCount <= 0) return
+        val gainStep = if (sampleCount > 1) (endGain - startGain) / (sampleCount - 1) else 0f
+        var gain = startGain
+        var pos = startPos
         while (pos + 3 < limit) {
             val sample = input.getFloat(pos)
-            output.putFloat(softLimit(sample * currentGain))
-            currentGain += gainStep
+            output.putFloat(softLimit(sample * gain))
+            gain += gainStep
             pos += 4
         }
         input.position(limit)
     }
 
-    internal fun computeTargetGain(blockRms: Float): Float {
-        if (blockRms < NOISE_FLOOR_RMS) {
-            // 静音或极低底噪区不强拉底噪，缓慢向 1.0 回归
-            return 1f
-        }
-        val rmsAlpha = if (blockRms > smoothedRms) RMS_ATTACK_ALPHA else RMS_RELEASE_ALPHA
-        smoothedRms += (blockRms - smoothedRms) * rmsAlpha
-        val rawGain = TARGET_RMS / smoothedRms.coerceAtLeast(NOISE_FLOOR_RMS)
-        return rawGain.coerceIn(MIN_GAIN, MAX_GAIN)
+    private fun measurementWindowSamples(): Int {
+        val rate = inputAudioFormat.sampleRate.takeIf { it > 0 } ?: 48_000
+        val channels = inputAudioFormat.channelCount.takeIf { it > 0 } ?: 1
+        return ((rate.toLong() * channels * FRAME_WINDOW_MS) / 1000L).toInt().coerceAtLeast(channels)
     }
 
-    private fun advanceGain(current: Float, target: Float): Float {
-        val alpha = if (target < current) GAIN_ATTACK_ALPHA else GAIN_RELEASE_ALPHA
+    private fun bufferDurationSec(sampleCount: Int): Float {
+        val rate = inputAudioFormat.sampleRate.takeIf { it > 0 } ?: 48_000
+        val channels = inputAudioFormat.channelCount.takeIf { it > 0 } ?: 1
+        return (sampleCount.toFloat() / channels) / rate
+    }
+
+    private fun flushMeasurementWindow() {
+        if (windowSampleCount <= 0) return
+        val meanSquare = windowEnergySum / windowSampleCount
+        windowEnergySum = 0.0
+        windowSampleCount = 0
+        observeLoudnessFrame(meanSquare)
+    }
+
+    internal fun observeLoudnessFrame(frameMeanSquare: Double) {
+        val frameRms = sqrt(frameMeanSquare.coerceAtLeast(0.0)).toFloat()
+        if (frameRms < ABS_GATE_RMS) {
+            // 静音或底噪段落不参与节目响度统计，也不把已校准增益拉回 1.0
+            return
+        }
+        if (activeFrameCount >= 2) {
+            val currentIntegratedRms = sqrt(integratedMeanSquare.coerceAtLeast(0.0)).toFloat()
+            if (frameRms < currentIntegratedRms * REL_GATE_RATIO) {
+                // -10 dB 相对门控：忽略片内轻声气口/过渡段，保留视频内部自然轻重对比
+                return
+            }
+        }
+        activeFrameCount += 1
+        val weight = activeFrameCount.coerceAtMost(MAX_INTEGRATION_FRAMES)
+        integratedMeanSquare += (frameMeanSquare - integratedMeanSquare) / weight
+
+        val integratedRms = sqrt(integratedMeanSquare.coerceAtLeast(0.0)).toFloat()
+        val candidateGain = (TARGET_RMS / integratedRms.coerceAtLeast(ABS_GATE_RMS))
+            .coerceIn(MIN_GAIN, MAX_GAIN)
+        if (activeFrameCount <= CALIBRATION_FRAMES) {
+            targetGain = candidateGain
+        } else {
+            val relativeDiff = abs(candidateGain - targetGain) / targetGain.coerceAtLeast(0.01f)
+            if (relativeDiff >= STEADY_DEADBAND_RATIO) {
+                targetGain = candidateGain
+            }
+        }
+    }
+
+    private fun advanceGain(current: Float, target: Float, dtSec: Float, tauSec: Float): Float {
+        if (dtSec <= 0f || tauSec <= 0f) return target
+        val alpha = (1.0 - exp(-dtSec.toDouble() / tauSec.toDouble())).toFloat().coerceIn(0f, 1f)
         return current + (target - current) * alpha
     }
 
     companion object {
-        // 对应约 -15 dBFS 的舒适人声/综合内容响度目标
-        internal const val TARGET_RMS = 0.18f
-        internal const val NOISE_FLOOR_RMS = 0.004f
+        // 约 -16 dBFS 综合节目响度目标，接近常见视频平台归一化基准
+        internal const val TARGET_RMS = 0.16f
+        internal const val ABS_GATE_RMS = 0.012f
+        internal const val REL_GATE_RATIO = 0.316f
         internal const val MIN_GAIN = 0.35f
         internal const val MAX_GAIN = 2.6f
 
-        private const val RMS_ATTACK_ALPHA = 0.32f
-        private const val RMS_RELEASE_ALPHA = 0.12f
-        private const val GAIN_ATTACK_ALPHA = 0.45f
-        private const val GAIN_RELEASE_ALPHA = 0.18f
-        private const val LIMITER_KNEE = 0.86f
+        private const val FRAME_WINDOW_MS = 200L
+        private const val CALIBRATION_FRAMES = 10
+        private const val MAX_INTEGRATION_FRAMES = 150
+        private const val CALIBRATION_TAU_SEC = 0.55f
+        private const val STEADY_TAU_SEC = 4.5f
+        private const val TOGGLE_TAU_SEC = 0.04f
+        private const val STEADY_DEADBAND_RATIO = 0.08f
+        private const val LIMITER_KNEE = 0.94f
 
         internal fun softLimit(sample: Float): Float {
             val magnitude = abs(sample)

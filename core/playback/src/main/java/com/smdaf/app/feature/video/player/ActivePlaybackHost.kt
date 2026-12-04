@@ -99,6 +99,7 @@ class ActivePlaybackHost(
     private var inBackground = false
     private var backgroundPlaybackEnabled: Boolean = false
     private var playerVolume: Float = 1f
+    private var mutedForTransition: Boolean = false
     private var volumeEqualizerEnabled: Boolean = false
     private var serviceConnection: ListenableFuture<MediaController>? = null
 
@@ -162,7 +163,7 @@ class ActivePlaybackHost(
         sessionInstance?.let { return it }
         return PlaybackSession(appContext, runtime).also { created ->
             created.allowBackgroundPlayback = backgroundPlaybackEnabled
-            created.setPlayerVolume(playerVolume)
+            created.setPlayerVolume(if (mutedForTransition) 0f else playerVolume)
             created.setVolumeEqualizerEnabled(volumeEqualizerEnabled)
             created.onPlaybackStarted = ::notifyPlaybackStarted
             created.onPlaybackEnded = { if (loadedBvid.isNotEmpty()) onVideoEnded(loadedBvid) }
@@ -183,7 +184,30 @@ class ActivePlaybackHost(
 
     fun setPlayerVolume(volume: Float) {
         playerVolume = volume.coerceIn(0f, 1f)
+        if (!mutedForTransition) {
+            sessionInstance?.setPlayerVolume(playerVolume)
+        }
+    }
+
+    /** 跳转新视频展开期间先静音旧视频，保留画面持续播放直到新画布完全覆盖。 */
+    fun muteForTransition() {
+        mutedForTransition = true
+        sessionInstance?.setPlayerVolume(0f)
+    }
+
+    fun restoreTransitionMute() {
+        if (!mutedForTransition) return
+        mutedForTransition = false
         sessionInstance?.setPlayerVolume(playerVolume)
+    }
+
+    /** 新画布覆盖到位后先在静音态停掉旧视频再恢复音量，避免尾音泄漏。 */
+    fun finishTransitionHandoff(nextBvid: String) {
+        val clean = nextBvid.trim()
+        if (loadedBvid.isNotEmpty() && loadedBvid != clean) {
+            clearLoadedSource()
+        }
+        restoreTransitionMute()
     }
 
     fun setVolumeEqualizerEnabled(enabled: Boolean) {
@@ -288,12 +312,15 @@ class ActivePlaybackHost(
         }
         val currentMeta = mutableSnapshot.value.takeIf { it.bvid == bvid }?.toMediaMetadata() ?: MediaMetadata.EMPTY
         val canStartNow = !inBackground || backgroundPlaybackEnabled
-        val sameStream = loadedBvid == bvid && loadedCid == cid &&
-            (loadedRevision == null || loadedRevision == revision) &&
-            loadedSource == source &&
-            session.currentSource == source &&
-            session.failure == null
-        if (sameStream) {
+        val sameVideo = loadedBvid == bvid && loadedCid == cid
+        val reuseStream = shouldReuseLoadedStream(
+            sameVideo = sameVideo,
+            hasCurrentSource = session.currentSource != null,
+            hasFailure = session.failure != null,
+            revision = revision,
+            loadedRevision = loadedRevision,
+        )
+        if (reuseStream) {
             loadedRevision = revision
             session.updateMediaMetadata(currentMeta)
             if (autoPlay && canStartNow && !session.hasStartedPlayback) {
@@ -302,7 +329,6 @@ class ActivePlaybackHost(
             syncProgressFromPlayer()
             return
         }
-        val sameVideo = loadedBvid == bvid && loadedCid == cid
         val position = if (sameVideo) session.player.currentPosition else {
             clearLoadedSource()
             resumePositionMs
@@ -324,7 +350,7 @@ class ActivePlaybackHost(
 
     internal fun ownsSource(bvid: String) = bvid.isNotEmpty() && loadedBvid == bvid
 
-    internal fun hasStartedVideo(bvid: String): Boolean =
+    fun hasStartedVideo(bvid: String): Boolean =
         ownsSource(bvid) && sessionInstance?.hasStartedPlayback == true
 
     fun canShowMini(bvid: String) =
@@ -332,6 +358,14 @@ class ActivePlaybackHost(
 
     fun isAtEnd(bvid: String) =
         ownsSource(bvid) && sessionInstance?.player?.playbackState == Player.STATE_ENDED
+
+    fun isActivelyPlaying(bvid: String): Boolean {
+        if (!ownsSource(bvid)) return false
+        val player = sessionInstance?.player ?: return false
+        return player.playWhenReady &&
+            player.playbackState != Player.STATE_IDLE &&
+            player.playbackState != Player.STATE_ENDED
+    }
 
     fun openMiniItem(item: PlaylistItem, autoPlay: Boolean) {
         leaveMiniQueue()
@@ -468,12 +502,17 @@ class ActivePlaybackHost(
         loadedSource = null
         loadedRevision = null
         sessionInstance?.stopAndReset()
+        if (mutedForTransition) {
+            mutedForTransition = false
+            sessionInstance?.setPlayerVolume(playerVolume)
+        }
     }
 
     fun stopAndClear() {
         mutablePinnedMiniBvid.value = null
         leaveMiniQueue()
         clearLoadedSource()
+        restoreTransitionMute()
         sessionInstance?.onExpiredUrlRefresh = null
         releaseServiceConnection()
         mutableSnapshot.value = ActivePlaybackSnapshot()

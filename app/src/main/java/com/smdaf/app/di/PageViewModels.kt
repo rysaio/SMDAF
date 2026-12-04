@@ -137,9 +137,10 @@ internal class PageViewModels(private val container: AppContainer) {
         saveFavorite = { video, enabled -> container.library.setFavorite(video, enabled) },
         settingsFlow = container.settings.settings,
         saveSingleLoop = container.settings::setPlayerSingleLoop,
+        saveListLoop = container.settings::setPlayerListLoop,
         saveAutoPlayOnOpen = container.settings::setAutoPlayOnOpen,
         saveMiniPlayerOnExit = container.settings::setMiniPlayerOnExit,
-        saveAutoPlayPlaylistSwitch = container.settings::setAutoPlayPlaylistSwitch,
+        saveKeepMiniPlayerOnNewVideo = container.settings::setKeepMiniPlayerOnNewVideo,
         saveAspectMode = container.settings::setPlayerAspectMode,
         saveBackgroundPlayback = container.settings::setBackgroundPlayback,
         savePlayerVolume = container.settings::setPlayerVolume,
@@ -155,11 +156,12 @@ internal class PageViewModels(private val container: AppContainer) {
             container.playbackResolver.resolve(detail.bvid, detail.cid, forceRefresh = true)
         },
         activePlaylistFlow = container.playbackQueue.activePlaylist,
+        activeNativeCollectionFlow = container.playbackQueue.activeNativeCollection,
         startPlaylistAction = { playlist, startIndex ->
             container.playbackQueue.startPlaylist(playlist, startIndex = startIndex)
         },
+        moveQueueItemAction = container.playbackQueue::moveItem,
         toggleReverseOrderAction = container.playbackQueue::toggleReverseOrder,
-        syncQueueOnOpen = container.playbackQueue::syncStandaloneOpen,
         updatePlaylistMetadata = container.playbackQueue::updateItemMetadata,
         loadRecommendations = { detail, force ->
             container.recommendations.recommendForVideo(

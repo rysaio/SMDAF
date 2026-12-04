@@ -420,6 +420,60 @@ class BilibiliMapperTest {
         assertEquals(150_000_000L, parsePlayCount("1.5亿"))
     }
 
+    @Test
+    fun `normalizes ugc_season and collection or series archives chronologically by publish time`() {
+        val detail = mapVideoView(
+            json.parseToJsonElement(
+                """
+                {
+                  "bvid": "BV1NEW",
+                  "aid": 1,
+                  "cid": 2,
+                  "title": "最新集",
+                  "pubdate": 1700000300,
+                  "duration": 120,
+                  "pic": "",
+                  "owner": {"mid": 1001, "name": "UP", "face": ""},
+                  "stat": {"view": 10},
+                  "ugc_season": {
+                    "id": 99,
+                    "mid": 1001,
+                    "title": "乱序合集",
+                    "sections": [
+                      {
+                        "episodes": [
+                          {"bvid": "BV1NEW", "title": "第三集", "arc": {"pic": "", "duration": 120, "pubdate": 1700000300}},
+                          {"bvid": "BV1OLD", "title": "第一集", "arc": {"pic": "", "duration": 100, "pubdate": 1700000100}},
+                          {"bvid": "BV1MID", "title": "第二集", "arc": {"pic": "", "duration": 110, "ctime": 1700000200}}
+                        ]
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent(),
+            ).jsonObject,
+        )
+        // 基准序列统一按发布时间正序（旧 -> 新）
+        assertEquals(listOf("BV1OLD", "BV1MID", "BV1NEW"), detail.ugcSeason?.episodes?.map { it.bvid })
+
+        val seriesArchives = mapCollectionArchives(
+            data = json.parseToJsonElement(
+                """
+                {
+                  "archives": [
+                    {"bvid": "BV1S3", "title": "系列3", "pic": "", "duration": 100, "pubdate": 1700000300},
+                    {"bvid": "BV1S1", "title": "系列1", "pic": "", "duration": 100, "pubdate": 1700000100},
+                    {"bvid": "BV1S2", "title": "系列2", "pic": "", "duration": 100, "ctime": 1700000200}
+                  ]
+                }
+                """.trimIndent(),
+            ).jsonObject,
+            creatorName = "UP",
+            creatorMid = 1001L,
+        )
+        assertEquals(listOf("BV1S1", "BV1S2", "BV1S3"), seriesArchives.map { it.bvid })
+    }
+
     private fun fixture(name: String): JsonObject {
         val content = checkNotNull(javaClass.getResource("/fixtures/bilibili/$name")).readText()
         return json.parseToJsonElement(content).jsonObject

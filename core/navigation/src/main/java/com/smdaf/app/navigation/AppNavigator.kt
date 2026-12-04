@@ -46,6 +46,9 @@ data class VideoTransitionSeed(
 enum class LibrarySubPage { HISTORY, FAVORITES, LIKED, FOLLOWINGS }
 
 @Serializable
+enum class SettingsCategory { ACCOUNT, APPEARANCE, PLAYBACK, AI, NOTIFICATIONS }
+
+@Serializable
 sealed interface AppRoute : NavKey {
     @Serializable
     data object Following : AppRoute
@@ -70,6 +73,9 @@ sealed interface AppRoute : NavKey {
 
     @Serializable
     data object Settings : AppRoute
+
+    @Serializable
+    data class SettingsPage(val category: SettingsCategory) : AppRoute
 
     @Serializable
     data object Login : AppRoute
@@ -114,6 +120,9 @@ val AppRoute.tab: AppRoute?
         AppRoute.Search -> AppRoute.Search
         else -> null
     }
+
+val AppRoute.isSettings: Boolean
+    get() = this == AppRoute.Settings || this is AppRoute.SettingsPage
 
 private data class PendingVideoTransition(
     val bvid: String,
@@ -323,7 +332,7 @@ class AppNavigator(savedStack: String? = null) {
         return true
     }
 
-    fun routeLabel(): String = when (current) {
+    fun routeLabel(): String = when (val active = current) {
         AppRoute.Following -> "following"
         AppRoute.Search -> "search"
         is AppRoute.SearchResults -> "search_results"
@@ -332,6 +341,7 @@ class AppNavigator(savedStack: String? = null) {
         is AppRoute.LibraryPage -> "library_page"
         AppRoute.Library -> "library"
         AppRoute.Settings -> "settings"
+        is AppRoute.SettingsPage -> "settings_${active.category.name.lowercase()}"
         AppRoute.Login -> "login"
         is AppRoute.Video -> "video"
         is AppRoute.Author -> "author"

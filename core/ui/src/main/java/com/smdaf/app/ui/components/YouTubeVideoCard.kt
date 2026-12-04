@@ -53,7 +53,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.data.library.LibraryStore
+import com.smdaf.app.data.playlist.EnqueueNextResult
 import com.smdaf.app.domain.LibraryVideo
+import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.ui.designsystem.LocalSmdafShimmer
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafShimmerBox
@@ -68,6 +70,9 @@ import kotlinx.coroutines.launch
 
 /** 顶层注入的本地片库存储，供全站 `YouTubeVideoCard` 的 `•••` 菜单直接复用收藏与收藏分类能力。 */
 val LocalLibraryStore = staticCompositionLocalOf<LibraryStore?> { null }
+
+/** 顶层注入的「下一个播放」入队回调，供全站 `YouTubeVideoCard` 的 `•••` 菜单直接将视频插入当前播放队列下一位。 */
+val LocalEnqueuePlayNext = staticCompositionLocalOf<((PlaylistItem) -> EnqueueNextResult)?> { null }
 
 /** 全宽视频卡片封面比例（标准 `16:9`，与播放页非全屏默认画布严格 1:1 等宽等高）。 */
 internal const val YOUTUBE_CARD_COVER_ASPECT_RATIO = 16f / 9f
@@ -244,6 +249,7 @@ fun YouTubeVideoCard(
             creatorId = creatorId,
             coverUrl = coverUrl,
             durationText = durationText,
+            publishedAtEpochSeconds = publishedAtEpochSeconds,
             onCreatorClick = onCreatorClick,
             onDismiss = { optionsSheetVisible = false },
         )
@@ -391,7 +397,7 @@ fun YouTubeVideoCardSkeleton(
     }
 }
 
-/** 卡片右下角 `•••` 弹出的统一单态底部选项面板：收藏/分类、前往 UP 主页、复制 BV 号。 */
+/** 卡片右下角 `•••` 弹出的统一单态底部选项面板：下一个播放、收藏/分类、前往 UP 主页、复制 BV 号。 */
 @Composable
 fun VideoCardOptionsSheet(
     bvid: String,
@@ -400,11 +406,13 @@ fun VideoCardOptionsSheet(
     creatorId: Long,
     coverUrl: String,
     durationText: String,
+    publishedAtEpochSeconds: Long = 0L,
     onCreatorClick: (() -> Unit)?,
     onDismiss: () -> Unit,
 ) {
     val context = LocalContext.current
     val libraryStore = LocalLibraryStore.current
+    val enqueuePlayNext = LocalEnqueuePlayNext.current
     val scope = rememberCoroutineScope()
     val isFavorite by remember(libraryStore, bvid) {
         libraryStore?.isFavorite(bvid) ?: flowOf(false)
@@ -482,6 +490,34 @@ fun VideoCardOptionsSheet(
                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
             )
             Spacer(Modifier.height(6.dp))
+
+            if (enqueuePlayNext != null) {
+                OptionSheetRow(
+                    icon = SmdafIcons.ListPlus,
+                    label = "下一个播放",
+                    onClick = {
+                        val result = enqueuePlayNext(
+                            PlaylistItem(
+                                bvid = bvid,
+                                title = title,
+                                creatorName = creatorName,
+                                creatorId = creatorId,
+                                coverUrl = coverUrl,
+                                durationText = durationText,
+                                publishedAtEpochSeconds = publishedAtEpochSeconds,
+                            ),
+                        )
+                        when (result) {
+                            EnqueueNextResult.ADDED ->
+                                Toast.makeText(context, "已添加到下一个播放", Toast.LENGTH_SHORT).show()
+                            EnqueueNextResult.ALREADY_CURRENT ->
+                                Toast.makeText(context, "当前正在播放该视频", Toast.LENGTH_SHORT).show()
+                            EnqueueNextResult.IGNORED -> Unit
+                        }
+                        onDismiss()
+                    },
+                )
+            }
 
             if (libraryStore != null) {
                 OptionSheetRow(

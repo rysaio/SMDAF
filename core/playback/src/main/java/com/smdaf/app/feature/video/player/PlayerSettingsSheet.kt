@@ -1,373 +1,440 @@
 package com.smdaf.app.feature.video.player
 
-import androidx.compose.foundation.BorderStroke
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.ui.components.SmdafBottomSheet
+import com.smdaf.app.ui.components.SmdafSwitch
 import com.smdaf.app.ui.designsystem.SmdafIcons
-import kotlin.math.roundToInt
+import com.smdaf.app.ui.theme.NightSurfaceContainerLow
+import kotlin.math.abs
 
-/** 类比哔哩哔哩播放器设置的底部面板，所有选项均对接全局设置模块。 */
-@OptIn(ExperimentalLayoutApi::class)
+internal val PLAYBACK_SPEED_OPTIONS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+
+private val YouTubeDarkPanel = NightSurfaceContainerLow
+private val YouTubeDarkText = Color(0xFFF1F1F1)
+private val YouTubeDarkMuted = Color(0xFFAAAAAA)
+private val YouTubeDarkDivider = Color(0xFF383838)
+
+private enum class PlayerSettingsSubPage(val title: String) {
+    ASPECT("画面比例"),
+    QUALITY("画质"),
+    SPEED("播放速度"),
+}
+
+@Immutable
+data class PlayerSettingsCallbacks(
+    val onAspectModeChange: (PlayerAspectMode) -> Unit = {},
+    val onSingleLoopChange: (Boolean) -> Unit = {},
+    val onListLoopChange: (Boolean) -> Unit = {},
+    val onBackgroundPlaybackChange: (Boolean) -> Unit = {},
+    val onOpenMorePlaybackSettings: () -> Unit = {},
+)
+
+/**
+ * YouTube 风格播放器设置底部弹层：
+ * - 非全屏态：固定高度至视频简介未展开态卡片底沿，含播放速度选项；
+ * - 竖屏全屏态：采用悬浮圆角深色卡片，自底向上高度为屏幕的 1/2，去除倍速选项。
+ */
 @Composable
 fun PlayerSettingsSheet(
-    autoPlayOnOpen: Boolean,
-    miniPlayerOnExit: Boolean,
-    singleLoop: Boolean,
-    autoPlayPlaylistSwitch: Boolean,
-    backgroundPlayback: Boolean,
     aspectMode: PlayerAspectMode,
-    playerVolume: Float = 1f,
-    volumeEqualizerEnabled: Boolean = false,
-    onAutoPlayOnOpenChange: (Boolean) -> Unit,
-    onMiniPlayerOnExitChange: (Boolean) -> Unit,
-    onSingleLoopChange: (Boolean) -> Unit,
-    onAutoPlayPlaylistSwitchChange: (Boolean) -> Unit,
-    onBackgroundPlaybackChange: (Boolean) -> Unit,
-    onAspectModeChange: (PlayerAspectMode) -> Unit,
-    onPlayerVolumeChange: (Float) -> Unit = {},
-    onVolumeEqualizerEnabledChange: (Boolean) -> Unit = {},
-    onOpenGlobalSettings: () -> Unit,
+    qualities: List<String>,
+    preferredQuality: String?,
+    activeQualityLabel: String?,
+    fallbackQualityLabel: String,
+    playbackSpeed: Float,
+    showSpeed: Boolean,
+    darkSurface: Boolean,
+    floating: Boolean,
+    singleLoop: Boolean,
+    listLoop: Boolean,
+    backgroundPlayback: Boolean,
+    onSelectQuality: (String?) -> Unit,
+    onSelectSpeed: (Float) -> Unit,
+    callbacks: PlayerSettingsCallbacks,
     onDismiss: () -> Unit,
     anchorTopPx: Int? = null,
+    heightFraction: Float? = null,
 ) {
-    var sliderVolume by remember { mutableFloatStateOf(playerVolume.coerceIn(0f, 1f)) }
-    LaunchedEffect(playerVolume) {
-        sliderVolume = playerVolume.coerceIn(0f, 1f)
-    }
-
-    SmdafBottomSheet(onDismissRequest = onDismiss, anchorTopPx = anchorTopPx) {
-        Column(
+    SmdafBottomSheet(
+        onDismissRequest = onDismiss,
+        anchorTopPx = anchorTopPx,
+        heightFraction = heightFraction,
+        floating = floating,
+        darkSurface = darkSurface,
+    ) {
+        PlayerSettingsMenuContent(
+            aspectMode = aspectMode,
+            qualities = qualities,
+            preferredQuality = preferredQuality,
+            activeQualityLabel = activeQualityLabel,
+            fallbackQualityLabel = fallbackQualityLabel,
+            playbackSpeed = playbackSpeed,
+            showSpeed = showSpeed,
+            darkSurface = darkSurface,
+            singleLoop = singleLoop,
+            listLoop = listLoop,
+            backgroundPlayback = backgroundPlayback,
+            onSelectQuality = onSelectQuality,
+            onSelectSpeed = onSelectSpeed,
+            callbacks = callbacks,
+            onDismiss = onDismiss,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .padding(bottom = 26.dp),
+                .padding(bottom = 10.dp),
+        )
+    }
+}
+
+/** 横屏全屏态共享右侧滑出深色侧边栏壳子，供播放器设置与播放队列复用。 */
+@Composable
+fun PlayerOverlaySidebar(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+    widthFraction: Float = 0.42f,
+    scrollable: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    BackHandler(enabled = visible, onBack = onDismiss)
+    Box(modifier = modifier.fillMaxSize()) {
+        AnimatedVisibility(
+            visible = visible,
+            enter = fadeIn(tween(200)),
+            exit = fadeOut(tween(180)),
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = PlayerSettingsIcon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(20.dp),
-                )
-                Text(
-                    text = "播放器设置",
-                    style = MaterialTheme.typography.titleMedium,
-                    fontWeight = FontWeight.SemiBold,
-                )
-            }
-            Spacer(Modifier.height(14.dp))
-
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-            ) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "进入视频直接播放",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = "点开视频页后自动起播，关闭则停留封面手动播放",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = autoPlayOnOpen,
-                            onCheckedChange = onAutoPlayOnOpenChange,
-                        )
-                    }
-
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "退出视频保留迷你播放条",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = "播放中退出视频页时在底部开启 MiniPlayer 继续播放",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = miniPlayerOnExit,
-                            onCheckedChange = onMiniPlayerOnExitChange,
-                        )
-                    }
-
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Row(
-                            modifier = Modifier.weight(1f),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Icon(
-                                imageVector = LoopOneIcon,
-                                contentDescription = null,
-                                tint = if (singleLoop) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(20.dp),
-                            )
-                            Column {
-                                Text(
-                                    text = "单集循环",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    fontWeight = FontWeight.Medium,
-                                )
-                                Text(
-                                    text = "播放结束后自动重新播放本视频",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                        Switch(
-                            checked = singleLoop,
-                            onCheckedChange = onSingleLoopChange,
-                        )
-                    }
-
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "后台播放",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = "应用退回后台时保持音频播放",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = backgroundPlayback,
-                            onCheckedChange = onBackgroundPlaybackChange,
-                        )
-                    }
-
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "合集切集自动播放",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = "切换合集内其他视频时自动播放",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = autoPlayPlaylistSwitch,
-                            onCheckedChange = onAutoPlayPlaylistSwitchChange,
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = "音量与均衡",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .pointerInput(Unit) { detectTapGestures { onDismiss() } },
             )
-            Spacer(Modifier.height(8.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                shape = RoundedCornerShape(14.dp),
-                border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-            ) {
-                Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text(
-                            text = "播放器音量",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        ) {
-                            Text(
-                                text = "${(sliderVolume * 100f).roundToInt()}%",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.primary,
-                            )
-                            TextButton(
-                                onClick = {
-                                    val next = if (sliderVolume > 0.01f) 0f else 1f
-                                    sliderVolume = next
-                                    onPlayerVolumeChange(next)
-                                },
-                            ) {
-                                Text(if (sliderVolume > 0.01f) "静音" else "恢复")
-                            }
-                        }
-                    }
-                    Slider(
-                        value = sliderVolume,
-                        onValueChange = {
-                            sliderVolume = it
-                            onPlayerVolumeChange(it)
-                        },
-                        valueRange = 0f..1f,
+        }
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInHorizontally(tween(240, easing = FastOutSlowInEasing)) { it },
+            exit = slideOutHorizontally(tween(180)) { it },
+            modifier = Modifier.align(Alignment.CenterEnd),
+        ) {
+            val panelInsets = WindowInsets.displayCutout
+                .union(WindowInsets.navigationBars)
+                .only(WindowInsetsSides.End + WindowInsetsSides.Vertical)
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(widthFraction)
+                    .widthIn(min = 280.dp, max = 380.dp)
+                    .padding(vertical = 10.dp, horizontal = 10.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(YouTubeDarkPanel.copy(alpha = 0.96f))
+                    .pointerInput(Unit) { detectTapGestures { } }
+                    .windowInsetsPadding(panelInsets)
+                    .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
+                    .padding(vertical = 8.dp),
+                content = content,
+            )
+        }
+    }
+}
+
+/** 横屏全屏态 YouTube 风格右侧滑出侧边栏（去除倍速设置）。 */
+@Composable
+internal fun PlayerSettingsSidebar(
+    visible: Boolean,
+    aspectMode: PlayerAspectMode,
+    qualities: List<String>,
+    preferredQuality: String?,
+    activeQualityLabel: String?,
+    fallbackQualityLabel: String,
+    singleLoop: Boolean,
+    listLoop: Boolean,
+    backgroundPlayback: Boolean,
+    onSelectQuality: (String?) -> Unit,
+    callbacks: PlayerSettingsCallbacks,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    PlayerOverlaySidebar(
+        visible = visible,
+        onDismiss = onDismiss,
+        modifier = modifier,
+        widthFraction = 0.42f,
+        scrollable = true,
+    ) {
+        PlayerSettingsMenuContent(
+            aspectMode = aspectMode,
+            qualities = qualities,
+            preferredQuality = preferredQuality,
+            activeQualityLabel = activeQualityLabel,
+            fallbackQualityLabel = fallbackQualityLabel,
+            playbackSpeed = 1f,
+            showSpeed = false,
+            darkSurface = true,
+            singleLoop = singleLoop,
+            listLoop = listLoop,
+            backgroundPlayback = backgroundPlayback,
+            onSelectQuality = onSelectQuality,
+            onSelectSpeed = {},
+            callbacks = callbacks,
+            onDismiss = onDismiss,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+@Composable
+private fun PlayerSettingsMenuContent(
+    aspectMode: PlayerAspectMode,
+    qualities: List<String>,
+    preferredQuality: String?,
+    activeQualityLabel: String?,
+    fallbackQualityLabel: String,
+    playbackSpeed: Float,
+    showSpeed: Boolean,
+    darkSurface: Boolean,
+    singleLoop: Boolean,
+    listLoop: Boolean,
+    backgroundPlayback: Boolean,
+    onSelectQuality: (String?) -> Unit,
+    onSelectSpeed: (Float) -> Unit,
+    callbacks: PlayerSettingsCallbacks,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    var subPage by remember { mutableStateOf<PlayerSettingsSubPage?>(null) }
+    BackHandler(enabled = subPage != null) { subPage = null }
+
+    val colors = MaterialTheme.colorScheme
+    val primaryText = if (darkSurface) YouTubeDarkText else colors.onSurface
+    val mutedText = if (darkSurface) YouTubeDarkMuted else colors.onSurfaceVariant
+    val dividerColor = if (darkSurface) YouTubeDarkDivider else colors.outline.copy(alpha = 0.45f)
+
+    val canSelectQuality = qualities.size > 1
+    val qualityValue = when {
+        preferredQuality != null -> preferredQuality
+        !activeQualityLabel.isNullOrBlank() && activeQualityLabel != "自动" -> "自动 ($activeQualityLabel)"
+        qualities.size == 1 -> qualities.first()
+        fallbackQualityLabel.isNotBlank() && fallbackQualityLabel != "自动" -> "自动 ($fallbackQualityLabel)"
+        else -> "自动"
+    }
+    val speedValue = formatSpeedDisplay(playbackSpeed)
+
+    AnimatedContent(
+        targetState = subPage,
+        transitionSpec = {
+            if (targetState != null) {
+                (slideInHorizontally(tween(200)) { it / 4 } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(160)) { -it / 6 } + fadeOut(tween(140)))
+            } else {
+                (slideInHorizontally(tween(200)) { -it / 4 } + fadeIn(tween(180))) togetherWith
+                    (slideOutHorizontally(tween(160)) { it / 6 } + fadeOut(tween(140)))
+            }
+        },
+        label = "player-settings-drilldown",
+        modifier = modifier,
+    ) { page ->
+        when (page) {
+            null -> Column(modifier = Modifier.fillMaxWidth()) {
+                // 1. 画面比例（置顶）
+                YouTubeActionRow(
+                    icon = SmdafIcons.Maximize,
+                    title = "画面比例",
+                    trailingValue = aspectMode.label,
+                    showChevron = true,
+                    primaryText = primaryText,
+                    mutedText = mutedText,
+                    onClick = { subPage = PlayerSettingsSubPage.ASPECT },
+                )
+                // 2. 画质
+                YouTubeActionRow(
+                    icon = SmdafIcons.Settings,
+                    title = "画质",
+                    trailingValue = qualityValue,
+                    showChevron = canSelectQuality,
+                    enabled = canSelectQuality,
+                    primaryText = primaryText,
+                    mutedText = mutedText,
+                    onClick = { if (canSelectQuality) subPage = PlayerSettingsSubPage.QUALITY },
+                )
+                // 3. 播放速度（仅非全屏展示）
+                if (showSpeed) {
+                    YouTubeActionRow(
+                        icon = SmdafIcons.Speed,
+                        title = "播放速度",
+                        trailingValue = speedValue,
+                        showChevron = true,
+                        primaryText = primaryText,
+                        mutedText = mutedText,
+                        onClick = { subPage = PlayerSettingsSubPage.SPEED },
                     )
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = "音量均衡",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = "自动平滑不同视频响度差异，拉升轻声并抑制突发爆音",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        Switch(
-                            checked = volumeEqualizerEnabled,
-                            onCheckedChange = onVolumeEqualizerEnabledChange,
-                        )
-                    }
                 }
+                // 4. 单集循环 / 列表循环 / 后台播放
+                YouTubeSwitchRow(
+                    icon = SmdafIcons.Repeat1,
+                    title = "单集循环",
+                    checked = singleLoop,
+                    onCheckedChange = callbacks.onSingleLoopChange,
+                    primaryText = primaryText,
+                    darkSurface = darkSurface,
+                )
+                YouTubeSwitchRow(
+                    icon = SmdafIcons.Repeat,
+                    title = "列表循环",
+                    checked = listLoop,
+                    onCheckedChange = callbacks.onListLoopChange,
+                    primaryText = primaryText,
+                    darkSurface = darkSurface,
+                )
+                YouTubeSwitchRow(
+                    icon = SmdafIcons.Headphones,
+                    title = "后台播放",
+                    checked = backgroundPlayback,
+                    onCheckedChange = callbacks.onBackgroundPlaybackChange,
+                    primaryText = primaryText,
+                    darkSurface = darkSurface,
+                )
+                // 5. 更多播放设置
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 4.dp),
+                    thickness = 0.5.dp,
+                    color = dividerColor,
+                )
+                YouTubeActionRow(
+                    icon = SmdafIcons.Sliders,
+                    title = "更多播放设置",
+                    trailingValue = null,
+                    showChevron = true,
+                    primaryText = primaryText,
+                    mutedText = mutedText,
+                    onClick = {
+                        onDismiss()
+                        callbacks.onOpenMorePlaybackSettings()
+                    },
+                )
             }
 
-            Spacer(Modifier.height(16.dp))
-            Text(
-                text = "画面比例",
-                style = MaterialTheme.typography.titleSmall,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(8.dp))
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp),
+            PlayerSettingsSubPage.ASPECT -> SubPageContainer(
+                title = page.title,
+                headerColor = mutedText,
+                dividerColor = dividerColor,
+                onBack = { subPage = null },
             ) {
                 PlayerAspectMode.entries.forEach { mode ->
-                    FilterChip(
+                    YouTubeRadioOptionRow(
+                        label = mode.label,
                         selected = aspectMode == mode,
-                        onClick = { onAspectModeChange(mode) },
-                        label = { Text(mode.label) },
+                        primaryText = primaryText,
+                        onClick = {
+                            callbacks.onAspectModeChange(mode)
+                            subPage = null
+                        },
                     )
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .clickable {
-                        onDismiss()
-                        onOpenGlobalSettings()
-                    },
+            PlayerSettingsSubPage.QUALITY -> SubPageContainer(
+                title = page.title,
+                headerColor = mutedText,
+                dividerColor = dividerColor,
+                onBack = { subPage = null },
             ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Icon(
-                        imageVector = SmdafIcons.Settings,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
+                val autoLabel = if (!activeQualityLabel.isNullOrBlank() && activeQualityLabel != "自动") {
+                    "自动 ($activeQualityLabel)"
+                } else {
+                    "自动"
+                }
+                YouTubeRadioOptionRow(
+                    label = autoLabel,
+                    selected = preferredQuality == null,
+                    primaryText = primaryText,
+                    onClick = {
+                        onSelectQuality(null)
+                        subPage = null
+                    },
+                )
+                qualities.forEach { quality ->
+                    YouTubeRadioOptionRow(
+                        label = quality,
+                        selected = preferredQuality == quality,
+                        primaryText = primaryText,
+                        onClick = {
+                            onSelectQuality(quality)
+                            subPage = null
+                        },
                     )
-                    Text(
-                        text = "更多设置",
-                        style = MaterialTheme.typography.bodyMedium,
-                        modifier = Modifier.weight(1f),
-                    )
-                    Icon(
-                        imageVector = SmdafIcons.ChevronRight,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                }
+            }
+
+            PlayerSettingsSubPage.SPEED -> SubPageContainer(
+                title = page.title,
+                headerColor = mutedText,
+                dividerColor = dividerColor,
+                onBack = { subPage = null },
+            ) {
+                PLAYBACK_SPEED_OPTIONS.forEach { speed ->
+                    YouTubeRadioOptionRow(
+                        label = formatSpeedDisplay(speed),
+                        selected = abs(playbackSpeed - speed) < 0.01f,
+                        primaryText = primaryText,
+                        onClick = {
+                            onSelectSpeed(speed)
+                            subPage = null
+                        },
                     )
                 }
             }
@@ -375,109 +442,171 @@ fun PlayerSettingsSheet(
     }
 }
 
-/** 类似哔哩哔哩的滑杆/播放设置图标。 */
-val PlayerSettingsIcon: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "PlayerSettings",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(fill = SolidColor(Color.Black)) {
-            moveTo(3f, 17f)
-            verticalLineTo(19f)
-            horizontalLineTo(9f)
-            verticalLineTo(17f)
-            horizontalLineTo(3f)
-            close()
-            moveTo(3f, 5f)
-            verticalLineTo(7f)
-            horizontalLineTo(13f)
-            verticalLineTo(5f)
-            horizontalLineTo(3f)
-            close()
-            moveTo(13f, 21f)
-            verticalLineTo(19f)
-            horizontalLineTo(21f)
-            verticalLineTo(17f)
-            horizontalLineTo(13f)
-            verticalLineTo(15f)
-            horizontalLineTo(11f)
-            verticalLineTo(21f)
-            horizontalLineTo(13f)
-            close()
-            moveTo(7f, 9f)
-            verticalLineTo(11f)
-            horizontalLineTo(3f)
-            verticalLineTo(13f)
-            horizontalLineTo(7f)
-            verticalLineTo(15f)
-            horizontalLineTo(9f)
-            verticalLineTo(9f)
-            horizontalLineTo(7f)
-            close()
-            moveTo(21f, 13f)
-            verticalLineTo(11f)
-            horizontalLineTo(11f)
-            verticalLineTo(13f)
-            horizontalLineTo(21f)
-            close()
-            moveTo(15f, 9f)
-            horizontalLineTo(17f)
-            verticalLineTo(7f)
-            horizontalLineTo(21f)
-            verticalLineTo(5f)
-            horizontalLineTo(17f)
-            verticalLineTo(3f)
-            horizontalLineTo(15f)
-            verticalLineTo(9f)
-            close()
+@Composable
+private fun SubPageContainer(
+    title: String,
+    headerColor: Color,
+    dividerColor: Color,
+    onBack: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clickable(onClick = onBack)
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+        ) {
+            Icon(
+                imageVector = SmdafIcons.Back,
+                contentDescription = "返回",
+                tint = headerColor,
+                modifier = Modifier.size(20.dp),
+            )
+            Text(
+                text = title,
+                fontSize = 16.sp,
+                fontWeight = FontWeight.Medium,
+                color = headerColor,
+            )
         }
-    }.build()
+        HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+        content()
+    }
 }
 
-/** 单集循环矢量图标。 */
-internal val LoopOneIcon: ImageVector by lazy {
-    ImageVector.Builder(
-        name = "LoopOne",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).apply {
-        path(fill = SolidColor(Color.Black)) {
-            moveTo(7f, 7f)
-            horizontalLineTo(17f)
-            verticalLineTo(10f)
-            lineTo(21f, 6f)
-            lineTo(17f, 2f)
-            verticalLineTo(5f)
-            horizontalLineTo(5f)
-            verticalLineTo(11f)
-            horizontalLineTo(7f)
-            verticalLineTo(7f)
-            close()
-            moveTo(17f, 17f)
-            horizontalLineTo(7f)
-            verticalLineTo(14f)
-            lineTo(3f, 18f)
-            lineTo(7f, 22f)
-            verticalLineTo(19f)
-            horizontalLineTo(19f)
-            verticalLineTo(13f)
-            horizontalLineTo(17f)
-            verticalLineTo(17f)
-            close()
-            moveTo(13f, 15f)
-            verticalLineTo(9f)
-            horizontalLineTo(12f)
-            lineTo(10f, 10f)
-            verticalLineTo(11f)
-            horizontalLineTo(11.5f)
-            verticalLineTo(15f)
-            horizontalLineTo(13f)
-            close()
+@Composable
+private fun YouTubeActionRow(
+    icon: ImageVector,
+    title: String,
+    trailingValue: String?,
+    showChevron: Boolean,
+    primaryText: Color,
+    mutedText: Color,
+    enabled: Boolean = true,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = primaryText,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.width(18.dp))
+        Text(
+            text = title,
+            fontSize = 17.5.sp,
+            color = primaryText,
+            fontWeight = FontWeight.Bold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f),
+        )
+        if (!trailingValue.isNullOrBlank()) {
+            Text(
+                text = trailingValue,
+                fontSize = 14.sp,
+                color = mutedText,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(start = 12.dp),
+            )
         }
-    }.build()
+        if (showChevron) {
+            Spacer(Modifier.width(4.dp))
+            Icon(
+                imageVector = SmdafIcons.ChevronRight,
+                contentDescription = null,
+                tint = mutedText,
+                modifier = Modifier.size(18.dp),
+            )
+        }
+    }
 }
+
+@Composable
+private fun YouTubeSwitchRow(
+    icon: ImageVector,
+    title: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    primaryText: Color,
+    darkSurface: Boolean,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(horizontal = 20.dp, vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = primaryText,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.width(18.dp))
+        Text(
+            text = title,
+            fontSize = 17.5.sp,
+            color = primaryText,
+            fontWeight = FontWeight.Bold,
+            modifier = Modifier.weight(1f),
+        )
+        SmdafSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            darkSurface = if (darkSurface) true else null,
+        )
+    }
+}
+
+@Composable
+private fun YouTubeRadioOptionRow(
+    label: String,
+    selected: Boolean,
+    primaryText: Color,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier.size(22.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (selected) {
+                Icon(
+                    imageVector = SmdafIcons.Check,
+                    contentDescription = "已选",
+                    tint = primaryText,
+                    modifier = Modifier.size(19.dp),
+                )
+            }
+        }
+        Spacer(Modifier.width(16.dp))
+        Text(
+            text = label,
+            fontSize = 17.sp,
+            color = primaryText,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+private fun formatSpeedDisplay(speed: Float): String =
+    if (abs(speed - 1f) < 0.01f) "正常" else "${speed}×"

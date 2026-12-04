@@ -3,6 +3,7 @@ package com.smdaf.app.feature.video
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.ImageBitmap
 import com.smdaf.app.domain.PlaybackPlaylist
+import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.navigation.VideoTransitionSeed
@@ -18,6 +19,9 @@ fun VideoEntry(
     autoPlay: Boolean = false,
     ownsDisplay: Boolean = true,
     blockedByMiniPlayer: Boolean = false,
+    deferPlaybackTakeover: Boolean = false,
+    allowMinimizeOnBack: Boolean = true,
+    onExpandSettled: () -> Unit = {},
     onRequestManualTakeover: () -> Unit = {},
     exitFrame: ImageBitmap? = null,
     closeTarget: VideoCloseTarget? = null,
@@ -32,6 +36,7 @@ fun VideoEntry(
     onSwitchVideo: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onOpenVideo: (String, String) -> Unit = { id, cover -> onSwitchVideo(id, cover, false) },
     onOpenPlaylist: ((PlaybackPlaylist, Int, Boolean) -> Unit)? = null,
+    onSelectQueueItem: ((PlaylistItem, Boolean) -> Unit)? = null,
 ) {
     VideoScreen(
         viewModel = viewModel,
@@ -42,6 +47,9 @@ fun VideoEntry(
         autoPlay = autoPlay,
         ownsDisplay = ownsDisplay,
         blockedByMiniPlayer = blockedByMiniPlayer,
+        deferPlaybackTakeover = deferPlaybackTakeover,
+        allowMinimizeOnBack = allowMinimizeOnBack,
+        onExpandSettled = onExpandSettled,
         onRequestManualTakeover = onRequestManualTakeover,
         exitFrame = exitFrame,
         closeTarget = closeTarget,
@@ -56,5 +64,6 @@ fun VideoEntry(
         onOpenVideo = onOpenVideo,
         onSwitchVideo = onSwitchVideo,
         onOpenPlaylist = onOpenPlaylist,
+        onSelectQueueItem = onSelectQueueItem,
     )
 }

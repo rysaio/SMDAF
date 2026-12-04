@@ -13,6 +13,7 @@ import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.PlaylistSourceType
 import com.smdaf.app.domain.SearchVideo
+import com.smdaf.app.domain.normalizeChronologicalOrder
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.async
@@ -50,6 +51,7 @@ data class AuthorUiState(
     val collectionsError: String? = null,
     val expandedCollectionKey: String? = null,
     val collectionVideosByKey: Map<String, List<PlaylistItem>> = emptyMap(),
+    val collectionReverseOrderByKey: Map<String, Boolean> = emptyMap(),
     val loadingCollectionKey: String? = null,
     val dynamics: List<AuthorDynamicItem> = emptyList(),
     val dynamicsLoaded: Boolean = false,
@@ -285,7 +287,10 @@ class AuthorViewModel(
         if (existing != null && (existing.size >= summary.totalCount || existing.isNotEmpty() && summary.totalCount <= 0)) return
         if (summary.previewVideos.isNotEmpty() && summary.totalCount in 1..summary.previewVideos.size) {
             mutableState.update {
-                it.copy(collectionVideosByKey = it.collectionVideosByKey + (key to summary.previewVideos))
+                it.copy(
+                    collectionVideosByKey = it.collectionVideosByKey +
+                        (key to summary.previewVideos.normalizeChronologicalOrder()),
+                )
             }
             return
         }
@@ -294,13 +299,24 @@ class AuthorViewModel(
             val loaded = runCatching {
                 loadCollectionVideos(mid, summary.id, summary.isSeries, mutableState.value.profile.name)
             }.getOrElse { summary.previewVideos }
-            val resolved = loaded.ifEmpty { summary.previewVideos }
+            val resolved = loaded.ifEmpty { summary.previewVideos }.normalizeChronologicalOrder()
             mutableState.update {
                 it.copy(
                     loadingCollectionKey = if (it.loadingCollectionKey == key) null else it.loadingCollectionKey,
                     collectionVideosByKey = it.collectionVideosByKey + (key to resolved),
                 )
             }
+        }
+    }
+
+    fun isCollectionReversed(summary: AuthorCollectionSummary): Boolean =
+        mutableState.value.collectionReverseOrderByKey[collectionKey(summary)] ?: true
+
+    fun toggleCollectionReverse(summary: AuthorCollectionSummary) {
+        val key = collectionKey(summary)
+        mutableState.update { state ->
+            val current = state.collectionReverseOrderByKey[key] ?: true
+            state.copy(collectionReverseOrderByKey = state.collectionReverseOrderByKey + (key to !current))
         }
     }
 
@@ -332,11 +348,13 @@ class AuthorViewModel(
     fun buildCollectionPlaylist(
         summary: AuthorCollectionSummary,
         startBvid: String? = null,
+        reverseOrder: Boolean = isCollectionReversed(summary),
     ): PlaybackPlaylist? {
         val key = collectionKey(summary)
-        val items = mutableState.value.collectionVideosByKey[key]
+        val rawItems = mutableState.value.collectionVideosByKey[key]
             ?.takeIf { it.isNotEmpty() }
             ?: summary.previewVideos
+        val items = rawItems.normalizeChronologicalOrder()
         if (items.isEmpty()) return null
         val base = PlaybackPlaylist(
             id = key,
@@ -344,7 +362,7 @@ class AuthorViewModel(
             subtitle = mutableState.value.profile.name,
             sourceType = if (summary.isSeries) PlaylistSourceType.AUTHOR_SERIES else PlaylistSourceType.AUTHOR_COLLECTION,
             items = items,
-            reverseOrder = true,
+            reverseOrder = reverseOrder,
         )
         return if (startBvid != null) base.jumpTo(startBvid) else base
     }
@@ -364,7 +382,7 @@ class AuthorViewModel(
                                 col.totalCount in 1..col.previewVideos.size &&
                                 key !in this
                             ) {
-                                put(key, col.previewVideos)
+                                put(key, col.previewVideos.normalizeChronologicalOrder())
                             }
                         }
                     }

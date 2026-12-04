@@ -18,28 +18,33 @@ SMDAF 不展示热搜、排行榜、直播、分区或。视频使用原生 Medi
 
 ## 环境与构建
 
-安装 JDK 17、Android SDK Platform 36 和 Build Tools 36.0.0。SDK 配置和各平台的命令见 [构建说明](scripts/README.md)。
+安装 JDK 17、Android SDK Platform 36 和 Build Tools 36.0.0。首次构建前按 [构建说明](scripts/README.md) 配置本机正式签名（`.\scripts\release\init-keystore.ps1` 或参考 [keystore.properties.example](keystore.properties.example)）。
 
 ```powershell
-.\gradlew.bat :app:assembleDebug
+# 小阶段单域测试并构建正式签名测试 APK
+.\scripts\test\scope.ps1 video,settings -Apk
+
+# 或直接构建正式签名 Release APK
+.\gradlew.bat :app:assembleRelease -PrequireReleaseSigning=true
 ```
 
-Debug APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。
+日常测试包同步输出至 `artifacts/dev/smdaf-dev.apk`（`app/build/outputs/apk/release/app-release.apk`），确认版本后的正式发布流程见 [版本与发布流程](docs/delivery/version-workflow.md)。
 
 ## 项目布局
 
 | 目录 | 职责 |
 | --- | --- |
-| `app/src/main` | Android 入口、应用装配与页面工厂 |
+| `app/src/main` | Android 入口、应用装配、Baseline Profile 与打包规则 |
 | `core` | 共享模型、数据、导航、界面与播放器模块 |
 | `feature` | 首页、作者、搜索、片库、视频、设置与登录模块 |
 | `agent` | 独立构建的休眠实现，未接入应用 |
 | 各模块 `src/test` | 所属业务的 JVM 测试；应用保留跨模块架构检查 |
 | `core/model/src/testFixtures` | 共享协程测试工具 |
 | `integrations` | 外部适配器及其专属测试 |
-| `scripts` | 工程验证与产物归档 |
-| `docs` | 产品、架构、交付、调研与决策 |
-| `artifacts/<version>` | 本地交付产物 |
+| `scripts` | 单域测试、全量校验、密钥初始化与规范发版脚本 |
+| `.github/workflows` | GitHub Actions 自动校验与正式 Release 发布工作流 |
+| `docs` | 架构、设计、交付流程、调研与决策 |
+| `artifacts/dev`、`artifacts/releases` | 本机日常测试包与正式版本发布产物（Git 忽略） |
 | `tools`、`.tmp` | 本机工具链与按用途组织的临时文件 |
 
 包职责和依赖方向见 [项目结构](docs/architecture/structure.md)。

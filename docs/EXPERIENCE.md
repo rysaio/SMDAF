@@ -12,7 +12,7 @@
 - **缓动曲线与提前释放触控**：
   - 避免强前冲曲线（容易 100ms 瞬移显得太快），用接近均速 + 收尾轻缓冲（展开 `400ms` / 关闭 `420ms`）观感最顺。
   - 展开/关闭中途短暂拦截触控防误触；关闭尾段优先于收缩结束提前释放触控透传底层，并在 `AppNavigator` 标记“关闭中栈顶视频”，允许用户在收尾前直接滚动或点开新页面而不会残留旧路由。
-- **悬浮 MiniPlayer**：直接复用 `ActivePlaybackHost.movablePlayerSurface`（`movableContentOf`），与关闭落位共用同一矩形计算公式实现 0px 无缝交接；自由拖动仅做安全区限幅（不吸边）、保持界面极简（无进度条）。
+- **悬浮 MiniPlayer**：直接复用 `ActivePlaybackHost.movablePlayerSurface`（`movableContentOf`），与关闭落位共用同一矩形计算公式实现 0px 无缝交接；自由拖动仅做安全区限幅（不吸边）、保持界面极简（无进度条）；MiniPlayer 展开与全屏切换复用同视频健康流与单一画布槽位，播放中元数据改写 `playlistMetadata` 避免重载卡顿；视频页跳转新视频时先静音旧视频并保持画面播放直至新画布覆盖到位再切源。
 
 ## 2. Haze 微透模糊与顶栏收缩：布局恒定、状态上提
 

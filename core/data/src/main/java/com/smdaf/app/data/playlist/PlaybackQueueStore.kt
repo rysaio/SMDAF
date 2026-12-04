@@ -3,144 +3,220 @@ package com.smdaf.app.data.playlist
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.PlaylistSourceType
+import com.smdaf.app.domain.mergePlaylistItem
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
+/** 「下一个播放」入队结果。 */
+enum class EnqueueNextResult {
+    ADDED,
+    ALREADY_CURRENT,
+    IGNORED,
+}
+
+/** 保持小窗/旧会话期间从外层新开视频或合集时挂起的接管意图，待其真正起播再刷新队列。 */
+private data class PendingOuterTakeover(
+    val bvids: Set<String>,
+    val playlist: PlaybackPlaylist? = null,
+)
+
 /**
  * 共享播放队列状态仓库：
- * - 支撑 UP 主顺序播放、UP 主合集/系列与推荐 Mix 连播；
- * - 支撑跨视频连续播放时自动沉淀「本次播放列表」，仅纳入真正起播过的视频，退回上级视频页可快速回切已播视频。
+ * - [activePlaylist] 为应用实际播放队列，[activeNativeCollection] 仅保留进入时的纯净 B 站原生合集/系列；
+ * - 跳转链路仅纳入实际起播过的视频，合集内普通跳转插在当前项之后不改原合集顺序，进新合集顺序时刷新队列；
+ * - 保持小窗期间从外层新开视频通过 [PendingOuterTakeover] 挂起，仅在真正起播后刷新，返回小窗保持不变。
  */
 class PlaybackQueueStore {
     private val mutableActivePlaylist = MutableStateFlow<PlaybackPlaylist?>(null)
     val activePlaylist: StateFlow<PlaybackPlaylist?> = mutableActivePlaylist.asStateFlow()
 
-    private val sessionTrail = mutableListOf<PlaylistItem>()
-    private val knownMetadata = mutableMapOf<String, PlaylistItem>()
-    private var sessionTrailReverseOrder = false
+    private val mutableActiveNativeCollection = MutableStateFlow<PlaybackPlaylist?>(null)
+    val activeNativeCollection: StateFlow<PlaybackPlaylist?> = mutableActiveNativeCollection.asStateFlow()
+
+    private val metadataCache = object : LinkedHashMap<String, PlaylistItem>(32, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, PlaylistItem>?): Boolean =
+            size > MAX_METADATA_CACHE
+    }
+    private var pendingOuter: PendingOuterTakeover? = null
+    private var queueStarted = false
+    private var insertHeadBvid: String? = null
 
     fun startPlaylist(
         playlist: PlaybackPlaylist,
         startIndex: Int = playlist.currentIndex,
+        deferUntilPlayed: Boolean = false,
     ): PlaylistItem? {
         val ordered = playlist.orderedItems()
         if (ordered.isEmpty()) {
-            mutableActivePlaylist.value = null
+            if (!deferUntilPlayed) clearActiveState()
             return null
         }
-        val safeIndex = startIndex.coerceIn(0, ordered.lastIndex)
-        val normalized = playlist.copy(currentIndex = safeIndex)
-        mutableActivePlaylist.value = normalized
-        val picked = ordered[safeIndex]
-        cacheMetadata(picked)
+        val normalized = playlist.copy(currentIndex = startIndex.coerceIn(0, ordered.lastIndex))
+        normalized.items.forEach(::cacheMetadata)
+        val picked = ordered[normalized.currentIndex]
+        if (deferUntilPlayed && queueStarted && mutableActivePlaylist.value != null) {
+            pendingOuter = PendingOuterTakeover(bvids = setOf(picked.bvid), playlist = normalized)
+            return picked
+        }
+        applyActivePlaylist(normalized)
         return picked
     }
 
-    fun startFromBvid(
-        playlist: PlaybackPlaylist,
-        bvid: String,
-    ): PlaylistItem? {
-        val ordered = playlist.orderedItems()
-        val index = ordered.indexOfFirst { it.bvid == bvid }.takeIf { it >= 0 } ?: 0
+    fun startFromBvid(playlist: PlaybackPlaylist, bvid: String): PlaylistItem? {
+        val index = playlist.orderedItems().indexOfFirst { it.bvid == bvid }.takeIf { it >= 0 } ?: 0
         return startPlaylist(playlist, startIndex = index)
     }
 
-    /**
-     * 记录打开/跳转视频页：
-     * - 仅缓存元信息并校准当前队列索引，不把尚未播放的视频放入「本次播放列表」；
-     * - 从非视频页独立打开新链路且无存活视频/小窗时清空旧会话链。
-     */
+    /** 将视频插入当前播放队列下一位；空队列时先建预备队列，待首个视频起播自动排在其后。 */
+    fun enqueueNext(item: PlaylistItem): EnqueueNextResult {
+        if (item.bvid.isBlank()) return EnqueueNextResult.IGNORED
+        val merged = cacheMetadata(item)
+        val current = mutableActivePlaylist.value
+        if (current == null || current.items.isEmpty()) {
+            queueStarted = false
+            mutableActivePlaylist.value = singleItemQueue(merged)
+            return EnqueueNextResult.ADDED
+        }
+        if (!queueStarted) {
+            val next = if (current.items.any { it.bvid == merged.bvid }) {
+                current.updateItem(merged)
+            } else {
+                current.copy(items = current.items + merged, currentIndex = 0)
+            }
+            mutableActivePlaylist.value = next
+            return EnqueueNextResult.ADDED
+        }
+        if (current.currentItem()?.bvid == merged.bvid) {
+            mutableActivePlaylist.value = current.updateItem(merged)
+            return EnqueueNextResult.ALREADY_CURRENT
+        }
+        mutableActivePlaylist.value = current.insertAfterCurrent(merged, selectInserted = false)
+        return EnqueueNextResult.ADDED
+    }
+
+    /** 记录打开/跳转视频页：仅缓存元信息，不把未播视频入队；外层新入口在旧队列存活时仅挂起刷新。 */
     fun recordVideoOpen(
         item: PlaylistItem,
         fromVideo: Boolean,
-        preserveSessionTrail: Boolean = false,
+        fromBvid: String? = null,
+        activeMiniBvid: String? = null,
     ) {
         if (item.bvid.isBlank()) return
         cacheMetadata(item)
-        val current = mutableActivePlaylist.value
-        val inCurrentIdx = current?.orderedItems()?.indexOfFirst { it.bvid == item.bvid } ?: -1
-        if (current != null && inCurrentIdx >= 0) {
-            if (inCurrentIdx != current.currentIndex) {
-                mutableActivePlaylist.value = current.copy(currentIndex = inCurrentIdx)
+        insertHeadBvid = null
+        if (fromVideo) {
+            pendingOuter?.takeIf { fromBvid != null && fromBvid in it.bvids }?.let { pending ->
+                pendingOuter = pending.copy(bvids = pending.bvids + item.bvid)
             }
             return
         }
-        mutableActivePlaylist.value = null
-        if (!fromVideo && !preserveSessionTrail) {
-            sessionTrail.clear()
-            sessionTrailReverseOrder = false
+        if (activeMiniBvid != null && activeMiniBvid == item.bvid) {
+            pendingOuter = null
+            return
+        }
+        if (queueStarted && mutableActivePlaylist.value != null) {
+            pendingOuter = PendingOuterTakeover(bvids = setOf(item.bvid))
         }
     }
 
-    /**
-     * 记录实际开始播放的视频：
-     * - 仅真正起播过的视频才加入「本次播放列表」；
-     * - 若当前位于非本次列表的显式合集/顺序队列且包含该视频，仅保留并对齐该队列，同时沉淀进会话链供跨合集续用。
-     */
+    /** 从悬浮小窗返回原视频页：撤销挂起的外层刷新并保持既有播放队列。 */
+    fun onReturnToMiniPlayer(bvid: String) {
+        pendingOuter = null
+        insertHeadBvid = null
+        alignCurrentTo(bvid)
+    }
+
+    /** 退回上级视频页时按视频返回栈校准当前指针与下次起播插入锚点；有其他小窗在播时保持小窗为当前项。 */
+    fun syncVideoStack(videoStackBvids: List<String>, pinnedMiniBvid: String?) {
+        val current = mutableActivePlaylist.value ?: return
+        if (!queueStarted) return
+        val topBvid = videoStackBvids.lastOrNull() ?: return
+        if (pinnedMiniBvid != null && pinnedMiniBvid != topBvid) {
+            alignCurrentTo(pinnedMiniBvid)
+            return
+        }
+        if (pendingOuter?.let { topBvid in it.bvids } == true) return
+        val ordered = current.orderedItems()
+        for (i in videoStackBvids.lastIndex downTo 0) {
+            val idx = ordered.indexOfFirst { it.bvid == videoStackBvids[i] }
+            if (idx >= 0) {
+                insertHeadBvid = null
+                if (idx != current.currentIndex) mutableActivePlaylist.value = current.copy(currentIndex = idx)
+                return
+            }
+        }
+        insertHeadBvid = topBvid
+    }
+
+    /** 记录实际开始播放的视频：处理外层接管刷新、预备队列衔接、已有项对齐或当前项后插入。 */
     fun recordVideoPlayed(item: PlaylistItem) {
         if (item.bvid.isBlank()) return
         val merged = cacheMetadata(item)
-        upsertTrailItem(merged)
-        val current = mutableActivePlaylist.value
-        if (current != null && current.sourceType != PlaylistSourceType.SESSION_TRAIL) {
-            val idx = current.orderedItems().indexOfFirst { it.bvid == merged.bvid }
-            if (idx >= 0) {
-                if (idx != current.currentIndex) {
-                    mutableActivePlaylist.value = current.copy(currentIndex = idx)
-                }
-                return
-            }
+        val pending = pendingOuter
+        if (pending != null && merged.bvid in pending.bvids) {
+            val deferred = pending.playlist?.takeIf { it.orderedItems().any { ep -> ep.bvid == merged.bvid } }
+            val next = deferred?.updateItem(merged)?.jumpTo(merged.bvid) ?: singleItemQueue(merged)
+            applyActivePlaylist(next)
+            return
         }
-        if (sessionTrail.size >= 2) {
-            mutableActivePlaylist.value = buildSessionTrailPlaylist(activeBvid = merged.bvid)
+        val current = mutableActivePlaylist.value
+        if (current == null || current.items.isEmpty()) {
+            applyActivePlaylist(singleItemQueue(merged))
+            return
+        }
+        val existingIdx = current.orderedItems().indexOfFirst { it.bvid == merged.bvid }
+        if (!queueStarted) {
+            queueStarted = true
+            insertHeadBvid = null
+            mutableActivePlaylist.value = if (existingIdx >= 0) {
+                current.updateItem(merged).copy(currentIndex = existingIdx)
+            } else {
+                current.insertAtHead(merged, selectInserted = true)
+            }
+            return
+        }
+        if (existingIdx >= 0) {
+            insertHeadBvid = null
+            mutableActivePlaylist.value = current.updateItem(merged).copy(currentIndex = existingIdx)
+            return
+        }
+        val insertHead = insertHeadBvid == merged.bvid
+        insertHeadBvid = null
+        mutableActivePlaylist.value = if (insertHead) {
+            current.insertAtHead(merged, selectInserted = true)
+        } else {
+            current.insertAfterCurrent(merged, selectInserted = true)
         }
     }
 
-    /** 视频详情加载完成后，补全缓存及当前队列里对应条目的真实标题、封面与时长。 */
+    /** 视频详情加载完成后，补全缓存及当前队列/原生合集里对应条目的元信息。 */
     fun updateItemMetadata(item: PlaylistItem) {
         if (item.bvid.isBlank()) return
         val merged = cacheMetadata(item)
-        upsertTrailItem(merged, appendIfMissing = false)
-        val current = mutableActivePlaylist.value ?: return
-        val idx = current.items.indexOfFirst { it.bvid == merged.bvid }
-        if (idx >= 0) {
-            val updatedItem = mergePlaylistItem(current.items[idx], merged)
-            if (updatedItem != current.items[idx]) {
-                val updatedItems = current.items.toMutableList().apply { this[idx] = updatedItem }
-                mutableActivePlaylist.value = current.copy(items = updatedItems)
-            }
+        mutableActivePlaylist.value?.let { current ->
+            val updated = current.updateItem(merged)
+            if (updated != current) mutableActivePlaylist.value = updated
         }
-    }
-
-    /** 独立打开或退回某视频时同步队列：若在当前队列中则对齐；否则若属于已播会话链则恢复，否则清掉无关队列。 */
-    fun syncStandaloneOpen(bvid: String) {
-        val current = mutableActivePlaylist.value
-        if (current != null) {
-            val idx = current.orderedItems().indexOfFirst { it.bvid == bvid }
-            if (idx >= 0) {
-                if (idx != current.currentIndex) {
-                    mutableActivePlaylist.value = current.copy(currentIndex = idx)
-                }
-                return
-            }
-            mutableActivePlaylist.value = null
-        }
-        if (sessionTrail.size >= 2 && sessionTrail.any { it.bvid == bvid }) {
-            mutableActivePlaylist.value = buildSessionTrailPlaylist(activeBvid = bvid)
+        mutableActiveNativeCollection.value?.let { native ->
+            val updated = native.updateItem(merged)
+            if (updated != native) mutableActiveNativeCollection.value = updated
         }
     }
 
     fun jumpTo(bvid: String): PlaylistItem? {
         val current = mutableActivePlaylist.value ?: return null
+        pendingOuter = null
+        insertHeadBvid = null
+        queueStarted = true
         val updated = current.jumpTo(bvid)
         mutableActivePlaylist.value = updated
         return updated.currentItem()
     }
 
-    fun advanceNext(): PlaylistItem? {
+    fun advanceNext(wrapAround: Boolean = false): PlaylistItem? {
         val current = mutableActivePlaylist.value ?: return null
-        val next = current.nextIndex() ?: return null
+        val next = current.nextIndex(wrapAround = wrapAround) ?: return null
         val updated = current.copy(currentIndex = next)
         mutableActivePlaylist.value = updated
         return updated.currentItem()
@@ -154,67 +230,64 @@ class PlaybackQueueStore {
         return updated.currentItem()
     }
 
-    fun toggleReverseOrder() {
+    fun moveItem(fromIndex: Int, toIndex: Int) {
         val current = mutableActivePlaylist.value ?: return
-        val toggled = current.toggledReverse()
-        if (toggled.sourceType == PlaylistSourceType.SESSION_TRAIL) {
-            sessionTrailReverseOrder = toggled.reverseOrder
+        val reordered = current.moveItem(fromIndex, toIndex)
+        if (reordered != current) {
+            mutableActivePlaylist.value = reordered
         }
-        mutableActivePlaylist.value = toggled
     }
 
-    fun clearSessionTrail() {
-        sessionTrail.clear()
-        sessionTrailReverseOrder = false
-        if (mutableActivePlaylist.value?.sourceType == PlaylistSourceType.SESSION_TRAIL) {
-            mutableActivePlaylist.value = null
-        }
+    fun toggleReverseOrder() {
+        mutableActivePlaylist.value = mutableActivePlaylist.value?.toggledReverse()
     }
 
     fun clear() {
-        sessionTrail.clear()
-        knownMetadata.clear()
-        sessionTrailReverseOrder = false
+        metadataCache.clear()
+        clearActiveState()
+    }
+
+    private fun clearActiveState() {
+        pendingOuter = null
+        insertHeadBvid = null
+        queueStarted = false
+        mutableActiveNativeCollection.value = null
         mutableActivePlaylist.value = null
     }
 
-    private fun buildSessionTrailPlaylist(activeBvid: String): PlaybackPlaylist =
-        PlaybackPlaylist(
-            id = SESSION_TRAIL_ID,
-            title = PlaylistSourceType.SESSION_TRAIL.label,
-            sourceType = PlaylistSourceType.SESSION_TRAIL,
-            items = sessionTrail.toList(),
-            reverseOrder = sessionTrailReverseOrder,
-        ).jumpTo(activeBvid)
-
-    private fun cacheMetadata(item: PlaylistItem): PlaylistItem {
-        val existing = knownMetadata[item.bvid]
-        val merged = if (existing != null) mergePlaylistItem(existing, item) else item
-        knownMetadata[item.bvid] = merged
-        return merged
+    private fun applyActivePlaylist(playlist: PlaybackPlaylist) {
+        pendingOuter = null
+        insertHeadBvid = null
+        queueStarted = true
+        mutableActivePlaylist.value = playlist
+        mutableActiveNativeCollection.value = if (playlist.sourceType.isNativeCollectionOrSeries) playlist else null
     }
 
-    private fun upsertTrailItem(item: PlaylistItem, appendIfMissing: Boolean = true) {
-        val existingIdx = sessionTrail.indexOfFirst { it.bvid == item.bvid }
-        if (existingIdx >= 0) {
-            sessionTrail[existingIdx] = mergePlaylistItem(sessionTrail[existingIdx], item)
-        } else if (appendIfMissing) {
-            sessionTrail += item
+    private fun alignCurrentTo(bvid: String) {
+        val current = mutableActivePlaylist.value ?: return
+        val idx = current.orderedItems().indexOfFirst { it.bvid == bvid }
+        if (idx >= 0 && idx != current.currentIndex) {
+            mutableActivePlaylist.value = current.copy(currentIndex = idx)
         }
     }
 
-    private fun mergePlaylistItem(existing: PlaylistItem, incoming: PlaylistItem): PlaylistItem =
-        existing.copy(
-            title = incoming.title.ifBlank { existing.title },
-            creatorName = incoming.creatorName.ifBlank { existing.creatorName },
-            creatorId = incoming.creatorId.takeIf { it > 0L } ?: existing.creatorId,
-            coverUrl = incoming.coverUrl.ifBlank { existing.coverUrl },
-            durationText = incoming.durationText.ifBlank { existing.durationText },
-            publishedAtEpochSeconds = incoming.publishedAtEpochSeconds.takeIf { it > 0L }
-                ?: existing.publishedAtEpochSeconds,
-        )
+    private fun singleItemQueue(item: PlaylistItem) = PlaybackPlaylist(
+        id = SESSION_TRAIL_ID,
+        title = PlaylistSourceType.SESSION_TRAIL.label,
+        sourceType = PlaylistSourceType.SESSION_TRAIL,
+        items = listOf(item),
+        currentIndex = 0,
+        reverseOrder = false,
+    )
+
+    private fun cacheMetadata(item: PlaylistItem): PlaylistItem {
+        val merged = metadataCache[item.bvid]?.let { mergePlaylistItem(it, item) } ?: item
+        metadataCache[item.bvid] = merged
+        return merged
+    }
 
     companion object {
         const val SESSION_TRAIL_ID = "session-trail"
+        private const val MAX_METADATA_CACHE = 32
     }
 }

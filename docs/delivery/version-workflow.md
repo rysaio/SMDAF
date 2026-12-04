@@ -1,63 +1,69 @@
-# 版本流程
+# 版本与发布流程
 
-当前工作区版本见[版本记录](../../CHANGELOG.md)，交付进度见[当前状态](status.md)。日常迭代未明确要求不构建时一律执行目标域单测并构建 Debug APK（`.\scripts\test\scope.ps1 <scope> -Apk`）。
+项目将日常开发验证与正式版本发布分为两个阶段：
 
-## 固定顺序
+1. **小阶段验证**：执行目标域单测并构建正式签名测试包（`artifacts/dev/smdaf-dev.apk`），不修改版本号、不建 Tag、不发 GitHub Release；面向用户的改动记入 [CHANGELOG.md](../../CHANGELOG.md) 顶部的 `## [Unreleased]`。
+2. **正式发布**：攒批验证通过后，按 [Keep a Changelog 1.1.0](https://keepachangelog.com/zh-CN/1.1.0/) 与 [SemVer 2.0.0](https://semver.org/lang/zh-CN/) 确认版本号，归档签名安装包、校验和与 Release Notes，并发布 GitHub Release。
 
-1. 确认产品范围；更新 `app/build.gradle.kts` 的版本、根 `CHANGELOG.md` 和当前状态。
-2. 执行 JVM 测试、Lint、Debug/Release 构建与休眠 Python 适配器测试。
-3. 检查待提交清单，将源码、fixture、规格和流程一起纳入 Git；排除账号、Key、
-   Cookie、签名材料和二进制产物。
-4. 在当前分支提交版本基线；从该提交克隆到项目 `.tmp` 下的新目录。
-5. 干净检出只复用外部工具链、依赖缓存与本机 SDK 路径，重新构建并测试。
-6. 回写验证记录并提交。给通过验证的代码创建本地附注标签 `v0.1.0-alpha.1`。
-7. 配置正式签名，构建并校验 Release，另建 RC 版本和标签。
+## 版本号与 Tag 约定
 
-后续发放的 APK 必须递增 `versionCode`；alpha 使用 `0.1.0-alpha.N`，RC 使用
-`0.1.0-rc.N`，稳定版使用 `0.1.0`。标签创建后保留原指向，修复使用新版本。
+- `versionCode` 每次发版严格递增。
+- `versionName` 遵循 SemVer：`0.1.0-alpha.N`（内测）、`0.1.0-rc.N`（候选）、`0.1.0`（正式版）。
+- Git Tag 统一带 `v` 前缀（如 `v0.1.0-alpha.7`），使用附注标签（`git tag -a`），创建后不改写指向；包含 `-alpha` / `-beta` / `-rc` 的标签在 GitHub Release 中自动标记为 **Pre-release**。
 
-## 构建与干净检出
+## CHANGELOG 写法规范
 
-先设置 JDK 17 的 `JAVA_HOME` 和 Android SDK 的 `ANDROID_HOME`，再在仓库根目录运行。 [构建说明](../../scripts/README.md)
+[CHANGELOG.md](../../CHANGELOG.md) 仅记录面向用户的显著变更，不混入流程说明或内部构建细节：
 
-```powershell
-.\scripts\test\check.ps1
-git status --short
-```
+- 格式遵循 Keep a Changelog 1.1.0，顶部始终保留 `## [Unreleased]`；
+- 正式版本标题格式固定为 `## [<version>] - YYYY-MM-DD`（发版脚本与 GitHub Actions 严格按此格式提取 Release 正文）；
+- 变更按标准类别分组：`### 新增`、`### 变更`、`### 弃用`、`### 移除`、`### 修复`、`### 安全`；
+- 文末维护 GitHub `compare` 对比链接，方便直接审阅相邻版本 diff。
 
-干净检出共用环境变量指定的工具链，并通过仓库的 Gradle Wrapper 构建。
+## 签名与产物约定
 
-```powershell
-$baselinePath = Join-Path $PWD '.tmp/version-clean'
-git clone --no-hardlinks --no-checkout . $baselinePath
-git -C $baselinePath checkout --detach main
-& (Join-Path $baselinePath 'scripts/test/check.ps1')
-```
+- 本机与 CI 均通过 `:app:assembleRelease -PrequireReleaseSigning=true` 产出正式签名 Release APK，未配置正式签名时直接失败。
+- 密钥保存于仓库外（本机默认 `~/.smdaf/smdaf-release.jks`，路径与口令写在 Git 忽略的 `keystore.properties`；CI 通过 GitHub Secrets 注入），配置方法见 [脚本说明](../../scripts/README.md)。
+- 本地产物目录（已加入 `.gitignore`）：
+  - `artifacts/dev/smdaf-dev.apk`：日常小阶段测试包（每次构建覆盖更新）。
+  - `artifacts/releases/v<version>/`：正式版本归档，包含：
+    - `smdaf-v<version>.apk`（GitHub Release 附件）
+    - `SHA256SUMS.txt`（GitHub Release 附件）
+    - `release-notes.md`（GitHub Release 正文）
+    - `mapping.txt`（混淆映射，仅本地/CI 私有留存用于崩溃排查，不公开上传）
 
-每次复验使用新目录。提交清单通过后执行 `git add`、`git commit`，最终使用
-`git tag -a v0.1.0-alpha.1 -m 'SMDAF 0.1.0-alpha.1 internal validation baseline'`。
-远程推送和对外发布在交付渠道确定后执行。
+## 正式发布步骤
 
-## 产物与签名
+1. **确认版本与 Changelog**：
+   - 递增 `app/build.gradle.kts` 的 `versionCode` 与 `versionName`；
+   - 将 `CHANGELOG.md` 的 `[Unreleased]` 归档为 `## [<version>] - YYYY-MM-DD`，重置空的 `[Unreleased]` 并更新文末对比链接。
+2. **本地全量验证与归档**：
+   ```powershell
+   .\scripts\release\release.ps1
+   ```
+   脚本会依次校验版本号与 `CHANGELOG.md`、执行 `scripts/test/check.ps1`（全模块单测、Lint、Release 构建、签名校验与 Agent Bridge 测试），并在 `artifacts/releases/v<version>/` 生成归档文件。
+3. **提交基线并创建 Tag**：
+   ```powershell
+   git status --short
+   git add -A
+   git commit -m "release: v<version>"
+   .\scripts\release\release.ps1 -SkipChecks -Force -CreateTag
+   ```
+4. **发布 GitHub Release（二选一）**：
+   - **GitHub Actions 自动发布（推荐）**：推送提交与标签即可触发 [.github/workflows/release.yml](../../.github/workflows/release.yml) 自动构建并创建 Release：
+     ```powershell
+     git push origin main --follow-tags
+     ```
+   - **本地发布（需已登录 `gh` CLI）**：
+     ```powershell
+     git push origin main --follow-tags
+     .\scripts\release\release.ps1 -SkipChecks -Force -Publish
+     ```
 
-- 内部测试：`app/build/outputs/apk/debug/app-debug.apk`，由本机 Debug Key 签名。
-- Release 配置当前保持未签名；它与 Debug APK 的可安装状态分别记录。
-- 正式签名使用用户持有的长期密钥，通过本机环境或用户 Gradle 属性注入。
-- 密钥文件与密码保存在仓库外；仓库忽略 `*.jks`、`*.keystore`。
-- Debug 和正式签名使用同一 applicationId。
-- 本地产物放在 `artifacts/<version>/`，已忽略。
+## GitHub Release 正文格式
 
-构建验证通过后，按 Gradle 元数据归档；已有同名产物保留：
+由 `scripts/release/release.ps1` 与 `.github/workflows/release.yml` 自动生成：
 
-```powershell
-.\scripts\release\archive.ps1 -Variant Debug
-.\scripts\release\archive.ps1 -Variant Release
-```
-
-命名为 `smdaf-<version>-debug.apk` 或 `smdaf-<version>-release-unsigned.apk`。
-未签名 Release 使用 `-release-unsigned.apk` 后缀，签名校验需单独完成。
-
-## 完成门禁
-
-版本归档完成：Git 已提交、干净检出构建通过、本地标签存在、版本说明齐全。
-发布候选：签名 Release 构建与关键路径校验通过，已知限制与产物一并交付。
+1. `CHANGELOG.md` 中对应版本的用户变更分组（`### 新增` / `### 变更` / `### 修复` / `### 移除`）；
+2. `## 校验信息`：安装包文件名、`versionCode`、体积、系统要求与 SHA-256 校验值；
+3. `**Full Changelog**`：上一标签到当前标签的 GitHub 完整对比链接。

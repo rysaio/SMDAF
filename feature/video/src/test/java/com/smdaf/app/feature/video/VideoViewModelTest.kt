@@ -3,6 +3,7 @@ package com.smdaf.app.feature.video
 import com.smdaf.app.data.bilibili.LoginRequiredException
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackPart
+import com.smdaf.app.data.playlist.EnqueueNextResult
 import com.smdaf.app.data.playlist.PlaybackQueueStore
 import com.smdaf.app.domain.CommentFilterResult
 import com.smdaf.app.domain.CommentSummary
@@ -352,7 +353,18 @@ class VideoViewModelTest {
             isFavoriteFlow = favored,
             saveFavorite = { _, enabled -> favored.value = enabled },
             settingsFlow = settings,
-            saveSingleLoop = { enabled -> settings.value = settings.value.copy(playerSingleLoop = enabled) },
+            saveSingleLoop = { enabled ->
+                settings.value = settings.value.copy(
+                    playerSingleLoop = enabled,
+                    playerListLoop = if (enabled) false else settings.value.playerListLoop,
+                )
+            },
+            saveListLoop = { enabled ->
+                settings.value = settings.value.copy(
+                    playerListLoop = enabled,
+                    playerSingleLoop = if (enabled) false else settings.value.playerSingleLoop,
+                )
+            },
             saveAspectMode = { mode -> settings.value = settings.value.copy(playerAspectMode = mode) },
             saveBackgroundPlayback = { enabled -> settings.value = settings.value.copy(backgroundPlayback = enabled) },
         )
@@ -371,11 +383,19 @@ class VideoViewModelTest {
         assertTrue(viewModel.state.value.isFavorite)
         assertTrue(favored.value)
         assertTrue(viewModel.state.value.playerSingleLoop)
+        assertFalse(viewModel.state.value.playerListLoop)
         assertEquals(PlayerAspectMode.FILL, viewModel.state.value.playerAspectMode)
         assertTrue(viewModel.state.value.backgroundPlayback)
         assertTrue(settings.value.playerSingleLoop)
         assertEquals(PlayerAspectMode.FILL, settings.value.playerAspectMode)
         assertTrue(settings.value.backgroundPlayback)
+
+        viewModel.setListLoop(true)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.playerSingleLoop)
+        assertTrue(viewModel.state.value.playerListLoop)
+        assertTrue(settings.value.playerListLoop)
+        assertFalse(settings.value.playerSingleLoop)
     }
 
     @Test
@@ -511,9 +531,10 @@ class VideoViewModelTest {
         assertEquals("BV1B", store.activePlaylist.value?.currentItem()?.bvid)
         assertEquals("BV1C", store.advanceNext()?.bvid)
 
-        // 打开队列外视频会自动清理队列
-        store.syncStandaloneOpen("BV1OUTSIDE")
+        // 完全退出视频播放清空整个播放队列
+        store.clear()
         assertNull(store.activePlaylist.value)
+        assertNull(store.activeNativeCollection.value)
     }
 
     @Test
@@ -650,7 +671,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `activateSeasonPlaylist activates queue immediately and sync clears unrelated playlist on return`() = runTest {
+    fun `activateSeasonPlaylist applies chosen order and separates native collection from jump queue`() = runTest {
         val queueStore = PlaybackQueueStore()
         val seasonDetail = DETAIL.copy(
             ugcSeason = VideoSeasonInfo(
@@ -658,8 +679,9 @@ class VideoViewModelTest {
                 mid = 3L,
                 title = "系列合集",
                 episodes = listOf(
-                    PlaylistItem("BV1EP1", "第一集", "作者", 3L, ""),
-                    PlaylistItem("BV1TEST", "测试视频", "作者", 3L, ""),
+                    PlaylistItem("BV1TEST", "测试视频", "作者", 3L, "", publishedAtEpochSeconds = 200L),
+                    PlaylistItem("BV1EP1", "第一集", "作者", 3L, "", publishedAtEpochSeconds = 100L),
+                    PlaylistItem("BV1EP3", "第三集", "作者", 3L, "", publishedAtEpochSeconds = 300L),
                 ),
             ),
         )
@@ -673,37 +695,58 @@ class VideoViewModelTest {
             loadFollowState = { false },
             setFollowing = { _, f -> f },
             activePlaylistFlow = queueStore.activePlaylist,
+            activeNativeCollectionFlow = queueStore.activeNativeCollection,
             startPlaylistAction = { playlist, startIndex ->
                 queueStore.startPlaylist(playlist, startIndex = startIndex)
             },
-            syncQueueOnOpen = queueStore::syncStandaloneOpen,
         )
         advanceUntilIdle()
         assertNull(viewModel.state.value.activePlaylist)
 
-        val activated = viewModel.activateSeasonPlaylist()
-        assertEquals("season-77", activated?.id)
-        assertTrue(activated?.reverseOrder == true)
-        // 倒序后 BV1TEST（原末位）对齐到 index 0
-        assertEquals(0, activated?.currentIndex)
-        assertEquals("BV1TEST", activated?.currentItem()?.bvid)
-        assertEquals("season-77", viewModel.state.value.activePlaylist?.id)
+        // 原生合集按发布时间规整后默认倒序：EP3 -> TEST -> EP1
+        val resolvedDesc = checkNotNull(viewModel.resolveNativeCollection())
+        assertEquals(listOf("BV1EP3", "BV1TEST", "BV1EP1"), resolvedDesc.orderedItems().map { it.bvid })
+
+        // 按正序激活顺序播放：EP1 -> TEST -> EP3，且锚定当前 BV1TEST
+        val activatedAsc = checkNotNull(viewModel.activateSeasonPlaylist(reverseOrder = false))
+        assertEquals("season-77", activatedAsc.id)
+        assertFalse(activatedAsc.reverseOrder)
+        assertEquals(listOf("BV1EP1", "BV1TEST", "BV1EP3"), activatedAsc.orderedItems().map { it.bvid })
+        assertEquals(1, activatedAsc.currentIndex)
+        assertEquals("BV1TEST", activatedAsc.currentItem()?.bvid)
         assertEquals("season-77", queueStore.activePlaylist.value?.id)
+        assertEquals("season-77", queueStore.activeNativeCollection.value?.id)
 
-        // 模拟跳到相关推荐视频并打开了另一个合集后返回原视频，校准应清掉无关队列
-        queueStore.startPlaylist(
-            PlaybackPlaylist(
-                id = "other-season",
-                title = "其他合集",
-                sourceType = PlaylistSourceType.AUTHOR_COLLECTION,
-                items = listOf(PlaylistItem("BV1OTHER", "其他视频", "其他UP", 88L, "")),
-            ),
+        // 普通跳转至外部视频并起播：合集队列顺序不破坏，外部视频插入当前项之后，原生合集保持纯净
+        val jumped = PlaylistItem("BV1JUMP", "跳转视频", "其他UP", 88L, "")
+        queueStore.recordVideoOpen(jumped, fromVideo = true, fromBvid = "BV1TEST")
+        queueStore.recordVideoPlayed(jumped)
+        advanceUntilIdle()
+        assertEquals(
+            listOf("BV1EP1", "BV1TEST", "BV1JUMP", "BV1EP3"),
+            queueStore.activePlaylist.value?.orderedItems()?.map { it.bvid },
         )
+        assertEquals("BV1JUMP", queueStore.activePlaylist.value?.currentItem()?.bvid)
+        assertEquals(
+            listOf("BV1EP1", "BV1TEST", "BV1EP3"),
+            queueStore.activeNativeCollection.value?.orderedItems()?.map { it.bvid },
+        )
+
+        // 进入新的合集播放顺序：直接刷新播放队列
+        val otherCollection = PlaybackPlaylist(
+            id = "other-season",
+            title = "其他合集",
+            sourceType = PlaylistSourceType.AUTHOR_COLLECTION,
+            items = listOf(
+                PlaylistItem("BV1O1", "新合集1", "其他UP", 88L, ""),
+                PlaylistItem("BV1O2", "新合集2", "其他UP", 88L, ""),
+            ),
+            reverseOrder = false,
+        )
+        queueStore.startPlaylist(otherCollection, startIndex = 0)
         advanceUntilIdle()
-        viewModel.syncActivePlaylistForCurrentVideo()
-        advanceUntilIdle()
-        assertNull(queueStore.activePlaylist.value)
-        assertNull(viewModel.state.value.activePlaylist)
+        assertEquals("other-season", queueStore.activePlaylist.value?.id)
+        assertEquals(listOf("BV1O1", "BV1O2"), queueStore.activePlaylist.value?.orderedItems()?.map { it.bvid })
     }
 
     @Test
@@ -711,6 +754,7 @@ class VideoViewModelTest {
         val settingsFlow = MutableStateFlow(SmdafSettings())
         var savedAutoPlay: Boolean? = null
         var savedMiniPlayer: Boolean? = null
+        var savedKeepMiniOnNewVideo: Boolean? = null
         val viewModel = VideoViewModel(
             bvid = DETAIL.bvid,
             loadVideoDetail = { DETAIL },
@@ -729,23 +773,31 @@ class VideoViewModelTest {
                 savedMiniPlayer = enabled
                 settingsFlow.value = settingsFlow.value.copy(miniPlayerOnExit = enabled)
             },
+            saveKeepMiniPlayerOnNewVideo = { enabled ->
+                savedKeepMiniOnNewVideo = enabled
+                settingsFlow.value = settingsFlow.value.copy(keepMiniPlayerOnNewVideo = enabled)
+            },
         )
         advanceUntilIdle()
 
         assertFalse(viewModel.state.value.autoPlayOnOpen)
         assertFalse(viewModel.state.value.miniPlayerOnExit)
+        assertFalse(viewModel.state.value.keepMiniPlayerOnNewVideo)
         assertFalse(shouldKeepMiniPlayerOnExit(miniPlayerEnabled = false, isActivelyPlaying = true))
         assertFalse(shouldKeepMiniPlayerOnExit(miniPlayerEnabled = true, isActivelyPlaying = false))
         assertTrue(shouldKeepMiniPlayerOnExit(miniPlayerEnabled = true, isActivelyPlaying = true))
 
         viewModel.setAutoPlayOnOpen(true)
         viewModel.setMiniPlayerOnExit(true)
+        viewModel.setKeepMiniPlayerOnNewVideo(true)
         advanceUntilIdle()
 
         assertEquals(true, savedAutoPlay)
         assertEquals(true, savedMiniPlayer)
+        assertEquals(true, savedKeepMiniOnNewVideo)
         assertTrue(viewModel.state.value.autoPlayOnOpen)
         assertTrue(viewModel.state.value.miniPlayerOnExit)
+        assertTrue(viewModel.state.value.keepMiniPlayerOnNewVideo)
     }
 
     @Test
@@ -812,24 +864,24 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `session trail playlist includes only videos that actually started playback`() {
+    fun `jump queue tracks only played videos and updates order cleanly when backing to parent`() {
         val store = PlaybackQueueStore()
         val a = PlaylistItem("BV1A", "视频A", "UP1", 1L, "https://a.jpg")
         val b = PlaylistItem("BV1B", "视频B", "UP2", 2L, "https://b.jpg")
         val c = PlaylistItem("BV1C", "", "", 0L, "https://c.jpg")
         val d = PlaylistItem("BV1D", "视频D", "UP4", 4L, "https://d.jpg")
 
-        // 单纯依次进入 A -> B -> C 但从未播放，均不应放入本次播放列表
+        // 单纯依次进入 A -> B -> C 但从未播放，均不应放入播放队列
         store.recordVideoOpen(a, fromVideo = false)
-        store.recordVideoOpen(b, fromVideo = true)
-        store.recordVideoOpen(c, fromVideo = true)
+        store.recordVideoOpen(b, fromVideo = true, fromBvid = "BV1A")
+        store.recordVideoOpen(c, fromVideo = true, fromBvid = "BV1B")
         assertNull(store.activePlaylist.value)
 
-        // 仅实际播放 A：单视频暂不展示本次播放列表
+        // 实际播放 A：单视频即纳入播放队列
         store.recordVideoPlayed(a)
-        assertNull(store.activePlaylist.value)
+        assertEquals(listOf("BV1A"), store.activePlaylist.value?.orderedItems()?.map { it.bvid })
 
-        // 详情先补全 C 元数据后起播 C：仅包含实际播放过的 [A, C]，未播放的 B 不会被纳入
+        // 跳过 B 直接起播 C：仅包含实际播放过的 [A, C]
         store.updateItemMetadata(c.copy(title = "视频C完整标题", creatorName = "UP3", durationText = "03:20"))
         store.recordVideoPlayed(PlaylistItem("BV1C", "", "", 0L, ""))
         val afterC = checkNotNull(store.activePlaylist.value)
@@ -839,39 +891,117 @@ class VideoViewModelTest {
         assertEquals("视频C完整标题", afterC.currentItem()?.title)
         assertEquals("03:20", afterC.currentItem()?.durationText)
 
-        // 继续跳进 D 但不播放：当前页不展示无关列表且不纳入 D，退回 C 或 A 时完整恢复 [A, C]
-        store.recordVideoOpen(d, fromVideo = true)
-        assertNull(store.activePlaylist.value)
-        store.syncStandaloneOpen("BV1C")
-        val backOnC = checkNotNull(store.activePlaylist.value)
-        assertEquals(listOf("BV1A", "BV1C"), backOnC.orderedItems().map { it.bvid })
-        assertEquals("BV1C", backOnC.currentItem()?.bvid)
+        // 从 C 退回未播放过的上级 B 并起播 B：B 插入到 A 与 C 之间，列表顺序更新为 [A, B(▶), C]
+        store.syncVideoStack(videoStackBvids = listOf("BV1A", "BV1B"), pinnedMiniBvid = null)
+        assertEquals("BV1A", store.activePlaylist.value?.currentItem()?.bvid)
+        store.recordVideoPlayed(b)
+        assertEquals(listOf("BV1A", "BV1B", "BV1C"), store.activePlaylist.value?.orderedItems()?.map { it.bvid })
+        assertEquals("BV1B", store.activePlaylist.value?.currentItem()?.bvid)
 
-        store.syncStandaloneOpen("BV1A")
-        val backOnA = checkNotNull(store.activePlaylist.value)
-        assertEquals(listOf("BV1A", "BV1C"), backOnA.orderedItems().map { it.bvid })
-        assertEquals("BV1A", backOnA.currentItem()?.bvid)
+        // 再从 B 跳转并起播 D：D 插入当前项 B 之后，列表顺序更新为 [A, B, D(▶), C]
+        store.recordVideoOpen(d, fromVideo = true, fromBvid = "BV1B")
+        store.recordVideoPlayed(d)
+        assertEquals(listOf("BV1A", "BV1B", "BV1D", "BV1C"), store.activePlaylist.value?.orderedItems()?.map { it.bvid })
+        assertEquals("BV1D", store.activePlaylist.value?.currentItem()?.bvid)
+
+        // 退回上级 A：当前指针更新至 A，原队列完整可回切
+        store.syncVideoStack(videoStackBvids = listOf("BV1A"), pinnedMiniBvid = null)
+        assertEquals("BV1A", store.activePlaylist.value?.currentItem()?.bvid)
     }
 
     @Test
-    fun `starting a collection without playback does not pollute session trail`() {
+    fun `mini player exit preserves queue until outer video actually plays and enqueueNext inserts after current`() {
         val store = PlaybackQueueStore()
-        val ep1 = PlaylistItem("BV1EP1", "第一集", "UP", 1L, "")
-        val ep2 = PlaylistItem("BV1EP2", "第二集", "UP", 1L, "")
-        val outside = PlaylistItem("BV1OUT", "外部视频", "UP2", 2L, "")
+        val e1 = PlaylistItem("BV1E1", "合集1", "UP", 1L, "")
+        val e2 = PlaylistItem("BV1E2", "合集2", "UP", 1L, "")
+        val e3 = PlaylistItem("BV1E3", "合集3", "UP", 1L, "")
+        val nextUp = PlaylistItem("BV1NEXT", "下一个播放", "UP2", 2L, "")
+        val outer = PlaylistItem("BV1OUT", "外层新视频", "UP3", 3L, "")
         val collection = PlaybackPlaylist(
             id = "col-1",
             title = "测试合集",
             sourceType = PlaylistSourceType.AUTHOR_COLLECTION,
-            items = listOf(ep1, ep2),
+            items = listOf(e1, e2, e3),
             reverseOrder = false,
         )
 
         store.startPlaylist(collection, startIndex = 0)
-        store.recordVideoOpen(outside, fromVideo = true)
-        store.recordVideoPlayed(outside)
-        // ep1 未实际播放，因此会话链仅含 outside（1 项），不会生成包含 ep1 的本次播放列表
-        assertNull(store.activePlaylist.value)
+        // 「下一个播放」将视频插入当前项下一位，不改变当前播放指针
+        assertEquals(EnqueueNextResult.ADDED, store.enqueueNext(nextUp))
+        assertEquals(EnqueueNextResult.ALREADY_CURRENT, store.enqueueNext(e1))
+        assertEquals(listOf("BV1E1", "BV1NEXT", "BV1E2", "BV1E3"), store.activePlaylist.value?.orderedItems()?.map { it.bvid })
+        assertEquals("BV1E1", store.activePlaylist.value?.currentItem()?.bvid)
+
+        // 已有项再次点「下一个播放」会移至当前项的下一位
+        assertEquals(EnqueueNextResult.ADDED, store.enqueueNext(e3))
+        assertEquals(listOf("BV1E1", "BV1E3", "BV1NEXT", "BV1E2"), store.activePlaylist.value?.orderedItems()?.map { it.bvid })
+
+        // 保持小窗退出后从外层进入新视频但未实际播放：小窗自动续播与返回小窗均保持原队列
+        store.recordVideoOpen(outer, fromVideo = false, activeMiniBvid = "BV1E1")
+        store.syncVideoStack(videoStackBvids = listOf("BV1OUT"), pinnedMiniBvid = "BV1E1")
+        // 小窗自动播完切到 E3 时不误触发外层刷新
+        store.recordVideoPlayed(e3)
+        assertEquals(listOf("BV1E1", "BV1E3", "BV1NEXT", "BV1E2"), store.activePlaylist.value?.orderedItems()?.map { it.bvid })
+        assertEquals("BV1E3", store.activePlaylist.value?.currentItem()?.bvid)
+
+        // 未播放外层视频而回到小窗：原队列保持不变
+        store.onReturnToMiniPlayer("BV1E3")
+        assertEquals(listOf("BV1E1", "BV1E3", "BV1NEXT", "BV1E2"), store.activePlaylist.value?.orderedItems()?.map { it.bvid })
+
+        // 从外层进入新视频并实际播放：刷新整个播放队列
+        store.recordVideoOpen(outer, fromVideo = false, activeMiniBvid = "BV1E3")
+        store.recordVideoPlayed(outer)
+        assertEquals(listOf("BV1OUT"), store.activePlaylist.value?.orderedItems()?.map { it.bvid })
+        assertEquals(PlaylistSourceType.SESSION_TRAIL, store.activePlaylist.value?.sourceType)
+        assertNull(store.activeNativeCollection.value)
+
+        // 空队列时先从卡片点「下一个播放」，随后起播视频 A：队列为 [A(▶), nextUp]
+        store.clear()
+        assertEquals(EnqueueNextResult.ADDED, store.enqueueNext(nextUp))
+        store.recordVideoPlayed(e1)
+        assertEquals(listOf("BV1E1", "BV1NEXT"), store.activePlaylist.value?.orderedItems()?.map { it.bvid })
+        assertEquals("BV1E1", store.activePlaylist.value?.currentItem()?.bvid)
+    }
+
+    @Test
+    fun `playback queue drag reorder updates order and current pointer without altering native collection`() {
+        val store = PlaybackQueueStore()
+        val e1 = PlaylistItem("BV1E1", "第1集", "UP", 1L, "")
+        val e2 = PlaylistItem("BV1E2", "第2集", "UP", 1L, "")
+        val e3 = PlaylistItem("BV1E3", "第3集", "UP", 1L, "")
+        val e4 = PlaylistItem("BV1E4", "第4集", "UP", 1L, "")
+        // 倒序合集：展示顺序为 [E4, E3(▶), E2, E1]
+        val reverseCollection = PlaybackPlaylist(
+            id = "col-rev",
+            title = "倒序合集",
+            sourceType = PlaylistSourceType.AUTHOR_COLLECTION,
+            items = listOf(e1, e2, e3, e4),
+            reverseOrder = true,
+        )
+
+        store.startPlaylist(reverseCollection, startIndex = 1)
+        assertEquals(listOf("BV1E4", "BV1E3", "BV1E2", "BV1E1"), store.activePlaylist.value?.orderedItems()?.map { it.bvid })
+        assertEquals("BV1E3", store.activePlaylist.value?.currentItem()?.bvid)
+
+        // 将末尾 E1 拖到最前（3 -> 0）：顺序变为 [E1, E4, E3(▶), E2]，当前项仍指向 E3（index=2）
+        store.moveItem(3, 0)
+        assertEquals(listOf("BV1E1", "BV1E4", "BV1E3", "BV1E2"), store.activePlaylist.value?.orderedItems()?.map { it.bvid })
+        assertEquals(2, store.activePlaylist.value?.currentIndex)
+        assertEquals("BV1E3", store.activePlaylist.value?.currentItem()?.bvid)
+
+        // 将当前播放项 E3 拖到首位（2 -> 0）：顺序变为 [E3(▶), E1, E4, E2]，下一首连播变为 E1
+        store.moveItem(2, 0)
+        assertEquals(listOf("BV1E3", "BV1E1", "BV1E4", "BV1E2"), store.activePlaylist.value?.orderedItems()?.map { it.bvid })
+        assertEquals(0, store.activePlaylist.value?.currentIndex)
+        assertEquals("BV1E1", store.advanceNext()?.bvid)
+
+        // 越界拖动安全忽略，且 B 站原生合集顺序不受队列自定义排序影响
+        store.moveItem(-1, 2)
+        store.moveItem(0, 9)
+        assertEquals(listOf("BV1E4", "BV1E3", "BV1E2", "BV1E1"), store.activeNativeCollection.value?.orderedItems()?.map { it.bvid })
+
+        // 唯一键生成器可处理重复 bvid 不冲突
+        assertEquals(listOf("BV1A", "BV1B", "BV1A#1"), uniqueQueueKeys(listOf(e1.copy(bvid = "BV1A"), e2.copy(bvid = "BV1B"), e3.copy(bvid = "BV1A"))))
     }
 
     @Test

@@ -54,4 +54,4 @@
 - 内存与磁盘缓存：`data/bilibili/TtlLruCache.kt`（有界 TTL/LRU）、`SmdafApplication.kt`（Coil 图片缓存）、`feature/video/player/MediaCache.kt`（Media3 音视频缓存）
 
 
-> **空间边界**：临时脚本/日志放入 `.tmp/`；APK 产物归档在 `artifacts/`；不在根目录或源码目录堆放零散测试与临时文件。
+> **空间边界**：临时脚本/日志放入 `.tmp/`；日常测试包落盘 `artifacts/dev/smdaf-dev.apk`，正式版本产物归档在 `artifacts/releases/v<version>/`；不在根目录或源码目录堆放零散测试与临时文件。

@@ -20,6 +20,7 @@ import com.smdaf.app.domain.SubscriptionVideo
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.domain.VideoSeasonInfo
 import com.smdaf.app.domain.VideoStat
+import com.smdaf.app.domain.normalizeChronologicalOrder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
@@ -142,6 +143,7 @@ internal fun mapCollectionArchives(
         val bvid = item.string("bvid")
         if (bvid.isBlank()) return@mapNotNull null
         val durationSec = item.long("duration")
+        val publishedAt = item.long("pubdate").takeIf { it > 0L } ?: item.long("ctime")
         PlaylistItem(
             bvid = bvid,
             title = cleanHtml(item.string("title")),
@@ -149,9 +151,9 @@ internal fun mapCollectionArchives(
             creatorId = creatorMid,
             coverUrl = normalizeUrl(item.string("pic")),
             durationText = if (durationSec > 0L) formatDurationText(durationSec) else item.string("duration_text"),
-            publishedAtEpochSeconds = item.long("pubdate"),
+            publishedAtEpochSeconds = publishedAt,
         )
-    }.distinctBy { it.bvid }
+    }.distinctBy { it.bvid }.normalizeChronologicalOrder()
 
 internal fun mapRelatedVideos(items: JsonArray): List<RecommendationCandidate> =
     items.mapNotNull { element ->
@@ -287,6 +289,10 @@ private fun mapVideoSeasonInfo(
             val durationSec = arc?.long("duration")?.takeIf { it > 0L }
                 ?: page?.long("duration")
                 ?: 0L
+            val publishedAt = arc?.long("pubdate")?.takeIf { it > 0L }
+                ?: arc?.long("ctime")?.takeIf { it > 0L }
+                ?: ep.long("pubdate").takeIf { it > 0L }
+                ?: ep.long("ctime")
             PlaylistItem(
                 bvid = bvid,
                 title = cleanHtml(ep.string("title").ifBlank { arc?.string("title").orEmpty() }),
@@ -294,10 +300,10 @@ private fun mapVideoSeasonInfo(
                 creatorId = mid,
                 coverUrl = normalizeUrl(arc?.string("pic").orEmpty()),
                 durationText = formatDurationText(durationSec),
-                publishedAtEpochSeconds = arc?.long("pubdate") ?: 0L,
+                publishedAtEpochSeconds = publishedAt,
             )
         }
-    }.distinctBy { it.bvid }
+    }.distinctBy { it.bvid }.normalizeChronologicalOrder()
     if (seasonId <= 0L && title.isBlank() && episodes.isEmpty()) return null
     return VideoSeasonInfo(
         seasonId = seasonId,

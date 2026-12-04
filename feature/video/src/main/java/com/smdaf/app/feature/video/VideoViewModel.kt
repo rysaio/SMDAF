@@ -15,6 +15,7 @@ import com.smdaf.app.domain.PlaylistSourceType
 import com.smdaf.app.domain.RecommendationBatch
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.domain.normalizeChronologicalOrder
 import com.smdaf.app.feature.video.player.playerTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -42,9 +43,10 @@ data class VideoUiState(
     val favoriteCategory: String = "",
     val availableCategories: List<String> = emptyList(),
     val playerSingleLoop: Boolean = false,
+    val playerListLoop: Boolean = false,
     val autoPlayOnOpen: Boolean = false,
     val miniPlayerOnExit: Boolean = false,
-    val autoPlayPlaylistSwitch: Boolean = true,
+    val keepMiniPlayerOnNewVideo: Boolean = false,
     val playerAspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
     val backgroundPlayback: Boolean = false,
     val playerVolume: Float = 1f,
@@ -60,6 +62,7 @@ data class VideoUiState(
     val summary: CommentSummary? = null,
     val summaryError: String? = null,
     val activePlaylist: PlaybackPlaylist? = null,
+    val activeNativeCollection: PlaybackPlaylist? = null,
     val recommendations: RecommendationBatch? = null,
     val recommendationsLoading: Boolean = false,
     val recommendationsError: String? = null,
@@ -79,9 +82,10 @@ class VideoViewModel(
     private val saveFavorite: suspend (LibraryVideo, Boolean) -> Unit = { _, _ -> },
     private val settingsFlow: Flow<SmdafSettings> = emptyFlow(),
     private val saveSingleLoop: suspend (Boolean) -> Unit = {},
+    private val saveListLoop: suspend (Boolean) -> Unit = {},
     private val saveAutoPlayOnOpen: suspend (Boolean) -> Unit = {},
     private val saveMiniPlayerOnExit: suspend (Boolean) -> Unit = {},
-    private val saveAutoPlayPlaylistSwitch: suspend (Boolean) -> Unit = {},
+    private val saveKeepMiniPlayerOnNewVideo: suspend (Boolean) -> Unit = {},
     private val saveAspectMode: suspend (PlayerAspectMode) -> Unit = {},
     private val saveBackgroundPlayback: suspend (Boolean) -> Unit = {},
     private val savePlayerVolume: suspend (Float) -> Unit = {},
@@ -97,7 +101,9 @@ class VideoViewModel(
     private val createCategoryAction: suspend (String) -> Unit = {},
     private val refreshPlayback: suspend (VideoDetail) -> PlaybackSource = loadPlayback,
     private val activePlaylistFlow: Flow<PlaybackPlaylist?> = emptyFlow(),
+    private val activeNativeCollectionFlow: Flow<PlaybackPlaylist?> = emptyFlow(),
     private val startPlaylistAction: (PlaybackPlaylist, Int) -> Unit = { _, _ -> },
+    private val moveQueueItemAction: (Int, Int) -> Unit = { _, _ -> },
     private val toggleReverseOrderAction: () -> Unit = {},
     private val syncQueueOnOpen: (String) -> Unit = {},
     private val updatePlaylistMetadata: (PlaylistItem) -> Unit = {},
@@ -161,6 +167,11 @@ class VideoViewModel(
             }
         }
         viewModelScope.launch {
+            activeNativeCollectionFlow.collect { collection ->
+                mutableState.update { it.copy(activeNativeCollection = collection) }
+            }
+        }
+        viewModelScope.launch {
             followStates.collect { states ->
                 val mid = mutableState.value.detail?.creatorId ?: return@collect
                 val followed = states[mid] ?: return@collect
@@ -194,9 +205,10 @@ class VideoViewModel(
                 mutableState.update {
                     it.copy(
                         playerSingleLoop = settings.playerSingleLoop,
+                        playerListLoop = settings.playerListLoop,
                         autoPlayOnOpen = settings.autoPlayOnOpen,
                         miniPlayerOnExit = settings.miniPlayerOnExit,
-                        autoPlayPlaylistSwitch = settings.autoPlayPlaylistSwitch,
+                        keepMiniPlayerOnNewVideo = settings.keepMiniPlayerOnNewVideo,
                         playerAspectMode = settings.playerAspectMode,
                         backgroundPlayback = settings.backgroundPlayback,
                         playerVolume = settings.playerVolume,
@@ -219,14 +231,16 @@ class VideoViewModel(
                     favoriteCategory = current.favoriteCategory,
                     availableCategories = current.availableCategories,
                     playerSingleLoop = current.playerSingleLoop,
+                    playerListLoop = current.playerListLoop,
                     autoPlayOnOpen = current.autoPlayOnOpen,
                     miniPlayerOnExit = current.miniPlayerOnExit,
-                    autoPlayPlaylistSwitch = current.autoPlayPlaylistSwitch,
+                    keepMiniPlayerOnNewVideo = current.keepMiniPlayerOnNewVideo,
                     playerAspectMode = current.playerAspectMode,
                     backgroundPlayback = current.backgroundPlayback,
                     playerVolume = current.playerVolume,
                     volumeEqualizerEnabled = current.volumeEqualizerEnabled,
                     activePlaylist = current.activePlaylist,
+                    activeNativeCollection = current.activeNativeCollection,
                 )
             }
             val detail = runCatching { loadVideoDetail(bvid) }
@@ -351,8 +365,23 @@ class VideoViewModel(
     }
 
     fun setSingleLoop(enabled: Boolean) {
-        mutableState.update { it.copy(playerSingleLoop = enabled) }
+        mutableState.update {
+            it.copy(
+                playerSingleLoop = enabled,
+                playerListLoop = if (enabled) false else it.playerListLoop,
+            )
+        }
         viewModelScope.launch { saveSingleLoop(enabled) }
+    }
+
+    fun setListLoop(enabled: Boolean) {
+        mutableState.update {
+            it.copy(
+                playerListLoop = enabled,
+                playerSingleLoop = if (enabled) false else it.playerSingleLoop,
+            )
+        }
+        viewModelScope.launch { saveListLoop(enabled) }
     }
 
     fun setAutoPlayOnOpen(enabled: Boolean) {
@@ -365,9 +394,9 @@ class VideoViewModel(
         viewModelScope.launch { saveMiniPlayerOnExit(enabled) }
     }
 
-    fun setAutoPlayPlaylistSwitch(enabled: Boolean) {
-        mutableState.update { it.copy(autoPlayPlaylistSwitch = enabled) }
-        viewModelScope.launch { saveAutoPlayPlaylistSwitch(enabled) }
+    fun setKeepMiniPlayerOnNewVideo(enabled: Boolean) {
+        mutableState.update { it.copy(keepMiniPlayerOnNewVideo = enabled) }
+        viewModelScope.launch { saveKeepMiniPlayerOnNewVideo(enabled) }
     }
 
     fun setAspectMode(mode: PlayerAspectMode) {
@@ -528,11 +557,50 @@ class VideoViewModel(
         syncQueueOnOpen(bvid)
     }
 
-    fun activateSeasonPlaylist(): PlaybackPlaylist? {
-        val seasonPlaylist = buildSeasonPlaylist() ?: return null
-        startPlaylistAction(seasonPlaylist, seasonPlaylist.currentIndex)
-        mutableState.update { it.copy(activePlaylist = seasonPlaylist) }
-        return seasonPlaylist
+    fun activateSeasonPlaylist(reverseOrder: Boolean? = null): PlaybackPlaylist? {
+        val collection = resolveNativeCollection(reverseOrder) ?: return null
+        return activateNativeCollection(collection)
+    }
+
+    fun moveQueueItem(fromIndex: Int, toIndex: Int) {
+        moveQueueItemAction(fromIndex, toIndex)
+    }
+
+    fun activateNativeCollection(playlist: PlaybackPlaylist): PlaybackPlaylist {
+        val aligned = playlist.jumpTo(bvid)
+        startPlaylistAction(aligned, aligned.currentIndex)
+        mutableState.update { it.copy(activePlaylist = aligned, activeNativeCollection = aligned) }
+        return aligned
+    }
+
+    /**
+     * 解析当前视频页下方应展示的 B 站原生合集/系列（与顶部播放队列分离）：
+     * - 优先展示视频详情自带的 `ugc_season`；
+     * - 若视频由作者页「系列」或合集进入且包含当前视频，则在无 `ugc_season` 时沿用该原生系列。
+     */
+    fun resolveNativeCollection(reverseOrderOverride: Boolean? = null): PlaybackPlaylist? {
+        val currentState = mutableState.value
+        val detail = currentState.detail
+        val season = detail?.ugcSeason
+        if (season != null && season.episodes.isNotEmpty()) {
+            val seasonId = "season-${season.seasonId}"
+            val defaultReverse = currentState.activeNativeCollection
+                ?.takeIf { it.id == seasonId || it.id == "season:${season.seasonId}" }
+                ?.reverseOrder
+                ?: currentState.activePlaylist
+                    ?.takeIf { it.id == seasonId || it.id == "season:${season.seasonId}" }
+                    ?.reverseOrder
+                ?: true
+            return buildSeasonPlaylist(
+                startBvid = bvid,
+                reverseOrder = reverseOrderOverride ?: defaultReverse,
+            )
+        }
+        val carried = currentState.activeNativeCollection
+            ?.takeIf { it.sourceType.isNativeCollectionOrSeries && it.items.any { ep -> ep.bvid == bvid } }
+            ?: return null
+        val targetReverse = reverseOrderOverride ?: carried.reverseOrder
+        return carried.copy(reverseOrder = targetReverse).jumpTo(bvid)
     }
 
     fun retryRecommendations() {
@@ -542,7 +610,10 @@ class VideoViewModel(
         fetchRecommendations(detail, forceRefresh = true)
     }
 
-    fun buildSeasonPlaylist(startBvid: String = bvid): PlaybackPlaylist? {
+    fun buildSeasonPlaylist(
+        startBvid: String = bvid,
+        reverseOrder: Boolean = true,
+    ): PlaybackPlaylist? {
         val detail = mutableState.value.detail ?: return null
         val season = detail.ugcSeason ?: return null
         if (season.episodes.isEmpty()) return null
@@ -551,8 +622,8 @@ class VideoViewModel(
             title = season.title,
             subtitle = detail.creatorName,
             sourceType = PlaylistSourceType.AUTHOR_COLLECTION,
-            items = season.episodes,
-            reverseOrder = true,
+            items = season.episodes.normalizeChronologicalOrder(),
+            reverseOrder = reverseOrder,
         ).jumpTo(startBvid)
     }
 

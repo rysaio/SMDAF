@@ -32,8 +32,9 @@ internal interface SettingsGateway {
     suspend fun setBackgroundPlayback(enabled: Boolean)
     suspend fun setAutoPlayOnOpen(enabled: Boolean)
     suspend fun setMiniPlayerOnExit(enabled: Boolean)
+    suspend fun setKeepMiniPlayerOnNewVideo(enabled: Boolean)
     suspend fun setPlayerSingleLoop(enabled: Boolean)
-    suspend fun setAutoPlayPlaylistSwitch(enabled: Boolean)
+    suspend fun setPlayerListLoop(enabled: Boolean)
     suspend fun setPlayerAspectMode(mode: PlayerAspectMode)
     suspend fun setPlayerVolume(volume: Float)
     suspend fun setVolumeEqualizerEnabled(enabled: Boolean)
@@ -72,12 +73,16 @@ private class StoreSettingsGateway(
         store.setMiniPlayerOnExit(enabled)
     }
 
+    override suspend fun setKeepMiniPlayerOnNewVideo(enabled: Boolean) {
+        store.setKeepMiniPlayerOnNewVideo(enabled)
+    }
+
     override suspend fun setPlayerSingleLoop(enabled: Boolean) {
         store.setPlayerSingleLoop(enabled)
     }
 
-    override suspend fun setAutoPlayPlaylistSwitch(enabled: Boolean) {
-        store.setAutoPlayPlaylistSwitch(enabled)
+    override suspend fun setPlayerListLoop(enabled: Boolean) {
+        store.setPlayerListLoop(enabled)
     }
 
     override suspend fun setPlayerAspectMode(mode: PlayerAspectMode) {
@@ -149,8 +154,14 @@ class SettingsViewModel internal constructor(
     }
 
     fun setMiniPlayerOnExit(enabled: Boolean) {
-        updateSetting("退出视频迷你播放条设置保存失败") {
+        updateSetting("应用内小窗播放设置保存失败") {
             gateway.setMiniPlayerOnExit(enabled)
+        }
+    }
+
+    fun setKeepMiniPlayerOnNewVideo(enabled: Boolean) {
+        updateSetting("持久小窗设置保存失败") {
+            gateway.setKeepMiniPlayerOnNewVideo(enabled)
         }
     }
 
@@ -160,9 +171,9 @@ class SettingsViewModel internal constructor(
         }
     }
 
-    fun setAutoPlayPlaylistSwitch(enabled: Boolean) {
-        updateSetting("合集自动播放设置保存失败") {
-            gateway.setAutoPlayPlaylistSwitch(enabled)
+    fun setPlayerListLoop(enabled: Boolean) {
+        updateSetting("列表循环设置保存失败") {
+            gateway.setPlayerListLoop(enabled)
         }
     }
 

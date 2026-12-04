@@ -44,7 +44,7 @@ $scopeMap = [ordered]@{
     settings = @{
         Area    = 'feature/settings + core/settings'
         Tests   = [ordered]@{ 'feature:settings' = 'com.smdaf.app.feature.settings.*' }
-        Summary = '全局设置（字号、通知、后台播放、循环、比例、AI）'
+        Summary = '全局设置（账号、外观、播放设置、AI 与通知）'
     }
     login = @{
         Area    = 'feature/login'
@@ -96,7 +96,7 @@ $requestedScopes = @(
 ) | Select-Object -Unique
 
 if (-not $SkipTests -and $requestedScopes.Count -eq 0) {
-    Write-Error "请指定至少一个 Scope，或使用 -List 查看可用列表。示例：.\scripts\test\scope.ps1 video"
+    Write-Error "请指定至少一个 Scope，或使用 -List 查看可用列表。示例：.\scripts\test\scope.ps1 video -Apk"
 }
 
 $unknown = @($requestedScopes | Where-Object { -not $scopeMap.Contains($_) })
@@ -127,7 +127,8 @@ if ($Lint) {
     $buildArguments.Add(':app:lintDebug')
 }
 if ($Apk) {
-    $buildArguments.Add(':app:assembleDebug')
+    $buildArguments.Add(':app:assembleRelease')
+    $buildArguments.Add('-PrequireReleaseSigning=true')
 }
 if (-not $SkipTests) {
     foreach ($entry in $testsByModule.GetEnumerator()) {
@@ -163,4 +164,25 @@ if ($SkipTests) {
 & $GradlePath @buildArguments
 if ($LASTEXITCODE -ne 0) {
     exit $LASTEXITCODE
+}
+
+if ($Apk) {
+    $releaseDir = Join-Path $projectRoot 'app/build/outputs/apk/release'
+    $metadataPath = Join-Path $releaseDir 'output-metadata.json'
+    if (-not (Test-Path -LiteralPath $metadataPath)) {
+        throw "未找到 Release 产物元数据：$metadataPath"
+    }
+    $metadata = Get-Content -LiteralPath $metadataPath -Raw | ConvertFrom-Json
+    $element = @($metadata.elements)[0]
+    if ($element.outputFile.EndsWith('-unsigned.apk')) {
+        throw "构建产出为未签名包（$($element.outputFile)），请检查 keystore.properties 配置。"
+    }
+    $sourceApk = Join-Path $releaseDir $element.outputFile
+    $devDir = Join-Path $projectRoot 'artifacts/dev'
+    $null = New-Item -ItemType Directory -Path $devDir -Force
+    $devApk = Join-Path $devDir 'smdaf-dev.apk'
+    Copy-Item -LiteralPath $sourceApk -Destination $devApk -Force
+    $sizeMb = [Math]::Round((Get-Item -LiteralPath $devApk).Length / 1MB, 2)
+    $sha256 = (Get-FileHash -LiteralPath $devApk -Algorithm SHA256).Hash.ToLowerInvariant()
+    Write-Output "[scope.ps1] 测试包已就绪：$devApk (${sizeMb} MB, SHA256: $sha256)"
 }

@@ -247,6 +247,53 @@ class AuthorViewModelTest {
         assertEquals(listOf("BV1EP1", "BV1EP2"), colPlaylist?.items?.map { it.bvid })
     }
 
+    @Test
+    fun `collections normalize by publish time and build playlist matching selected reverse or ascending order`() = runTest {
+        val summary = AuthorCollectionSummary(
+            id = 66L,
+            mid = 10001L,
+            title = "时间乱序系列",
+            totalCount = 3,
+            isSeries = true,
+            previewVideos = emptyList(),
+        )
+        val viewModel = AuthorViewModel(
+            mid = 10001L,
+            loadProfile = { mid, _ -> profile(mid) },
+            loadVideos = { mid, _, _, _, _ -> AuthorVideosPage(profile(mid), emptyList()) },
+            loadDynamics = { _, _ -> AuthorDynamicsPage(emptyList(), false, "") },
+            loadCollections = { _, _, _ -> AuthorCollectionsPage(listOf(summary), hasMore = false) },
+            loadCollectionVideos = { _, _, _, _ ->
+                // 模拟服务端按倒序/乱序返回
+                listOf(
+                    PlaylistItem("BV1EP3", "第三集", "作者甲", 10001L, "", publishedAtEpochSeconds = 300L),
+                    PlaylistItem("BV1EP1", "第一集", "作者甲", 10001L, "", publishedAtEpochSeconds = 100L),
+                    PlaylistItem("BV1EP2", "第二集", "作者甲", 10001L, "", publishedAtEpochSeconds = 200L),
+                )
+            },
+        )
+        advanceUntilIdle()
+        viewModel.selectTab(AuthorTab.COLLECTIONS)
+        advanceUntilIdle()
+        viewModel.toggleCollection(summary)
+        advanceUntilIdle()
+
+        // 默认倒序（最新在前）：EP3 -> EP2 -> EP1
+        assertTrue(viewModel.isCollectionReversed(summary))
+        val descPlaylist = checkNotNull(viewModel.buildCollectionPlaylist(summary))
+        assertEquals(PlaylistSourceType.AUTHOR_SERIES, descPlaylist.sourceType)
+        assertEquals(listOf("BV1EP3", "BV1EP2", "BV1EP1"), descPlaylist.orderedItems().map { it.bvid })
+        assertEquals("BV1EP3", descPlaylist.currentItem()?.bvid)
+
+        // 切到正序（最早在前）：EP1 -> EP2 -> EP3，按当前顺序播放从 EP1 起播
+        viewModel.toggleCollectionReverse(summary)
+        assertFalse(viewModel.isCollectionReversed(summary))
+        val ascPlaylist = checkNotNull(viewModel.buildCollectionPlaylist(summary))
+        assertFalse(ascPlaylist.reverseOrder)
+        assertEquals(listOf("BV1EP1", "BV1EP2", "BV1EP3"), ascPlaylist.orderedItems().map { it.bvid })
+        assertEquals("BV1EP1", ascPlaylist.currentItem()?.bvid)
+    }
+
     private fun profile(mid: Long) = AuthorProfile(
         mid = mid,
         name = "作者甲",

@@ -1,49 +1,68 @@
-# 工程脚本
+# 工程脚本与构建说明
 
 ## 环境与依赖
 
-安装 JDK 17、Android SDK Platform 36 和 Build Tools 36.0.0。将 `JAVA_HOME` 指向 JDK 17 安装目录，Android Studio 的 Gradle JDK 也选择 17。项目使用 Gradle Wrapper 8.14.8，首次构建需要联网下载 Gradle 和依赖。
+- JDK 17（`JAVA_HOME` 与 Android Studio Gradle JDK 统一指向 JDK 17）
+- Android SDK Platform 36 与 Build Tools 36.0.0（通过 `ANDROID_HOME` 或仓库根 `local.properties` 中的 `sdk.dir` 指定，见 [SDK 配置模板](../local.properties.example)）
+- Gradle Wrapper 8.14.8，依赖版本集中在 [版本目录](../gradle/libs.versions.toml)
 
-将 `ANDROID_HOME` 指向 Android SDK 目录，或将仓库根目录的模板复制为 `local.properties` 并填写 `sdk.dir`。Windows 路径使用正斜杠。Git 忽略填写后的文件。 [SDK 配置模板](../local.properties.example)
+## 正式签名配置
 
-插件和库的版本由 Gradle 版本目录管理，R8 版本在 Gradle 设置中指定。 [版本目录](../gradle/libs.versions.toml) · [Gradle 设置](../settings.gradle.kts)
+Release 构建强制使用正式签名。密钥文件与 `keystore.properties` 均由 `.gitignore` 忽略，严禁提交到仓库。
 
-## 构建 APK
+- **本机快速初始化（首次）**：在仓库外 `~/.smdaf/smdaf-release.jks` 生成长期 RSA 4096-bit 正式签名密钥并自动写入 `keystore.properties`：
+  ```powershell
+  .\scripts\release\init-keystore.ps1
+  ```
+- **复用已有密钥**：复制 [keystore.properties.example](../keystore.properties.example) 为 `keystore.properties` 并填写路径与口令。
+- **CI / GitHub Actions**：在仓库 Secrets 配置 `SMDAF_KEYSTORE_BASE64`、`SMDAF_KEYSTORE_PASSWORD`、`SMDAF_KEY_ALIAS`、`SMDAF_KEY_PASSWORD`。
 
-在仓库根目录运行。Windows 使用：
+> 密钥生成后请离线备份 `~/.smdaf/smdaf-release.jks` 与 `keystore.properties`；更换密钥将导致已安装版本无法覆盖安装。
 
-```powershell
-.\gradlew.bat :app:assembleDebug
-```
+## 两阶段构建与发版
 
-Linux 和 macOS 使用：
+### 1. 小阶段开发测试（非发版）
 
-```sh
-sh ./gradlew :app:assembleDebug
-```
-
-Debug APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。将任务换为 `:app:assembleRelease` 可生成未签名的 Release APK，产物位于 `app/build/outputs/apk/release/`。
-
-## 单元测试
-
-测试随实现归属各模块，架构边界测试保留在应用模块。PowerShell 7 中按功能选择测试，并构建 Debug APK：
+不修改版本号、不打 Tag，执行目标域单测并构建正式签名测试包：
 
 ```powershell
 .\scripts\test\scope.ps1 -List
-.\scripts\test\scope.ps1 video -Apk
-.\scripts\test\scope.ps1 home,library,search -Apk
+.\scripts\test\scope.ps1 video,settings -Apk
 ```
 
-同一功能涉及多个模块时，脚本分别执行对应测试并合并重复模块的筛选条件。
-Android 模块使用 `testDebugUnitTest`，休眠 Agent 使用 JVM `test`；`-Offline` 使用已有依赖缓存。
+- `-Apk` 执行 `:app:assembleRelease -PrequireReleaseSigning=true`，构建完成后自动同步至 `artifacts/dev/smdaf-dev.apk` 并打印体积与 SHA-256，供真机直接覆盖安装。
+- 面向用户的改动记入根 [CHANGELOG.md](../CHANGELOG.md) 的 `## [Unreleased]` 段落。
 
-`test/check.ps1` 执行所有模块单测、应用 Lint、Debug/Release 构建及外部适配器测试，供完整交付验证使用。
+### 2. 全量门禁校验
 
-## 产物归档
-
-构建后可在 PowerShell 7 中将 APK 按版本归档到 `artifacts/<版本>/`。Git 忽略该目录。
+发版前运行全模块单测、Lint、Release 构建、签名校验及 Agent Bridge 测试：
 
 ```powershell
-.\scripts\release\archive.ps1 -Variant Debug
-.\scripts\release\archive.ps1 -Variant Release
+.\scripts\test\check.ps1
 ```
+
+### 3. 确认版本并发布（GitHub Release）
+
+完整规范见 [版本与发布流程](../docs/delivery/version-workflow.md)：
+
+```powershell
+# 全量验证并归档至 artifacts/releases/v<version>/
+.\scripts\release\release.ps1
+
+# 提交版本改动后打本地附注 Tag（或加 -Publish 直接通过 gh 发布）
+.\scripts\release\release.ps1 -SkipChecks -Force -CreateTag
+git push origin main --follow-tags
+```
+
+推送 `v*` 标签后，[.github/workflows/release.yml](../.github/workflows/release.yml) 会自动验证、构建并创建 GitHub Release（`-alpha` / `-beta` / `-rc` 自动标记为 Pre-release）。
+
+## 脚本与产物目录
+
+| 路径 | 职责 |
+| --- | --- |
+| `scripts/test/scope.ps1` | 单域单测与日常正式签名测试包构建 |
+| `scripts/test/check.ps1` | 全模块单测、Lint、Release 构建与签名校验、Agent Bridge 测试 |
+| `scripts/release/init-keystore.ps1` | 在仓库外生成本机正式签名密钥并写入 `keystore.properties` |
+| `scripts/release/release.ps1` | 校验版本与 Changelog、归档版本产物、生成 Release Notes、打 Tag 与发布 |
+| `artifacts/dev/smdaf-dev.apk` | 日常小阶段测试包（覆盖更新，Git 忽略） |
+| `artifacts/releases/v<version>/` | 正式版本归档（APK、`SHA256SUMS.txt`、`release-notes.md`、`mapping.txt`，Git 忽略） |

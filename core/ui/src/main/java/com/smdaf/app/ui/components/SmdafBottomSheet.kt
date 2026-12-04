@@ -70,6 +70,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import com.smdaf.app.ui.theme.NightSurfaceContainerLow
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -78,12 +79,16 @@ import kotlin.math.cos
 
 private const val SHEET_ENTER_MILLIS = 270
 private const val SHEET_EXIT_MILLIS = 200
-private const val SHEET_SCRIM_ALPHA = 0.36f
+private const val SHEET_SCRIM_ALPHA = 0.42f
 private const val SHEET_DISMISS_FRACTION = 0.28f
 private val SHEET_DISMISS_VELOCITY = 1100.dp
 private val SHEET_TOP_GAP = 40.dp
 private val SHEET_CORNER = 20.dp
+private val SHEET_FLOATING_CORNER = 16.dp
+private val SHEET_FLOATING_INSET = 10.dp
 private val SHEET_OVERSHOOT_PAD = 48.dp
+private val YOUTUBE_DARK_SHEET_SURFACE = NightSurfaceContainerLow
+private val YOUTUBE_DARK_SHEET_CONTENT = Color(0xFFF1F1F1)
 
 /**
  * 弹出曲线：前程近似匀速巡航，末段快速减速并越过终点一丝，再以余弦阻尼回落卡住。
@@ -132,6 +137,9 @@ internal class SheetEntry {
     var content: @Composable ColumnScope.() -> Unit by mutableStateOf({})
     var onDismissRequest: () -> Unit by mutableStateOf({})
     var anchorTopPx: Int? by mutableStateOf(null)
+    var heightFraction: Float? by mutableStateOf(null)
+    var floating: Boolean by mutableStateOf(false)
+    var darkSurface: Boolean by mutableStateOf(false)
     var scrollable: Boolean by mutableStateOf(true)
     var dismissing: Boolean by mutableStateOf(false)
 }
@@ -155,6 +163,9 @@ val LocalSmdafSheetHost = staticCompositionLocalOf<SmdafSheetHostState?> { null 
 fun SmdafBottomSheet(
     onDismissRequest: () -> Unit,
     anchorTopPx: Int? = null,
+    heightFraction: Float? = null,
+    floating: Boolean = false,
+    darkSurface: Boolean = false,
     scrollable: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -168,6 +179,9 @@ fun SmdafBottomSheet(
         entry.content = content
         entry.onDismissRequest = onDismissRequest
         entry.anchorTopPx = anchorTopPx
+        entry.heightFraction = heightFraction
+        entry.floating = floating
+        entry.darkSurface = darkSurface
         entry.scrollable = scrollable
     }
 }
@@ -289,35 +303,84 @@ private fun SheetLayer(entry: SheetEntry, onRemoved: () -> Unit) {
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val containerPx = constraints.maxHeight
         val topLimitPx = WindowInsets.statusBars.getTop(density) + with(density) { SHEET_TOP_GAP.roundToPx() }
+        val bottomInsetPx = WindowInsets.navigationBars.union(WindowInsets.ime).getBottom(density)
+        val floatingMarginPx = if (entry.floating) with(density) { SHEET_FLOATING_INSET.roundToPx() } else 0
         val anchor = entry.anchorTopPx
+        val fraction = entry.heightFraction
+        val fixedHeight = fraction != null || anchor != null
         val heightModifier = with(density) {
-            if (anchor != null) {
-                val top = anchor.coerceIn(topLimitPx, (containerPx * 0.68f).toInt())
-                Modifier.height((containerPx - top).toDp())
-            } else {
-                Modifier.heightIn(max = (containerPx - topLimitPx).coerceAtLeast(0).toDp())
+            when {
+                fraction != null -> {
+                    val targetPx = ((containerPx * fraction.coerceIn(0.25f, 0.9f)).toInt() -
+                        if (entry.floating) (bottomInsetPx + floatingMarginPx) else 0)
+                        .coerceAtLeast(160.dp.roundToPx())
+                    Modifier.height(targetPx.toDp())
+                }
+                anchor != null -> {
+                    val top = anchor.coerceIn(topLimitPx, (containerPx * 0.68f).toInt())
+                    val targetPx = (containerPx - top -
+                        if (entry.floating) (bottomInsetPx + floatingMarginPx) else 0)
+                        .coerceAtLeast(160.dp.roundToPx())
+                    Modifier.height(targetPx.toDp())
+                }
+                else -> {
+                    val maxPx = (containerPx - topLimitPx -
+                        if (entry.floating) (bottomInsetPx + floatingMarginPx) else 0)
+                        .coerceAtLeast(0)
+                    Modifier.heightIn(max = maxPx.toDp())
+                }
             }
         }
         val colorScheme = MaterialTheme.colorScheme
-        val surfaceColor = colorScheme.surfaceContainerLow
-        val contentColor = sheetContentColor(colorScheme)
+        val surfaceColor = if (entry.darkSurface) YOUTUBE_DARK_SHEET_SURFACE else colorScheme.surfaceContainerLow
+        val contentColor = if (entry.darkSurface) YOUTUBE_DARK_SHEET_CONTENT else sheetContentColor(colorScheme)
+        val handleColor = if (entry.darkSurface) {
+            Color.White.copy(alpha = 0.28f)
+        } else {
+            colorScheme.onSurfaceVariant.copy(alpha = 0.36f)
+        }
         val overshootPadPx = with(density) { SHEET_OVERSHOOT_PAD.toPx() }
+        val sheetShape = if (entry.floating) {
+            RoundedCornerShape(SHEET_FLOATING_CORNER)
+        } else {
+            RoundedCornerShape(topStart = SHEET_CORNER, topEnd = SHEET_CORNER)
+        }
+        val outerPositionModifier = if (entry.floating) {
+            Modifier
+                .windowInsetsPadding(
+                    WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom),
+                )
+                .padding(horizontal = SHEET_FLOATING_INSET)
+                .padding(bottom = SHEET_FLOATING_INSET)
+        } else {
+            Modifier
+        }
+        val innerBottomInsetModifier = if (entry.floating) {
+            Modifier
+        } else {
+            Modifier.windowInsetsPadding(
+                WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom),
+            )
+        }
         CompositionLocalProvider(LocalContentColor provides contentColor) {
             Column(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .then(heightModifier)
                     .onSizeChanged { sheetHeightPx = it.height }
                     .graphicsLayer {
                         alpha = if (sheetHeightPx == 0) 0f else 1f
                         translationY = (1f - reveal.value) * sheetHeightPx + drag.offset
                     }
-                    // 越过终点的阻尼段向下补一截同色底，避免面板底部露缝
-                    .drawBehind {
-                        drawRect(surfaceColor, topLeft = Offset(0f, size.height - 1f), size = Size(size.width, overshootPadPx))
-                    }
-                    .clip(RoundedCornerShape(topStart = SHEET_CORNER, topEnd = SHEET_CORNER))
+                    .then(outerPositionModifier)
+                    .then(heightModifier)
+                    // 贴底弹层在越过终点的阻尼段向下补一截同色底，悬浮圆角卡不补底
+                    .then(
+                        if (entry.floating) Modifier else Modifier.drawBehind {
+                            drawRect(surfaceColor, topLeft = Offset(0f, size.height - 1f), size = Size(size.width, overshootPadPx))
+                        },
+                    )
+                    .clip(sheetShape)
                     .background(surfaceColor)
                     .then(
                         if (dismissing) Modifier else Modifier
@@ -328,17 +391,15 @@ private fun SheetLayer(entry: SheetEntry, onRemoved: () -> Unit) {
                                 onDragStopped = { velocity -> settle(velocity) },
                             ),
                     )
-                    .windowInsetsPadding(
-                        WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom),
-                    ),
+                    .then(innerBottomInsetModifier),
             ) {
                 Box(
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
-                        .padding(top = 10.dp, bottom = 12.dp)
-                        .size(width = 34.dp, height = 4.dp)
+                        .padding(top = 10.dp, bottom = 8.dp)
+                        .size(width = 36.dp, height = 4.dp)
                         .clip(RoundedCornerShape(2.dp))
-                        .background(colorScheme.onSurfaceVariant.copy(alpha = 0.4f)),
+                        .background(handleColor),
                 )
                 val scrollModifier = if (entry.scrollable) {
                     Modifier.verticalScroll(rememberScrollState())
@@ -348,7 +409,7 @@ private fun SheetLayer(entry: SheetEntry, onRemoved: () -> Unit) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f, fill = anchor != null)
+                        .weight(1f, fill = fixedHeight)
                         .nestedScroll(nestedConnection)
                         .then(scrollModifier),
                     content = entry.content,

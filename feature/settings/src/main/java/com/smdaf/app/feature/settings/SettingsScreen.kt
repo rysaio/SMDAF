@@ -5,8 +5,12 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,11 +21,14 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -31,10 +38,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,16 +52,27 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.core.settings.SettingsStore
 import com.smdaf.app.domain.PlayerAspectMode
-import com.smdaf.app.ui.components.MessagePanel
+import com.smdaf.app.navigation.SettingsCategory
+import com.smdaf.app.ui.components.SmdafChoiceChip
+import com.smdaf.app.ui.components.SmdafSwitch
+import com.smdaf.app.ui.components.smdafNeutralButtonColors
+import com.smdaf.app.ui.components.smdafNeutralOutlinedTextFieldColors
+import com.smdaf.app.ui.components.smdafNeutralSliderColors
+import com.smdaf.app.ui.components.smdafNeutralTextButtonColors
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -68,334 +86,737 @@ private val FONT_PRESETS = listOf(
     FontPreset("大", 1.24f),
 )
 
-@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     viewModel: SettingsViewModel,
     onBack: () -> Unit,
     onLogin: () -> Unit,
+    category: SettingsCategory? = null,
+    onOpenCategory: (SettingsCategory) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val settings = state.settings
-    val context = LocalContext.current
-    var endpoint by rememberSaveable { mutableStateOf("") }
-    var model by rememberSaveable { mutableStateOf("") }
-    var apiKey by rememberSaveable { mutableStateOf("") }
-    var sliderFontScale by remember { mutableFloatStateOf(settings.fontScale) }
-    var sliderPlayerVolume by remember { mutableFloatStateOf(settings.playerVolume) }
-
-    val notificationPermissionLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestPermission(),
-    ) { granted ->
-        if (granted) {
-            viewModel.setNotificationsEnabled(true)
-        } else {
-            viewModel.setNotificationsEnabled(false)
-            viewModel.showMessage("系统未授予通知权限，可在系统设置中开启")
-        }
-    }
-
-    LaunchedEffect(settings.aiEndpoint, settings.aiModel) {
-        endpoint = settings.aiEndpoint
-        model = settings.aiModel
-    }
-    LaunchedEffect(settings.fontScale) {
-        sliderFontScale = settings.fontScale
-    }
-    LaunchedEffect(settings.playerVolume) {
-        sliderPlayerVolume = settings.playerVolume
-    }
+    val colors = MaterialTheme.colorScheme
+    val isDark = colors.background.luminance() < 0.5f
+    val pageBackground = if (isDark) colors.surfaceContainerLow else colors.background
+    val hairlineColor = if (isDark) Color.White.copy(alpha = 0.10f) else colors.outline.copy(alpha = 0.4f)
 
     Scaffold(
+        containerColor = pageBackground,
         topBar = {
-            TopAppBar(
-                title = { Text("设置") },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            SmdafIcons.Back,
-                            contentDescription = "返回",
+            Column {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = category?.label() ?: "设置",
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = colors.onSurface,
                         )
-                    }
-                },
-            )
+                    },
+                    navigationIcon = {
+                        IconButton(onClick = onBack) {
+                            Icon(
+                                imageVector = SmdafIcons.Back,
+                                contentDescription = "返回",
+                                tint = colors.onSurface,
+                            )
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(
+                        containerColor = pageBackground,
+                        scrolledContainerColor = pageBackground,
+                    ),
+                )
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = hairlineColor,
+                )
+            }
         },
     ) { padding ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(padding),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 14.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp),
+            contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp),
         ) {
             state.message?.let { message ->
-                item {
-                    MessagePanel(
-                        title = "设置提示",
+                item(key = "settings-notice") {
+                    SettingsNoticeBanner(
                         detail = message,
-                        actionLabel = "关闭",
-                        onAction = viewModel::clearMessage,
+                        onDismiss = viewModel::clearMessage,
+                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
                     )
                 }
             }
-            item {
-                SettingsGroupCard(title = "账号管理") {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text(
-                                text = if (state.loggedIn) state.accountName else "未登录 B 站账号",
-                                style = MaterialTheme.typography.bodyLarge,
-                                fontWeight = FontWeight.Medium,
-                            )
-                            Text(
-                                text = if (state.loggedIn) "已同步关注动态与评论权限" else "登录后可查看关注更新和个人动态",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                        if (state.loggedIn) {
-                            OutlinedButton(onClick = viewModel::logout) {
-                                Text("退出登录")
-                            }
-                        } else {
-                            Button(onClick = onLogin) {
-                                Text("登录 B 站")
-                            }
-                        }
+            if (category == null) {
+                item(key = "settings-categories") {
+                    SettingsCategoryIndex(
+                        state = state,
+                        onOpenCategory = onOpenCategory,
+                    )
+                }
+            } else {
+                item(key = "settings-${category.name}") {
+                    when (category) {
+                        SettingsCategory.ACCOUNT -> AccountSettingsSection(
+                            state = state,
+                            onLogin = onLogin,
+                            onLogout = viewModel::logout,
+                        )
+                        SettingsCategory.APPEARANCE -> AppearanceSettingsSection(
+                            fontScale = state.settings.fontScale,
+                            onFontScaleChange = viewModel::updateFontScale,
+                        )
+                        SettingsCategory.PLAYBACK -> PlaybackSettingsSection(
+                            state = state,
+                            viewModel = viewModel,
+                        )
+                        SettingsCategory.AI -> AiSettingsSection(
+                            state = state,
+                            onSaveAi = viewModel::saveAi,
+                            onClearAiKey = viewModel::clearAiKey,
+                        )
+                        SettingsCategory.NOTIFICATIONS -> NotificationSettingsSection(
+                            notificationsEnabled = state.settings.notificationsEnabled,
+                            onNotificationsEnabledChange = viewModel::setNotificationsEnabled,
+                            onShowMessage = viewModel::showMessage,
+                        )
                     }
                 }
             }
-            item {
-                SettingsGroupCard(title = "显示与字号") {
-                    val percent = (sliderFontScale * 100f).roundToInt()
-                    val presetLabel = fontScaleLabel(sliderFontScale)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "全应用字体大小",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = "$presetLabel · $percent%",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 10.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                        shape = RoundedCornerShape(12.dp),
-                    ) {
-                        Column(Modifier.padding(12.dp)) {
-                            Text(
-                                text = "示例标题：哔哩哔哩视频播放界面默认字号效果预览",
-                                fontSize = (15f * (sliderFontScale / settings.fontScale.coerceAtLeast(0.01f))).sp,
-                                lineHeight = (21f * (sliderFontScale / settings.fontScale.coerceAtLeast(0.01f))).sp,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Spacer(Modifier.height(4.dp))
-                            Text(
-                                text = "标题、简介与列表文字字号预览",
-                                fontSize = (13f * (sliderFontScale / settings.fontScale.coerceAtLeast(0.01f))).sp,
-                                lineHeight = (18f * (sliderFontScale / settings.fontScale.coerceAtLeast(0.01f))).sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    Slider(
-                        value = sliderFontScale,
-                        onValueChange = { sliderFontScale = it },
-                        onValueChangeFinished = { viewModel.updateFontScale(sliderFontScale) },
-                        valueRange = SettingsStore.MIN_FONT_SCALE..SettingsStore.MAX_FONT_SCALE,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        FONT_PRESETS.forEach { preset ->
-                            FilterChip(
-                                selected = abs(settings.fontScale - preset.scale) < 0.03f,
-                                onClick = {
-                                    sliderFontScale = preset.scale
-                                    viewModel.updateFontScale(preset.scale)
-                                },
-                                label = { Text(preset.label) },
-                            )
-                        }
-                    }
+        }
+    }
+}
+
+private fun SettingsCategory.label(): String = when (this) {
+    SettingsCategory.ACCOUNT -> "账号"
+    SettingsCategory.APPEARANCE -> "外观"
+    SettingsCategory.PLAYBACK -> "播放设置"
+    SettingsCategory.AI -> "AI"
+    SettingsCategory.NOTIFICATIONS -> "通知"
+}
+
+@Composable
+private fun SettingsCategoryIndex(
+    state: SettingsUiState,
+    onOpenCategory: (SettingsCategory) -> Unit,
+) {
+    val settings = state.settings
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsSectionLabel("账号")
+        YouTubeCategoryRow(
+            icon = SmdafIcons.Profile,
+            title = "账号",
+            summary = if (state.loggedIn) state.accountName.ifBlank { "已登录" } else "未登录",
+            onClick = { onOpenCategory(SettingsCategory.ACCOUNT) },
+        )
+        SettingsSectionDivider()
+        SettingsSectionLabel("偏好设置")
+        YouTubeCategoryRow(
+            icon = SmdafIcons.Play,
+            title = "播放设置",
+            summary = settings.playerAspectMode.label,
+            onClick = { onOpenCategory(SettingsCategory.PLAYBACK) },
+        )
+        YouTubeCategoryRow(
+            icon = SmdafIcons.Palette,
+            title = "外观",
+            summary = "${fontScaleLabel(settings.fontScale)} · ${(settings.fontScale * 100f).roundToInt()}%",
+            onClick = { onOpenCategory(SettingsCategory.APPEARANCE) },
+        )
+        YouTubeCategoryRow(
+            icon = SmdafIcons.Sparkles,
+            title = "AI",
+            summary = when {
+                state.hasAiKey && settings.aiModel.isNotBlank() -> settings.aiModel
+                state.hasAiKey -> "已配置"
+                else -> "未配置"
+            },
+            onClick = { onOpenCategory(SettingsCategory.AI) },
+        )
+        YouTubeCategoryRow(
+            icon = SmdafIcons.Bell,
+            title = "通知",
+            summary = if (settings.notificationsEnabled) "已开启" else "已关闭",
+            onClick = { onOpenCategory(SettingsCategory.NOTIFICATIONS) },
+        )
+    }
+}
+
+@Composable
+private fun YouTubeCategoryRow(
+    icon: ImageVector,
+    title: String,
+    summary: String,
+    onClick: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = 20.dp, vertical = 15.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = colors.onSurface,
+            modifier = Modifier.size(22.dp),
+        )
+        Spacer(Modifier.width(20.dp))
+        Text(
+            text = title,
+            fontSize = 16.sp,
+            color = colors.onSurface,
+            fontWeight = FontWeight.Normal,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = summary,
+            fontSize = 14.sp,
+            color = colors.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(start = 12.dp),
+        )
+        Spacer(Modifier.width(6.dp))
+        Icon(
+            imageVector = SmdafIcons.ChevronRight,
+            contentDescription = null,
+            tint = colors.onSurfaceVariant,
+            modifier = Modifier.size(18.dp),
+        )
+    }
+}
+
+@Composable
+private fun AccountSettingsSection(
+    state: SettingsUiState,
+    onLogin: () -> Unit,
+    onLogout: () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsSectionLabel("哔哩哔哩账号")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val isDark = colors.background.luminance() < 0.5f
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(if (isDark) Color.White.copy(alpha = 0.10f) else colors.surfaceVariant),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    imageVector = SmdafIcons.Profile,
+                    contentDescription = null,
+                    tint = colors.onSurface,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+            ) {
+                Text(
+                    text = if (state.loggedIn) state.accountName else "未登录 B 站账号",
+                    fontSize = 16.sp,
+                    color = colors.onSurface,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = if (state.loggedIn) "已同步关注动态与评论权限" else "登录后可查看关注更新和个人动态",
+                    fontSize = 13.sp,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            if (state.loggedIn) {
+                OutlinedButton(
+                    onClick = onLogout,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onSurface),
+                    border = BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.24f) else colors.outline),
+                ) {
+                    Text("退出登录")
+                }
+            } else {
+                Button(
+                    onClick = onLogin,
+                    shape = CircleShape,
+                    colors = smdafNeutralButtonColors(),
+                ) {
+                    Text("登录 B 站")
                 }
             }
-            item {
-                SettingsGroupCard(title = "播放设置") {
-                    SettingsSwitchRow(
-                        title = "进入视频直接播放",
-                        subtitle = "点开视频详情页后自动起播，关闭则停留在封面等待手动播放",
-                        checked = settings.autoPlayOnOpen,
-                        onCheckedChange = viewModel::setAutoPlayOnOpen,
-                    )
-                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                    SettingsSwitchRow(
-                        title = "退出视频保留迷你播放条",
-                        subtitle = "播放中退出视频页时在底部开启 MiniPlayer 继续播放",
-                        checked = settings.miniPlayerOnExit,
-                        onCheckedChange = viewModel::setMiniPlayerOnExit,
-                    )
-                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                    SettingsSwitchRow(
-                        title = "后台播放",
-                        subtitle = "应用切入后台时保留音频继续播放",
-                        checked = settings.backgroundPlayback,
-                        onCheckedChange = viewModel::setBackgroundPlayback,
-                    )
-                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                    SettingsSwitchRow(
-                        title = "单集循环",
-                        subtitle = "当前视频播放结束后自动重播",
-                        checked = settings.playerSingleLoop,
-                        onCheckedChange = viewModel::setPlayerSingleLoop,
-                    )
-                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                    SettingsSwitchRow(
-                        title = "合集切集自动播放",
-                        subtitle = "播放过程中切换合集内其他视频时自动播放",
-                        checked = settings.autoPlayPlaylistSwitch,
-                        onCheckedChange = viewModel::setAutoPlayPlaylistSwitch,
-                    )
-                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = "播放器音量",
-                            style = MaterialTheme.typography.bodyLarge,
-                            fontWeight = FontWeight.Medium,
-                        )
-                        Text(
-                            text = "${(sliderPlayerVolume * 100f).roundToInt()}%",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    Slider(
-                        value = sliderPlayerVolume,
-                        onValueChange = { sliderPlayerVolume = it },
-                        onValueChangeFinished = { viewModel.setPlayerVolume(sliderPlayerVolume) },
-                        valueRange = 0f..1f,
-                    )
-                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                    SettingsSwitchRow(
-                        title = "音量均衡",
-                        subtitle = "自动平滑不同视频响度差异，收敛突发爆音并提升轻声细节",
-                        checked = settings.volumeEqualizerEnabled,
-                        onCheckedChange = viewModel::setVolumeEqualizerEnabled,
-                    )
-                    HorizontalDivider(Modifier.padding(vertical = 10.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AppearanceSettingsSection(
+    fontScale: Float,
+    onFontScaleChange: (Float) -> Unit,
+) {
+    var sliderFontScale by remember { mutableFloatStateOf(fontScale) }
+    LaunchedEffect(fontScale) { sliderFontScale = fontScale }
+    val colors = MaterialTheme.colorScheme
+    val percent = (sliderFontScale * 100f).roundToInt()
+    val presetLabel = fontScaleLabel(sliderFontScale)
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsSectionLabel("显示与字号")
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "全应用字体大小",
+                    fontSize = 16.sp,
+                    color = colors.onSurface,
+                )
+                Text(
+                    text = "$presetLabel · $percent%",
+                    fontSize = 14.sp,
+                    color = colors.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            val isDark = colors.background.luminance() < 0.5f
+            Surface(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 12.dp),
+                color = if (isDark) Color.White.copy(alpha = 0.07f) else colors.surfaceVariant.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Column(Modifier.padding(14.dp)) {
                     Text(
-                        text = "默认画面比例",
-                        style = MaterialTheme.typography.bodyLarge,
-                        fontWeight = FontWeight.Medium,
-                        modifier = Modifier.padding(bottom = 8.dp),
+                        text = "示例标题：视频播放界面默认字号效果预览",
+                        fontSize = (15f * (sliderFontScale / fontScale.coerceAtLeast(0.01f))).sp,
+                        lineHeight = (21f * (sliderFontScale / fontScale.coerceAtLeast(0.01f))).sp,
+                        color = colors.onSurface,
+                        fontWeight = FontWeight.SemiBold,
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        PlayerAspectMode.entries.forEach { mode ->
-                            FilterChip(
-                                selected = settings.playerAspectMode == mode,
-                                onClick = { viewModel.setPlayerAspectMode(mode) },
-                                label = { Text(mode.label) },
-                            )
-                        }
-                    }
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        text = "标题、简介与列表文字字号预览",
+                        fontSize = (13f * (sliderFontScale / fontScale.coerceAtLeast(0.01f))).sp,
+                        lineHeight = (18f * (sliderFontScale / fontScale.coerceAtLeast(0.01f))).sp,
+                        color = colors.onSurfaceVariant,
+                    )
                 }
             }
-            item {
-                SettingsGroupCard(title = "消息与通知") {
-                    SettingsSwitchRow(
-                        title = "推送与更新通知",
-                        subtitle = "允许关注更新与播放状态提醒",
-                        checked = settings.notificationsEnabled,
-                        onCheckedChange = { enable ->
-                            if (!enable) {
-                                viewModel.setNotificationsEnabled(false)
-                            } else if (
-                                Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                ContextCompat.checkSelfPermission(
-                                    context,
-                                    Manifest.permission.POST_NOTIFICATIONS,
-                                ) != PackageManager.PERMISSION_GRANTED
-                            ) {
-                                notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                            } else {
-                                viewModel.setNotificationsEnabled(true)
-                            }
+            Slider(
+                value = sliderFontScale,
+                onValueChange = { sliderFontScale = it },
+                onValueChangeFinished = { onFontScaleChange(sliderFontScale) },
+                valueRange = SettingsStore.MIN_FONT_SCALE..SettingsStore.MAX_FONT_SCALE,
+                colors = smdafNeutralSliderColors(),
+                modifier = Modifier.padding(top = 8.dp),
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 4.dp),
+            ) {
+                FONT_PRESETS.forEach { preset ->
+                    SmdafChoiceChip(
+                        label = preset.label,
+                        selected = abs(fontScale - preset.scale) < 0.03f,
+                        onClick = {
+                            sliderFontScale = preset.scale
+                            onFontScaleChange(preset.scale)
                         },
                     )
                 }
             }
-            item {
-                SettingsGroupCard(title = "AI 讨论提炼") {
-                    OutlinedTextField(
-                        value = endpoint,
-                        onValueChange = { endpoint = it },
-                        label = { Text("API 地址或 /v1 基址") },
-                        placeholder = { Text("https://api.example.com/v1") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PlaybackSettingsSection(
+    state: SettingsUiState,
+    viewModel: SettingsViewModel,
+) {
+    val settings = state.settings
+    val colors = MaterialTheme.colorScheme
+    var sliderPlayerVolume by remember { mutableFloatStateOf(settings.playerVolume) }
+    LaunchedEffect(settings.playerVolume) { sliderPlayerVolume = settings.playerVolume }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsSectionLabel("常规")
+        YouTubeSettingsSwitchRow(
+            title = "进入视频直接播放",
+            subtitle = "点开视频详情页后自动起播，关闭则停留在封面等待手动播放",
+            checked = settings.autoPlayOnOpen,
+            onCheckedChange = viewModel::setAutoPlayOnOpen,
+        )
+        YouTubeSettingsSwitchRow(
+            title = "应用内小窗播放",
+            subtitle = null,
+            checked = settings.miniPlayerOnExit,
+            onCheckedChange = viewModel::setMiniPlayerOnExit,
+        )
+        AnimatedVisibility(visible = settings.miniPlayerOnExit) {
+            YouTubeSettingsSwitchRow(
+                title = "持久小窗",
+                subtitle = "开启后可维持小窗直至手动播放其他视频",
+                checked = settings.keepMiniPlayerOnNewVideo,
+                onCheckedChange = viewModel::setKeepMiniPlayerOnNewVideo,
+                indented = true,
+            )
+        }
+        YouTubeSettingsSwitchRow(
+            title = "后台播放",
+            subtitle = null,
+            checked = settings.backgroundPlayback,
+            onCheckedChange = viewModel::setBackgroundPlayback,
+        )
+
+        SettingsSectionDivider()
+        SettingsSectionLabel("循环与画面")
+        YouTubeSettingsSwitchRow(
+            title = "单集循环",
+            subtitle = null,
+            checked = settings.playerSingleLoop,
+            onCheckedChange = viewModel::setPlayerSingleLoop,
+        )
+        YouTubeSettingsSwitchRow(
+            title = "列表循环",
+            subtitle = null,
+            checked = settings.playerListLoop,
+            onCheckedChange = viewModel::setPlayerListLoop,
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+        ) {
+            Text(
+                text = "默认画面比例",
+                fontSize = 16.sp,
+                color = colors.onSurface,
+                modifier = Modifier.padding(bottom = 10.dp),
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PlayerAspectMode.entries.forEach { mode ->
+                    SmdafChoiceChip(
+                        label = mode.label,
+                        selected = settings.playerAspectMode == mode,
+                        onClick = { viewModel.setPlayerAspectMode(mode) },
                     )
-                    Spacer(Modifier.height(9.dp))
-                    OutlinedTextField(
-                        value = model,
-                        onValueChange = { model = it },
-                        label = { Text("模型名") },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+                }
+            }
+        }
+
+        SettingsSectionDivider()
+        SettingsSectionLabel("音频")
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = SmdafIcons.Volume,
+                        contentDescription = null,
+                        tint = colors.onSurface,
+                        modifier = Modifier.size(19.dp),
                     )
-                    Spacer(Modifier.height(9.dp))
-                    OutlinedTextField(
-                        value = apiKey,
-                        onValueChange = { apiKey = it },
-                        label = {
-                            Text(if (state.hasAiKey) "API Key（已保存，留空则不修改）" else "API Key")
-                        },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
+                    Text(
+                        text = "播放器音量",
+                        fontSize = 16.sp,
+                        color = colors.onSurface,
                     )
-                    Row(
-                        modifier = Modifier.padding(top = 10.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                }
+                Text(
+                    text = "${(sliderPlayerVolume * 100f).roundToInt()}%",
+                    fontSize = 14.sp,
+                    color = colors.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            Slider(
+                value = sliderPlayerVolume,
+                onValueChange = { sliderPlayerVolume = it },
+                onValueChangeFinished = { viewModel.setPlayerVolume(sliderPlayerVolume) },
+                valueRange = 0f..1f,
+                colors = smdafNeutralSliderColors(),
+                modifier = Modifier.padding(top = 4.dp),
+            )
+        }
+        YouTubeSettingsSwitchRow(
+            title = "音量均衡",
+            subtitle = "按视频整体响度自动校准音量，保留原声动态，减小切换视频时的音量落差",
+            checked = settings.volumeEqualizerEnabled,
+            onCheckedChange = viewModel::setVolumeEqualizerEnabled,
+        )
+    }
+}
+
+@Composable
+private fun AiSettingsSection(
+    state: SettingsUiState,
+    onSaveAi: (String, String, String) -> Unit,
+    onClearAiKey: () -> Unit,
+) {
+    val settings = state.settings
+    var endpoint by rememberSaveable { mutableStateOf("") }
+    var model by rememberSaveable { mutableStateOf("") }
+    var apiKey by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(settings.aiEndpoint, settings.aiModel) {
+        endpoint = settings.aiEndpoint
+        model = settings.aiModel
+    }
+    val textFieldColors = smdafNeutralOutlinedTextFieldColors()
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsSectionLabel("AI 讨论提炼")
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+        ) {
+            OutlinedTextField(
+                value = endpoint,
+                onValueChange = { endpoint = it },
+                label = { Text("API 地址或 /v1 基址") },
+                placeholder = { Text("https://api.example.com/v1") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = textFieldColors,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = model,
+                onValueChange = { model = it },
+                label = { Text("模型名") },
+                singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = textFieldColors,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = { apiKey = it },
+                label = {
+                    Text(if (state.hasAiKey) "API Key（已保存，留空则不修改）" else "API Key")
+                },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                shape = RoundedCornerShape(12.dp),
+                colors = textFieldColors,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row(
+                modifier = Modifier.padding(top = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    onClick = {
+                        onSaveAi(endpoint, model, apiKey)
+                        apiKey = ""
+                    },
+                    shape = CircleShape,
+                    colors = smdafNeutralButtonColors(),
+                ) {
+                    Text("保存 AI 配置")
+                }
+                if (state.hasAiKey) {
+                    TextButton(
+                        onClick = onClearAiKey,
+                        colors = smdafNeutralTextButtonColors(),
                     ) {
-                        Button(
-                            onClick = {
-                                viewModel.saveAi(endpoint, model, apiKey)
-                                apiKey = ""
-                            },
-                        ) {
-                            Text("保存 AI 配置")
-                        }
-                        if (state.hasAiKey) {
-                            TextButton(onClick = viewModel::clearAiKey) {
-                                Text("清除密钥")
-                            }
-                        }
+                        Text("清除密钥")
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun NotificationSettingsSection(
+    notificationsEnabled: Boolean,
+    onNotificationsEnabledChange: (Boolean) -> Unit,
+    onShowMessage: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            onNotificationsEnabledChange(true)
+        } else {
+            onNotificationsEnabledChange(false)
+            onShowMessage("系统未授予通知权限，可在系统设置中开启")
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsSectionLabel("消息与通知")
+        YouTubeSettingsSwitchRow(
+            title = "推送与更新通知",
+            subtitle = "允许关注更新与播放状态提醒",
+            checked = notificationsEnabled,
+            onCheckedChange = { enable ->
+                if (!enable) {
+                    onNotificationsEnabledChange(false)
+                } else if (
+                    Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                    ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.POST_NOTIFICATIONS,
+                    ) != PackageManager.PERMISSION_GRANTED
+                ) {
+                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                } else {
+                    onNotificationsEnabledChange(true)
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SettingsSectionLabel(text: String) {
+    Text(
+        text = text,
+        fontSize = 13.sp,
+        fontWeight = FontWeight.Medium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(start = 20.dp, end = 20.dp, top = 14.dp, bottom = 6.dp),
+    )
+}
+
+@Composable
+private fun SettingsSectionDivider() {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    HorizontalDivider(
+        modifier = Modifier.padding(vertical = 8.dp),
+        thickness = 0.5.dp,
+        color = if (isDark) Color.White.copy(alpha = 0.10f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+    )
+}
+
+@Composable
+private fun YouTubeSettingsSwitchRow(
+    title: String,
+    subtitle: String?,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    indented: Boolean = false,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onCheckedChange(!checked) }
+            .padding(
+                start = if (indented) 36.dp else 20.dp,
+                end = 20.dp,
+                top = 13.dp,
+                bottom = 13.dp,
+            ),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .padding(end = 16.dp),
+        ) {
+            Text(
+                text = title,
+                fontSize = 16.sp,
+                color = colors.onSurface,
+                fontWeight = FontWeight.Normal,
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 13.sp,
+                    lineHeight = 18.sp,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 3.dp),
+                )
+            }
+        }
+        SmdafSwitch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+        )
+    }
+}
+
+@Composable
+private fun SettingsNoticeBanner(
+    detail: String,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val isDark = colors.background.luminance() < 0.5f
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = if (isDark) Color.White.copy(alpha = 0.09f) else colors.surfaceVariant.copy(alpha = 0.72f),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = detail,
+                fontSize = 13.5.sp,
+                color = colors.onSurface,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "关闭",
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onDismiss)
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+            )
         }
     }
 }
@@ -405,64 +826,4 @@ private fun fontScaleLabel(scale: Float): String = when {
     scale < 1.06f -> "标准"
     scale < 1.18f -> "偏大"
     else -> "大"
-}
-
-@Composable
-private fun SettingsGroupCard(
-    title: String,
-    content: @Composable () -> Unit,
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        color = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(16.dp),
-        border = BorderStroke(0.5.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
-    ) {
-        Column(Modifier.padding(16.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-                fontWeight = FontWeight.SemiBold,
-            )
-            Spacer(Modifier.height(10.dp))
-            content()
-        }
-    }
-}
-
-@Composable
-private fun SettingsSwitchRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .padding(end = 12.dp),
-        ) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.bodyLarge,
-                fontWeight = FontWeight.Medium,
-            )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 2.dp),
-            )
-        }
-        Switch(
-            checked = checked,
-            onCheckedChange = onCheckedChange,
-        )
-    }
 }

@@ -27,8 +27,9 @@ class SettingsStore(private val context: Context) {
             backgroundPlayback = values[BACKGROUND_PLAYBACK] ?: false,
             autoPlayOnOpen = values[AUTO_PLAY_ON_OPEN] ?: false,
             miniPlayerOnExit = values[MINI_PLAYER_ON_EXIT] ?: false,
+            keepMiniPlayerOnNewVideo = values[KEEP_MINI_PLAYER_ON_NEW_VIDEO] ?: false,
             playerSingleLoop = values[PLAYER_SINGLE_LOOP] ?: false,
-            autoPlayPlaylistSwitch = values[AUTO_PLAY_PLAYLIST_SWITCH] ?: true,
+            playerListLoop = if (values[PLAYER_SINGLE_LOOP] == true) false else (values[PLAYER_LIST_LOOP] ?: false),
             playerAspectMode = parseAspectMode(values[PLAYER_ASPECT_MODE]),
             playerVolume = values[PLAYER_VOLUME]?.toFloatOrNull()?.coerceIn(0f, 1f) ?: 1f,
             volumeEqualizerEnabled = values[VOLUME_EQUALIZER_ENABLED] ?: false,
@@ -80,15 +81,23 @@ class SettingsStore(private val context: Context) {
         }
     }
 
-    suspend fun setPlayerSingleLoop(enabled: Boolean) {
+    suspend fun setKeepMiniPlayerOnNewVideo(enabled: Boolean) {
         context.settingsDataStore.edit {
-            it[PLAYER_SINGLE_LOOP] = enabled
+            it[KEEP_MINI_PLAYER_ON_NEW_VIDEO] = enabled
         }
     }
 
-    suspend fun setAutoPlayPlaylistSwitch(enabled: Boolean) {
+    suspend fun setPlayerSingleLoop(enabled: Boolean) {
         context.settingsDataStore.edit {
-            it[AUTO_PLAY_PLAYLIST_SWITCH] = enabled
+            it[PLAYER_SINGLE_LOOP] = enabled
+            if (enabled) it[PLAYER_LIST_LOOP] = false
+        }
+    }
+
+    suspend fun setPlayerListLoop(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[PLAYER_LIST_LOOP] = enabled
+            if (enabled) it[PLAYER_SINGLE_LOOP] = false
         }
     }
 
@@ -124,8 +133,9 @@ class SettingsStore(private val context: Context) {
         private val BACKGROUND_PLAYBACK = booleanPreferencesKey("background_playback")
         private val AUTO_PLAY_ON_OPEN = booleanPreferencesKey("auto_play_on_open")
         private val MINI_PLAYER_ON_EXIT = booleanPreferencesKey("mini_player_on_exit")
+        private val KEEP_MINI_PLAYER_ON_NEW_VIDEO = booleanPreferencesKey("keep_mini_player_on_new_video")
         private val PLAYER_SINGLE_LOOP = booleanPreferencesKey("player_single_loop")
-        private val AUTO_PLAY_PLAYLIST_SWITCH = booleanPreferencesKey("auto_play_playlist_switch")
+        private val PLAYER_LIST_LOOP = booleanPreferencesKey("player_list_loop")
         private val PLAYER_ASPECT_MODE = stringPreferencesKey("player_aspect_mode")
         private val PLAYER_VOLUME = stringPreferencesKey("player_volume")
         private val VOLUME_EQUALIZER_ENABLED = booleanPreferencesKey("volume_equalizer_enabled")

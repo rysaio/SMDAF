@@ -60,9 +60,12 @@ import com.smdaf.app.feature.video.popWithVideoFrame
 import com.smdaf.app.feature.video.shouldKeepMiniPlayerOnExit
 import com.smdaf.app.navigation.AppNavigator
 import com.smdaf.app.navigation.AppRoute
+import com.smdaf.app.navigation.SettingsCategory
 import com.smdaf.app.navigation.VideoTransitionSeed
+import com.smdaf.app.navigation.isSettings
 import com.smdaf.app.navigation.tab
 import com.smdaf.app.ui.components.FeedChromeState
+import com.smdaf.app.ui.components.LocalEnqueuePlayNext
 import com.smdaf.app.ui.components.LocalLibraryStore
 import com.smdaf.app.ui.components.LocalPrepareVideoTransition
 import com.smdaf.app.ui.components.LocalPrepareVideoTransitionSeed
@@ -97,8 +100,7 @@ fun SmdafApp(container: AppContainer) {
     val rootHazeState = rememberHazeState()
     val feedChromeState = remember { FeedChromeState() }
     val sheetHostState = remember { SmdafSheetHostState() }
-    var hadBackgrounded by remember { mutableStateOf(false) }
-    var previousRoute by remember { mutableStateOf(current) }
+    val sessionTracker = remember { AppSessionTracker(current) }
 
     LaunchedEffect(settingsState.settings.backgroundPlayback) {
         container.activePlayback.setBackgroundPlayback(settingsState.settings.backgroundPlayback)
@@ -115,13 +117,13 @@ fun SmdafApp(container: AppContainer) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_STOP -> {
-                    hadBackgrounded = true
+                    sessionTracker.hadBackgrounded = true
                     container.activePlayback.background()
                 }
                 Lifecycle.Event.ON_START -> {
                     container.activePlayback.foreground()
-                    if (hadBackgrounded) {
-                        hadBackgrounded = false
+                    if (sessionTracker.hadBackgrounded) {
+                        sessionTracker.hadBackgrounded = false
                         if (latestCurrent.tab != null) {
                             feedChromeState.revealBottomBarFromReturn()
                         }
@@ -134,16 +136,24 @@ fun SmdafApp(container: AppContainer) {
         onDispose { lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(current, settingsState.settings.miniPlayerOnExit, pinnedMiniBvid) {
-        if (previousRoute.tab == null && current.tab != null) {
+    LaunchedEffect(
+        routes,
+        current,
+        settingsState.settings.miniPlayerOnExit,
+        settingsState.settings.keepMiniPlayerOnNewVideo,
+        pinnedMiniBvid,
+    ) {
+        if (sessionTracker.previousRoute.tab == null && current.tab != null) {
             feedChromeState.revealBottomBarFromReturn()
         }
-        previousRoute = current
-        if (current == AppRoute.Settings) settingsViewModel.refreshAccount()
+        sessionTracker.previousRoute = current
+        if (current.isSettings) settingsViewModel.refreshAccount()
         val playback = container.activePlayback
         if (current is AppRoute.Video) {
             if (pinnedMiniBvid == current.bvid) {
                 playback.unpinMiniPlayer()
+            } else if (!settingsState.settings.keepMiniPlayerOnNewVideo && pinnedMiniBvid != null) {
+                playback.dismissMiniPlayer()
             }
         } else {
             val activeBvid = playback.snapshot.value.bvid
@@ -152,7 +162,7 @@ fun SmdafApp(container: AppContainer) {
                 playback.canShowMini(activeBvid),
             )
             when {
-                current == AppRoute.Login || current == AppRoute.Settings -> playback.pauseForCover()
+                current == AppRoute.Login || current.isSettings -> playback.pauseForCover()
                 keepMini -> {
                     if (pinnedMiniBvid == null && activeBvid.isNotBlank()) {
                         playback.pinMiniPlayer(activeBvid)
@@ -161,19 +171,49 @@ fun SmdafApp(container: AppContainer) {
                 routes.any { it is AppRoute.Video } -> playback.pauseForCover()
                 else -> playback.stopAndClear()
             }
-            if (routes.none { it is AppRoute.Video } && playback.pinnedMiniBvid.value == null && current.tab != null) {
-                container.playbackQueue.clearSessionTrail()
-            }
+        }
+        val activePinnedMini = playback.pinnedMiniBvid.value
+        val hasVideoOrMini = routes.any { it is AppRoute.Video } || activePinnedMini != null
+        if (hasVideoOrMini) {
+            sessionTracker.hadActiveVideoSession = true
+        } else if (sessionTracker.hadActiveVideoSession && current != AppRoute.Login && !current.isSettings) {
+            sessionTracker.hadActiveVideoSession = false
+            container.playbackQueue.clear()
+        }
+        if (current is AppRoute.Video) {
+            container.playbackQueue.syncVideoStack(
+                videoStackBvids = routes.filterIsInstance<AppRoute.Video>().map { it.bvid },
+                pinnedMiniBvid = activePinnedMini,
+            )
         }
     }
 
     var videoExit by remember { mutableStateOf<VideoExit<ImageBitmap>?>(null) }
+    var transitionHandoff by remember { mutableStateOf<VideoTransitionHandoff?>(null) }
+    val activeHandoff = transitionHandoff?.takeIf { handoff ->
+        current is AppRoute.Video && current.visit == handoff.toVisit &&
+            routes.any { it is AppRoute.Video && it.visit == handoff.fromVisit }
+    }
+    LaunchedEffect(activeHandoff, current) {
+        val stale = transitionHandoff
+        if (activeHandoff == null && stale != null) {
+            transitionHandoff = null
+            val returnedToSource = current is AppRoute.Video && current.visit == stale.fromVisit
+            if (returnedToSource) {
+                container.activePlayback.restoreTransitionMute()
+            } else {
+                container.activePlayback.finishTransitionHandoff((current as? AppRoute.Video)?.bvid.orEmpty())
+            }
+        }
+    }
+
     val goBack: () -> Unit = {
         videoExit = popWithVideoFrame(
             navigator = navigator,
             miniEnabled = settingsState.settings.miniPlayerOnExit,
             canShowMini = container.activePlayback::canShowMini,
             pinnedMiniBvid = container.activePlayback.pinnedMiniBvid.value,
+            keepMiniOnVideoParent = settingsState.settings.keepMiniPlayerOnNewVideo,
             onPinMini = { bvid -> container.activePlayback.pinMiniPlayer(bvid) },
             freezeAndStop = container.activePlayback::freezeAndStop,
         )
@@ -181,11 +221,25 @@ fun SmdafApp(container: AppContainer) {
 
     val openVideoTracked: (String, String) -> Unit = { bvid, coverUrl ->
         val prevRoute = navigator.current as? AppRoute.Video
-        val hasUnderlyingVideoOrMini = routes.any { it is AppRoute.Video } ||
-            container.activePlayback.pinnedMiniBvid.value != null
+        val activeMini = container.activePlayback.pinnedMiniBvid.value
+        if (!settingsState.settings.keepMiniPlayerOnNewVideo && activeMini != null && activeMini != bvid) {
+            container.activePlayback.dismissMiniPlayer()
+        }
+        val canHandoffVisual = prevRoute != null &&
+            prevRoute.bvid != bvid &&
+            container.activePlayback.pinnedMiniBvid.value == null &&
+            container.activePlayback.hasStartedVideo(prevRoute.bvid)
+        if (canHandoffVisual) {
+            container.activePlayback.muteForTransition()
+        }
         navigator.openVideo(bvid, coverUrl)
         val opened = navigator.current as? AppRoute.Video
         if (opened != null && opened.bvid == bvid) {
+            if (canHandoffVisual && !opened.transitionSeed.skipExpandAnimation && !opened.transitionSeed.isFromMiniPlayer) {
+                transitionHandoff = VideoTransitionHandoff(fromVisit = prevRoute.visit, toVisit = opened.visit)
+            } else if (canHandoffVisual) {
+                container.activePlayback.finishTransitionHandoff(opened.bvid)
+            }
             container.playbackQueue.recordVideoOpen(
                 item = PlaylistItem(
                     bvid = opened.bvid,
@@ -196,13 +250,44 @@ fun SmdafApp(container: AppContainer) {
                     publishedAtEpochSeconds = opened.transitionSeed.publishedAtEpochSeconds,
                 ),
                 fromVideo = prevRoute != null,
-                preserveSessionTrail = hasUnderlyingVideoOrMini,
+                fromBvid = prevRoute?.bvid,
+                activeMiniBvid = activeMini,
             )
+        } else if (canHandoffVisual) {
+            container.activePlayback.restoreTransitionMute()
         }
     }
 
+    val selectQueueItem: (PlaylistItem, Boolean) -> Unit = { item, autoPlay ->
+        val picked = container.playbackQueue.jumpTo(item.bvid) ?: item
+        navigator.replaceTopVideo(
+            bvid = picked.bvid,
+            coverUrl = picked.coverUrl,
+            autoPlay = autoPlay,
+            transitionSeed = VideoTransitionSeed(
+                title = picked.title,
+                creatorName = picked.creatorName,
+                creatorId = picked.creatorId,
+                publishedAtEpochSeconds = picked.publishedAtEpochSeconds,
+                skipExpandAnimation = true,
+            ),
+        )
+    }
+
     val openPlaylistWithAutoPlay: (PlaybackPlaylist, Int, Boolean) -> Unit = { playlist, startIndex, autoPlay ->
-        val picked = container.playbackQueue.startPlaylist(playlist, startIndex = startIndex)
+        val ordered = playlist.orderedItems()
+        val candidate = ordered.getOrNull(startIndex.coerceIn(0, (ordered.size - 1).coerceAtLeast(0)))
+        val activeMini = container.activePlayback.pinnedMiniBvid.value
+        val blockedByOuterMini = navigator.current !is AppRoute.Video &&
+            settingsState.settings.keepMiniPlayerOnNewVideo &&
+            activeMini != null &&
+            candidate != null &&
+            activeMini != candidate.bvid
+        val picked = container.playbackQueue.startPlaylist(
+            playlist = playlist,
+            startIndex = startIndex,
+            deferUntilPlayed = blockedByOuterMini,
+        )
         if (picked != null) {
             if (navigator.current is AppRoute.Video) {
                 navigator.replaceTopVideo(
@@ -218,6 +303,9 @@ fun SmdafApp(container: AppContainer) {
                     ),
                 )
             } else {
+                if (!settingsState.settings.keepMiniPlayerOnNewVideo && activeMini != null && activeMini != picked.bvid) {
+                    container.activePlayback.dismissMiniPlayer()
+                }
                 navigator.openVideo(picked.bvid, picked.coverUrl, autoPlay = autoPlay)
             }
         }
@@ -230,8 +318,8 @@ fun SmdafApp(container: AppContainer) {
         container.activePlayback.canShowMini(pinnedMiniBvid!!)
     val showFloatingMiniPlayer = settingsState.settings.miniPlayerOnExit &&
         current != AppRoute.Login &&
-        current != AppRoute.Settings &&
-        (current !is AppRoute.Video || (hasActivePinnedMini && current.bvid != pinnedMiniBvid))
+        !current.isSettings &&
+        (current !is AppRoute.Video || (settingsState.settings.keepMiniPlayerOnNewVideo && hasActivePinnedMini && current.bvid != pinnedMiniBvid))
 
     val exiting = videoExit?.takeIf { it.parents == routes }
     val displayStack = videoExit?.displayStack(routes) ?: routes
@@ -241,14 +329,30 @@ fun SmdafApp(container: AppContainer) {
     val surfaceOwner = when {
         dockingVisit != null && showFloatingMiniPlayer -> dockingVisit
         showFloatingMiniPlayer -> null
+        activeHandoff != null -> activeHandoff.fromVisit
         current is AppRoute.Video -> current.visit
         else -> (routes.lastOrNull { it is AppRoute.Video } as? AppRoute.Video)?.visit
     }
 
+    val prepareVideoTransition = remember(navigator) {
+        { bvid: String, key: String, placeholderCacheKey: String ->
+            navigator.prepareVideoTransition(bvid, key, placeholderCacheKey)
+        }
+    }
+    val prepareVideoTransitionSeed = remember(navigator) {
+        { bvid: String, seed: VideoTransitionSeed ->
+            navigator.prepareVideoTransition(bvid, seed)
+        }
+    }
+    val enqueuePlayNext = remember(container) {
+        { item: PlaylistItem -> container.playbackQueue.enqueueNext(item) }
+    }
+
     CompositionLocalProvider(
-        LocalPrepareVideoTransition provides navigator::prepareVideoTransition,
-        LocalPrepareVideoTransitionSeed provides navigator::prepareVideoTransition,
+        LocalPrepareVideoTransition provides prepareVideoTransition,
+        LocalPrepareVideoTransitionSeed provides prepareVideoTransitionSeed,
         LocalLibraryStore provides container.library,
+        LocalEnqueuePlayNext provides enqueuePlayNext,
         LocalFeedHazeState provides rootHazeState,
         LocalSmdafSheetHost provides sheetHostState,
     ) {
@@ -269,7 +373,11 @@ fun SmdafApp(container: AppContainer) {
                             onDispose { if (videoExit?.route == route) videoExit = null }
                         }
                         val closing = exiting?.takeIf { it.route == route }
-                        val blockedByMini = hasActivePinnedMini && pinnedMiniBvid != route.bvid
+                        val blockedByMini = settingsState.settings.keepMiniPlayerOnNewVideo &&
+                            hasActivePinnedMini && pinnedMiniBvid != route.bvid
+                        val routeIndex = displayStack.indexOf(route)
+                        val hasParentVideo = routeIndex > 0 && displayStack[routeIndex - 1] is AppRoute.Video
+                        val deferTakeover = activeHandoff?.toVisit == route.visit
                         val openAutoPlay = remember(route, blockedByMini) {
                             if (blockedByMini) false else (route.autoPlay ?: settingsState.settings.autoPlayOnOpen)
                         }
@@ -282,6 +390,14 @@ fun SmdafApp(container: AppContainer) {
                             autoPlay = openAutoPlay,
                             ownsDisplay = route.visit == surfaceOwner,
                             blockedByMiniPlayer = blockedByMini,
+                            deferPlaybackTakeover = deferTakeover,
+                            allowMinimizeOnBack = settingsState.settings.keepMiniPlayerOnNewVideo || !hasParentVideo,
+                            onExpandSettled = {
+                                if (transitionHandoff?.toVisit == route.visit) {
+                                    transitionHandoff = null
+                                    container.activePlayback.finishTransitionHandoff(route.bvid)
+                                }
+                            },
                             onRequestManualTakeover = {
                                 container.activePlayback.dismissMiniPlayer()
                             },
@@ -295,13 +411,14 @@ fun SmdafApp(container: AppContainer) {
                             onOpenAuthor = { mid, name, avatar ->
                                 navigator.openAuthor(mid, name, avatar)
                             },
-                            onOpenSettings = { navigator.push(AppRoute.Settings) },
+                            onOpenSettings = { navigator.push(AppRoute.SettingsPage(SettingsCategory.PLAYBACK)) },
                             onLogin = navigator::openLogin,
                             onOpenVideo = openVideoTracked,
                             onSwitchVideo = { bvid, coverUrl, autoPlay ->
                                 navigator.replaceTopVideo(bvid, coverUrl, autoPlay = autoPlay)
                             },
                             onOpenPlaylist = openPlaylistWithAutoPlay,
+                            onSelectQueueItem = selectQueueItem,
                         )
                     }
                     is AppRoute.Author -> AuthorEntry(
@@ -331,8 +448,10 @@ fun SmdafApp(container: AppContainer) {
                             },
                         )
                     }
-                    AppRoute.Settings -> SettingsEntry(
+                    AppRoute.Settings, is AppRoute.SettingsPage -> SettingsEntry(
                         viewModel = settingsViewModel,
+                        category = (route as? AppRoute.SettingsPage)?.category,
+                        onOpenCategory = { navigator.push(AppRoute.SettingsPage(it)) },
                         onBack = {
                             if (!navigator.back()) {
                                 navigator.selectRoot(AppRoute.Following)
@@ -370,7 +489,6 @@ fun SmdafApp(container: AppContainer) {
                 visible = showFloatingMiniPlayer && dockingVisit == null,
                 bottomBarVisible = current.tab != null && feedChromeState.bottomBarVisible,
                 onExpand = { snap, rect ->
-                    container.activePlayback.unpinMiniPlayer()
                     navigator.prepareVideoTransition(
                         bvid = snap.bvid,
                         seed = VideoTransitionSeed(
@@ -389,6 +507,8 @@ fun SmdafApp(container: AppContainer) {
                         coverUrl = snap.coverUrl,
                         autoPlay = snap.playWhenReady,
                     )
+                    container.playbackQueue.onReturnToMiniPlayer(snap.bvid)
+                    container.activePlayback.unpinMiniPlayer()
                 },
             )
 
@@ -397,6 +517,17 @@ fun SmdafApp(container: AppContainer) {
         }
     }
 }
+
+private class AppSessionTracker(
+    var previousRoute: AppRoute,
+    var hadBackgrounded: Boolean = false,
+    var hadActiveVideoSession: Boolean = false,
+)
+
+private data class VideoTransitionHandoff(
+    val fromVisit: Long,
+    val toVisit: Long,
+)
 
 private fun routeAnimationKey(route: AppRoute): String = when (route) {
     AppRoute.Following -> "following"
@@ -407,6 +538,7 @@ private fun routeAnimationKey(route: AppRoute): String = when (route) {
     is AppRoute.SearchResults -> "search-results"
     AppRoute.RecommendLab -> "recommend-lab"
     AppRoute.Settings -> "settings"
+    is AppRoute.SettingsPage -> "settings-${route.category.name}"
     AppRoute.Login -> "login"
     is AppRoute.Video -> "video-${route.bvid}-${route.visit}"
     is AppRoute.Author -> "author-${route.mid}-${route.isSelf}"

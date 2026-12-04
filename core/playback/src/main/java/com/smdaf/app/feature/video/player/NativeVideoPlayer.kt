@@ -12,6 +12,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -81,12 +83,14 @@ fun NativeVideoPlayer(
     fallbackMessage: String?,
     onBack: () -> Unit,
     fullscreen: Boolean,
+    fullscreenPortrait: Boolean = false,
     onToggleFullscreen: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     videoBvid: String = "",
     coverUrl: String = "",
     coverPlaceholderKey: String = "",
     revealReady: Boolean = true,
+    deferPlaybackTakeover: Boolean = false,
     autoPlay: Boolean = false,
     ownsDisplay: Boolean = true,
     blockedByMiniPlayer: Boolean = false,
@@ -96,11 +100,18 @@ fun NativeVideoPlayer(
     interactive: Boolean = true,
     minimizeOnBack: Boolean = false,
     singleLoop: Boolean = false,
+    listLoop: Boolean = false,
     aspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
     backgroundPlayback: Boolean = false,
     playerVolume: Float = 1f,
     volumeEqualizerEnabled: Boolean = false,
-    onOpenPlayerSettings: () -> Unit = {},
+    playerSettingsVisible: Boolean = false,
+    onPlayerSettingsVisibleChange: (Boolean) -> Unit = {},
+    externalPanelVisible: Boolean = false,
+    onOpenPlaybackQueue: () -> Unit = {},
+    fullscreenSidebarOverlay: (@Composable BoxScope.() -> Unit)? = null,
+    settingsAnchorTopPx: Int? = null,
+    playerSettingsCallbacks: PlayerSettingsCallbacks = PlayerSettingsCallbacks(),
     isLoading: Boolean = false,
     onRetry: (() -> Unit)? = null,
     playbackRuntime: PlaybackRuntime? = null,
@@ -159,7 +170,7 @@ fun NativeVideoPlayer(
         }
     }
 
-    val canControlSession = isTopRoute && !blockedByMiniPlayer
+    val canControlSession = isTopRoute && !blockedByMiniPlayer && !deferPlaybackTakeover
     LaunchedEffect(session, singleLoop, canControlSession) {
         if (canControlSession) session.setSingleLoop(singleLoop)
     }
@@ -363,6 +374,11 @@ fun NativeVideoPlayer(
             )
         }
         val showVideoLive = displayPlayer && session.hasRenderedFirstFrame
+        val fallbackQualityLabel = when (source) {
+            is PlaybackSource.Dash -> "自动"
+            is PlaybackSource.Progressive -> source.qualityLabel
+            null -> "自动"
+        }
 
         if (interactive && revealReady) {
             when {
@@ -376,13 +392,6 @@ fun NativeVideoPlayer(
                 )
                 showVideoLive && source != null -> PlayerControls(
                     player = player,
-                    qualityLabel = when (source) {
-                        is PlaybackSource.Dash -> "自动"
-                        is PlaybackSource.Progressive -> source.qualityLabel
-                    },
-                    qualities = session.qualities,
-                    preferredQuality = session.preferredQuality,
-                    onQuality = session::selectQuality,
                     fullscreen = fullscreen,
                     onToggleFullscreen = {
                         val size = player.videoSize
@@ -390,9 +399,16 @@ fun NativeVideoPlayer(
                     },
                     failed = false,
                     onBack = onBack,
+                    onSetSpeed = session::selectPlaybackSpeed,
+                    onSpeedBoostChange = session::setLongPressBoost,
                     minimizeOnBack = minimizeOnBack,
+                    panelVisible = playerSettingsVisible || externalPanelVisible,
                     modifier = Modifier.fillMaxSize().then(safeControls),
-                    onOpenPlayerSettings = onOpenPlayerSettings,
+                    onOpenPlaybackQueue = {
+                        onPlayerSettingsVisibleChange(false)
+                        onOpenPlaybackQueue()
+                    },
+                    onOpenPlayerSettings = { onPlayerSettingsVisibleChange(true) },
                 )
                 else -> PlayerCoverOverlay(
                     showPlayIcon = !playRequested || blockedByMiniPlayer,
@@ -400,12 +416,63 @@ fun NativeVideoPlayer(
                     minimizeOnBack = minimizeOnBack,
                     onBack = onBack,
                     onPlay = startPlayback,
+                    onOpenPlaybackQueue = {
+                        onPlayerSettingsVisibleChange(false)
+                        onOpenPlaybackQueue()
+                    },
+                    onOpenPlayerSettings = { onPlayerSettingsVisibleChange(true) },
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { alpha = coverRevealAlpha }
                         .then(safeControls),
                 )
             }
+        }
+
+        val useSidebarSettings = fullscreen && !fullscreenPortrait
+        val useBottomSheetSettings = !useSidebarSettings
+
+        // 仅在横屏全屏态挂载侧边栏，避免普通竖屏播放/加载期订阅 qualities/speed 引起播放器重组
+        if (useSidebarSettings && interactive) {
+            PlayerSettingsSidebar(
+                visible = playerSettingsVisible,
+                aspectMode = aspectMode,
+                qualities = session.qualities,
+                preferredQuality = session.preferredQuality,
+                activeQualityLabel = session.currentQualityLabel,
+                fallbackQualityLabel = fallbackQualityLabel,
+                singleLoop = singleLoop,
+                listLoop = listLoop,
+                backgroundPlayback = backgroundPlayback,
+                onSelectQuality = session::selectQuality,
+                callbacks = playerSettingsCallbacks,
+                onDismiss = { onPlayerSettingsVisibleChange(false) },
+            )
+            fullscreenSidebarOverlay?.invoke(this)
+        }
+
+        if (useBottomSheetSettings && playerSettingsVisible && interactive) {
+            val isPortraitFullscreen = fullscreen && fullscreenPortrait
+            PlayerSettingsSheet(
+                aspectMode = aspectMode,
+                qualities = session.qualities,
+                preferredQuality = session.preferredQuality,
+                activeQualityLabel = session.currentQualityLabel,
+                fallbackQualityLabel = fallbackQualityLabel,
+                playbackSpeed = session.playbackSpeed,
+                showSpeed = !fullscreen,
+                darkSurface = isPortraitFullscreen,
+                floating = true,
+                singleLoop = singleLoop,
+                listLoop = listLoop,
+                backgroundPlayback = backgroundPlayback,
+                onSelectQuality = session::selectQuality,
+                onSelectSpeed = session::selectPlaybackSpeed,
+                callbacks = playerSettingsCallbacks,
+                onDismiss = { onPlayerSettingsVisibleChange(false) },
+                anchorTopPx = if (isPortraitFullscreen) null else settingsAnchorTopPx,
+                heightFraction = if (isPortraitFullscreen) 0.5f else null,
+            )
         }
     }
 }
@@ -418,6 +485,8 @@ private fun PlayerCoverOverlay(
     minimizeOnBack: Boolean,
     onBack: () -> Unit,
     onPlay: () -> Unit,
+    onOpenPlaybackQueue: () -> Unit,
+    onOpenPlayerSettings: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Box(
@@ -437,11 +506,33 @@ private fun PlayerCoverOverlay(
                     indication = null,
                     onClick = {},
                 )
-                .padding(start = 4.dp, end = 10.dp, top = 2.dp, bottom = 10.dp),
+                .padding(start = 4.dp, end = 6.dp, top = 2.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PlayerBackButton(onBack = onBack, minimize = !fullscreen && minimizeOnBack)
             Spacer(Modifier.weight(1f))
+            IconButton(
+                onClick = onOpenPlaybackQueue,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    imageVector = SmdafIcons.ListVideo,
+                    contentDescription = "播放队列",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
+            IconButton(
+                onClick = onOpenPlayerSettings,
+                modifier = Modifier.size(40.dp),
+            ) {
+                Icon(
+                    imageVector = SmdafIcons.Settings,
+                    contentDescription = "播放器设置",
+                    tint = Color.White,
+                    modifier = Modifier.size(20.dp),
+                )
+            }
         }
 
         AnimatedVisibility(

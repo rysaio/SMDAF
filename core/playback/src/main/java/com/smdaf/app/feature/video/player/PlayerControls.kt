@@ -76,16 +76,16 @@ import java.util.Locale
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal fun PlayerControls(
     player: ExoPlayer,
-    qualityLabel: String,
-    qualities: List<String>,
-    preferredQuality: String?,
-    onQuality: (String?) -> Unit,
     fullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
     failed: Boolean,
     onBack: () -> Unit,
+    onSetSpeed: (Float) -> Unit = player::setPlaybackSpeed,
+    onSpeedBoostChange: (Boolean) -> Unit = {},
     modifier: Modifier = Modifier,
     minimizeOnBack: Boolean = false,
+    panelVisible: Boolean = false,
+    onOpenPlaybackQueue: () -> Unit = {},
     onOpenPlayerSettings: () -> Unit = {},
 ) {
     var playback by remember(player) { mutableStateOf(player.snapshot()) }
@@ -119,17 +119,13 @@ internal fun PlayerControls(
     key(player) {
         PlayerControlsContent(
             playback = playback,
-            qualityLabel = player.videoFormat?.let { format ->
-                format.label ?: format.height.takeIf { it > 0 }?.let { "${it}p" }
-            } ?: qualityLabel,
-            qualities = qualities,
-            preferredQuality = preferredQuality,
-            onQuality = onQuality,
             fullscreen = fullscreen,
             onToggleFullscreen = onToggleFullscreen,
             failed = failed,
             onBack = onBack,
             minimizeOnBack = minimizeOnBack,
+            panelVisible = panelVisible,
+            onOpenPlaybackQueue = onOpenPlaybackQueue,
             onOpenPlayerSettings = onOpenPlayerSettings,
             onTogglePlayback = {
                 if (playback.ended) {
@@ -145,7 +141,8 @@ internal fun PlayerControls(
                 player.seekTo(target)
                 playback = player.snapshot()
             },
-            onSetSpeed = player::setPlaybackSpeed,
+            onSetSpeed = onSetSpeed,
+            onSpeedBoostChange = onSpeedBoostChange,
             modifier = modifier,
         )
     }
@@ -155,24 +152,22 @@ internal fun PlayerControls(
 @Composable
 private fun PlayerControlsContent(
     playback: PlaybackSnapshot,
-    qualityLabel: String,
     failed: Boolean,
     onBack: () -> Unit,
     onTogglePlayback: () -> Unit,
     onSeek: (Long) -> Unit,
     onSetSpeed: (Float) -> Unit,
     modifier: Modifier = Modifier,
-    qualities: List<String> = emptyList(),
-    preferredQuality: String? = null,
-    onQuality: (String?) -> Unit = {},
     fullscreen: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
     minimizeOnBack: Boolean = false,
+    panelVisible: Boolean = false,
+    onOpenPlaybackQueue: () -> Unit = {},
     onOpenPlayerSettings: () -> Unit = {},
+    onSpeedBoostChange: (Boolean) -> Unit = {},
 ) {
     var controls by remember { mutableStateOf(PlayerControlsState()) }
     var speedMenuExpanded by remember { mutableStateOf(false) }
-    var qualityMenuExpanded by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val accent = if (colors.background.luminance() < 0.5f) colors.primary else colors.primaryContainer
     val hideTimeout = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
@@ -182,6 +177,12 @@ private fun PlayerControlsContent(
         containsControls = true,
     ) ?: 3_000L
 
+    LaunchedEffect(fullscreen, panelVisible) {
+        if (fullscreen && panelVisible) {
+            speedMenuExpanded = false
+            controls = controls.copy(visible = false)
+        }
+    }
     LaunchedEffect(playback.playWhenReady, playback.ended) {
         if (!playback.playWhenReady || playback.ended) controls = controls.show()
     }
@@ -190,10 +191,9 @@ private fun PlayerControlsContent(
         controls.interactionId,
         playback.isPlaying,
         speedMenuExpanded,
-        qualityMenuExpanded,
         hideTimeout,
     ) {
-        if (controls.visible && playback.isPlaying && !speedMenuExpanded && !qualityMenuExpanded) {
+        if (controls.visible && playback.isPlaying && !speedMenuExpanded) {
             delay(hideTimeout)
             controls = controls.hideAfterTimeout(playback.isPlaying)
         }
@@ -211,20 +211,23 @@ private fun PlayerControlsContent(
         0f
     }
 
+    val hideForSidebar = fullscreen && panelVisible
     Box(modifier) {
         PlayerGestures(
             controlsVisible = controls.visible,
-            enabled = !failed,
+            enabled = !failed && !hideForSidebar,
+            seekable = playback.seekable,
+            canBoostSpeed = !failed && !hideForSidebar && playback.playWhenReady && !playback.ended,
             positionMs = playback.positionMs,
             durationMs = playback.durationMs,
-            seekable = playback.seekable,
             onControls = { controls = controls.toggle() },
             onPlayback = onTogglePlayback,
             onPreview = { controls = controls.copy(seekPositionMs = it) },
             onSeek = onSeek,
+            onSpeedBoostChange = onSpeedBoostChange,
         )
         AnimatedVisibility(
-            visible = controls.visible || failed,
+            visible = (controls.visible || failed) && !hideForSidebar,
             enter = fadeIn(tween(160)) + slideInVertically(tween(190)) { -it / 8 },
             exit = fadeOut(tween(130)) + slideOutVertically(tween(150)) { -it / 8 },
             modifier = Modifier.align(Alignment.TopCenter),
@@ -238,7 +241,7 @@ private fun PlayerControlsContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 4.dp, end = 10.dp, top = 2.dp, bottom = 10.dp),
+                        .padding(start = 4.dp, end = 6.dp, top = 2.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PlayerBackButton(
@@ -246,47 +249,30 @@ private fun PlayerControlsContent(
                         minimize = !fullscreen && minimizeOnBack,
                     )
                     Spacer(Modifier.weight(1f))
-                    if (qualities.size > 1 && !failed) Box {
-                        TextButton(onClick = { qualityMenuExpanded = true }) {
-                            Text(
-                                text = if (preferredQuality == null && qualityLabel != "自动") "自动 · $qualityLabel" else qualityLabel,
-                                color = Color.White,
-                                modifier = Modifier.semantics { contentDescription = "切换画质" },
-                            )
-                        }
-                        DropdownMenu(expanded = qualityMenuExpanded, onDismissRequest = {
-                            qualityMenuExpanded = false
-                            controls = controls.show()
-                        }) {
-                            (listOf<String?>(null) + qualities).forEach { quality ->
-                                DropdownMenuItem(
-                                    text = { Text(quality ?: "自动") },
-                                    trailingIcon = {
-                                        if (preferredQuality == quality) Icon(SmdafIcons.Check, "已选")
-                                    },
-                                    onClick = {
-                                        onQuality(quality)
-                                        qualityMenuExpanded = false
-                                        controls = controls.show()
-                                    },
-                                )
-                            }
-                        }
-                    } else if (qualityLabel.isNotBlank()) Text(
-                        text = qualityLabel,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = Color.White.copy(alpha = 0.85f),
-                    )
-                    if (fullscreen && !failed) {
+                    if (!failed) {
                         IconButton(
                             onClick = {
-                                controls = controls.show()
+                                controls = if (fullscreen) controls.copy(visible = false) else controls.show()
+                                onOpenPlaybackQueue()
+                            },
+                            modifier = Modifier.size(40.dp),
+                        ) {
+                            Icon(
+                                imageVector = SmdafIcons.ListVideo,
+                                contentDescription = "播放队列",
+                                tint = Color.White,
+                                modifier = Modifier.size(20.dp),
+                            )
+                        }
+                        IconButton(
+                            onClick = {
+                                controls = if (fullscreen) controls.copy(visible = false) else controls.show()
                                 onOpenPlayerSettings()
                             },
                             modifier = Modifier.size(40.dp),
                         ) {
                             Icon(
-                                imageVector = PlayerSettingsIcon,
+                                imageVector = SmdafIcons.Settings,
                                 contentDescription = "播放器设置",
                                 tint = Color.White,
                                 modifier = Modifier.size(20.dp),
@@ -297,7 +283,7 @@ private fun PlayerControlsContent(
             }
         }
         AnimatedVisibility(
-            visible = controls.visible && !failed,
+            visible = controls.visible && !failed && !hideForSidebar,
             enter = fadeIn(tween(160)) + slideInVertically(tween(190)) { it / 8 },
             exit = fadeOut(tween(130)) + slideOutVertically(tween(150)) { it / 8 },
             modifier = Modifier.align(Alignment.BottomCenter),
@@ -412,7 +398,7 @@ private fun PlayerControlsContent(
                                     controls = controls.show()
                                 },
                             ) {
-                                listOf(0.75f, 1f, 1.25f, 1.5f, 2f).forEach { speed ->
+                                PLAYBACK_SPEED_OPTIONS.forEach { speed ->
                                     DropdownMenuItem(
                                         text = { Text("${speed}×") },
                                         onClick = {
@@ -557,7 +543,6 @@ private fun PlayerControlsPreviewContent(playback: PlaybackSnapshot, darkTheme: 
             Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).background(Color(0xFF202623))) {
                 PlayerControlsContent(
                     playback = playback,
-                    qualityLabel = "480p",
                     failed = false,
                     onBack = {},
                     onTogglePlayback = {},

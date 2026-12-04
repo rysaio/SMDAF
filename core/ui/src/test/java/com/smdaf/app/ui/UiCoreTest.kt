@@ -167,6 +167,7 @@ class UiCoreTest {
             SmdafIcons.Layers,
             SmdafIcons.Sparkles,
             SmdafIcons.Trash,
+            SmdafIcons.ListPlus,
             SmdafIcons.ListVideo,
             SmdafIcons.SkipNext,
             SmdafIcons.SkipPrevious,
