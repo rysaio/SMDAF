@@ -1,6 +1,6 @@
 # 按业务拆分构建模块并限定页面状态作用域
 
-状态：accepted，2026-12-01。替代 [ADR-0005](0005-single-gradle-module-with-package-boundaries.md)。
+状态：accepted，2026-12-01。
 
 ## 决策
 

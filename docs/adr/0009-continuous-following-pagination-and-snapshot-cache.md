@@ -1,6 +1,6 @@
 # 关注流可持续分页加载与二层快照缓存
 
-状态：accepted（替代 [ADR-0006](0006-first-page-in-memory-following.md)）
+状态：accepted
 
 ## 背景
 
