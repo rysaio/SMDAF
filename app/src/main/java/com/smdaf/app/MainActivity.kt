@@ -17,7 +17,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         applyPreferredHighRefreshRate()
-        ShaderPrewarmer.scheduleOnceOnIdle(this, BuildConfig.VERSION_CODE.toLong())
+        ShaderPrewarmer.scheduleOnceOnIdle(this, BuildConfig.VERSION_NAME)
         val container = (application as SmdafApplication).container
         setContent {
             val settings by container.settings.settings.collectAsStateWithLifecycle(

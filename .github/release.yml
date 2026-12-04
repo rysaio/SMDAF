@@ -1,0 +1,21 @@
+changelog:
+  exclude:
+    labels:
+      - ignore-for-release
+  categories:
+    - title: ✨ 新功能
+      labels:
+        - enhancement
+        - feat
+    - title: 🐛 问题修复
+      labels:
+        - bug
+        - fix
+    - title: 📝 文档与构建
+      labels:
+        - documentation
+        - build
+        - chore
+    - title: 其他更新
+      labels:
+        - '*'

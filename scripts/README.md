@@ -15,7 +15,7 @@ Release 构建强制使用正式签名。密钥文件与 `keystore.properties` �
   .\scripts\release\init-keystore.ps1
   ```
 - **复用已有密钥**：复制 [keystore.properties.example](../keystore.properties.example) 为 `keystore.properties` 并填写路径与口令。
-- **CI / GitHub Actions**：在仓库 Secrets 配置 `SMDAF_KEYSTORE_BASE64`、`SMDAF_KEYSTORE_PASSWORD`、`SMDAF_KEY_ALIAS`、`SMDAF_KEY_PASSWORD`。
+- **CI / GitHub Actions**：在仓库 Secrets 配置 `SMDAF_KEYSTORE_BASE64`、`SMDAF_KEYSTORE_PASSWORD`、`SMDAF_KEY_ALIAS`、`SMDAF_KEY_PASSWORD`（PKCS12 密钥库中 `SMDAF_KEYSTORE_PASSWORD` 与 `SMDAF_KEY_PASSWORD` 填写相同值即可）。
 
 > 密钥生成后请离线备份 `~/.smdaf/smdaf-release.jks` 与 `keystore.properties`；更换密钥将导致已安装版本无法覆盖安装。
 
@@ -31,7 +31,6 @@ Release 构建强制使用正式签名。密钥文件与 `keystore.properties` �
 ```
 
 - `-Apk` 执行 `:app:assembleRelease -PrequireReleaseSigning=true`，构建完成后自动同步至 `artifacts/dev/smdaf-dev.apk` 并打印体积与 SHA-256，供真机直接覆盖安装。
-- 面向用户的改动记入根 [CHANGELOG.md](../CHANGELOG.md) 的 `## [Unreleased]` 段落。
 
 ### 2. 全量门禁校验
 
@@ -46,10 +45,14 @@ Release 构建强制使用正式签名。密钥文件与 `keystore.properties` �
 完整规范见 [版本与发布流程](../docs/delivery/version-workflow.md)：
 
 ```powershell
-# 全量验证并归档至 artifacts/releases/v<version>/
+# 1. 更新根目录 gradle.properties 中的 version=<version> 并提交
+git add gradle.properties
+git commit -m "🔖 Release Version <version>"
+
+# 2. 本地验证并归档至 artifacts/releases/v<version>/（可选）
 .\scripts\release\release.ps1
 
-# 提交版本改动后打本地附注 Tag（或加 -Publish 直接通过 gh 发布）
+# 3. 打本地附注 Tag 并推送触发 GitHub Actions 自动发布
 .\scripts\release\release.ps1 -SkipChecks -Force -CreateTag
 git push origin main --follow-tags
 ```
@@ -63,6 +66,6 @@ git push origin main --follow-tags
 | `scripts/test/scope.ps1` | 单域单测与日常正式签名测试包构建 |
 | `scripts/test/check.ps1` | 全模块单测、Lint、Release 构建与签名校验、Agent Bridge 测试 |
 | `scripts/release/init-keystore.ps1` | 在仓库外生成本机正式签名密钥并写入 `keystore.properties` |
-| `scripts/release/release.ps1` | 校验版本与 Changelog、归档版本产物、生成 Release Notes、打 Tag 与发布 |
+| `scripts/release/release.ps1` | 校验 `gradle.properties` 版本、归档版本产物、生成中文 Release Notes、打 Tag 与发布 |
 | `artifacts/dev/smdaf-dev.apk` | 日常小阶段测试包（覆盖更新，Git 忽略） |
 | `artifacts/releases/v<version>/` | 正式版本归档（APK、`SHA256SUMS.txt`、`release-notes.md`、`mapping.txt`，Git 忽略） |

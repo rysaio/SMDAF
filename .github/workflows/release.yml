@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Release tag to build (e.g. v0.1.0-alpha.7)'
+        description: '需要构建发布的标签（例如 v0.1.0-alpha.8）'
         required: true
         type: string
 
@@ -24,7 +24,7 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
 
-      - name: Validate version and extract changelog
+      - name: Validate version and generate release notes
         id: meta
         shell: python3 {0}
         env:
@@ -34,44 +34,115 @@ jobs:
           import os, re, subprocess
 
           tag = os.environ["INPUT_TAG"].strip()
+          repo = os.environ["REPO"].strip()
           if not tag.startswith("v"):
-              raise SystemExit(f"Tag must start with 'v': {tag}")
+              raise SystemExit(f"Tag 必须以 'v' 开头：{tag}")
           version = tag[1:]
 
-          gradle_text = open("app/build.gradle.kts", encoding="utf-8").read()
-          name_match = re.search(r'versionName\s*=\s*"([^"]+)"', gradle_text)
-          code_match = re.search(r'versionCode\s*=\s*(\d+)', gradle_text)
-          if not name_match or not code_match:
-              raise SystemExit("Unable to parse versionName/versionCode from app/build.gradle.kts")
-          if name_match.group(1) != version:
-              raise SystemExit(f"Tag version ({version}) != app/build.gradle.kts versionName ({name_match.group(1)})")
+          prop_version = None
+          with open("gradle.properties", encoding="utf-8") as f:
+              for raw_line in f:
+                  line = raw_line.strip()
+                  if not line or line.startswith("#") or "=" not in line:
+                      continue
+                  key, val = line.split("=", 1)
+                  if key.strip() == "version":
+                      prop_version = val.strip()
+                      break
 
-          lines = open("CHANGELOG.md", encoding="utf-8").read().splitlines()
-          header_re = re.compile(rf'^## \[{re.escape(version)}\](?:\s*-\s*\d{{4}}-\d{{2}}-\d{{2}})?\s*$')
-          start = next((i + 1 for i, line in enumerate(lines) if header_re.match(line)), -1)
-          if start < 0:
-              raise SystemExit(f"CHANGELOG.md missing section '## [{version}] - YYYY-MM-DD'")
-          body = []
-          for line in lines[start:]:
-              if re.match(r'^## \[', line) or re.match(r'^\[[^\]]+\]:\s*https?://', line):
-                  break
-              body.append(line)
-          changelog_body = "\n".join(body).strip()
-          if not changelog_body:
-              raise SystemExit(f"CHANGELOG.md section [{version}] is empty")
+          if not prop_version:
+              raise SystemExit("无法从根目录 gradle.properties 解析 version 字段")
+          if prop_version != version:
+              raise SystemExit(f"Tag 版本 ({version}) 与 gradle.properties 中的 version ({prop_version}) 不一致")
+
+          prev_tag = ""
+          desc = subprocess.run(
+              ["git", "describe", "--tags", "--abbrev=0", f"{tag}^"],
+              capture_output=True,
+              text=True,
+          )
+          if desc.returncode == 0:
+              prev_tag = desc.stdout.strip()
+
+          tag_body = subprocess.run(
+              ["git", "tag", "-l", "--format=%(contents:body)", tag],
+              capture_output=True,
+              text=True,
+          ).stdout.strip()
+
+          def has_leading_emoji(text: str) -> bool:
+              return bool(re.match(r"^(:[a-z0-9_+-]+:|[\U0001F300-\U0001FAFF\u2600-\u27BF])", text))
+
+          emoji_map = {
+              "feat": "✨",
+              "fix": "🐛",
+              "perf": "⚡",
+              "refactor": "♻️",
+              "docs": "📝",
+              "build": "🔧",
+              "ci": "🔧",
+              "test": "✅",
+              "style": "🎨",
+              "chore": "📦",
+          }
+
+          def format_commit_item(sha: str, subject: str, author: str) -> str:
+              text = subject.strip()
+              pr_match = re.search(r"\s*\(#(\d+)\)\s*$", text)
+              if pr_match:
+                  link = f"https://github.com/{repo}/pull/{pr_match.group(1)}"
+                  text = text[:pr_match.start()].strip()
+              else:
+                  link = f"https://github.com/{repo}/commit/{sha}"
+
+              if not has_leading_emoji(text):
+                  conv = re.match(r"^([a-zA-Z]+)(?:\(([^)]+)\))?!?:\s*(.+)$", text)
+                  if conv:
+                      kind = conv.group(1).lower()
+                      scope = conv.group(2)
+                      desc_text = conv.group(3).strip()
+                      emoji = emoji_map.get(kind, "🔹")
+                      prefix = f"[{scope}] " if scope else ""
+                      text = f"{emoji} {prefix}{desc_text}"
+                  else:
+                      text = f"🔹 {text}"
+
+              author_label = f"@{author}" if re.match(r"^[A-Za-z0-9-]+$", author) else author
+              return f"* {text}（by {author_label}，{link}）"
+
+          if tag_body:
+              if re.match(r"^##\s+", tag_body):
+                  changes_md = tag_body
+              else:
+                  changes_md = f"## 更新内容\n\n{tag_body}"
+          else:
+              rev_range = f"{prev_tag}..{tag}" if prev_tag else tag
+              log_output = subprocess.check_output(
+                  ["git", "log", "--no-merges", "--format=%H%x1f%s%x1f%an", rev_range],
+                  text=True,
+              ).splitlines()
+              items = []
+              for entry in log_output:
+                  parts = entry.split("\x1f")
+                  if len(parts) != 3:
+                      continue
+                  sha, subject, author = parts
+                  if re.match(r"^(🔖\s*Release Version\b|release:\s*v)", subject.strip(), re.IGNORECASE):
+                      continue
+                  items.append(format_commit_item(sha, subject, author.strip()))
+              if items:
+                  changes_md = "## 更新内容\n\n" + "\n".join(items)
+              else:
+                  changes_md = f"## 更新内容\n\n* 🔖 发布版本 {tag}"
 
           os.makedirs("build/release-dist", exist_ok=True)
-          with open("build/release-dist/changelog-body.md", "w", encoding="utf-8") as f:
-              f.write(changelog_body + "\n")
+          with open("build/release-dist/changes.md", "w", encoding="utf-8") as f:
+              f.write(changes_md.strip() + "\n")
 
-          tags = subprocess.check_output(["git", "tag", "--sort=-creatordate"], text=True).splitlines()
-          prev_tag = next((t for t in tags if t != tag), "")
           prerelease = "true" if re.search(r"-(alpha|beta|rc)(\.\d+)?$", version) else "false"
-
           with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
               out.write(f"tag={tag}\n")
               out.write(f"version={version}\n")
-              out.write(f"version_code={code_match.group(1)}\n")
               out.write(f"prev_tag={prev_tag}\n")
               out.write(f"prerelease={prerelease}\n")
 
@@ -84,22 +155,37 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Decode release keystore
+      - name: Decode and verify release keystore
         env:
           SMDAF_KEYSTORE_BASE64: ${{ secrets.SMDAF_KEYSTORE_BASE64 }}
+          SMDAF_KEYSTORE_PASSWORD: ${{ secrets.SMDAF_KEYSTORE_PASSWORD }}
+          SMDAF_KEY_ALIAS: ${{ secrets.SMDAF_KEY_ALIAS }}
         run: |
           if [ -z "$SMDAF_KEYSTORE_BASE64" ]; then
-            echo "Missing GitHub Secret SMDAF_KEYSTORE_BASE64" >&2
+            echo "缺少 GitHub Secret：SMDAF_KEYSTORE_BASE64" >&2
             exit 1
           fi
-          echo "$SMDAF_KEYSTORE_BASE64" | base64 --decode > "${RUNNER_TEMP}/smdaf-release.jks"
+          if [ -z "$SMDAF_KEYSTORE_PASSWORD" ]; then
+            echo "缺少 GitHub Secret：SMDAF_KEYSTORE_PASSWORD" >&2
+            exit 1
+          fi
+          if [ -z "$SMDAF_KEY_ALIAS" ]; then
+            echo "缺少 GitHub Secret：SMDAF_KEY_ALIAS" >&2
+            exit 1
+          fi
+          KEYSTORE_FILE="${RUNNER_TEMP}/smdaf-release.jks"
+          printf '%s' "$SMDAF_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
+          if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$SMDAF_KEYSTORE_PASSWORD" -alias "$SMDAF_KEY_ALIAS" >/dev/null 2>&1; then
+            echo "签名密钥校验失败：请核对 SMDAF_KEYSTORE_BASE64、SMDAF_KEYSTORE_PASSWORD 与 SMDAF_KEY_ALIAS。" >&2
+            exit 1
+          fi
 
       - name: Run tests, Lint, and build Release APK
         env:
           SMDAF_KEYSTORE_PATH: ${{ runner.temp }}/smdaf-release.jks
           SMDAF_KEYSTORE_PASSWORD: ${{ secrets.SMDAF_KEYSTORE_PASSWORD }}
           SMDAF_KEY_ALIAS: ${{ secrets.SMDAF_KEY_ALIAS }}
-          SMDAF_KEY_PASSWORD: ${{ secrets.SMDAF_KEY_PASSWORD }}
+          SMDAF_KEY_PASSWORD: ${{ secrets.SMDAF_KEY_PASSWORD || secrets.SMDAF_KEYSTORE_PASSWORD }}
         run: |
           chmod +x gradlew
           ./gradlew testDebugUnitTest :agent:test :core:model:test :app:lintDebug :app:assembleRelease -PrequireReleaseSigning=true --console=plain
@@ -108,36 +194,42 @@ jobs:
         shell: bash
         env:
           TAG: ${{ steps.meta.outputs.tag }}
-          VERSION_CODE: ${{ steps.meta.outputs.version_code }}
           PREV_TAG: ${{ steps.meta.outputs.prev_tag }}
           REPO: ${{ github.repository }}
         run: |
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$APK_SRC" ]; then
-            echo "Signed release APK not found at $APK_SRC" >&2
+            echo "未找到已签名的 Release APK：$APK_SRC" >&2
             exit 1
           fi
-          APKSIGNER="${ANDROID_HOME}/build-tools/36.0.0/apksigner"
-          if [ -x "$APKSIGNER" ]; then
-            "$APKSIGNER" verify --print-certs "$APK_SRC"
+          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          APKSIGNER="${SDK_ROOT}/build-tools/36.0.0/apksigner"
+          if [ ! -x "$APKSIGNER" ] && [ -d "${SDK_ROOT}/build-tools" ]; then
+            APKSIGNER="$(find "${SDK_ROOT}/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -n 1)"
           fi
+          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
+            echo "未找到 apksigner，无法校验 APK 签名。" >&2
+            exit 1
+          fi
+          "$APKSIGNER" verify --print-certs "$APK_SRC"
+
           OUT_DIR="build/release-dist"
           APK_NAME="smdaf-${TAG}.apk"
           cp "$APK_SRC" "${OUT_DIR}/${APK_NAME}"
           (cd "$OUT_DIR" && sha256sum "$APK_NAME" > SHA256SUMS.txt)
           SHA256="$(awk '{print $1}' "${OUT_DIR}/SHA256SUMS.txt")"
-          SIZE_MB="$(python3 -c "import os; print(round(os.path.getsize('${OUT_DIR}/${APK_NAME}') / (1024*1024), 2))")"
+          SIZE_MB="$(python3 -c "import os; print(f\"{os.path.getsize('${OUT_DIR}/${APK_NAME}') / (1024*1024):.2f}\")")"
           if [ -n "$PREV_TAG" ]; then
-            COMPARE_LINE="**Full Changelog**: https://github.com/${REPO}/compare/${PREV_TAG}...${TAG}"
+            COMPARE_LINE="**完整变更日志**：https://github.com/${REPO}/compare/${PREV_TAG}...${TAG}"
           else
-            COMPARE_LINE="**Release Tag**: https://github.com/${REPO}/releases/tag/${TAG}"
+            COMPARE_LINE="**发布标签**：https://github.com/${REPO}/releases/tag/${TAG}"
           fi
           {
-            cat "${OUT_DIR}/changelog-body.md"
+            cat "${OUT_DIR}/changes.md"
             echo ""
             echo "## 校验信息"
             echo ""
-            echo "- **安装包**：\`${APK_NAME}\`（\`versionCode=${VERSION_CODE}\`，约 ${SIZE_MB} MB，Android 8.0+）"
+            echo "- **安装包**：\`${APK_NAME}\`（约 ${SIZE_MB} MB，Android 8.0+）"
             echo "- **SHA-256**：\`${SHA256}\`"
             echo ""
             echo "$COMPARE_LINE"
@@ -156,7 +248,7 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
-          name: SMDAF ${{ steps.meta.outputs.tag }}
+          name: ${{ steps.meta.outputs.tag }}
           body_path: build/release-dist/release-notes.md
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
           files: |

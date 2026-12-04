@@ -60,10 +60,8 @@ Agent 代码仅作为隔离的休眠实现保留，不属于当前生产功能�
 
 ## 文档
 
-文档入口与规格、任务、测试、工程标准见 [docs/README.md](docs/README.md)。
-版本记录见 [CHANGELOG.md](CHANGELOG.md)，
-归档步骤见 [版本流程](docs/delivery/version-workflow.md)。
-领域语言见[GLOSSARY.md](GLOSSARY.md)
+文档入口与架构、设计、工程标准见 [docs/README.md](docs/README.md)。
+版本发布与 Release 规范见 [版本与发布流程](docs/delivery/version-workflow.md)。
 
 ## 限制
 

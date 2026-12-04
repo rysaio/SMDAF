@@ -40,10 +40,10 @@ object ShaderPrewarmer {
     @Volatile
     private var scheduledInProcess = false
 
-    fun scheduleOnceOnIdle(context: Context, appVersionCode: Long) {
+    fun scheduleOnceOnIdle(context: Context, appVersion: String) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q || scheduledInProcess) return
         val appContext = context.applicationContext
-        val stamp = "$appVersionCode:${Build.FINGERPRINT}"
+        val stamp = "$appVersion:${Build.FINGERPRINT}"
         val prefs = appContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
         if (prefs.getString(KEY_STAMP, null) == stamp) return
         scheduledInProcess = true

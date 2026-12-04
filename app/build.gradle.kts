@@ -6,6 +6,38 @@ plugins {
     alias(libs.plugins.kotlin.compose)
 }
 
+val appVersion = providers.gradleProperty("version")
+    .orElse(provider { project.version.toString() })
+    .get()
+    .trim()
+    .also {
+        require(it.isNotEmpty() && it != "unspecified") {
+            "请在仓库根目录 gradle.properties 中声明项目版本（例如 version=0.1.0-alpha.7）。"
+        }
+    }
+
+fun deriveAndroidPackageVersion(semver: String): Int {
+    val pattern = Regex("""^(\d+)\.(\d+)\.(\d+)(?:-(alpha|beta|rc)(?:\.(\d+))?)?(?:\+[0-9A-Za-z.-]+)?$""")
+    val match = pattern.matchEntire(semver)
+        ?: error("无效的项目版本号 '$semver'，请遵循 SemVer（如 0.1.0-alpha.7、0.1.0-rc.1、0.1.0）。")
+    val major = match.groupValues[1].toInt()
+    val minor = match.groupValues[2].toInt()
+    val patch = match.groupValues[3].toInt()
+    val stage = match.groupValues[4]
+    val preNum = match.groupValues[5].takeIf { it.isNotEmpty() }?.toInt() ?: 0
+    require(major in 0..209 && minor in 0..99 && patch in 0..99 && preNum in 0..199) {
+        "项目版本号 '$semver' 超出 Android 安装包编码范围。"
+    }
+    val stageOffset = when (stage) {
+        "alpha" -> 100 + preNum
+        "beta" -> 300 + preNum
+        "rc" -> 500 + preNum
+        "" -> 900
+        else -> error("不支持的预发布标识：$stage")
+    }
+    return major * 10_000_000 + minor * 100_000 + patch * 1_000 + stageOffset
+}
+
 val keystoreProperties = Properties().apply {
     val file = rootProject.file("keystore.properties")
     if (file.isFile) {
@@ -20,7 +52,7 @@ fun signingValue(envName: String, propName: String): String? =
 val releaseStoreFilePath = signingValue("SMDAF_KEYSTORE_PATH", "storeFile")
 val releaseStorePassword = signingValue("SMDAF_KEYSTORE_PASSWORD", "storePassword")
 val releaseKeyAlias = signingValue("SMDAF_KEY_ALIAS", "keyAlias")
-val releaseKeyPassword = signingValue("SMDAF_KEY_PASSWORD", "keyPassword")
+val releaseKeyPassword = signingValue("SMDAF_KEY_PASSWORD", "keyPassword") ?: releaseStorePassword
 val hasReleaseSigning = !releaseStoreFilePath.isNullOrBlank() &&
     !releaseStorePassword.isNullOrBlank() &&
     !releaseKeyAlias.isNullOrBlank() &&
@@ -43,8 +75,8 @@ android {
     defaultConfig {
         applicationId = "com.smdaf.app"
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.1.0-alpha.7"
+        versionCode = deriveAndroidPackageVersion(appVersion)
+        versionName = appVersion
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
