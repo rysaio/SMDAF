@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.smdaf.app.domain.RecommendationBatch
@@ -17,6 +18,8 @@ import com.smdaf.app.ui.components.YouTubeVideoCard
 import com.smdaf.app.ui.components.YouTubeVideoCardSkeleton
 import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
+import com.smdaf.app.ui.theme.VideoRelatedCardTitleBarDark
+import com.smdaf.app.ui.theme.VideoRelatedCardTitleBarLight
 
 /**
  * 播放页下方竖向相关推荐视频列表：
@@ -35,7 +38,12 @@ internal fun LazyListScope.relatedVideoItems(
     when {
         loading && batch == null -> {
             items(count = 3, key = { "related-skeleton-$it" }) {
-                YouTubeVideoCardSkeleton()
+                val relatedCardColor = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+                    VideoRelatedCardTitleBarDark
+                } else {
+                    VideoRelatedCardTitleBarLight
+                }
+                YouTubeVideoCardSkeleton(containerColor = relatedCardColor)
             }
         }
         error != null && batch == null -> {
@@ -63,6 +71,11 @@ internal fun LazyListScope.relatedVideoItems(
                 contentType = { "youtube-video-card" },
             ) { rec ->
                 val video = rec.candidate
+                val relatedCardColor = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+                    VideoRelatedCardTitleBarDark
+                } else {
+                    VideoRelatedCardTitleBarLight
+                }
                 YouTubeVideoCard(
                     bvid = video.bvid,
                     title = video.title,
@@ -80,6 +93,7 @@ internal fun LazyListScope.relatedVideoItems(
                     } else {
                         null
                     },
+                    containerColor = relatedCardColor,
                 )
             }
         }

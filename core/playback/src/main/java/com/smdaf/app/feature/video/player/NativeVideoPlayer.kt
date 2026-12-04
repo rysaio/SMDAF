@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Icon
@@ -393,6 +394,7 @@ fun NativeVideoPlayer(
                 showVideoLive && source != null -> PlayerControls(
                     player = player,
                     fullscreen = fullscreen,
+                    fullscreenPortrait = fullscreenPortrait,
                     onToggleFullscreen = {
                         val size = player.videoSize
                         onToggleFullscreen(size.height > size.width * size.pixelWidthHeightRatio)
@@ -496,6 +498,9 @@ private fun PlayerCoverOverlay(
             onClick = onPlay,
         ),
     ) {
+        val topActionButtonSize = if (fullscreen) 46.dp else 44.dp
+        val topActionIconSize = if (fullscreen) 24.dp else 22.dp
+        val topActionGap = if (fullscreen) 8.dp else 6.dp
         Row(
             modifier = Modifier
                 .align(Alignment.TopCenter)
@@ -506,31 +511,36 @@ private fun PlayerCoverOverlay(
                     indication = null,
                     onClick = {},
                 )
-                .padding(start = 4.dp, end = 6.dp, top = 2.dp, bottom = 10.dp),
+                .padding(start = 4.dp, end = if (fullscreen) 10.dp else 8.dp, top = 2.dp, bottom = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            PlayerBackButton(onBack = onBack, minimize = !fullscreen && minimizeOnBack)
+            PlayerBackButton(
+                onBack = onBack,
+                minimize = !fullscreen && minimizeOnBack,
+                fullscreen = fullscreen,
+            )
             Spacer(Modifier.weight(1f))
             IconButton(
                 onClick = onOpenPlaybackQueue,
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(topActionButtonSize),
             ) {
                 Icon(
                     imageVector = SmdafIcons.ListVideo,
                     contentDescription = "播放队列",
                     tint = Color.White,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(topActionIconSize),
                 )
             }
+            Spacer(Modifier.width(topActionGap))
             IconButton(
                 onClick = onOpenPlayerSettings,
-                modifier = Modifier.size(40.dp),
+                modifier = Modifier.size(topActionButtonSize),
             ) {
                 Icon(
                     imageVector = SmdafIcons.Settings,
                     contentDescription = "播放器设置",
                     tint = Color.White,
-                    modifier = Modifier.size(20.dp),
+                    modifier = Modifier.size(topActionIconSize),
                 )
             }
         }
@@ -597,6 +607,7 @@ private fun PlayerErrorOverlay(
         PlayerBackButton(
             onBack = onBack,
             minimize = !fullscreen && minimizeOnBack,
+            fullscreen = fullscreen,
             modifier = Modifier.align(Alignment.TopStart).padding(4.dp),
         )
         Column(

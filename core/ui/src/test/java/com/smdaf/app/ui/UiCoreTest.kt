@@ -33,11 +33,21 @@ import com.smdaf.app.ui.components.videoCardTransitionKey
 import com.smdaf.app.ui.components.videoCoverTransitionKey
 import com.smdaf.app.ui.designsystem.SmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.theme.FollowPillContainerDark
+import com.smdaf.app.ui.theme.FollowPillContentDark
 import com.smdaf.app.ui.theme.Ink
 import com.smdaf.app.ui.theme.Night
 import com.smdaf.app.ui.theme.NightMuted
+import com.smdaf.app.ui.theme.NightRaised
 import com.smdaf.app.ui.theme.NightText
+import com.smdaf.app.ui.theme.Paper
 import com.smdaf.app.ui.theme.SmdafTypography
+import com.smdaf.app.ui.theme.VideoCardTitleBarDark
+import com.smdaf.app.ui.theme.VideoCardTitleBarLight
+import com.smdaf.app.ui.theme.VideoDetailInfoCardDark
+import com.smdaf.app.ui.theme.VideoDetailInfoCardLight
+import com.smdaf.app.ui.theme.VideoRelatedCardTitleBarDark
+import com.smdaf.app.ui.theme.VideoRelatedCardTitleBarLight
 import com.smdaf.app.ui.theme.smdafColorScheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -288,6 +298,16 @@ class UiCoreTest {
             "Dark secondary text should stay balanced and readable on near-black background",
             NightMuted.luminance() in 0.32f..0.40f,
         )
+        // 详情信息栏深于常规表面，相关推荐标题栏卡片深于常规卡片但浅于背景和信息栏
+        assertTrue(Night.luminance() < VideoDetailInfoCardDark.luminance())
+        assertTrue(VideoDetailInfoCardDark.luminance() < NightRaised.luminance())
+        assertTrue(VideoDetailInfoCardDark.luminance() < VideoRelatedCardTitleBarDark.luminance())
+        assertTrue(VideoRelatedCardTitleBarDark.luminance() < VideoCardTitleBarDark.luminance())
+        assertTrue(VideoDetailInfoCardLight.luminance() < Paper.luminance())
+        assertTrue(Paper.luminance() < VideoRelatedCardTitleBarLight.luminance())
+        assertTrue(VideoRelatedCardTitleBarLight.luminance() < VideoCardTitleBarLight.luminance())
+        assertTrue(FollowPillContainerDark.luminance() > 0.65f)
+        assertTrue(FollowPillContentDark.luminance() < 0.05f)
     }
 
     @Test

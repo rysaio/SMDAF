@@ -302,4 +302,55 @@ class PlaybackContinuationTest {
             ),
         )
     }
+
+    @Test
+    fun `resolveNextEpisodeTarget prioritizes active queue then falls back to native collection`() {
+        val queuePlaylist = PlaybackPlaylist(
+            id = "queue",
+            title = "队列",
+            sourceType = PlaylistSourceType.SESSION_TRAIL,
+            items = items,
+            currentIndex = 0,
+            reverseOrder = false,
+        )
+        val collection = PlaybackPlaylist(
+            id = "season-1",
+            title = "合集",
+            sourceType = PlaylistSourceType.AUTHOR_COLLECTION,
+            items = items,
+            currentIndex = 0,
+            reverseOrder = false,
+        )
+
+        // 活跃播放队列有下一项时优先返回队列下一项
+        val fromQueue = resolveNextEpisodeTarget("A", queuePlaylist, collection, wrapAround = false)
+        assertEquals(NextEpisodeTarget.QueueItem(items[1]), fromQueue)
+
+        // 活跃队列仅含当前单条时，回退到所属原生合集的下一集
+        val singleQueue = queuePlaylist.copy(items = listOf(items[0]))
+        val fromCollection = resolveNextEpisodeTarget("A", singleQueue, collection, wrapAround = false)
+        assertTrue(fromCollection is NextEpisodeTarget.CollectionItem)
+        assertEquals(1, (fromCollection as NextEpisodeTarget.CollectionItem).nextIndex)
+
+        // 末集未开启列表循环时返回 null；开启列表循环时回绕首集
+        assertNull(resolveNextEpisodeTarget("C", queuePlaylist.jumpTo("C"), collection, wrapAround = false))
+        assertEquals(
+            NextEpisodeTarget.QueueItem(items[0]),
+            resolveNextEpisodeTarget("C", queuePlaylist.jumpTo("C"), collection, wrapAround = true),
+        )
+    }
+
+    @Test
+    fun `detail meta line omits like count and middot separators`() {
+        val meta = buildDetailMetaLine(
+            creatorName = "UP主",
+            viewCount = 12_000L,
+            publishedAtEpochSeconds = 1_700_000_000L,
+        )
+        assertFalse(meta.contains("·"))
+        assertFalse(meta.contains("赞过"))
+        assertTrue(meta.startsWith("@UP主  1.2万次观看  "))
+        assertEquals("@UP主  500次观看", buildDetailMetaLine("UP主", 500L, 0L))
+        assertEquals("@UP主", buildDetailMetaLine("UP主", 0L, 0L))
+    }
 }

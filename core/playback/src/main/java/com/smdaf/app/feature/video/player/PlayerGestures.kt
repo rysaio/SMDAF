@@ -25,7 +25,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,12 +42,10 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.smdaf.app.ui.designsystem.SmdafIcons
-import kotlinx.coroutines.delay
 
 @Composable
 internal fun PlayerGestures(
@@ -73,16 +70,8 @@ internal fun PlayerGestures(
     val speedBoostChange by rememberUpdatedState(onSpeedBoostChange)
     val haptics = LocalHapticFeedback.current
     var feedbackMs by remember { mutableLongStateOf(0) }
-    var visible by remember { mutableStateOf(false) }
     var dragging by remember { mutableStateOf(false) }
     var speedBoosting by remember { mutableStateOf(false) }
-    var showBoostBadge by remember { mutableStateOf(false) }
-    var interaction by remember { mutableIntStateOf(0) }
-
-    fun showTime(time: Long) {
-        feedbackMs = time
-        visible = true
-    }
 
     fun stopSpeedBoost() {
         if (speedBoosting) {
@@ -98,12 +87,6 @@ internal fun PlayerGestures(
     }
     DisposableEffect(Unit) {
         onDispose { stopSpeedBoost() }
-    }
-    LaunchedEffect(interaction, dragging) {
-        if (!dragging && visible) {
-            delay(650)
-            visible = false
-        }
     }
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().semantics {
@@ -154,8 +137,8 @@ internal fun PlayerGestures(
                 var offset = start.position - down.position
                 fun updatePreview() {
                     val target = dragPosition(origin, durationMs, offset.x / size.width)
+                    feedbackMs = target
                     preview(target)
-                    showTime(target)
                 }
                 dragging = true
                 try {
@@ -169,7 +152,6 @@ internal fun PlayerGestures(
                 } finally {
                     preview(null)
                     dragging = false
-                    interaction++
                 }
             }
         })
@@ -178,41 +160,26 @@ internal fun PlayerGestures(
                 .clipToBounds().padding(top = 6.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
-            val badgeVisible = speedBoosting || visible
-            if (speedBoosting) showBoostBadge = true else if (visible) showBoostBadge = false
-            AnimatedVisibility(badgeVisible, enter = fadeIn(tween(110)), exit = fadeOut(tween(180))) {
-                if (showBoostBadge) {
-                    Row(
-                        modifier = Modifier
-                            .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
-                            .padding(horizontal = 10.dp, vertical = 3.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Text(
-                            text = "2.0x",
-                            color = Color.White,
-                            fontWeight = FontWeight.Medium,
-                            fontSize = 12.sp,
-                            maxLines = 1,
-                        )
-                        Icon(
-                            imageVector = SmdafIcons.ChevronsRight,
-                            contentDescription = "2.0 倍速播放中",
-                            tint = Color.White,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                } else {
+            AnimatedVisibility(speedBoosting, enter = fadeIn(tween(110)), exit = fadeOut(tween(180))) {
+                Row(
+                    modifier = Modifier
+                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(2.dp),
+                ) {
                     Text(
-                        playerTime(feedbackMs),
-                        modifier = Modifier
-                            .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
-                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                        text = "2.0x",
                         color = Color.White,
-                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Medium,
                         fontSize = 12.sp,
                         maxLines = 1,
+                    )
+                    Icon(
+                        imageVector = SmdafIcons.ChevronsRight,
+                        contentDescription = "2.0 倍速播放中",
+                        tint = Color.White,
+                        modifier = Modifier.size(14.dp),
                     )
                 }
             }

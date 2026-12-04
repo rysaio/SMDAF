@@ -15,6 +15,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -38,6 +39,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -62,8 +64,10 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.PlaybackPlaylist
@@ -86,6 +90,14 @@ import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafShimmerBox
 import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
+import com.smdaf.app.ui.theme.FollowPillContainerDark
+import com.smdaf.app.ui.theme.FollowPillContainerLight
+import com.smdaf.app.ui.theme.FollowPillContentDark
+import com.smdaf.app.ui.theme.FollowPillContentLight
+import com.smdaf.app.ui.theme.VideoDetailInfoCardDark
+import com.smdaf.app.ui.theme.VideoDetailInfoCardLight
+import com.smdaf.app.ui.theme.VideoRelatedCardTitleBarDark
+import com.smdaf.app.ui.theme.VideoRelatedCardTitleBarLight
 import kotlin.math.roundToInt
 
 /** 判定退出视频页时是否应保留底栏 MiniPlayer 续播：仅在开关开启且当前视频处于播放/就绪态时保留。 */
@@ -149,7 +161,6 @@ fun VideoScreen(
     val displayPublishedAt = state.detail?.publishedAtEpochSeconds?.takeIf { it > 0L }
         ?: transitionSeed.publishedAtEpochSeconds
     val displayViewCount = state.detail?.stat?.view?.takeIf { it > 0L } ?: transitionSeed.viewCount
-    val displayLikeCount = state.detail?.stat?.like ?: 0L
 
     LaunchedEffect(
         activePlayback,
@@ -375,7 +386,6 @@ fun VideoScreen(
                             displayCreatorAvatar = displayCreatorAvatar,
                             displayPublishedAt = displayPublishedAt,
                             displayViewCount = displayViewCount,
-                            displayLikeCount = displayLikeCount,
                             nativeCollection = nativeCollection,
                             descriptionExpanded = descriptionExpanded,
                             playlistExpanded = playlistExpanded,
@@ -472,7 +482,6 @@ private fun YouTubeVideoDetailFeed(
     displayCreatorAvatar: String,
     displayPublishedAt: Long,
     displayViewCount: Long,
-    displayLikeCount: Long,
     nativeCollection: PlaybackPlaylist?,
     descriptionExpanded: Boolean,
     playlistExpanded: Boolean,
@@ -504,6 +513,9 @@ private fun YouTubeVideoDetailFeed(
     ) {
         item(key = "yt-detail-header", contentType = "detail-header") {
             val context = LocalContext.current
+            val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+            val infoCardColor = if (isDark) VideoDetailInfoCardDark else VideoDetailInfoCardLight
+            val followPillShape = RoundedCornerShape(11.dp)
             val descTransition = updateTransition(targetState = descriptionExpanded, label = "desc-expand")
             val chevronRotation by animateFloatAsState(
                 targetValue = if (descriptionExpanded) 180f else 0f,
@@ -511,7 +523,7 @@ private fun YouTubeVideoDetailFeed(
                 label = "desc-chevron",
             )
             Surface(
-                color = MaterialTheme.colorScheme.surface,
+                color = infoCardColor,
                 shape = RoundedCornerShape(
                     topStart = 0.dp,
                     topEnd = 0.dp,
@@ -520,6 +532,7 @@ private fun YouTubeVideoDetailFeed(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(bottom = 2.dp)
                     .onGloballyPositioned { coords ->
                         if (coords.isAttached && !descTransition.currentState && !descTransition.targetState) {
                             onCollapsedHeaderHeightChanged(coords.size.height)
@@ -529,7 +542,7 @@ private fun YouTubeVideoDetailFeed(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, top = 10.dp, bottom = 14.dp),
+                        .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
                 ) {
                     // 1. 主标题 + 紧凑元信息（B 站风格点击原地展开/收起完整标题与视频简介）
                     Column(
@@ -564,7 +577,6 @@ private fun YouTubeVideoDetailFeed(
                         Spacer(Modifier.height(6.dp))
                         val metaSummary = buildDetailMetaLine(
                             creatorName = displayCreatorName,
-                            likeCount = displayLikeCount,
                             viewCount = displayViewCount,
                             publishedAtEpochSeconds = displayPublishedAt,
                         )
@@ -632,12 +644,12 @@ private fun YouTubeVideoDetailFeed(
                         }
                     }
 
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(15.4.dp))
 
-                    // 2. YouTube 风格单行互动栏：左侧 UP 头像 + 关注胶囊，右侧紧凑点赞 / 收藏
+                    // 2. YouTube 风格单行互动栏：左侧 UP 头像 + 底缘对齐柔和浅色关注胶囊，右侧紧凑点赞 / 收藏
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
+                        verticalAlignment = Alignment.Bottom,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         val canOpenAuthor = displayCreatorId > 0L && displayCreatorId != blockedAuthorMid
@@ -656,37 +668,78 @@ private fun YouTubeVideoDetailFeed(
                         )
 
                         if (displayCreatorId > 0L) {
+                            val followTextStyle = MaterialTheme.typography.labelMedium
                             if (state.isFollowed) {
                                 OutlinedButton(
                                     onClick = onToggleFollow,
                                     enabled = !state.followLoading,
+                                    shape = followPillShape,
+                                    border = BorderStroke(0.75.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.8f)),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    ),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(32.dp),
+                                    modifier = Modifier.height(30.dp),
                                 ) {
                                     if (state.followLoading) {
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(13.dp),
                                             strokeWidth = 2.dp,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                                         )
                                     } else {
-                                        Text("已关注", style = MaterialTheme.typography.labelMedium)
+                                        Text(
+                                            text = "已关注",
+                                            style = followTextStyle.copy(
+                                                fontSize = 13.8.sp,
+                                                lineHeight = 16.sp,
+                                            ),
+                                        )
                                     }
                                 }
                             } else {
+                                val followContainer = if (isDark) FollowPillContainerDark else FollowPillContainerLight
+                                val followContent = if (isDark) FollowPillContentDark else FollowPillContentLight
                                 Button(
                                     onClick = onToggleFollow,
                                     enabled = !state.followLoading,
+                                    shape = followPillShape,
+                                    colors = ButtonDefaults.buttonColors(
+                                        containerColor = followContainer,
+                                        contentColor = followContent,
+                                    ),
                                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(32.dp),
+                                    modifier = Modifier.height(30.dp),
                                 ) {
                                     if (state.followLoading) {
                                         CircularProgressIndicator(
                                             modifier = Modifier.size(13.dp),
                                             strokeWidth = 2.dp,
-                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            color = followContent,
                                         )
                                     } else {
-                                        Text("+ 关注", style = MaterialTheme.typography.labelMedium)
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                                        ) {
+                                            Text(
+                                                text = "+",
+                                                style = followTextStyle.copy(
+                                                    fontSize = 15.sp,
+                                                    lineHeight = 15.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                ),
+                                            )
+                                            Text(
+                                                text = "关注",
+                                                style = followTextStyle.copy(
+                                                    fontSize = 13.8.sp,
+                                                    lineHeight = 16.sp,
+                                                    fontWeight = FontWeight.Medium,
+                                                ),
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -859,27 +912,28 @@ private fun CompactDetailActionPill(
     }
 }
 
-private fun buildDetailMetaLine(
+internal fun buildDetailMetaLine(
     creatorName: String,
-    likeCount: Long,
     viewCount: Long,
     publishedAtEpochSeconds: Long,
 ): String = buildList {
     if (creatorName.isNotBlank()) add("@$creatorName")
-    if (likeCount > 0L) add("${formatViewCount(likeCount)}人赞过")
     if (viewCount > 0L) add("${formatViewCount(viewCount)}次观看")
     if (publishedAtEpochSeconds > 0L) add(relativePublishedTime(publishedAtEpochSeconds))
-}.joinToString(" · ")
+}.joinToString("  ")
 
 /** 视频详情未带预填数据时的首屏骨架。 */
 @Composable
 private fun VideoDetailLoadingSkeleton(modifier: Modifier = Modifier) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val infoCardColor = if (isDark) VideoDetailInfoCardDark else VideoDetailInfoCardLight
+    val relatedCardColor = if (isDark) VideoRelatedCardTitleBarDark else VideoRelatedCardTitleBarLight
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Surface(
-            color = MaterialTheme.colorScheme.surface,
+            color = infoCardColor,
             shape = RoundedCornerShape(
                 topStart = 0.dp,
                 topEnd = 0.dp,
@@ -907,12 +961,12 @@ private fun VideoDetailLoadingSkeleton(modifier: Modifier = Modifier) {
                     modifier = Modifier.fillMaxWidth(0.55f).height(12.dp),
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().padding(top = 5.4.dp),
+                    verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     SmdafShimmerBox(shape = CircleShape, modifier = Modifier.size(34.dp))
-                    SmdafShimmerBox(shape = CircleShape, modifier = Modifier.width(68.dp).height(30.dp))
+                    SmdafShimmerBox(shape = RoundedCornerShape(11.dp), modifier = Modifier.width(68.dp).height(30.dp))
                     Spacer(Modifier.weight(1f))
                     SmdafShimmerBox(shape = CircleShape, modifier = Modifier.width(56.dp).height(30.dp))
                     SmdafShimmerBox(shape = CircleShape, modifier = Modifier.width(56.dp).height(30.dp))
@@ -920,7 +974,7 @@ private fun VideoDetailLoadingSkeleton(modifier: Modifier = Modifier) {
             }
         }
         repeat(2) {
-            YouTubeVideoCardSkeleton()
+            YouTubeVideoCardSkeleton(containerColor = relatedCardColor)
         }
     }
 }

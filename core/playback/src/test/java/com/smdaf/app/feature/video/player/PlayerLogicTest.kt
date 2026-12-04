@@ -36,6 +36,33 @@ class PlayerLogicTest {
     }
 
     @Test
+    fun `seekbar tap maps coordinates directly and relative drag shifts proportionally from current progress`() {
+        // 轨道总宽 220px，两侧各留 10px（有效轨道 200px）
+        assertEquals(0L, seekBarTapPositionMs(tapX = 0f, widthPx = 220f, thumbRadiusPx = 10f, durationMs = 100_000L))
+        assertEquals(0L, seekBarTapPositionMs(tapX = 10f, widthPx = 220f, thumbRadiusPx = 10f, durationMs = 100_000L))
+        assertEquals(50_000L, seekBarTapPositionMs(tapX = 110f, widthPx = 220f, thumbRadiusPx = 10f, durationMs = 100_000L))
+        assertEquals(100_000L, seekBarTapPositionMs(tapX = 210f, widthPx = 220f, thumbRadiusPx = 10f, durationMs = 100_000L))
+        assertEquals(100_000L, seekBarTapPositionMs(tapX = 250f, widthPx = 220f, thumbRadiusPx = 10f, durationMs = 100_000L))
+        assertEquals(0L, seekBarTapPositionMs(tapX = 110f, widthPx = 220f, thumbRadiusPx = 10f, durationMs = 0L))
+
+        // 从当前进度 0.20 开始向右拖动 50px（占 200px 轨道的 0.25）-> 等量移动至 0.45
+        assertEquals(0.45f, seekBarRelativeDragFraction(0.20f, deltaX = 50f, trackWidthPx = 200f), 0.0001f)
+        // 向左拖动 60px -> 钳位至 0f，再向右拖动 20px 立刻响应为 0.10f
+        val clampedStart = seekBarRelativeDragFraction(0.20f, deltaX = -60f, trackWidthPx = 200f)
+        assertEquals(0f, clampedStart, 0.0001f)
+        assertEquals(0.10f, seekBarRelativeDragFraction(clampedStart, deltaX = 20f, trackWidthPx = 200f), 0.0001f)
+        // 超过末端钳位至 1f
+        assertEquals(1f, seekBarRelativeDragFraction(0.90f, deltaX = 40f, trackWidthPx = 200f), 0.0001f)
+    }
+
+    @Test
+    fun `seek pill top alignment uses quarter height normally and sixteenth in portrait fullscreen`() {
+        assertEquals(0.25f, seekPillTopFraction(fullscreen = false, fullscreenPortrait = false), 0.0001f)
+        assertEquals(0.25f, seekPillTopFraction(fullscreen = true, fullscreenPortrait = false), 0.0001f)
+        assertEquals(1f / 16f, seekPillTopFraction(fullscreen = true, fullscreenPortrait = true), 0.0001f)
+    }
+
+    @Test
     fun `timeout hides playing controls and preserves paused or scrubbing controls`() {
         val controls = PlayerControlsState()
 

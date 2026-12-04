@@ -1,5 +1,6 @@
 package com.smdaf.app.ui.components
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.EnterTransition
@@ -168,6 +169,12 @@ fun SmdafNavHost(
                     CompositionLocalProvider(
                         LocalIsTopRoute provides (latestIsParentTop && isTopLayer),
                     ) {
+                        if (navKey.depth > 1) {
+                            // 统一以非预测性 BackHandler 承接返回，避免侧滑返回到一半可拉回的预测性交互动画
+                            BackHandler(enabled = latestIsParentTop && isTopLayer) {
+                                latestPop()
+                            }
+                        }
                         renderEntry(entry)
                     }
                 }
@@ -182,7 +189,7 @@ fun SmdafNavHost(
                 modifier = Modifier.fillMaxSize(),
                 transitionSpec = { pageTransform(false, motion) },
                 popTransitionSpec = { pageTransform(true, motion) },
-                predictivePopTransitionSpec = { _ -> pageTransform(true, motion) },
+                predictivePopTransitionSpec = { _ -> EnterTransition.None togetherWith ExitTransition.None },
             )
         }
     }
