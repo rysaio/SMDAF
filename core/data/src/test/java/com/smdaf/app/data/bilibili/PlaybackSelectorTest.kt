@@ -3,6 +3,10 @@
  */
 package com.smdaf.app.data.bilibili
 
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
@@ -483,6 +487,72 @@ class PlaybackSelectorTest {
         now += 181_000L
         resolver.resolve("BV1CACHE", 12345L)
         assertEquals(3, apiCalls)
+    }
+
+    @Test
+    fun `playback resolver deduplicates concurrent detail and stream fetches via single-flight cache`() = runTest {
+        var now = 1_700_000_000_000L
+        val detailCalls = AtomicInteger(0)
+        val playUrlCalls = AtomicInteger(0)
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val url = chain.request().url.toString()
+                Thread.sleep(60)
+                val body = when {
+                    url.contains("/x/web-interface/view/detail") -> {
+                        val n = detailCalls.incrementAndGet()
+                        """{"code":0,"data":{"View":{"bvid":"BV1SF","aid":99,"cid":777,"title":"单飞测试-$n","desc":"简介","pic":"https://example.invalid/cover.jpg","duration":120,"pubdate":1700000000,"owner":{"mid":42,"name":"UP主","face":"https://example.invalid/face.jpg"},"stat":{"view":100,"like":10,"favorite":5,"reply":2}}}}"""
+                    }
+                    url.contains("/x/web-interface/view") -> {
+                        val n = detailCalls.incrementAndGet()
+                        """{"code":0,"data":{"bvid":"BV1SF","aid":99,"cid":777,"title":"单飞测试-$n","desc":"简介","pic":"https://example.invalid/cover.jpg","duration":120,"pubdate":1700000000,"owner":{"mid":42,"name":"UP主","face":"https://example.invalid/face.jpg"},"stat":{"view":100,"like":10,"favorite":5,"reply":2}}}"""
+                    }
+                    url.contains("/x/player/wbi/playurl") || url.contains("/x/player/playurl") -> {
+                        val n = playUrlCalls.incrementAndGet()
+                        val deadline = (now / 1_000L) + 600L
+                        """{"code":0,"data":{"timelength":60000,"dash":{"duration":60,"video":[{"id":80,"baseUrl":"https://upos-sz-mirrorcos.bilivideo.com/v$n.m4s?deadline=$deadline","backupUrl":[],"bandwidth":3000000,"width":1920,"height":1080,"frameRate":"30","codecs":"avc1.640028","SegmentBase":{"Initialization":"0-999","indexRange":"1000-2999"}}],"audio":[{"id":30280,"baseUrl":"https://upos-sz-mirrorcos.bilivideo.com/a$n.m4s?deadline=$deadline","backupUrl":[],"bandwidth":192000,"codecs":"mp4a.40.2","SegmentBase":{"Initialization":"0-500","indexRange":"501-1200"}}]}}}"""
+                    }
+                    else -> """{"code":0,"data":{"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}"""
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val api = BilibiliApi(client, Json { ignoreUnknownKeys = true })
+        val resolver = PlaybackResolver(api = api, nowMs = { now })
+
+        // 模拟 DeferredBilibiliMediaSource 与 VideoViewModel 并发请求同一视频详情和播放流：仅发 1 次网络请求
+        val (d1, d2) = coroutineScope {
+            val a = async(Dispatchers.IO) { resolver.resolveDetail("BV1SF") }
+            val b = async(Dispatchers.IO) { resolver.resolveDetail("BV1SF") }
+            a.await() to b.await()
+        }
+        assertEquals(1, detailCalls.get())
+        assertEquals(d1, d2)
+        // 二次读取命中缓存
+        assertEquals(d1, resolver.resolveDetail("BV1SF"))
+        assertEquals(1, detailCalls.get())
+
+        val (s1, s2) = coroutineScope {
+            val a = async(Dispatchers.IO) { resolver.resolve("BV1SF", 777L) }
+            val b = async(Dispatchers.IO) { resolver.resolve("BV1SF", 777L) }
+            a.await() to b.await()
+        }
+        assertEquals(1, playUrlCalls.get())
+        assertEquals(s1, s2)
+
+        // 清空会话与解析器缓存后重新请求
+        api.clearSessionHints()
+        resolver.clearCache()
+        resolver.resolveDetail("BV1SF")
+        assertEquals(2, detailCalls.get())
+        resolver.resolve("BV1SF", 777L)
+        assertEquals(2, playUrlCalls.get())
     }
 
     private fun select(raw: String): PlaybackSource =

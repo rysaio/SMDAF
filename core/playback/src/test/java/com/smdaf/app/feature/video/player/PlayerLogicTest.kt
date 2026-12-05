@@ -191,6 +191,105 @@ class PlayerLogicTest {
     }
 
     @Test
+    fun `foreground playlist transition keeps controls responsive guards same-item seek and self-heals first frame`() {
+        // 单集列表循环按系统下一集重播同一条目时，不视为新视频切换以免清空首帧与流状态
+        assertTrue(isSameMediaItemSeek("BV1A", "BV1A", Player.MEDIA_ITEM_TRANSITION_REASON_SEEK))
+        assertFalse(isSameMediaItemSeek("BV1A", "BV1B", Player.MEDIA_ITEM_TRANSITION_REASON_SEEK))
+        assertFalse(isSameMediaItemSeek("BV1A", "BV1A", Player.MEDIA_ITEM_TRANSITION_REASON_AUTO))
+        assertFalse(isSameMediaItemSeek("", "BV1A", Player.MEDIA_ITEM_TRANSITION_REASON_SEEK))
+
+        // 冷启动未出首帧时不提前暴露控件；但原生队列切集期间保持控件层存活（含内置加载指示与手势），不卡死在无响应封面层
+        assertFalse(
+            shouldShowPlayerControls(
+                displayPlayer = true,
+                hasRenderedFirstFrame = false,
+                hasSource = true,
+                isTransitioningMediaItem = false,
+                playWhenReady = true,
+            ),
+        )
+        assertTrue(
+            shouldShowPlayerControls(
+                displayPlayer = true,
+                hasRenderedFirstFrame = true,
+                hasSource = true,
+                isTransitioningMediaItem = false,
+                playWhenReady = true,
+            ),
+        )
+        assertTrue(
+            shouldShowPlayerControls(
+                displayPlayer = true,
+                hasRenderedFirstFrame = false,
+                hasSource = false,
+                isTransitioningMediaItem = true,
+                playWhenReady = true,
+            ),
+        )
+        assertFalse(
+            shouldShowPlayerControls(
+                displayPlayer = false,
+                hasRenderedFirstFrame = false,
+                hasSource = true,
+                isTransitioningMediaItem = true,
+                playWhenReady = true,
+            ),
+        )
+
+        // 首帧回调偶发丢失时，一旦播放器进入 READY 且有有效视频尺寸并推进超过 250ms 即自愈，防止页面永久停在黑幕封面层
+        assertFalse(
+            shouldSelfHealRenderedFirstFrame(
+                hasRenderedFirstFrame = true,
+                playbackState = Player.STATE_READY,
+                isPlaying = true,
+                videoWidth = 1920,
+                videoHeight = 1080,
+                currentPositionMs = 500L,
+            ),
+        )
+        assertFalse(
+            shouldSelfHealRenderedFirstFrame(
+                hasRenderedFirstFrame = false,
+                playbackState = Player.STATE_BUFFERING,
+                isPlaying = false,
+                videoWidth = 1920,
+                videoHeight = 1080,
+                currentPositionMs = 500L,
+            ),
+        )
+        assertFalse(
+            shouldSelfHealRenderedFirstFrame(
+                hasRenderedFirstFrame = false,
+                playbackState = Player.STATE_READY,
+                isPlaying = true,
+                videoWidth = 1920,
+                videoHeight = 1080,
+                currentPositionMs = 100L,
+            ),
+        )
+        assertFalse(
+            shouldSelfHealRenderedFirstFrame(
+                hasRenderedFirstFrame = false,
+                playbackState = Player.STATE_READY,
+                isPlaying = true,
+                videoWidth = 0,
+                videoHeight = 0,
+                currentPositionMs = 500L,
+            ),
+        )
+        assertTrue(
+            shouldSelfHealRenderedFirstFrame(
+                hasRenderedFirstFrame = false,
+                playbackState = Player.STATE_READY,
+                isPlaying = true,
+                videoWidth = 1920,
+                videoHeight = 1080,
+                currentPositionMs = 300L,
+            ),
+        )
+    }
+
+    @Test
     fun `volume equalizer normalizes loudness across videos while preserving intra-video dynamics`() {
         val processor = VolumeEqualizerAudioProcessor()
         processor.configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))

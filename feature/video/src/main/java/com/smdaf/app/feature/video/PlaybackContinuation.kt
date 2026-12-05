@@ -92,6 +92,23 @@ fun canSkipToNextInPlaybackQueue(
 }
 
 /**
+ * 判定 Media3 原生播放列表切集（系统弹窗下一集/上一集、后台或前台自动续播）时，是否应同步替换当前栈顶视频详情页：
+ * - 当前栈顶必须是另一个视频详情页（`bvid != nextBvid`）；
+ * - 若开启「进入新视频保持小窗」且存在属于其他视频的活跃悬浮小窗，则不劫持当前未播放的新视频详情页。
+ */
+fun shouldReplaceVideoRouteOnQueueTransition(
+    currentRoute: AppRoute?,
+    pinnedMiniBvid: String?,
+    nextBvid: String,
+): Boolean {
+    if (nextBvid.isBlank()) return false
+    val videoRoute = currentRoute as? AppRoute.Video ?: return false
+    if (videoRoute.bvid == nextBvid) return false
+    val blockedByOtherMini = pinnedMiniBvid != null && pinnedMiniBvid != videoRoute.bvid
+    return !blockedByOtherMini
+}
+
+/**
  * 供系统媒体弹窗/锁屏/线控「播放下一个」接口调用的播放队列切集逻辑：
  * - 严格按当前播放队列顺序推进（开启列表循环时末集回绕队首）；
  * - 无论前台详情页、前台小窗或后台播放，均切至下一视频并立即起播，同时保持视频详情路由同步。

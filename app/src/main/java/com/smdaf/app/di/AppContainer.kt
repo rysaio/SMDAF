@@ -25,6 +25,7 @@ import com.smdaf.app.data.recommend.RecommendationRepository
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.feature.video.continuePlaybackQueue
+import com.smdaf.app.feature.video.shouldReplaceVideoRouteOnQueueTransition
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.feature.video.player.playerTime
@@ -62,7 +63,11 @@ class AppContainer(context: Context) {
         legacyMigrator = LegacyLibraryMigrator(context, json),
     )
     val secrets = SecretVault(context)
-    internal data class PlaybackAdvance(val endedBvid: String, val item: PlaylistItem, val autoPlay: Boolean)
+    internal data class PlaybackAdvance(
+        val item: PlaylistItem,
+        val autoPlay: Boolean,
+        val expectedCurrentBvid: String? = null,
+    )
 
     private val playbackAdvance = Channel<PlaybackAdvance>(Channel.UNLIMITED)
     internal val playbackAdvances = playbackAdvance.receiveAsFlow()
@@ -109,7 +114,7 @@ class AppContainer(context: Context) {
     val activePlayback = ActivePlaybackHost(
         context, playbackRuntime, playbackProgressDao, playbackScope,
         loadMiniMedia = { bvid, refresh ->
-            val detail = bilibiliApi.videoDetail(bvid)
+            val detail = playbackResolver.resolveDetail(bvid, forceRefresh = refresh)
             val source = playbackResolver.resolve(detail.bvid, detail.cid, forceRefresh = refresh)
             if (!refresh) playbackScope.launch {
                 runCatching { library.record(detail.toLibraryVideo(System.currentTimeMillis())) }
@@ -200,7 +205,11 @@ class AppContainer(context: Context) {
             latestSettings.autoPlayOnOpen
     }
 
-    private fun onQueueItemTransition(previousBvid: String, nextBvid: String, autoPlay: Boolean) {
+    private fun onQueueItemTransition(
+        @Suppress("UNUSED_PARAMETER") previousBvid: String,
+        nextBvid: String,
+        autoPlay: Boolean,
+    ) {
         val jumped = playbackQueue.jumpTo(nextBvid)
         val snap = activePlayback.snapshot.value
         val item = jumped ?: PlaylistItem(
@@ -211,12 +220,13 @@ class AppContainer(context: Context) {
             coverUrl = snap.coverUrl,
             publishedAtEpochSeconds = snap.publishedAtEpochSeconds,
         )
-        val route = playbackRoute
-        if (route is AppRoute.Video &&
-            (previousBvid.isBlank() || route.bvid == previousBvid) &&
-            route.bvid != nextBvid
+        if (shouldReplaceVideoRouteOnQueueTransition(
+                currentRoute = playbackRoute,
+                pinnedMiniBvid = activePlayback.pinnedMiniBvid.value,
+                nextBvid = nextBvid,
+            )
         ) {
-            playbackAdvance.trySend(PlaybackAdvance(route.bvid, item, autoPlay))
+            playbackAdvance.trySend(PlaybackAdvance(item = item, autoPlay = autoPlay, expectedCurrentBvid = null))
         }
     }
 
@@ -229,7 +239,9 @@ class AppContainer(context: Context) {
                 settings = preferences,
                 queue = playbackQueue,
                 route = playbackRoute,
-                openDetailItem = { item, autoPlay -> playbackAdvance.trySend(PlaybackAdvance(bvid, item, autoPlay)) },
+                openDetailItem = { item, autoPlay ->
+                    playbackAdvance.trySend(PlaybackAdvance(item = item, autoPlay = autoPlay, expectedCurrentBvid = bvid))
+                },
                 openMiniItem = activePlayback::openMiniItem,
                 inBackground = activePlayback.isInBackground,
                 replayCurrent = { activePlayback.replayCurrent(bvid) },

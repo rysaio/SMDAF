@@ -565,4 +565,24 @@ class PlaybackContinuationTest {
         assertEquals("A", wrapped?.bvid)
         assertEquals(listOf("C" to true, "A" to true), miniCalls)
     }
+
+    @Test
+    fun `queue transition route sync replaces active video even on rapid multi-skip while respecting pinned other mini`() {
+        val videoA = AppRoute.Video(bvid = "A", visit = 1)
+        val videoX = AppRoute.Video(bvid = "X", visit = 2)
+
+        // 前台停留在视频详情页 A：单次切到 B 或快速连切跳过中间集直接到 C 均同步替换详情路由
+        assertTrue(shouldReplaceVideoRouteOnQueueTransition(videoA, pinnedMiniBvid = null, nextBvid = "B"))
+        assertTrue(shouldReplaceVideoRouteOnQueueTransition(videoA, pinnedMiniBvid = null, nextBvid = "C"))
+        assertTrue(shouldReplaceVideoRouteOnQueueTransition(videoA, pinnedMiniBvid = "A", nextBvid = "B"))
+
+        // 同集或非视频页或空白 bvid 不替换
+        assertFalse(shouldReplaceVideoRouteOnQueueTransition(videoA, pinnedMiniBvid = null, nextBvid = "A"))
+        assertFalse(shouldReplaceVideoRouteOnQueueTransition(videoA, pinnedMiniBvid = null, nextBvid = ""))
+        assertFalse(shouldReplaceVideoRouteOnQueueTransition(AppRoute.Following, pinnedMiniBvid = null, nextBvid = "B"))
+        assertFalse(shouldReplaceVideoRouteOnQueueTransition(null, pinnedMiniBvid = null, nextBvid = "B"))
+
+        // 开启「进入新视频保持小窗」时，若当前小窗属于 A 而用户停留在未播的新视频页 X，切小窗集不劫持 X
+        assertFalse(shouldReplaceVideoRouteOnQueueTransition(videoX, pinnedMiniBvid = "A", nextBvid = "B"))
+    }
 }

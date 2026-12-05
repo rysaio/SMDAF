@@ -264,9 +264,10 @@ fun NativeVideoPlayer(
         PlayerAspectMode.RATIO_4_3,
         PlayerAspectMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
     }
+    val effectiveSource = source ?: activePlayback?.currentSourceFor(videoBvid)
     val ownsSource = activePlayback?.ownsSource(videoBvid) ?: (loadedLocalVideo == resetPositionKey)
     val displayPlayer = playRequested && ownsSource && ownsDisplay && !blockedByMiniPlayer && revealReady
-    val hasError = (ownsSource && session.failure != null) || (source == null && !isLoading && !fallbackMessage.isNullOrBlank())
+    val hasError = (ownsSource && session.failure != null) || (effectiveSource == null && !isLoading && !fallbackMessage.isNullOrBlank())
     val startPlayback: () -> Unit = {
         if (blockedByMiniPlayer) {
             onRequestManualTakeover()
@@ -390,24 +391,30 @@ fun NativeVideoPlayer(
                     .background(Color.Black),
             )
         }
-        val showVideoLive = displayPlayer && session.hasRenderedFirstFrame
-        val fallbackQualityLabel = when (source) {
+        val showVideoControls = shouldShowPlayerControls(
+            displayPlayer = displayPlayer,
+            hasRenderedFirstFrame = session.hasRenderedFirstFrame,
+            hasSource = effectiveSource != null,
+            isTransitioningMediaItem = session.isTransitioningMediaItem,
+            playWhenReady = player.playWhenReady,
+        )
+        val fallbackQualityLabel = when (effectiveSource) {
             is PlaybackSource.Dash -> "自动"
-            is PlaybackSource.Progressive -> source.qualityLabel
+            is PlaybackSource.Progressive -> effectiveSource.qualityLabel
             null -> "自动"
         }
 
         if (interactive && revealReady) {
             when {
                 hasError -> PlayerErrorOverlay(
-                    message = if (source == null) fallbackMessage else session.failure,
+                    message = if (effectiveSource == null) fallbackMessage else session.failure,
                     onBack = onBack,
                     onRetry = onRetry,
                     fullscreen = fullscreen,
                     minimizeOnBack = minimizeOnBack,
                     modifier = Modifier.fillMaxSize().then(safeControls),
                 )
-                showVideoLive && source != null -> PlayerControls(
+                showVideoControls -> PlayerControls(
                     player = player,
                     fullscreen = fullscreen,
                     fullscreenPortrait = fullscreenPortrait,

@@ -1,6 +1,7 @@
 package com.smdaf.app.feature.video.player
 
 import android.content.Context
+import android.os.Handler
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -27,9 +28,43 @@ import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.domain.PlaylistItem
 
 internal const val LONG_PRESS_BOOST_SPEED = 2f
+internal const val FIRST_FRAME_HEAL_POSITION_MS = 250L
 
 internal fun resolveLongPressPlaybackSpeed(baseSpeed: Float, boosting: Boolean): Float =
     if (boosting) LONG_PRESS_BOOST_SPEED else baseSpeed.coerceIn(0.25f, 3f)
+
+internal fun isSameMediaItemSeek(
+    currentMediaId: String,
+    nextMediaId: String,
+    reason: Int,
+): Boolean = nextMediaId.isNotBlank() &&
+    nextMediaId == currentMediaId &&
+    reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
+
+internal fun shouldShowPlayerControls(
+    displayPlayer: Boolean,
+    hasRenderedFirstFrame: Boolean,
+    hasSource: Boolean,
+    isTransitioningMediaItem: Boolean,
+    playWhenReady: Boolean,
+): Boolean = displayPlayer && (
+    (hasRenderedFirstFrame && hasSource) ||
+        (isTransitioningMediaItem && (hasSource || playWhenReady))
+    )
+
+internal fun shouldSelfHealRenderedFirstFrame(
+    hasRenderedFirstFrame: Boolean,
+    playbackState: Int,
+    isPlaying: Boolean,
+    videoWidth: Int,
+    videoHeight: Int,
+    currentPositionMs: Long,
+): Boolean = !hasRenderedFirstFrame &&
+    playbackState == Player.STATE_READY &&
+    isPlaying &&
+    videoWidth > 0 &&
+    videoHeight > 0 &&
+    currentPositionMs >= FIRST_FRAME_HEAL_POSITION_MS
 
 internal fun playOnSourceLoad(sameVideo: Boolean, playWhenReady: Boolean, autoPlay: Boolean): Boolean =
     if (sameVideo) playWhenReady else autoPlay
@@ -171,6 +206,8 @@ internal class PlaybackSession(
         private set
     var hasRenderedFirstFrame by mutableStateOf(false)
         private set
+    var isTransitioningMediaItem by mutableStateOf(false)
+        private set
     var hasStartedPlayback by mutableStateOf(false)
         private set
     var allowBackgroundPlayback: Boolean = false
@@ -179,6 +216,8 @@ internal class PlaybackSession(
     var onPlaybackEnded: (() -> Unit)? = null
     var onMediaItemTransitioned: ((mediaId: String, reason: Int) -> Unit)? = null
 
+    private val appHandler = Handler(player.applicationLooper)
+    private var pendingTransitionToken: Long = 0L
     private var defaultPlaybackSpeed: Float = 1f
     private var preferredPlaybackSpeed: Float = 1f
     private var source: PlaybackSource? = null
@@ -221,7 +260,9 @@ internal class PlaybackSession(
         media = builtMedia
         excludedCodecs.clear()
         failure = null
+        pendingTransitionToken += 1
         hasRenderedFirstFrame = false
+        isTransitioningMediaItem = false
         hasStartedPlayback = hasStartedPlayback || autoPlay
         endedNotified = false
         if (player.playlistMetadata != MediaMetadata.EMPTY) {
@@ -259,14 +300,20 @@ internal class PlaybackSession(
             player.currentMediaItemIndex.takeIf { it in 0 until count }
         } ?: return
         val existing = player.getMediaItemAt(targetIndex)
+        val merged = mergeMediaMetadataPreferIncoming(existing.mediaMetadata, metadata)
         if (targetIndex == player.currentMediaItemIndex) {
-            currentMetadata = metadata
+            currentMetadata = merged
         }
-        if (existing.mediaMetadata != metadata) {
-            player.replaceMediaItem(
-                targetIndex,
-                existing.buildUpon().setMediaMetadata(metadata).build(),
-            )
+        if (existing.mediaMetadata != merged) {
+            isInternalPlaylistMutation = true
+            try {
+                player.replaceMediaItem(
+                    targetIndex,
+                    existing.buildUpon().setMediaMetadata(merged).build(),
+                )
+            } finally {
+                isInternalPlaylistMutation = false
+            }
         }
     }
 
@@ -306,19 +353,25 @@ internal class PlaybackSession(
 
         val updatedCount = player.mediaItemCount
         if (updatedCount == items.size) {
-            for (i in items.indices) {
-                val existing = player.getMediaItemAt(i)
-                if (existing.mediaId != items[i].bvid) continue
-                val merged = mergeMediaMetadata(existing.mediaMetadata, items[i].toMediaMetadata())
-                if (merged != existing.mediaMetadata) {
-                    player.replaceMediaItem(i, existing.buildUpon().setMediaMetadata(merged).build())
+            isInternalPlaylistMutation = true
+            try {
+                for (i in items.indices) {
+                    val existing = player.getMediaItemAt(i)
+                    if (existing.mediaId != items[i].bvid) continue
+                    val merged = mergeMediaMetadata(existing.mediaMetadata, items[i].toMediaMetadata())
+                    if (merged != existing.mediaMetadata) {
+                        player.replaceMediaItem(i, existing.buildUpon().setMediaMetadata(merged).build())
+                    }
                 }
+            } finally {
+                isInternalPlaylistMutation = false
             }
         }
     }
 
     override fun onRenderedFirstFrame() {
         hasRenderedFirstFrame = true
+        isTransitioningMediaItem = false
         expiredRefreshAttempted = false
     }
 
@@ -334,8 +387,14 @@ internal class PlaybackSession(
             return
         }
         val nextId = mediaItem?.mediaId.orEmpty()
-        setLongPressBoost(false)
-        selectPlaybackSpeed(defaultPlaybackSpeed)
+        if (isSameMediaItemSeek(currentMediaId, nextId, reason)) {
+            endedNotified = false
+            return
+        }
+        // 在 ExoPlayer 监听分发期间只更新纯状态，禁止同步重入 player.setPlaybackSpeed / replaceMediaItem / pause
+        isLongPressBoosting = false
+        preferredPlaybackSpeed = defaultPlaybackSpeed
+        playbackSpeed = defaultPlaybackSpeed
         resumeOnStart = false
         expiredRefreshAttempted = false
         endedNotified = false
@@ -345,13 +404,21 @@ internal class PlaybackSession(
         preferredQuality = null
         currentQualityLabel = null
         hasRenderedFirstFrame = false
+        isTransitioningMediaItem = true
         hasStartedPlayback = player.playWhenReady
         source = null
         media = null
         currentMediaId = nextId
         currentMetadata = mediaItem?.mediaMetadata ?: MediaMetadata.EMPTY
         volumeEqualizer.resetForNewVideo()
-        onMediaItemTransitioned?.invoke(nextId, reason)
+        val token = ++pendingTransitionToken
+        appHandler.post {
+            if (token != pendingTransitionToken || currentMediaId != nextId) return@post
+            if (player.playbackParameters.speed != defaultPlaybackSpeed) {
+                player.setPlaybackSpeed(defaultPlaybackSpeed)
+            }
+            onMediaItemTransitioned?.invoke(nextId, reason)
+        }
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
@@ -365,6 +432,19 @@ internal class PlaybackSession(
         if (!isLongPressBoosting && speed != playbackSpeed) {
             preferredPlaybackSpeed = speed
             playbackSpeed = speed
+        }
+        val videoSize = this.player.videoSize
+        if (shouldSelfHealRenderedFirstFrame(
+                hasRenderedFirstFrame = hasRenderedFirstFrame,
+                playbackState = this.player.playbackState,
+                isPlaying = this.player.isPlaying,
+                videoWidth = videoSize.width,
+                videoHeight = videoSize.height,
+                currentPositionMs = this.player.currentPosition,
+            )
+        ) {
+            hasRenderedFirstFrame = true
+            isTransitioningMediaItem = false
         }
     }
 
@@ -578,7 +658,9 @@ internal class PlaybackSession(
             qualities = emptyList()
             preferredQuality = null
             currentQualityLabel = null
+            pendingTransitionToken += 1
             hasRenderedFirstFrame = false
+            isTransitioningMediaItem = false
             hasStartedPlayback = false
             volumeEqualizer.resetForNewVideo()
             player.stop()
@@ -590,6 +672,8 @@ internal class PlaybackSession(
     }
 
     fun release() {
+        pendingTransitionToken += 1
+        appHandler.removeCallbacksAndMessages(null)
         player.removeListener(this)
         player.release()
     }
@@ -608,6 +692,13 @@ private fun mergeMediaMetadata(existing: MediaMetadata, incoming: MediaMetadata)
         if (existing.title.isNullOrBlank() && !incoming.title.isNullOrBlank()) setTitle(incoming.title)
         if (existing.artist.isNullOrBlank() && !incoming.artist.isNullOrBlank()) setArtist(incoming.artist)
         if (existing.artworkUri == null && incoming.artworkUri != null) setArtworkUri(incoming.artworkUri)
+    }.build()
+
+private fun mergeMediaMetadataPreferIncoming(existing: MediaMetadata, incoming: MediaMetadata): MediaMetadata =
+    existing.buildUpon().apply {
+        if (!incoming.title.isNullOrBlank()) setTitle(incoming.title)
+        if (!incoming.artist.isNullOrBlank()) setArtist(incoming.artist)
+        if (incoming.artworkUri != null) setArtworkUri(incoming.artworkUri)
     }.build()
 
 private val PlaybackException.isExpiredMediaUrlError: Boolean

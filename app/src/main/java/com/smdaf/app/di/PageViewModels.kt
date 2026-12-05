@@ -123,7 +123,7 @@ internal class PageViewModels(private val container: AppContainer) {
 
     fun video(bvid: String) = VideoViewModel(
         bvid = bvid,
-        loadVideoDetail = container.bilibiliApi::videoDetail,
+        loadVideoDetail = container.playbackResolver::resolveDetail,
         loadPlayback = { detail ->
             container.playbackResolver.resolve(detail.bvid, detail.cid)
         },

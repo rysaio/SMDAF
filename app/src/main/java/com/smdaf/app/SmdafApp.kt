@@ -58,6 +58,7 @@ import com.smdaf.app.feature.video.VideoExit
 import com.smdaf.app.feature.video.player.FloatingMiniPlayerOverlay
 import com.smdaf.app.feature.video.popWithVideoFrame
 import com.smdaf.app.feature.video.shouldKeepMiniPlayerOnExit
+import com.smdaf.app.feature.video.shouldReplaceVideoRouteOnQueueTransition
 import com.smdaf.app.navigation.AppNavigator
 import com.smdaf.app.navigation.AppRoute
 import com.smdaf.app.navigation.SettingsCategory
@@ -131,6 +132,29 @@ fun SmdafApp(container: AppContainer) {
                 }
                 Lifecycle.Event.ON_START -> {
                     container.activePlayback.foreground()
+                    val activeSnap = container.activePlayback.snapshot.value
+                    if (shouldReplaceVideoRouteOnQueueTransition(
+                            currentRoute = latestCurrent,
+                            pinnedMiniBvid = container.activePlayback.pinnedMiniBvid.value,
+                            nextBvid = activeSnap.bvid,
+                        ) && container.activePlayback.hasPendingRouteSyncFor(activeSnap.bvid) &&
+                        container.activePlayback.ownsSource(activeSnap.bvid)
+                    ) {
+                        navigator.replaceTopVideo(
+                            bvid = activeSnap.bvid,
+                            coverUrl = activeSnap.coverUrl,
+                            autoPlay = activeSnap.playWhenReady,
+                            transitionSeed = VideoTransitionSeed(
+                                title = activeSnap.title,
+                                creatorName = activeSnap.creatorName,
+                                creatorId = activeSnap.creatorId,
+                                creatorAvatar = activeSnap.creatorAvatar,
+                                publishedAtEpochSeconds = activeSnap.publishedAtEpochSeconds,
+                                viewCount = activeSnap.viewCount,
+                                skipExpandAnimation = true,
+                            ),
+                        )
+                    }
                     if (sessionTracker.hadBackgrounded) {
                         sessionTracker.hadBackgrounded = false
                         if (latestCurrent.tab != null) {
@@ -229,6 +253,7 @@ fun SmdafApp(container: AppContainer) {
     }
 
     val openVideoTracked: (String, String) -> Unit = { bvid, coverUrl ->
+        container.activePlayback.clearPendingRouteSync()
         val prevRoute = navigator.current as? AppRoute.Video
         val activeMini = container.activePlayback.pinnedMiniBvid.value
         if (!settingsState.settings.keepMiniPlayerOnNewVideo && activeMini != null && activeMini != bvid) {
@@ -268,6 +293,7 @@ fun SmdafApp(container: AppContainer) {
     }
 
     val selectQueueItem: (PlaylistItem, Boolean) -> Unit = { item, autoPlay ->
+        container.activePlayback.clearPendingRouteSync()
         val picked = container.playbackQueue.jumpTo(item.bvid) ?: item
         navigator.replaceTopVideo(
             bvid = picked.bvid,
@@ -284,6 +310,7 @@ fun SmdafApp(container: AppContainer) {
     }
 
     val openPlaylistWithAutoPlay: (PlaybackPlaylist, Int, Boolean) -> Unit = { playlist, startIndex, autoPlay ->
+        container.activePlayback.clearPendingRouteSync()
         val ordered = playlist.orderedItems()
         val candidate = ordered.getOrNull(startIndex.coerceIn(0, (ordered.size - 1).coerceAtLeast(0)))
         val activeMini = container.activePlayback.pinnedMiniBvid.value

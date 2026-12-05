@@ -106,7 +106,7 @@ internal class DeferredBilibiliMediaSource(
                     onResolved(bvid, detail, source)
                 }
                 playbackHandler.post {
-                    if (released) return@post
+                    if (released || childSource != null) return@post
                     currentMediaItem = currentMediaItem.buildUpon()
                         .setMediaMetadata(fullMetadata)
                         .build()
