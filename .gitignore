@@ -29,6 +29,7 @@ Thumbs.db
 /evidence/
 /docs/delivery/stages/*/evidence/
 .codex/
+.agents
 /.hotswan/
 keystore.properties
 secrets.properties
