@@ -23,14 +23,14 @@ Release 构建强制使用正式签名。密钥文件与 `keystore.properties` �
 
 ### 1. 小阶段开发测试（非发版）
 
-不修改版本号、不打 Tag，执行目标域单测并构建正式签名测试包：
+不修改版本号、不打 Tag，执行目标域单测并构建正式签名、压缩混淆后的测试包（详细规范见 [本地开发测试包构建说明](../docs/delivery/dev-build.md)）：
 
 ```powershell
 .\scripts\test\scope.ps1 -List
 .\scripts\test\scope.ps1 video,settings -Apk
 ```
 
-- `-Apk` 执行 `:app:assembleRelease -PrequireReleaseSigning=true`，构建完成后自动同步至 `artifacts/dev/smdaf-dev.apk` 并打印体积与 SHA-256，供真机直接覆盖安装。
+- `-Apk` 执行 `:app:assembleRelease -PrequireReleaseSigning=true`（启用 R8 压缩混淆、资源压缩与正式签名），构建完成后自动同步至 `artifacts/dev/smdaf-dev.apk` 并打印体积与 SHA-256，供真机直接覆盖安装；**严禁用 `assembleDebug` 替代 `artifacts/dev/smdaf-dev.apk`**。
 
 ### 2. 全量门禁校验
 
