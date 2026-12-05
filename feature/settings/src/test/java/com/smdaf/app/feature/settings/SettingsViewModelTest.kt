@@ -149,13 +149,15 @@ class SettingsViewModelTest {
         advanceUntilIdle()
 
         val saved = viewModel.state.value.settings
-        assertEquals(0.90f, saved.appBrightness, 0.001f)
+        assertEquals(1.00f, saved.appBrightness, 0.001f)
         assertEquals(1.00f, saved.playerPlaybackSpeed, 0.001f)
         assertFalse(saved.autoPlayOnOpen)
         assertFalse(saved.miniPlayerOnExit)
         assertFalse(saved.keepMiniPlayerOnNewVideo)
         assertFalse(saved.playerSingleLoop)
         assertFalse(saved.playerListLoop)
+        assertFalse(saved.preferOfficialUposCdn)
+        assertFalse(saved.enableWebPlayinfoFallback)
 
         viewModel.updateFontScale(2.0f)
         viewModel.updateAppBrightness(0.62f)
@@ -170,6 +172,8 @@ class SettingsViewModelTest {
         viewModel.setPlayerPlaybackSpeed(1.5f)
         viewModel.setPlayerVolume(0.65f)
         viewModel.setVolumeEqualizerEnabled(true)
+        viewModel.setPreferOfficialUposCdn(true)
+        viewModel.setEnableWebPlayinfoFallback(true)
         advanceUntilIdle()
 
         val updated = viewModel.state.value.settings
@@ -186,6 +190,8 @@ class SettingsViewModelTest {
         assertEquals(1.5f, updated.playerPlaybackSpeed, 0.001f)
         assertEquals(0.65f, updated.playerVolume, 0.001f)
         assertTrue(updated.volumeEqualizerEnabled)
+        assertTrue(updated.preferOfficialUposCdn)
+        assertTrue(updated.enableWebPlayinfoFallback)
 
         viewModel.setPlayerSingleLoop(true)
         viewModel.updateAppBrightness(0.05f)
@@ -282,6 +288,14 @@ class SettingsViewModelTest {
 
         override suspend fun setVolumeEqualizerEnabled(enabled: Boolean) {
             this.settings.value = this.settings.value.copy(volumeEqualizerEnabled = enabled)
+        }
+
+        override suspend fun setPreferOfficialUposCdn(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(preferOfficialUposCdn = enabled)
+        }
+
+        override suspend fun setEnableWebPlayinfoFallback(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(enableWebPlayinfoFallback = enabled)
         }
 
         override fun putAiKey(apiKey: String?) {

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -49,7 +50,6 @@ import com.smdaf.app.ui.components.ROOT_BOTTOM_BAR_HEIGHT
 import com.smdaf.app.ui.theme.LocalAppBrightness
 import com.smdaf.app.ui.theme.brightnessDimOverlay
 import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
-import com.smdaf.app.ui.theme.computePlayerDimOverlayAlpha
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -262,7 +262,7 @@ internal fun VideoTransitionHost(
     onExpandSettled: () -> Unit = {},
     onClosingStart: (keepMiniPlayer: Boolean) -> Unit,
     onCloseComplete: (keepMiniPlayer: Boolean) -> Unit,
-    videoCanvas: @Composable (Modifier, Boolean, Boolean) -> Unit,
+    videoCanvas: @Composable (Modifier, Boolean, Boolean, Boolean, Boolean) -> Unit,
     detailContent: @Composable (Modifier) -> Unit,
     contentController: @Composable (VideoOverlayController) -> Unit,
 ) {
@@ -346,8 +346,10 @@ internal fun VideoTransitionHost(
     val veilColor = if (phase == VideoOverlayPhase.EXPANDING) backgroundColor else closeVeilColor
     val appBrightness = LocalAppBrightness.current
     val appDimAlpha = computeAppDimOverlayAlpha(appBrightness)
-    val playerDimAlpha = computePlayerDimOverlayAlpha(appBrightness)
     val revealReady = phase != VideoOverlayPhase.EXPANDING || expandRevealReached || isFromMiniPlayer
+    val isSettledOrFullscreen = fullscreen || phase == VideoOverlayPhase.SETTLED
+    val surfaceRevealReady = isSettledOrFullscreen || isFromMiniPlayer || (phase == VideoOverlayPhase.CLOSING && closingKeepMiniPlayer)
+    val useTextureSurface = !isSettledOrFullscreen && (isFromMiniPlayer || closingKeepMiniPlayer)
     // 仅在跨过触控释放阈值时触发一次重组，避免动画每帧在 Composition 阶段读取 progress.value
     val touchMode by remember(fullscreen, phase, progress) {
         derivedStateOf {
@@ -508,11 +510,15 @@ internal fun VideoTransitionHost(
             }
         }
 
-        // 4. 独立视频画布（全屏与竖屏共用同一槽位，避免切换全屏时重建播放器与中断播放）
-        val canvasContainerModifier = if (fullscreen) {
-            Modifier.fillMaxSize()
-        } else {
-            Modifier
+        // 4. 独立视频画布（全屏与稳态直出 SurfaceView 且零 graphicsLayer 离屏裁切，小窗过渡态无缝移交 TextureView）
+        val statusBarDp = with(density) { statusBarPx.toDp() }
+        val canvasContainerModifier = when {
+            fullscreen -> Modifier.fillMaxSize()
+            phase == VideoOverlayPhase.SETTLED -> Modifier
+                .padding(top = statusBarDp)
+                .width(maxWidth)
+                .height(normalPlayerHeightDp)
+            else -> Modifier
                 .width(maxWidth)
                 .height(normalPlayerHeightDp)
                 .graphicsLayer {
@@ -539,8 +545,14 @@ internal fun VideoTransitionHost(
                     clip = true
                 }
         }
-        Box(modifier = canvasContainerModifier.brightnessDimOverlay(playerDimAlpha)) {
-            videoCanvas(Modifier.fillMaxSize(), !fullscreen && phase == VideoOverlayPhase.CLOSING, fullscreen || revealReady)
+        Box(modifier = canvasContainerModifier.brightnessDimOverlay(appDimAlpha)) {
+            videoCanvas(
+                Modifier.fillMaxSize(),
+                !fullscreen && phase == VideoOverlayPhase.CLOSING,
+                fullscreen || revealReady,
+                surfaceRevealReady,
+                useTextureSurface,
+            )
         }
     }
 }

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import androidx.annotation.OptIn
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.AudioAttributes
@@ -24,7 +25,10 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.MediaSource
+import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
+import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.smdaf.app.data.bilibili.PlaybackSource
+import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlaylistItem
 
 internal const val LONG_PRESS_BOOST_SPEED = 2f
@@ -151,8 +155,38 @@ internal class PlaybackSession(
     private val runtime: PlaybackRuntime? = null,
 ) : Player.Listener {
     private val volumeEqualizer = VolumeEqualizerAudioProcessor()
+    private val deviceCapabilities: VideoDeviceCapabilities =
+        runtime?.deviceCapabilities ?: VideoDeviceCapabilities.detect(context.applicationContext)
+
+    private val trackSelector: DefaultTrackSelector = DefaultTrackSelector(
+        context,
+        AdaptiveTrackSelection.Factory(
+            ADAPTIVE_MIN_DURATION_FOR_QUALITY_INCREASE_MS,
+            ADAPTIVE_MAX_DURATION_FOR_QUALITY_DECREASE_MS,
+            ADAPTIVE_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS,
+            ADAPTIVE_BANDWIDTH_FRACTION,
+        ),
+    ).apply {
+        parameters = buildUponParameters()
+            // 放开码率、分辨率与帧率上限（无视视口像素裁剪），防止 4K/1080P60/未来高码率外站流被自动压低
+            .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+            .setMaxVideoFrameRate(Int.MAX_VALUE)
+            .setMaxVideoBitrate(Int.MAX_VALUE)
+            .setMaxAudioBitrate(Int.MAX_VALUE)
+            .setMaxAudioChannelCount(Int.MAX_VALUE)
+            .clearViewportSizeConstraints()
+            .setExceedVideoConstraintsIfNecessary(true)
+            .setExceedRendererCapabilitiesIfNecessary(false)
+            .setAllowVideoMixedMimeTypeAdaptiveness(true)
+            .setAllowVideoNonSeamlessAdaptiveness(true)
+            .setAllowMultipleAdaptiveSelections(true)
+            .setPreferredVideoMimeTypes(*preferredVideoMimeTypes(deviceCapabilities))
+            .setPreferredAudioMimeTypes(*PREFERRED_AUDIO_MIME_TYPES)
+            .build()
+    }
 
     val player: ExoPlayer = ExoPlayer.Builder(context)
+        .setTrackSelector(trackSelector)
         .setRenderersFactory(
             object : DefaultRenderersFactory(context) {
                 override fun buildAudioSink(
@@ -160,7 +194,8 @@ internal class PlaybackSession(
                     enableFloatOutput: Boolean,
                     enableAudioTrackPlaybackParams: Boolean,
                 ): AudioSink = DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(enableFloatOutput)
+                    // 启用高精度浮点 PCM 输出，保留 Hi-Res FLAC 与多声道解码动态并降低处理量化损失
+                    .setEnableFloatOutput(true)
                     .setAudioProcessors(arrayOf(volumeEqualizer))
                     .build()
             }.setEnableDecoderFallback(true),
@@ -185,6 +220,9 @@ internal class PlaybackSession(
                 .build(),
             true,
         )
+        // 60fps/高帧率流通过 SurfaceView 原生 Surface.setFrameRate 无缝协商刷新率，消除帧抖动
+        .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
+        .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
         .setSeekBackIncrementMs(10_000)
         .setSeekForwardIncrementMs(10_000)
         .setHandleAudioBecomingNoisy(true)
@@ -199,6 +237,10 @@ internal class PlaybackSession(
     var preferredQuality by mutableStateOf<String?>(null)
         private set
     var currentQualityLabel by mutableStateOf<String?>(null)
+        private set
+    var activeVideoDynamicRange by mutableStateOf(VideoDynamicRange.SDR)
+        private set
+    var activeVideoFrameRate by mutableFloatStateOf(0f)
         private set
     var playbackSpeed by mutableStateOf(1f)
         private set
@@ -224,7 +266,9 @@ internal class PlaybackSession(
     private var currentMediaId: String = ""
     private var currentMetadata: MediaMetadata = MediaMetadata.EMPTY
     private var media: PlaybackMediaSource? = null
-    private val excludedCodecs = mutableSetOf<String>()
+    private val excludedVideoCodecs = mutableSetOf<String>()
+    private val excludedAudioCodecs = mutableSetOf<String>()
+    private val excludedDynamicRanges = mutableSetOf<VideoDynamicRange>()
     private var resumeOnStart = false
     private var expiredRefreshAttempted = false
     private var endedNotified = false
@@ -249,8 +293,11 @@ internal class PlaybackSession(
             qualities = emptyList()
             preferredQuality = null
             currentQualityLabel = null
+            activeVideoDynamicRange = VideoDynamicRange.SDR
+            activeVideoFrameRate = 0f
             hasStartedPlayback = false
             volumeEqualizer.resetForNewVideo()
+            clearVideoTrackOverrides()
         }
         val wasStarted = hasStartedPlayback
         this.source = source
@@ -258,7 +305,9 @@ internal class PlaybackSession(
         currentMetadata = mediaMetadata
         val builtMedia = PlaybackMediaSource(source, runtime)
         media = builtMedia
-        excludedCodecs.clear()
+        excludedVideoCodecs.clear()
+        excludedAudioCodecs.clear()
+        excludedDynamicRanges.clear()
         failure = null
         pendingTransitionToken += 1
         hasRenderedFirstFrame = false
@@ -281,7 +330,9 @@ internal class PlaybackSession(
         currentMediaId = mediaId
         this.source = source
         this.media = PlaybackMediaSource(source, runtime)
-        excludedCodecs.clear()
+        excludedVideoCodecs.clear()
+        excludedAudioCodecs.clear()
+        excludedDynamicRanges.clear()
         failure = null
     }
 
@@ -398,11 +449,15 @@ internal class PlaybackSession(
         resumeOnStart = false
         expiredRefreshAttempted = false
         endedNotified = false
-        excludedCodecs.clear()
+        excludedVideoCodecs.clear()
+        excludedAudioCodecs.clear()
+        excludedDynamicRanges.clear()
         failure = null
         qualities = emptyList()
         preferredQuality = null
         currentQualityLabel = null
+        activeVideoDynamicRange = VideoDynamicRange.SDR
+        activeVideoFrameRate = 0f
         hasRenderedFirstFrame = false
         isTransitioningMediaItem = true
         hasStartedPlayback = player.playWhenReady
@@ -414,6 +469,7 @@ internal class PlaybackSession(
         val token = ++pendingTransitionToken
         appHandler.post {
             if (token != pendingTransitionToken || currentMediaId != nextId) return@post
+            clearVideoTrackOverrides()
             if (player.playbackParameters.speed != defaultPlaybackSpeed) {
                 player.setPlaybackSpeed(defaultPlaybackSpeed)
             }
@@ -422,11 +478,20 @@ internal class PlaybackSession(
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
-        val formatLabel = this.player.videoFormat?.let { format ->
-            format.label ?: format.height.takeIf { it > 0 }?.let { "${it}p" }
+        val activeFormat = this.player.videoFormat
+        val formatLabel = activeFormat?.let { format ->
+            format.label ?: format.height.takeIf { it > 0 }?.let { "${it}P" }
         }
         if (formatLabel != currentQualityLabel) {
             currentQualityLabel = formatLabel
+        }
+        val dynamicRange = activeFormat?.let(::resolveFormatDynamicRange) ?: VideoDynamicRange.SDR
+        if (dynamicRange != activeVideoDynamicRange) {
+            activeVideoDynamicRange = dynamicRange
+        }
+        val fps = activeFormat?.frameRate?.takeIf { it.isFinite() && it > 0f } ?: 0f
+        if (fps != activeVideoFrameRate) {
+            activeVideoFrameRate = fps
         }
         val speed = this.player.playbackParameters.speed
         if (!isLongPressBoosting && speed != playbackSpeed) {
@@ -518,13 +583,20 @@ internal class PlaybackSession(
         }
     }
 
+    private fun buildCurrentMediaSource(builtMedia: PlaybackMediaSource): MediaSource =
+        builtMedia.create(
+            excludedVideoMimeTypes = excludedVideoCodecs,
+            excludedAudioMimeTypes = excludedAudioCodecs,
+            excludedDynamicRanges = excludedDynamicRanges,
+            deviceCapabilities = deviceCapabilities,
+            mediaMetadata = currentMetadata,
+            mediaId = currentMediaId,
+        )
+
     private fun prepareSingleSourceAt(builtMedia: PlaybackMediaSource, position: Long) {
         isInternalPlaylistMutation = true
         try {
-            player.setMediaSource(
-                builtMedia.create(excludedCodecs, currentMetadata, mediaId = currentMediaId),
-                position,
-            )
+            player.setMediaSource(buildCurrentMediaSource(builtMedia), position)
             player.prepare()
         } finally {
             isInternalPlaylistMutation = false
@@ -535,7 +607,8 @@ internal class PlaybackSession(
         val idx = player.currentMediaItemIndex
         isInternalPlaylistMutation = true
         try {
-            val replacement = builtMedia.create(excludedCodecs, currentMetadata, mediaId = currentMediaId)
+            clearVideoTrackOverrides()
+            val replacement = buildCurrentMediaSource(builtMedia)
             if (idx in 0 until player.mediaItemCount && player.mediaItemCount > 1) {
                 player.removeMediaItem(idx)
                 player.addMediaSource(idx, replacement)
@@ -552,12 +625,34 @@ internal class PlaybackSession(
     override fun onPlayerError(error: PlaybackException) {
         val dash = source as? PlaybackSource.Dash
         val builtMedia = media
-        val mime = (error as? ExoPlaybackException)?.rendererFormat?.sampleMimeType
-        if (dash != null && builtMedia != null && error.isDecoderFailure && mime != null && MimeTypes.isVideo(mime) &&
-            excludedCodecs.add(mime) && dash.video.any { it.videoMimeType !in excludedCodecs }
-        ) {
-            replaceCurrentSourceForCodecFallback(builtMedia, player.currentPosition.coerceAtLeast(0L))
-            return
+        val rendererFormat = (error as? ExoPlaybackException)?.rendererFormat
+        val mime = rendererFormat?.sampleMimeType
+        if (dash != null && builtMedia != null && error.isDecoderFailure && rendererFormat != null && mime != null) {
+            // 1. 视频 HDR / 杜比视界解码失败时，优先回退到同编码 SDR 而非整套废弃 HEVC/AV1
+            if (MimeTypes.isVideo(mime)) {
+                val failingDr = resolveFormatDynamicRange(rendererFormat)
+                if (failingDr != VideoDynamicRange.SDR &&
+                    excludedDynamicRanges.add(failingDr) &&
+                    dash.video.any { it.videoMimeType !in excludedVideoCodecs && it.dynamicRange !in excludedDynamicRanges }
+                ) {
+                    replaceCurrentSourceForCodecFallback(builtMedia, player.currentPosition.coerceAtLeast(0L))
+                    return
+                }
+                if (excludedVideoCodecs.add(mime) &&
+                    dash.video.any { it.videoMimeType !in excludedVideoCodecs }
+                ) {
+                    replaceCurrentSourceForCodecFallback(builtMedia, player.currentPosition.coerceAtLeast(0L))
+                    return
+                }
+            }
+            // 2. 高规格音频（如杜比 E-AC-3 / Hi-Res FLAC）在特定机型解码失败时，自动无缝回退至 AAC
+            if (MimeTypes.isAudio(mime) &&
+                excludedAudioCodecs.add(mime) &&
+                dash.audio.any { it.audioMimeType !in excludedAudioCodecs }
+            ) {
+                replaceCurrentSourceForCodecFallback(builtMedia, player.currentPosition.coerceAtLeast(0L))
+                return
+            }
         }
         val refresh = onExpiredUrlRefresh
         if (error.isExpiredMediaUrlError && !expiredRefreshAttempted && refresh != null) {
@@ -587,26 +682,52 @@ internal class PlaybackSession(
         applyQuality(player.currentTracks.videoOptions())
     }
 
-    private fun applyQuality(options: List<VideoOption>) {
+    private fun clearVideoTrackOverrides() {
         val parameters = player.trackSelectionParameters
-        val option = options.firstOrNull { it.label == preferredQuality }
+        val updated = parameters.buildUpon()
+            .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+            .build()
+        if (updated != parameters) {
+            player.trackSelectionParameters = updated
+        }
+    }
+
+    private fun applyQuality(options: List<VideoOption>) {
+        if (options.isEmpty()) return
+        val parameters = player.trackSelectionParameters
+        val target = if (preferredQuality != null) {
+            options.firstOrNull { it.label == preferredQuality }
+        } else {
+            selectAutoVideoCandidate(options, deviceCapabilities) { it.candidate }
+        }
         val updated = parameters.buildUpon().apply {
-            if (option == null) clearOverridesOfType(C.TRACK_TYPE_VIDEO)
-            else setOverrideForType(TrackSelectionOverride(option.group.mediaTrackGroup, option.index))
+            if (target == null) {
+                clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+            } else {
+                setOverrideForType(TrackSelectionOverride(target.group.mediaTrackGroup, target.index))
+            }
         }.build()
         if (updated != parameters) player.trackSelectionParameters = updated
     }
 
-    private data class VideoOption(val label: String, val group: Tracks.Group, val index: Int)
+    private data class VideoOption(
+        val label: String,
+        val group: Tracks.Group,
+        val index: Int,
+        val candidate: VideoTrackCandidate,
+    )
 
-    private fun Tracks.videoOptions(): List<VideoOption> =
-        groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { group ->
+    private fun Tracks.videoOptions(): List<VideoOption> {
+        val raw = groups.filter { it.type == C.TRACK_TYPE_VIDEO }.flatMap { group ->
             (0 until group.length).filter(group::isTrackSupported).mapNotNull { index ->
                 val format = group.getTrackFormat(index)
-                format.label?.let { VideoOption(it, group, index) }
+                val candidate = format.toVideoCandidate()
+                val label = format.label ?: candidate.label
+                VideoOption(label = label, group = group, index = index, candidate = candidate)
             }
-        }.sortedWith(compareByDescending<VideoOption> { it.group.getTrackFormat(it.index).height }
-            .thenByDescending { it.group.isTrackSelected(it.index) })
+        }
+        return rankVideoCandidates(raw, deviceCapabilities) { it.candidate }
+    }
 
     fun background() {
         setLongPressBoost(false)
@@ -653,16 +774,21 @@ internal class PlaybackSession(
             media = null
             currentMediaId = ""
             currentMetadata = MediaMetadata.EMPTY
-            excludedCodecs.clear()
+            excludedVideoCodecs.clear()
+            excludedAudioCodecs.clear()
+            excludedDynamicRanges.clear()
             failure = null
             qualities = emptyList()
             preferredQuality = null
             currentQualityLabel = null
+            activeVideoDynamicRange = VideoDynamicRange.SDR
+            activeVideoFrameRate = 0f
             pendingTransitionToken += 1
             hasRenderedFirstFrame = false
             isTransitioningMediaItem = false
             hasStartedPlayback = false
             volumeEqualizer.resetForNewVideo()
+            clearVideoTrackOverrides()
             player.stop()
             player.clearMediaItems()
             player.playlistMetadata = MediaMetadata.EMPTY
@@ -679,11 +805,15 @@ internal class PlaybackSession(
     }
 
     companion object {
-        private const val MIN_BUFFER_MS = 20_000
-        private const val MAX_BUFFER_MS = 50_000
-        private const val BUFFER_FOR_PLAYBACK_MS = 500
-        private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 1_500
-        private const val BACK_BUFFER_MS = 15_000
+        private const val MIN_BUFFER_MS = 25_000
+        private const val MAX_BUFFER_MS = 60_000
+        private const val BUFFER_FOR_PLAYBACK_MS = 600
+        private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 2_000
+        private const val BACK_BUFFER_MS = 20_000
+        private const val ADAPTIVE_MIN_DURATION_FOR_QUALITY_INCREASE_MS = 3_000
+        private const val ADAPTIVE_MAX_DURATION_FOR_QUALITY_DECREASE_MS = 25_000
+        private const val ADAPTIVE_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS = 25_000
+        private const val ADAPTIVE_BANDWIDTH_FRACTION = 0.85f
     }
 }
 

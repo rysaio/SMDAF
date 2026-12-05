@@ -244,6 +244,67 @@ class BilibiliProtocolTest {
         assertEquals(listOf("/x/web-interface/view/detail", "/x/web-interface/view"), paths)
     }
 
+    @Test
+    fun `playUrl warms wbi keys requests max quality ceiling and falls back on api error`() = runTest {
+        val capturedUrls = mutableListOf<okhttp3.HttpUrl>()
+        var failWbi = false
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val url = chain.request().url
+                capturedUrls += url
+                val body = when {
+                    url.encodedPath.endsWith("/x/frontend/finger/spi") ->
+                        """{"code":0,"data":{"b_3":"TEST-BUVID3"}}"""
+                    url.encodedPath.endsWith("/x/web-interface/nav") ->
+                        """{"code":0,"data":{"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}"""
+                    url.encodedPath.endsWith("/x/player/wbi/playurl") ->
+                        if (failWbi) """{"code":-412,"message":"风控"}""" else """{"code":0,"data":{"quality":116}}"""
+                    url.encodedPath.endsWith("/x/player/playurl") ->
+                        """{"code":0,"data":{"quality":80}}"""
+                    else -> """{"code":0,"data":{}}"""
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val api = BilibiliApi(client, json)
+
+        val result = api.playUrl("BV1HQ", 1001L)
+        assertEquals("116", result["quality"].toString())
+        val wbiCall = capturedUrls.last { it.encodedPath.endsWith("/x/player/wbi/playurl") }
+        assertEquals("127", wbiCall.queryParameter("qn"))
+        assertEquals("4048", wbiCall.queryParameter("fnval"))
+        assertEquals("1", wbiCall.queryParameter("fourk"))
+        assertEquals("1", wbiCall.queryParameter("try_look"))
+        assertFalse(wbiCall.queryParameter("w_rid").isNullOrBlank())
+        assertFalse(wbiCall.queryParameter("wts").isNullOrBlank())
+
+        // WBI 接口风控时自动回退旧端点并保留高画质请求参数
+        failWbi = true
+        val fallback = api.playUrl("BV1HQ", 1002L)
+        assertEquals("80", fallback["quality"].toString())
+        val legacyCall = capturedUrls.last { it.encodedPath.endsWith("/x/player/playurl") }
+        assertEquals("127", legacyCall.queryParameter("qn"))
+        assertEquals("4048", legacyCall.queryParameter("fnval"))
+    }
+
+    @Test
+    fun `extracts nested window playinfo json safely from html page`() {
+        val html = """
+            <html><head><script>window.__playinfo__={"code":0,"data":{"dash":{"video":[{"id":116,"note":"a}b\"c","baseUrl":"https://upos-sz-mirrorcos.bilivideo.com/v.m4s"}]}}};window.__INITIAL_STATE__={"x":1};</script></head></html>
+        """.trimIndent()
+        val parsed = extractWebPlayinfoJson(html, json)
+        assertNotNull(parsed)
+        assertEquals("0", parsed!!["code"].toString())
+        assertTrue(parsed["data"].toString().contains("upos-sz-mirrorcos"))
+        assertNull(extractWebPlayinfoJson("<html><body>no playinfo</body></html>", json))
+    }
+
     private fun apiReturning(body: String, status: Int = 200): BilibiliApi {
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->

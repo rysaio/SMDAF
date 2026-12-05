@@ -109,7 +109,7 @@ data class SmdafSettings(
     val aiEndpoint: String = "",
     val aiModel: String = "",
     val fontScale: Float = 1f,
-    val appBrightness: Float = 0.90f,
+    val appBrightness: Float = 1.00f,
     val notificationsEnabled: Boolean = true,
     val backgroundPlayback: Boolean = false,
     val autoPlayOnOpen: Boolean = false,
@@ -121,6 +121,8 @@ data class SmdafSettings(
     val playerPlaybackSpeed: Float = 1f,
     val playerVolume: Float = 1f,
     val volumeEqualizerEnabled: Boolean = false,
+    val preferOfficialUposCdn: Boolean = false,
+    val enableWebPlayinfoFallback: Boolean = false,
 )
 
 data class FeedPage(

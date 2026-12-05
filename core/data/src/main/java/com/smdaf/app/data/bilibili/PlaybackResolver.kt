@@ -10,16 +10,27 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+enum class VideoDynamicRange(val rank: Int) {
+    SDR(0),
+    HDR(1),
+    DOLBY_VISION(2),
+}
+
 sealed interface PlaybackSource {
     data class Dash(
         val video: List<PlaybackTrack>,
         val audio: List<PlaybackTrack>,
         val durationMs: Long,
+        override val headers: Map<String, String> = mediaHeaders,
     ) : PlaybackSource
 
-    data class Progressive(val parts: List<PlaybackPart>, val qualityLabel: String) : PlaybackSource
+    data class Progressive(
+        val parts: List<PlaybackPart>,
+        val qualityLabel: String,
+        override val headers: Map<String, String> = mediaHeaders,
+    ) : PlaybackSource
 
-    val headers: Map<String, String> get() = mediaHeaders
+    val headers: Map<String, String>
 }
 
 data class PlaybackTrack(
@@ -31,6 +42,12 @@ data class PlaybackTrack(
     val height: Int,
     val frameRate: Float,
     val index: SegmentIndex?,
+    val qualityId: Int = 0,
+    val codecId: Int = 0,
+    val mimeType: String = "",
+    val dynamicRange: VideoDynamicRange = VideoDynamicRange.SDR,
+    val channelCount: Int = 0,
+    val sampleRate: Int = 0,
 )
 
 data class SegmentIndex(val initialization: LongRange, val segments: LongRange)
@@ -43,12 +60,20 @@ private val mediaHeaders = mapOf(
     "Origin" to "https://www.bilibili.com",
 )
 
+/** 统一多站点播放流解析契约：便于后续扩展其他高码率视频站点适配器而不改播放内核。 */
+interface PlaybackSourceProvider {
+    suspend fun resolve(mediaId: String, partId: Long, forceRefresh: Boolean = false): PlaybackSource
+}
+
 class PlaybackResolver(
     private val api: BilibiliApi,
     private val cdnOptimizer: CdnRouteOptimizer? = null,
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val onPrepareCache: (() -> Unit)? = null,
-) {
+) : PlaybackSourceProvider {
+    /** 可选开启：当标准 playurl 接口被风控或画质降级至低于 1080P 时，尝试从播放页 `__playinfo__` 补充获取高画质流。 */
+    @Volatile
+    var enableWebPlayinfoFallback: Boolean = false
     private val detailCache = TtlLruCache<String, VideoDetail>(
         maxEntries = MAX_CACHED_DETAILS,
         nowMs = nowMs,
@@ -118,7 +143,13 @@ class PlaybackResolver(
         error("Unreachable")
     }
 
-    suspend fun resolve(
+    override suspend fun resolve(
+        mediaId: String,
+        partId: Long,
+        forceRefresh: Boolean,
+    ): PlaybackSource = resolveBilibili(bvid = mediaId, cid = partId, forceRefresh = forceRefresh)
+
+    suspend fun resolveBilibili(
         bvid: String,
         cid: Long,
         forceRefresh: Boolean = false,
@@ -154,13 +185,7 @@ class PlaybackResolver(
             }
 
             try {
-                val rawData = coroutineScope {
-                    if (onPrepareCache != null) {
-                        launch(Dispatchers.IO) { runCatching { onPrepareCache.invoke() } }
-                    }
-                    api.playUrl(bvid, cid)
-                }
-                val selected = PlaybackSelector.select(rawData)
+                val selected = resolveSelectedSource(bvid, cid)
                 val optimized = cdnOptimizer?.optimize(selected) ?: selected
                 cache.putUntil(key, optimized, computeExpiryMs(optimized, nowMs()))
                 owned?.complete(optimized)
@@ -178,6 +203,61 @@ class PlaybackResolver(
         }
         @Suppress("UNREACHABLE_CODE")
         error("Unreachable")
+    }
+
+    private suspend fun resolveSelectedSource(bvid: String, cid: Long): PlaybackSource {
+        var primaryError: Throwable? = null
+        val primarySource = try {
+            val rawData = coroutineScope {
+                if (onPrepareCache != null) {
+                    launch(Dispatchers.IO) { runCatching { onPrepareCache.invoke() } }
+                }
+                api.playUrl(bvid, cid)
+            }
+            PlaybackSelector.select(rawData)
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (error: Throwable) {
+            primaryError = error
+            null
+        }
+
+        val shouldTryWebFallback = enableWebPlayinfoFallback && (
+            primarySource == null || isDegradedQualitySource(primarySource)
+            )
+        if (shouldTryWebFallback) {
+            val webSource = runCatching {
+                val webData = api.playUrlFromWebPage(bvid) ?: return@runCatching null
+                PlaybackSelector.select(webData)
+            }.getOrNull()
+            if (webSource != null && (primarySource == null || isHigherQualitySource(webSource, primarySource))) {
+                return webSource
+            }
+        }
+        if (primarySource != null) return primarySource
+        throw checkNotNull(primaryError)
+    }
+
+    private fun isDegradedQualitySource(source: PlaybackSource): Boolean = when (source) {
+        is PlaybackSource.Progressive -> true
+        is PlaybackSource.Dash -> {
+            val maxQn = source.video.maxOfOrNull { it.qualityId } ?: 0
+            val maxHeight = source.video.maxOfOrNull { it.height } ?: 0
+            maxQn in 1 until 80 && maxHeight < 1080
+        }
+    }
+
+    private fun isHigherQualitySource(candidate: PlaybackSource, baseline: PlaybackSource): Boolean {
+        if (candidate is PlaybackSource.Dash && baseline is PlaybackSource.Progressive) return true
+        if (candidate is PlaybackSource.Dash && baseline is PlaybackSource.Dash) {
+            val candMaxQn = candidate.video.maxOfOrNull { it.qualityId } ?: 0
+            val baseMaxQn = baseline.video.maxOfOrNull { it.qualityId } ?: 0
+            if (candMaxQn != baseMaxQn) return candMaxQn > baseMaxQn
+            val candMaxBw = candidate.video.maxOfOrNull { it.bandwidth } ?: 0
+            val baseMaxBw = baseline.video.maxOfOrNull { it.bandwidth } ?: 0
+            return candMaxBw > baseMaxBw
+        }
+        return false
     }
 
     fun invalidate(bvid: String, cid: Long) {

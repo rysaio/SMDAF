@@ -463,24 +463,61 @@ class BilibiliApi(
     suspend fun playUrl(bvid: String, cid: Long): JsonObject = withContext(Dispatchers.IO) {
         val key = bvid.trim()
         val referer = "https://www.bilibili.com/video/$key/"
-        val baseParams = mapOf(
-            "bvid" to key,
-            "cid" to cid.toString(),
-            "qn" to "80",
-            "fnver" to "0",
-            "fnval" to "4048",
-            "fourk" to "1",
-        )
-        // WBI 密钥已就绪时优先走现代 `x/player/wbi/playurl`（免降级限速并获取完整 1080P+/CDN 节点），失败自动回退旧端点
-        val keys = wbiSigner.currentKeysOrNull()
-        if (keys != null) {
-            val signed = wbiSigner.sign(baseParams, keys)
-            val wbiResult = runCatching {
-                getDataObject("x/player/wbi/playurl", signed, referer = referer)
-            }.getOrNull()
-            if (wbiResult != null) return@withContext wbiResult
+        val baseParams = buildMap {
+            put("bvid", key)
+            put("cid", cid.toString())
+            // 始终请求最高可用档位（8K/杜比视界/HDR/4K/1080P60/1080P+）及完整 DASH 能力位，
+            // 账号/视频权限不足时由服务端返回允许范围内的最高清晰度，避免前端人为锁死在 80 (1080P)。
+            put("qn", "127")
+            put("fnver", "0")
+            put("fnval", "4048")
+            put("fourk", "1")
+            if (!hasSessionCookie()) {
+                // 未登录访客模式允许试看 720P/1080P，避免被默认压低至 360P/480P
+                put("try_look", "1")
+            }
+        }
+        // 冷启动时并行预热 buvid3 与 WBI 密钥，始终优先走签名 `x/player/wbi/playurl` 防止被降级限流
+        ensureWbiSessionReady()
+        try {
+            return@withContext getSignedDataObject(
+                path = "x/player/wbi/playurl",
+                query = baseParams,
+                referer = referer,
+            )
+        } catch (error: LoginRequiredException) {
+            throw error
+        } catch (error: BilibiliApiException) {
+            if (error.cause is IOException) throw error
         }
         getDataObject("x/player/playurl", baseParams, referer = referer)
+    }
+
+    /**
+     * 可选网页播放元数据兜底通道（参考 yt-dlp / BBDown / PiliPlus）：
+     * 从 B 站公开播放页内嵌 `window.__playinfo__` 读取标准 DASH 流，
+     * 仅在用户主动开启增强解析且标准 playurl 接口被风控或降级时触发。
+     */
+    suspend fun playUrlFromWebPage(bvid: String): JsonObject? = withContext(Dispatchers.IO) {
+        val key = bvid.trim()
+        if (key.isEmpty()) return@withContext null
+        val request = Request.Builder()
+            .url("https://www.bilibili.com/video/$key/")
+            .header("User-Agent", USER_AGENT)
+            .header("Referer", DEFAULT_REFERER)
+            .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+            .header("Accept-Language", "zh-CN,zh;q=0.9")
+            .build()
+        val html = runCatching {
+            client.newCall(request).execute().use { response ->
+                if (!response.isSuccessful) return@use null
+                response.body?.string()
+            }
+        }.getOrNull() ?: return@withContext null
+        val payload = extractWebPlayinfoJson(html, json) ?: return@withContext null
+        val code = payload["code"]?.jsonPrimitive?.intOrNull ?: -1
+        if (code != 0) return@withContext null
+        payload["data"] as? JsonObject
     }
 
     suspend fun comments(
@@ -539,6 +576,16 @@ class BilibiliApi(
     ): JsonArray = withContext(Dispatchers.IO) {
         val root = execute(path, query, referer = referer, requireSuccess = true)
         root["data"] as? JsonArray ?: JsonArray(emptyList())
+    }
+
+    private suspend fun ensureWbiSessionReady() {
+        val needsBuvid = !buvidChecked && wbiSigner.buvid3.isBlank()
+        val needsKeys = wbiSigner.currentKeysOrNull() == null
+        if (!needsBuvid && !needsKeys) return
+        coroutineScope {
+            if (needsBuvid) async(Dispatchers.IO) { ensureBuvid3() }
+            if (needsKeys) async(Dispatchers.IO) { fetchWbiKeysQuietly() }
+        }
     }
 
     private fun fetchWbiKeysQuietly(): WbiKeys? = synchronized(wbiInitLock) {
@@ -638,4 +685,45 @@ class BilibiliApi(
         private const val FOLLOW_HINT_CACHE_TTL_MS = 30_000L
         private val BILIBILI_API_BASE = "https://api.bilibili.com/".toHttpUrl()
     }
+}
+
+/** 从 B 站播放页 HTML 安全抽取 `window.__playinfo__` 平衡花括号 JSON 对象。 */
+internal fun extractWebPlayinfoJson(html: String, json: Json): JsonObject? {
+    val marker = "window.__playinfo__"
+    val markerIndex = html.indexOf(marker)
+    if (markerIndex < 0) return null
+    val braceStart = html.indexOf('{', startIndex = markerIndex + marker.length)
+    if (braceStart < 0) return null
+    var depth = 0
+    var inString = false
+    var escaped = false
+    var braceEnd = -1
+    for (i in braceStart until html.length) {
+        val ch = html[i]
+        if (inString) {
+            if (escaped) {
+                escaped = false
+            } else if (ch == '\\') {
+                escaped = true
+            } else if (ch == '"') {
+                inString = false
+            }
+            continue
+        }
+        when (ch) {
+            '"' -> inString = true
+            '{' -> depth += 1
+            '}' -> {
+                depth -= 1
+                if (depth == 0) {
+                    braceEnd = i
+                    break
+                }
+            }
+        }
+    }
+    if (braceEnd <= braceStart) return null
+    return runCatching {
+        json.parseToJsonElement(html.substring(braceStart, braceEnd + 1)).jsonObject
+    }.getOrNull()
 }

@@ -154,7 +154,15 @@ class AppContainer(context: Context) {
         secrets.retainOnly(setOf(SecretVault.AI_API_KEY))
         playbackScope.launch {
             settings.settings.collect { next ->
+                val routeConfigChanged =
+                    latestSettings.preferOfficialUposCdn != next.preferOfficialUposCdn ||
+                        latestSettings.enableWebPlayinfoFallback != next.enableWebPlayinfoFallback
                 latestSettings = next
+                playbackRuntime.cdnOptimizer.preferOfficialUposMirrors = next.preferOfficialUposCdn
+                playbackResolver.enableWebPlayinfoFallback = next.enableWebPlayinfoFallback
+                if (routeConfigChanged) {
+                    playbackResolver.clearCache()
+                }
                 activePlayback.setLoopMode(
                     singleLoop = next.playerSingleLoop,
                     listLoop = next.playerListLoop,

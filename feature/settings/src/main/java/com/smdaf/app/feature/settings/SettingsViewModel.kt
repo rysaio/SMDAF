@@ -40,6 +40,8 @@ internal interface SettingsGateway {
     suspend fun setPlayerPlaybackSpeed(speed: Float)
     suspend fun setPlayerVolume(volume: Float)
     suspend fun setVolumeEqualizerEnabled(enabled: Boolean)
+    suspend fun setPreferOfficialUposCdn(enabled: Boolean)
+    suspend fun setEnableWebPlayinfoFallback(enabled: Boolean)
     fun putAiKey(apiKey: String?)
 }
 
@@ -105,6 +107,14 @@ private class StoreSettingsGateway(
 
     override suspend fun setVolumeEqualizerEnabled(enabled: Boolean) {
         store.setVolumeEqualizerEnabled(enabled)
+    }
+
+    override suspend fun setPreferOfficialUposCdn(enabled: Boolean) {
+        store.setPreferOfficialUposCdn(enabled)
+    }
+
+    override suspend fun setEnableWebPlayinfoFallback(enabled: Boolean) {
+        store.setEnableWebPlayinfoFallback(enabled)
     }
 
     override fun putAiKey(apiKey: String?) {
@@ -220,6 +230,18 @@ class SettingsViewModel internal constructor(
     fun setVolumeEqualizerEnabled(enabled: Boolean) {
         updateSetting("音量均衡设置保存失败") {
             gateway.setVolumeEqualizerEnabled(enabled)
+        }
+    }
+
+    fun setPreferOfficialUposCdn(enabled: Boolean) {
+        updateSetting("官方 UPOS 线路设置保存失败") {
+            gateway.setPreferOfficialUposCdn(enabled)
+        }
+    }
+
+    fun setEnableWebPlayinfoFallback(enabled: Boolean) {
+        updateSetting("网页播放通道兜底设置保存失败") {
+            gateway.setEnableWebPlayinfoFallback(enabled)
         }
     }
 

@@ -1,9 +1,12 @@
 package com.smdaf.app.feature.video.player
 
 import androidx.media3.common.C
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.AudioProcessor.StreamMetadata
+import com.smdaf.app.data.bilibili.PlaybackTrack
+import com.smdaf.app.data.bilibili.VideoDynamicRange
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -514,4 +517,159 @@ class PlayerLogicTest {
         assertEquals(2, failures.size)
         assertNull(failures.last().second)
     }
+
+    @Test
+    fun `video track ranking separates 1080p tiers by qn weights codec efficiency hardware decode and hdr support`() {
+        val midRangeSdrPhone = VideoDeviceCapabilities(
+            hardwareVideoMimeTypes = setOf(MimeTypes.VIDEO_H264, MimeTypes.VIDEO_H265),
+            supportedDisplayHdrTypes = emptySet(),
+            supportsHdr10HardwareDecode = false,
+            supportsDolbyVisionHardwareDecode = false,
+            maxDisplayRefreshRate = 120f,
+            maxDisplayLongEdgePx = 2400,
+            maxDisplayShortEdgePx = 1080,
+        )
+        val flagshipHdrDvPhone = VideoDeviceCapabilities(
+            hardwareVideoMimeTypes = setOf(
+                MimeTypes.VIDEO_H264,
+                MimeTypes.VIDEO_H265,
+                MimeTypes.VIDEO_AV1,
+                MimeTypes.VIDEO_VP9,
+                MimeTypes.VIDEO_DOLBY_VISION,
+            ),
+            supportedDisplayHdrTypes = setOf(VideoDynamicRange.HDR, VideoDynamicRange.DOLBY_VISION),
+            supportsHdr10HardwareDecode = true,
+            supportsDolbyVisionHardwareDecode = true,
+            maxDisplayRefreshRate = 120f,
+            maxDisplayLongEdgePx = 3168,
+            maxDisplayShortEdgePx = 1440,
+        )
+
+        val tracks = listOf(
+            // 1080P (80)
+            track(qn = 80, label = "1080P", codec = "avc1.640028", bw = 2_800_000, h = 1080, fps = 30f),
+            track(qn = 80, label = "1080P", codec = "hev1.1.6.L120.90", bw = 2_300_000, h = 1080, fps = 30f),
+            // 1080P+ (112) 同 1080 高度含 AVC / HEVC / AV1 不同码率
+            track(qn = 112, label = "1080P+", codec = "avc1.640032", bw = 4_200_000, h = 1080, fps = 30f),
+            track(qn = 112, label = "1080P+", codec = "hev1.1.6.L120.90", bw = 3_600_000, h = 1080, fps = 30f),
+            track(qn = 112, label = "1080P+", codec = "av01.0.08M.08", bw = 3_500_000, h = 1080, fps = 30f),
+            // 1080P60 (116) 同 1080 高度 60fps
+            track(qn = 116, label = "1080P60", codec = "avc1.640032", bw = 5_800_000, h = 1080, fps = 60f),
+            track(qn = 116, label = "1080P60", codec = "hev1.1.6.L123.90", bw = 4_900_000, h = 1080, fps = 60f),
+            track(qn = 116, label = "1080P60", codec = "av01.0.09M.08", bw = 4_800_000, h = 1080, fps = 60f),
+            // HDR (125) & 杜比视界 (126) & 8K (127)
+            track(qn = 125, label = "HDR", codec = "hev1.2.4.L153.B0", bw = 12_000_000, w = 3840, h = 2160, fps = 60f, dr = VideoDynamicRange.HDR),
+            track(qn = 126, label = "杜比视界", codec = "dvh1.05.06", bw = 14_000_000, w = 3840, h = 2160, fps = 60f, dr = VideoDynamicRange.DOLBY_VISION),
+            track(qn = 127, label = "8K", codec = "hev1.1.6.L180.90", bw = 45_000_000, w = 7680, h = 4320, fps = 60f),
+        )
+
+        // 1. SDR 且无 AV1 硬解机型：过滤不支持的 HDR/杜比视界，菜单严格按 8K > 1080P60 > 1080P+ > 1080P 排序
+        val sdrPlayable = filterPlayableVideoTracks(tracks, midRangeSdrPhone)
+        assertTrue(sdrPlayable.none { it.dynamicRange != VideoDynamicRange.SDR })
+        val sdrRanked = rankVideoCandidates(sdrPlayable, midRangeSdrPhone, PlaybackTrack::toVideoCandidate)
+        assertEquals(listOf("8K", "1080P60", "1080P+", "1080P"), sdrRanked.map { it.qualityLabel }.distinct())
+        // 1080P60 档位中，硬件 HEVC 胜过软解 AV1 与低效率 AVC
+        val sdr1080p60 = sdrRanked.first { it.qualityLabel == "1080P60" }
+        assertEquals(MimeTypes.VIDEO_H265, sdr1080p60.videoMimeType)
+        // 1080p 屏幕自动模式跳过 8K，首选硬件 1080P60 HEVC
+        val sdrAuto = selectAutoVideoCandidate(sdrRanked, midRangeSdrPhone, PlaybackTrack::toVideoCandidate)
+        assertEquals("1080P60", sdrAuto?.qualityLabel)
+        assertEquals(MimeTypes.VIDEO_H265, sdrAuto?.videoMimeType)
+
+        // 2. 支持 AV1 硬解 + HDR + 杜比视界旗舰机型：保留杜比视界/HDR 且 AV1 凭更高编码效率胜出
+        val flagshipPlayable = filterPlayableVideoTracks(tracks, flagshipHdrDvPhone)
+        val flagshipRanked = rankVideoCandidates(flagshipPlayable, flagshipHdrDvPhone, PlaybackTrack::toVideoCandidate)
+        assertEquals(
+            listOf("8K", "杜比视界", "HDR", "1080P60", "1080P+", "1080P"),
+            flagshipRanked.map { it.qualityLabel }.distinct(),
+        )
+        val flagship1080pPlus = flagshipRanked.first { it.qualityLabel == "1080P+" }
+        assertEquals(MimeTypes.VIDEO_AV1, flagship1080pPlus.videoMimeType)
+        val flagshipAuto = selectAutoVideoCandidate(flagshipRanked, flagshipHdrDvPhone, PlaybackTrack::toVideoCandidate)
+        assertEquals("杜比视界", flagshipAuto?.qualityLabel)
+
+        // 3. 同档位若 AV1 被严重压低码率（如 1.2M vs 4.5M HEVC），有效码率自动选择画质更好的 HEVC
+        val starvedAv1 = listOf(
+            track(qn = 112, label = "1080P+", codec = "av01.0.08M.08", bw = 1_200_000, h = 1080, fps = 30f),
+            track(qn = 112, label = "1080P+", codec = "hev1.1.6.L120.90", bw = 4_500_000, h = 1080, fps = 30f),
+        )
+        val rankedStarved = rankVideoCandidates(starvedAv1, flagshipHdrDvPhone, PlaybackTrack::toVideoCandidate)
+        assertEquals(MimeTypes.VIDEO_H265, rankedStarved.first().videoMimeType)
+
+        // 4. 编码与解析 Format 元信息无损往返
+        val encodedId = encodeTrackFormatId(C.TRACK_TYPE_VIDEO, 2, tracks.first { it.qualityId == 126 })
+        val parsedMeta = parseTrackFormatMeta(encodedId)
+        assertEquals(126, parsedMeta.qualityId)
+        assertEquals(VideoDynamicRange.DOLBY_VISION, parsedMeta.dynamicRange)
+
+        // 5. 预留未来外站高码率流（无 B 站 qn）按分辨率/帧率/HDR 正常排序
+        val externalTracks = listOf(
+            track(qn = 0, label = "1080P60", codec = "vp09.00.41.08", bw = 8_000_000, w = 1920, h = 1080, fps = 60f),
+            track(qn = 0, label = "2K60", codec = "vp09.00.50.08", bw = 16_000_000, w = 2560, h = 1440, fps = 60f),
+            track(qn = 0, label = "4K60 HDR", codec = "av01.0.09M.10.0.110.09.16.09.0", bw = 35_000_000, w = 3840, h = 2160, fps = 60f, dr = VideoDynamicRange.HDR),
+        )
+        val rankedExternal = rankVideoCandidates(externalTracks, flagshipHdrDvPhone, PlaybackTrack::toVideoCandidate)
+        assertEquals(listOf("4K60 HDR", "2K60", "1080P60"), rankedExternal.map { it.qualityLabel })
+    }
+
+    @Test
+    fun `volume equalizer supports 24-bit and 32-bit pcm output from hi-res flac tracks`() {
+        val processor = VolumeEqualizerAudioProcessor()
+        // 24-bit / 96kHz Hi-Res FLAC PCM 解码输出：关闭态直通（NOT_SET）且不抛出 UnhandledAudioFormatException
+        val format24 = AudioFormat(96_000, 2, C.ENCODING_PCM_24BIT)
+        assertEquals(AudioFormat.NOT_SET, processor.configure(format24))
+        processor.flush(StreamMetadata.DEFAULT)
+        assertFalse(processor.isActive())
+
+        // 开启态正常激活并处理 24-bit PCM
+        processor.enabled = true
+        assertEquals(format24, processor.configure(format24))
+        processor.flush(StreamMetadata.DEFAULT)
+        assertTrue(processor.isActive())
+
+        val samples = 600
+        val buf24 = ByteBuffer.allocateDirect(samples * 3).order(ByteOrder.LITTLE_ENDIAN)
+        for (i in 0 until samples) {
+            val v = (sin(2.0 * Math.PI * i / 48.0) * 0.25 * 8_388_607.0).toInt()
+            buf24.put((v and 0xFF).toByte())
+            buf24.put(((v shr 8) and 0xFF).toByte())
+            buf24.put(((v shr 16) and 0xFF).toByte())
+        }
+        buf24.flip()
+        processor.queueInput(buf24)
+        assertEquals(samples * 3, processor.output.remaining())
+
+        val format32 = AudioFormat(48_000, 2, C.ENCODING_PCM_32BIT)
+        assertEquals(format32, processor.configure(format32))
+        processor.flush(StreamMetadata.DEFAULT)
+        val buf32 = ByteBuffer.allocateDirect(samples * 4).order(ByteOrder.nativeOrder())
+        for (i in 0 until samples) {
+            buf32.putInt((sin(2.0 * Math.PI * i / 48.0) * 0.25 * 2_147_483_647.0).toInt())
+        }
+        buf32.flip()
+        processor.queueInput(buf32)
+        assertEquals(samples * 4, processor.output.remaining())
+    }
+
+    private fun track(
+        qn: Int,
+        label: String,
+        codec: String,
+        bw: Int,
+        w: Int = 1920,
+        h: Int = 1080,
+        fps: Float = 30f,
+        dr: VideoDynamicRange = VideoDynamicRange.SDR,
+    ) = PlaybackTrack(
+        urls = listOf("https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/$qn-$codec.m4s"),
+        qualityLabel = label,
+        codec = codec,
+        bandwidth = bw,
+        width = w,
+        height = h,
+        frameRate = fps,
+        index = null,
+        qualityId = qn,
+        dynamicRange = dr,
+    )
 }

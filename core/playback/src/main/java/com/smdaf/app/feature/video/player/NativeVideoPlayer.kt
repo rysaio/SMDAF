@@ -1,6 +1,8 @@
 package com.smdaf.app.feature.video.player
 
+import android.content.pm.ActivityInfo
 import android.view.LayoutInflater
+import androidx.activity.compose.LocalActivity
 import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -70,7 +72,10 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.smdaf.app.core.playback.R
 import com.smdaf.app.data.bilibili.PlaybackSource
+import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.ui.applyPlaybackRefreshRate
+import com.smdaf.app.ui.applyPreferredHighRefreshRate
 import com.smdaf.app.ui.biliFitThumbnailUrl
 import com.smdaf.app.ui.components.LocalIsTopRoute
 import com.smdaf.app.ui.computeHighResThumbnailSizePx
@@ -92,6 +97,8 @@ fun NativeVideoPlayer(
     coverUrl: String = "",
     coverPlaceholderKey: String = "",
     revealReady: Boolean = true,
+    surfaceReady: Boolean = revealReady,
+    useTextureSurface: Boolean = false,
     deferPlaybackTakeover: Boolean = false,
     autoPlay: Boolean = false,
     ownsDisplay: Boolean = true,
@@ -266,7 +273,42 @@ fun NativeVideoPlayer(
     }
     val effectiveSource = source ?: activePlayback?.currentSourceFor(videoBvid)
     val ownsSource = activePlayback?.ownsSource(videoBvid) ?: (loadedLocalVideo == resetPositionKey)
-    val displayPlayer = playRequested && ownsSource && ownsDisplay && !blockedByMiniPlayer && revealReady
+    val displayPlayer = playRequested && ownsSource && ownsDisplay && !blockedByMiniPlayer && surfaceReady
+
+    // 仅在 SurfaceView 实际播放 HDR / 杜比视界流时动态开启窗口 HDR 色彩模式，SDR 内容保持默认避免压暗界面
+    val activity = LocalActivity.current
+    val activeDynamicRange = session.activeVideoDynamicRange
+    val activeFrameRate = session.activeVideoFrameRate
+    DisposableEffect(activity, displayPlayer, useTextureSurface, activeDynamicRange) {
+        val window = activity?.window
+        if (window != null && displayPlayer && !useTextureSurface && activeDynamicRange != VideoDynamicRange.SDR) {
+            val config = activity.resources.configuration
+            val desiredMode = when {
+                config.isScreenHdr -> ActivityInfo.COLOR_MODE_HDR
+                config.isScreenWideColorGamut -> ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT
+                else -> ActivityInfo.COLOR_MODE_DEFAULT
+            }
+            if (window.colorMode != desiredMode) {
+                window.colorMode = desiredMode
+            }
+        } else if (window != null && window.colorMode != ActivityInfo.COLOR_MODE_DEFAULT) {
+            window.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
+        }
+        onDispose {
+            val w = activity?.window ?: return@onDispose
+            if (w.colorMode != ActivityInfo.COLOR_MODE_DEFAULT) {
+                w.colorMode = ActivityInfo.COLOR_MODE_DEFAULT
+            }
+        }
+    }
+    DisposableEffect(activity, displayPlayer, activeFrameRate) {
+        if (activity != null && displayPlayer && activeFrameRate >= 48f) {
+            activity.applyPlaybackRefreshRate(activeFrameRate)
+        }
+        onDispose {
+            activity?.applyPreferredHighRefreshRate()
+        }
+    }
     val hasError = (ownsSource && session.failure != null) || (effectiveSource == null && !isLoading && !fallbackMessage.isNullOrBlank())
     val startPlayback: () -> Unit = {
         if (blockedByMiniPlayer) {
@@ -323,26 +365,37 @@ fun NativeVideoPlayer(
                     }
                     Image(exitFrame, null, modifier = playerFrameModifier, contentScale = contentScale)
                 } else if (activePlayback != null) {
-                    activePlayback.movablePlayerSurface(playerFrameModifier, resizeMode)
-                } else {
-                    AndroidView(
-                        factory = { ctx ->
-                            val inflated = LayoutInflater.from(ctx)
-                                .inflate(R.layout.view_exo_texture_player, null, false) as PlayerView
-                            inflated.apply {
-                                useController = false
-                                artworkDisplayMode = PlayerView.ARTWORK_DISPLAY_MODE_OFF
-                                setKeepContentOnPlayerReset(false)
-                                this.resizeMode = resizeMode
-                                this.player = player
-                            }
-                        },
-                        update = { view ->
-                            if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
-                        },
-                        onRelease = { it.player = null },
+                    activePlayback.RenderPlayerSurface(
                         modifier = playerFrameModifier,
+                        resizeMode = resizeMode,
+                        useTextureView = useTextureSurface,
                     )
+                } else {
+                    val layoutId = if (useTextureSurface) {
+                        R.layout.view_exo_texture_player
+                    } else {
+                        R.layout.view_exo_surface_player
+                    }
+                    key(layoutId) {
+                        AndroidView(
+                            factory = { ctx ->
+                                val inflated = LayoutInflater.from(ctx)
+                                    .inflate(layoutId, null, false) as PlayerView
+                                inflated.apply {
+                                    useController = false
+                                    artworkDisplayMode = PlayerView.ARTWORK_DISPLAY_MODE_OFF
+                                    setKeepContentOnPlayerReset(false)
+                                    this.resizeMode = resizeMode
+                                    this.player = player
+                                }
+                            },
+                            update = { view ->
+                                if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
+                            },
+                            onRelease = { it.player = null },
+                            modifier = playerFrameModifier,
+                        )
+                    }
                 }
             }
         }

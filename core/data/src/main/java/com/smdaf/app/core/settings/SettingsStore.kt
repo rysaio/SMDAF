@@ -39,6 +39,8 @@ class SettingsStore(private val context: Context) {
                 ?: DEFAULT_PLAYBACK_SPEED,
             playerVolume = values[PLAYER_VOLUME]?.toFloatOrNull()?.coerceIn(0f, 1f) ?: 1f,
             volumeEqualizerEnabled = values[VOLUME_EQUALIZER_ENABLED] ?: false,
+            preferOfficialUposCdn = values[PREFER_OFFICIAL_UPOS_CDN] ?: false,
+            enableWebPlayinfoFallback = values[ENABLE_WEB_PLAYINFO_FALLBACK] ?: false,
         )
     }
 
@@ -137,6 +139,18 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setPreferOfficialUposCdn(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[PREFER_OFFICIAL_UPOS_CDN] = enabled
+        }
+    }
+
+    suspend fun setEnableWebPlayinfoFallback(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[ENABLE_WEB_PLAYINFO_FALLBACK] = enabled
+        }
+    }
+
     private fun parseAspectMode(raw: String?): PlayerAspectMode =
         PlayerAspectMode.entries.firstOrNull { it.name == raw } ?: PlayerAspectMode.FIT
 
@@ -145,7 +159,7 @@ class SettingsStore(private val context: Context) {
         const val MAX_FONT_SCALE = 1.30f
         const val MIN_APP_BRIGHTNESS = 0.30f
         const val MAX_APP_BRIGHTNESS = 1.00f
-        const val DEFAULT_APP_BRIGHTNESS = 0.90f
+        const val DEFAULT_APP_BRIGHTNESS = 1.00f
         const val MIN_PLAYBACK_SPEED = 0.25f
         const val MAX_PLAYBACK_SPEED = 3.00f
         const val DEFAULT_PLAYBACK_SPEED = 1.00f
@@ -165,6 +179,8 @@ class SettingsStore(private val context: Context) {
         private val PLAYER_PLAYBACK_SPEED = stringPreferencesKey("player_playback_speed")
         private val PLAYER_VOLUME = stringPreferencesKey("player_volume")
         private val VOLUME_EQUALIZER_ENABLED = booleanPreferencesKey("volume_equalizer_enabled")
+        private val PREFER_OFFICIAL_UPOS_CDN = booleanPreferencesKey("prefer_official_upos_cdn")
+        private val ENABLE_WEB_PLAYINFO_FALLBACK = booleanPreferencesKey("enable_web_playinfo_fallback")
     }
 }
 

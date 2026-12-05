@@ -57,8 +57,8 @@ class PlaybackSelectorTest {
 
         val dash = source as PlaybackSource.Dash
         assertEquals(listOf(480, 1080, 720), dash.video.map { it.height })
-        assertEquals(listOf(128000, 320000), dash.audio.map { it.bandwidth })
-        assertEquals(listOf("https://audio.invalid/320.m4s", "https://backup.invalid/audio.m4s"), dash.audio.last().urls)
+        assertEquals(listOf(320000, 128000), dash.audio.map { it.bandwidth })
+        assertEquals(listOf("https://audio.invalid/320.m4s", "https://backup.invalid/audio.m4s"), dash.audio.first().urls)
         assertEquals(
             listOf(
                 "https://video.invalid/1080.m4s",
@@ -67,7 +67,8 @@ class PlaybackSelectorTest {
             ),
             dash.video[1].urls,
         )
-        assertEquals("1080p", dash.video[1].qualityLabel)
+        assertEquals("1080P", dash.video[1].qualityLabel)
+        assertEquals(80, dash.video[1].qualityId)
         assertEquals(BilibiliApi.USER_AGENT, source.headers["User-Agent"])
         assertFalse(source.headers.getValue("User-Agent").contains("Mobile"))
         assertEquals("https://www.bilibili.com/", source.headers["Referer"])
@@ -113,7 +114,7 @@ class PlaybackSelectorTest {
         val dash = source as PlaybackSource.Dash
         assertEquals(listOf("https://video.invalid/720.m4s"), dash.video.single().urls)
         assertEquals(emptyList<PlaybackTrack>(), dash.audio)
-        assertEquals("720p", dash.video.single().qualityLabel)
+        assertEquals("720P", dash.video.single().qualityLabel)
     }
 
     @Test
@@ -198,7 +199,7 @@ class PlaybackSelectorTest {
 
         val track = (source as PlaybackSource.Dash).video.single()
         assertEquals(listOf("https://video.invalid/720.m4s"), track.urls)
-        assertEquals("720p", track.qualityLabel)
+        assertEquals("720P", track.qualityLabel)
     }
 
     @Test
@@ -427,23 +428,32 @@ class PlaybackSelectorTest {
         val deadlineSeconds = 1_700_000_300L
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
-                apiCalls += 1
-                val payload = """
-                    {
-                      "code": 0,
-                      "data": {
-                        "dash": {
-                          "duration": 60,
-                          "video": [{
-                            "id": 80,
-                            "height": 1080,
-                            "baseUrl": "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12345-1-30080.m4s?deadline=$deadlineSeconds&v=$apiCalls",
-                            "backupUrl": ["https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12345-1-30080.m4s?deadline=$deadlineSeconds&v=$apiCalls"]
-                          }]
+                val path = chain.request().url.encodedPath
+                val payload = when {
+                    path.endsWith("/x/frontend/finger/spi") ->
+                        """{"code":0,"data":{"b_3":"TEST-B3"}}"""
+                    path.endsWith("/x/web-interface/nav") ->
+                        """{"code":0,"data":{"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}"""
+                    else -> {
+                        apiCalls += 1
+                        """
+                        {
+                          "code": 0,
+                          "data": {
+                            "dash": {
+                              "duration": 60,
+                              "video": [{
+                                "id": 80,
+                                "height": 1080,
+                                "baseUrl": "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12345-1-30080.m4s?deadline=$deadlineSeconds&v=$apiCalls",
+                                "backupUrl": ["https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12345-1-30080.m4s?deadline=$deadlineSeconds&v=$apiCalls"]
+                              }]
+                            }
+                          }
                         }
-                      }
+                        """.trimIndent()
                     }
-                """.trimIndent()
+                }
                 Response.Builder()
                     .request(chain.request())
                     .protocol(Protocol.HTTP_1_1)
@@ -553,6 +563,130 @@ class PlaybackSelectorTest {
         assertEquals(2, detailCalls.get())
         resolver.resolve("BV1SF", 777L)
         assertEquals(2, playUrlCalls.get())
+    }
+
+    @Test
+    fun `parses hi-res flac dolby atmos and standard audio tracks in quality priority order`() {
+        val dash = select(
+            """
+            {
+              "timelength": 180000,
+              "dash": {
+                "video": [
+                  {"id": 116, "width": 1920, "height": 1080, "frameRate": "60.000", "codecid": 12, "codecs": "hev1.1.6.L120.90", "bandwidth": 4800000, "baseUrl": "https://video.invalid/1080p60.m4s"},
+                  {"id": 125, "width": 3840, "height": 2160, "frameRate": "60.000", "codecid": 12, "codecs": "hev1.2.4.L153.B0", "bandwidth": 12000000, "baseUrl": "https://video.invalid/hdr.m4s"},
+                  {"id": 126, "width": 3840, "height": 2160, "frameRate": "60.000", "codecid": 12, "codecs": "dvh1.05.06", "bandwidth": 14000000, "baseUrl": "https://video.invalid/dv.m4s"}
+                ],
+                "audio": [
+                  {"id": 30216, "bandwidth": 64000, "codecs": "mp4a.40.2", "baseUrl": "https://audio.invalid/64k.m4s"},
+                  {"id": 30280, "bandwidth": 192000, "codecs": "mp4a.40.2", "baseUrl": "https://audio.invalid/192k.m4s"}
+                ],
+                "dolby": {
+                  "type": 2,
+                  "audio": [
+                    {"id": 30250, "bandwidth": 448000, "codecs": "ec-3", "baseUrl": "https://audio.invalid/dolby.m4s"}
+                  ]
+                },
+                "flac": {
+                  "display": true,
+                  "audio": {
+                    "id": 30251,
+                    "bandwidth": 1536000,
+                    "codecs": "fLaC",
+                    "mimeType": "audio/mp4",
+                    "baseUrl": "https://audio.invalid/hires.m4s"
+                  }
+                }
+              }
+            }
+            """,
+        ) as PlaybackSource.Dash
+
+        assertEquals(
+            listOf(VideoDynamicRange.SDR, VideoDynamicRange.HDR, VideoDynamicRange.DOLBY_VISION),
+            dash.video.map { it.dynamicRange },
+        )
+        assertEquals(listOf("1080P60", "HDR", "杜比视界"), dash.video.map { it.qualityLabel })
+        assertEquals(listOf(30251, 30250, 30280, 30216), dash.audio.map { it.qualityId })
+        assertEquals(listOf("fLaC", "ec-3", "mp4a.40.2", "mp4a.40.2"), dash.audio.map { it.codec })
+        assertEquals(listOf("Hi-Res 无损", "杜比全景声", "192K", "64K"), dash.audio.map { it.qualityLabel })
+    }
+
+    @Test
+    fun `infers dynamic range and resolution labels for future non-bilibili high bitrate sites`() {
+        assertEquals(
+            VideoDynamicRange.HDR,
+            detectVideoDynamicRange(0, "av01.0.09M.10.0.110.09.16.09.0"),
+        )
+        assertEquals(
+            VideoDynamicRange.HDR,
+            detectVideoDynamicRange(0, "vp09.02.51.10.01.09.16.09.00"),
+        )
+        assertEquals(
+            VideoDynamicRange.DOLBY_VISION,
+            detectVideoDynamicRange(0, "dvh1.08.06"),
+        )
+        assertEquals(
+            VideoDynamicRange.SDR,
+            detectVideoDynamicRange(0, "hev1.2.4.L120.90"),
+        )
+        assertEquals("4K60 HDR", resolveVideoQualityLabel(0, 3840, 2160, 60f, VideoDynamicRange.HDR))
+        assertEquals("2K60", resolveVideoQualityLabel(0, 2560, 1440, 60f, VideoDynamicRange.SDR))
+        assertEquals("1080P", resolveVideoQualityLabel(0, 1920, 800, 24f, VideoDynamicRange.SDR))
+        assertEquals("1080P", resolveVideoQualityLabel(0, 1080, 1920, 30f, VideoDynamicRange.SDR))
+    }
+
+    @Test
+    fun `expands same-vendor official upos mirrors while keeping original signed url first and skipping pcdn`() {
+        val cos = "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/1/2/999-1-30080.m4s?os=cosbv&deadline=1700009999"
+        val expanded = CdnClassifier.expandOfficialUposMirrors(listOf(cos))
+        assertEquals(cos, expanded.first())
+        assertTrue(expanded.any { it.contains("upos-sz-estgcos.bilivideo.com") })
+        assertTrue(expanded.any { it.contains("upos-sz-mirrorcosb.bilivideo.com") })
+        assertTrue(expanded.all { it.contains("os=cosbv") && it.contains("deadline=1700009999") })
+
+        val pcdnOnly = "https://xy1x2.mcdn.bilivideo.cn:4483/v1/resource/999-1-30080.m4s?mcdnid=1"
+        assertEquals(listOf(pcdnOnly), CdnClassifier.expandOfficialUposMirrors(listOf(pcdnOnly)))
+    }
+
+    @Test
+    fun `optional web playinfo fallback upgrades degraded api playback source`() = runTest {
+        val deadline = 1_700_000_600L
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val url = chain.request().url.toString()
+                val body = when {
+                    url.contains("/x/frontend/finger/spi") -> """{"code":0,"data":{"b_3":"B3"}}"""
+                    url.contains("/x/web-interface/nav") ->
+                        """{"code":0,"data":{"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}"""
+                    url.contains("/x/player/") ->
+                        """{"code":0,"data":{"dash":{"duration":60,"video":[{"id":32,"height":480,"bandwidth":500000,"baseUrl":"https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/480.m4s?deadline=$deadline"}]}}}"""
+                    url.contains("www.bilibili.com/video/BV1WEB") ->
+                        """<html><script>window.__playinfo__={"code":0,"data":{"dash":{"duration":60,"video":[{"id":116,"width":1920,"height":1080,"frameRate":"60","bandwidth":6000000,"codecs":"hev1.1.6.L120.90","baseUrl":"https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/1080p60.m4s?deadline=$deadline"}]}}};</script></html>"""
+                    else -> """{"code":0,"data":{}}"""
+                }
+                val contentType = if (url.contains("www.bilibili.com/video/")) "text/html" else "application/json"
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(body.toResponseBody(contentType.toMediaType()))
+                    .build()
+            }
+            .build()
+        val api = BilibiliApi(client, Json { ignoreUnknownKeys = true })
+        val resolver = PlaybackResolver(api = api, nowMs = { 1_700_000_000_000L })
+
+        // 默认关闭时不访问网页兜底，保留标准接口结果
+        val defaultSource = resolver.resolve("BV1WEB", 1L) as PlaybackSource.Dash
+        assertEquals(32, defaultSource.video.single().qualityId)
+
+        // 开启可选网页兜底后，检测到降级为 480P 时自动通过 __playinfo__ 升级至 1080P60
+        resolver.enableWebPlayinfoFallback = true
+        val upgraded = resolver.resolve("BV1WEB", 1L, forceRefresh = true) as PlaybackSource.Dash
+        assertEquals(116, upgraded.video.single().qualityId)
+        assertEquals("1080P60", upgraded.video.single().qualityLabel)
     }
 
     private fun select(raw: String): PlaybackSource =

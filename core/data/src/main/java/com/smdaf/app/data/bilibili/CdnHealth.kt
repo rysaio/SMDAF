@@ -76,6 +76,54 @@ object CdnClassifier {
         return raw.toLongOrNull()?.takeIf { it > MIN_VALID_EPOCH_SECONDS }
     }
 
+    /**
+     * 为已授权的 B 站官方 UPOS `/upgcxcode/` 流补充同厂商官方边缘镜像候选节点（绝不删除原始签名 URL）：
+     * - 供「优选官方 UPOS 线路」开关启用后由 [CdnRouteOptimizer] 并发 1 字节探测，
+     *   更快更稳的官方镜像自动胜出，若某镜像返回 403/404 则立刻回退至原签名地址。
+     */
+    internal fun expandOfficialUposMirrors(urls: List<String>): List<String> {
+        if (urls.isEmpty()) return urls
+        val result = ArrayList<String>(urls.size + 4)
+        val seenUrls = LinkedHashSet<String>()
+        val seenHosts = HashSet<String>()
+        for (url in urls) {
+            if (seenUrls.add(url)) {
+                result.add(url)
+                val host = hostOf(url)
+                if (host.isNotEmpty()) seenHosts.add(host)
+            }
+        }
+        val seed = urls.firstOrNull { url ->
+            val parsed = url.toHttpUrlOrNull() ?: return@firstOrNull false
+            val host = parsed.host.trimEnd('.').lowercase()
+            classify(url) == CdnTier.PREFERRED &&
+                host.endsWith(".bilivideo.com") &&
+                parsed.encodedPath.contains("/upgcxcode/")
+        } ?: return result
+
+        val parsedSeed = seed.toHttpUrlOrNull() ?: return result
+        val osParam = parsedSeed.queryParameter("os")?.lowercase().orEmpty()
+        val mirrorHosts = when {
+            osParam.startsWith("cos") -> COS_UPOS_MIRRORS
+            osParam.startsWith("ali") -> ALI_UPOS_MIRRORS
+            osParam.startsWith("hw") -> HW_UPOS_MIRRORS
+            osParam == "upos" || osParam.isBlank() -> GENERAL_UPOS_MIRRORS
+            else -> emptyList()
+        }
+        for (mirrorHost in mirrorHosts) {
+            if (mirrorHost in seenHosts) continue
+            val candidate = parsedSeed.newBuilder()
+                .host(mirrorHost)
+                .build()
+                .toString()
+            if (seenUrls.add(candidate)) {
+                result.add(candidate)
+                seenHosts.add(mirrorHost)
+            }
+        }
+        return result
+    }
+
     private fun isPcdn(host: String, osParam: String, hasMcdnId: Boolean): Boolean {
         if (hasMcdnId || osParam == "mcdn" || osParam == "pcdn") return true
         if (host.contains(".mcdn.") || host.contains("pcdn") || host.endsWith(".szbdyd.com")) return true
@@ -86,6 +134,27 @@ object CdnClassifier {
         host.contains(':') ||
             (host.count { it == '.' } == 3 && host.all { it.isDigit() || it == '.' })
 
+    private val COS_UPOS_MIRRORS = listOf(
+        "upos-sz-mirrorcos.bilivideo.com",
+        "upos-sz-mirrorcosb.bilivideo.com",
+        "upos-sz-estgcos.bilivideo.com",
+    )
+    private val ALI_UPOS_MIRRORS = listOf(
+        "upos-sz-mirrorali.bilivideo.com",
+        "upos-sz-mirroralib.bilivideo.com",
+        "upos-sz-mirroraliov.bilivideo.com",
+    )
+    private val HW_UPOS_MIRRORS = listOf(
+        "upos-sz-mirrorhw.bilivideo.com",
+        "upos-sz-mirrorhwb.bilivideo.com",
+        "upos-sz-mirror08c.bilivideo.com",
+    )
+    private val GENERAL_UPOS_MIRRORS = listOf(
+        "upos-sz-mirror08c.bilivideo.com",
+        "upos-sz-mirrorcos.bilivideo.com",
+        "upos-sz-mirrorali.bilivideo.com",
+        "upos-sz-mirrorhw.bilivideo.com",
+    )
     private const val MIN_VALID_EPOCH_SECONDS = 1_600_000_000L
 }
 

@@ -258,7 +258,7 @@ fun VideoScreen(
             }
         },
         fullscreen = fullscreen,
-        videoCanvas = { canvasModifier, folding, revealReady ->
+        videoCanvas = { canvasModifier, folding, revealReady, surfaceReady, useTextureSurface ->
             val playerSettingsCallbacks = remember(viewModel, onOpenSettings) {
                 PlayerSettingsCallbacks(
                     onAspectModeChange = viewModel::setAspectMode,
@@ -287,6 +287,8 @@ fun VideoScreen(
                 coverUrl = activeCoverUrl,
                 coverPlaceholderKey = effectivePlaceholderKey,
                 revealReady = revealReady,
+                surfaceReady = surfaceReady,
+                useTextureSurface = useTextureSurface,
                 deferPlaybackTakeover = deferPlaybackTakeover,
                 autoPlay = autoPlay,
                 ownsDisplay = ownsDisplay,

@@ -2,7 +2,12 @@ package com.smdaf.app.feature.video.player
 
 import android.content.ComponentName
 import android.content.Context
+import android.graphics.Bitmap
+import android.os.Handler
+import android.os.HandlerThread
 import android.view.LayoutInflater
+import android.view.PixelCopy
+import android.view.SurfaceView
 import android.view.TextureView
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
@@ -19,6 +24,7 @@ import androidx.core.net.toUri
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -30,6 +36,8 @@ import com.smdaf.app.data.local.PlaybackProgressDao
 import com.smdaf.app.data.local.PlaybackProgressEntity
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.VideoDetail
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
@@ -92,7 +100,13 @@ class ActivePlaybackHost(
         read = progressDao::get,
         write = progressDao::upsert,
     )
+    private var activePlayerView: PlayerView? = null
+    private var attachedSurfaceView: SurfaceView? = null
     private var attachedTexture: TextureView? = null
+    private val pixelCopyHandler: Handler by lazy {
+        val thread = HandlerThread("smdaf-pixel-copy").apply { start() }
+        Handler(thread.looper)
+    }
     private var miniItem: PlaylistItem? by mutableStateOf(null)
     private var miniLoad: Job? = null
     private var loadedSource: PlaybackSource? = null
@@ -132,11 +146,42 @@ class ActivePlaybackHost(
         }
     }
 
-    internal val movablePlayerSurface: @Composable (Modifier, Int) -> Unit =
+    /**
+     * 主播放与全屏态使用 `SurfaceView` 直连 SurfaceFlinger HWC 视频图层：
+     * - 完整保留 BT.709/BT.2020 色彩范围与 10-bit HDR/杜比视界硬件管线，避免 `TextureView` GPU 二次采样导致发灰与对比度下降；
+     * - 原生支持 `Surface.setFrameRate()` 60fps 帧同步与更低功耗。
+     */
+    internal val movableSurfacePlayer: @Composable (Modifier, Int) -> Unit =
         movableContentOf { modifier, resizeMode ->
             val session = obtainSession()
-            // 跨集切换时保持单一 PlayerView/TextureView 绑定唯一 ExoPlayer，不按 bvid 重建视图，
-            // 避免切集瞬间反复解绑 Surface 导致首帧回调丢失或硬解画面冻结（黑幕由 setKeepContentOnPlayerReset(false) 原生接管）。
+            AndroidView(
+                factory = { ctx ->
+                    val inflated = LayoutInflater.from(ctx)
+                        .inflate(R.layout.view_exo_surface_player, null, false) as PlayerView
+                    inflated.apply {
+                        useController = false
+                        artworkDisplayMode = PlayerView.ARTWORK_DISPLAY_MODE_OFF
+                        setKeepContentOnPlayerReset(false)
+                        this.resizeMode = resizeMode
+                        attachPlayerView(this, session.player)
+                    }
+                },
+                update = { view ->
+                    attachPlayerView(view, session.player)
+                    if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
+                },
+                onRelease = { view -> detachPlayerView(view) },
+                modifier = modifier,
+            )
+        }
+
+    /**
+     * 悬浮圆角可拖动小窗及收起/展开过渡态专用 `TextureView`，与主 `SurfaceView` 经 `PlayerView.switchTargetView`
+     * 无竞态平滑移交输出表面，兼顾高画质硬件直出与圆角小窗自由拖拽体验。
+     */
+    internal val movableTexturePlayer: @Composable (Modifier, Int) -> Unit =
+        movableContentOf { modifier, resizeMode ->
+            val session = obtainSession()
             AndroidView(
                 factory = { ctx ->
                     val inflated = LayoutInflater.from(ctx)
@@ -146,30 +191,95 @@ class ActivePlaybackHost(
                         artworkDisplayMode = PlayerView.ARTWORK_DISPLAY_MODE_OFF
                         setKeepContentOnPlayerReset(false)
                         this.resizeMode = resizeMode
-                        this.player = session.player
+                        attachPlayerView(this, session.player)
                     }
                 },
                 update = { view ->
-                    attachedTexture = view.videoSurfaceView as? TextureView
-                    if (view.player !== session.player) view.player = session.player
+                    attachPlayerView(view, session.player)
                     if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
                 },
-                onRelease = { view ->
-                    if (attachedTexture === view.videoSurfaceView) attachedTexture = null
-                    view.player = null
-                },
+                onRelease = { view -> detachPlayerView(view) },
                 modifier = modifier,
             )
         }
 
+    @Composable
+    internal fun RenderPlayerSurface(
+        modifier: Modifier,
+        resizeMode: Int,
+        useTextureView: Boolean = false,
+    ) {
+        if (useTextureView) {
+            movableTexturePlayer(modifier, resizeMode)
+        } else {
+            movableSurfacePlayer(modifier, resizeMode)
+        }
+    }
+
+    private fun attachPlayerView(view: PlayerView, player: ExoPlayer) {
+        val previous = activePlayerView
+        if (previous !== view) {
+            if (previous != null) {
+                PlayerView.switchTargetView(player, previous, view)
+            } else {
+                view.player = player
+            }
+            activePlayerView = view
+        } else if (view.player !== player) {
+            view.player = player
+        }
+        attachedSurfaceView = view.videoSurfaceView as? SurfaceView
+        attachedTexture = view.videoSurfaceView as? TextureView
+    }
+
+    private fun detachPlayerView(view: PlayerView) {
+        if (activePlayerView === view) {
+            activePlayerView = null
+            if (attachedSurfaceView === view.videoSurfaceView) attachedSurfaceView = null
+            if (attachedTexture === view.videoSurfaceView) attachedTexture = null
+            view.player = null
+        }
+    }
+
     fun freezeAndStop(bvid: String): ImageBitmap? {
         if (!ownsSource(bvid)) return null
         pauseForCover()
-        val frame = if (sessionInstance?.hasRenderedFirstFrame == true) {
-            attachedTexture?.bitmap?.asImageBitmap()
-        } else null
+        val frame = captureCurrentFrame()
         stopAndClear()
         return frame
+    }
+
+    private fun captureCurrentFrame(): ImageBitmap? {
+        if (sessionInstance?.hasRenderedFirstFrame != true) return null
+        attachedTexture?.bitmap?.let { return it.asImageBitmap() }
+        val surfaceView = attachedSurfaceView ?: return null
+        val surface = surfaceView.holder?.surface ?: return null
+        if (!surface.isValid || surfaceView.width <= 0 || surfaceView.height <= 0) return null
+        val scale = minOf(1f, MAX_FREEZE_FRAME_EDGE_PX.toFloat() / maxOf(surfaceView.width, surfaceView.height))
+        val targetW = (surfaceView.width * scale).toInt().coerceAtLeast(1)
+        val targetH = (surfaceView.height * scale).toInt().coerceAtLeast(1)
+        val bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        val latch = CountDownLatch(1)
+        var copyStatus = PixelCopy.ERROR_UNKNOWN
+        return try {
+            PixelCopy.request(
+                surfaceView,
+                bitmap,
+                { result ->
+                    copyStatus = result
+                    latch.countDown()
+                },
+                pixelCopyHandler,
+            )
+            val completed = latch.await(PIXEL_COPY_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+            if (completed && copyStatus == PixelCopy.SUCCESS) {
+                bitmap.asImageBitmap()
+            } else {
+                null
+            }
+        } catch (_: Throwable) {
+            null
+        }
     }
 
     internal fun obtainSession(): PlaybackSession {
@@ -780,6 +890,8 @@ class ActivePlaybackHost(
 
     companion object {
         private const val MAX_RESOLVED_CACHE = 8
+        private const val MAX_FREEZE_FRAME_EDGE_PX = 720
+        private const val PIXEL_COPY_TIMEOUT_MS = 60L
     }
 }
 

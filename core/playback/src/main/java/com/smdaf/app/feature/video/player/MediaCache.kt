@@ -110,7 +110,8 @@ class VideoMediaCache(
 
     companion object {
         private const val CACHE_DIR_NAME = "video_media_cache"
-        const val DEFAULT_MAX_CACHE_BYTES = 256L * 1024L * 1024L
-        private const val CACHE_FRAGMENT_BYTES = 2L * 1024L * 1024L
+        // 为 1080P60 / 4K / 未来高码率外站流预留充足磁盘缓冲容量与分片粒度
+        const val DEFAULT_MAX_CACHE_BYTES = 512L * 1024L * 1024L
+        private const val CACHE_FRAGMENT_BYTES = 4L * 1024L * 1024L
     }
 }

@@ -93,8 +93,8 @@ private data class BrightnessPreset(val label: String, val brightness: Float)
 private val BRIGHTNESS_PRESETS = listOf(
     BrightnessPreset("暗", 0.50f),
     BrightnessPreset("护眼", 0.70f),
+    BrightnessPreset("柔和", 0.85f),
     BrightnessPreset("默认", SettingsStore.DEFAULT_APP_BRIGHTNESS),
-    BrightnessPreset("原亮", 1.00f),
 )
 
 private val PLAYBACK_SPEED_PRESETS = listOf(0.75f, 1.00f, 1.25f, 1.50f, 2.00f)
@@ -439,7 +439,7 @@ private fun AppearanceSettingsSection(
                 )
             }
             Text(
-                text = "统一调节应用页面亮度（默认 90%），视频播放器自动较页面提亮 20%",
+                text = "统一调节应用与播放器画面亮度（默认 100%）",
                 fontSize = 13.sp,
                 lineHeight = 18.sp,
                 color = colors.onSurfaceVariant,
@@ -709,6 +709,21 @@ private fun PlaybackSettingsSection(
             subtitle = "按视频整体响度自动校准音量，保留原声动态，减小切换视频时的音量落差",
             checked = settings.volumeEqualizerEnabled,
             onCheckedChange = viewModel::setVolumeEqualizerEnabled,
+        )
+
+        SettingsSectionDivider()
+        SettingsSectionLabel("画质与线路（可选）")
+        YouTubeSettingsSwitchRow(
+            title = "优选官方 UPOS 镜像",
+            subtitle = "并发探测同厂商官方 UPOS 边缘节点以减少 PCDN 限速和高码率卡顿，异常自动回退原地址",
+            checked = settings.preferOfficialUposCdn,
+            onCheckedChange = viewModel::setPreferOfficialUposCdn,
+        )
+        YouTubeSettingsSwitchRow(
+            title = "网页播放通道兜底",
+            subtitle = "标准接口遇风控或清晰度被压低至 1080P 以下时，自动从播放页元数据补充高画质流",
+            checked = settings.enableWebPlayinfoFallback,
+            onCheckedChange = viewModel::setEnableWebPlayinfoFallback,
         )
     }
 }

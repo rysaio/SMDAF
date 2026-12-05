@@ -49,8 +49,6 @@ import com.smdaf.app.ui.theme.VideoDetailInfoCardLight
 import com.smdaf.app.ui.theme.VideoRelatedCardTitleBarDark
 import com.smdaf.app.ui.theme.VideoRelatedCardTitleBarLight
 import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
-import com.smdaf.app.ui.theme.computePlayerBrightness
-import com.smdaf.app.ui.theme.computePlayerDimOverlayAlpha
 import com.smdaf.app.ui.theme.smdafColorScheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -89,6 +87,28 @@ class UiCoreTest {
 
         assertNull(selectPreferredDisplayMode(1080, 2400, emptyList()))
         assertNull(selectPreferredDisplayMode(1080, 2400, mixed90))
+    }
+
+    @Test
+    fun `selects highest integer multiple refresh rate for 60fps video playback`() {
+        val modes144 = listOf(
+            DisplayModeSpec(modeId = 1, physicalWidth = 1080, physicalHeight = 2400, refreshRate = 60f),
+            DisplayModeSpec(modeId = 2, physicalWidth = 1080, physicalHeight = 2400, refreshRate = 90f),
+            DisplayModeSpec(modeId = 3, physicalWidth = 1080, physicalHeight = 2400, refreshRate = 120f),
+            DisplayModeSpec(modeId = 4, physicalWidth = 1080, physicalHeight = 2400, refreshRate = 144f),
+        )
+        // 60fps / 59.94fps 在 144Hz 屏上优先选择 120Hz（2x 整数倍），避免 144Hz 非整倍步进抖动
+        assertEquals(3, selectPlaybackDisplayMode(1080, 2400, 60f, modes144)?.modeId)
+        assertEquals(3, selectPlaybackDisplayMode(1080, 2400, 59.94f, modes144)?.modeId)
+        // 30fps 常规视频保持最高刷新率（144Hz），避免切屏闪烁
+        assertEquals(4, selectPlaybackDisplayMode(1080, 2400, 30f, modes144)?.modeId)
+
+        // 90/60Hz 屏播放 60fps 时选择 60Hz（1x 整数倍），避免 90Hz 3:2 抖动
+        val modes90 = listOf(
+            DisplayModeSpec(modeId = 1, physicalWidth = 1080, physicalHeight = 2400, refreshRate = 60f),
+            DisplayModeSpec(modeId = 2, physicalWidth = 1080, physicalHeight = 2400, refreshRate = 90f),
+        )
+        assertEquals(1, selectPlaybackDisplayMode(1080, 2400, 60f, modes90)?.modeId)
     }
 
     @Test
@@ -312,19 +332,11 @@ class UiCoreTest {
         assertTrue(VideoRelatedCardTitleBarLight.luminance() < VideoCardTitleBarLight.luminance())
         assertTrue(FollowPillContainerDark.luminance() > 0.65f)
         assertTrue(FollowPillContentDark.luminance() < 0.05f)
-        // 默认亮度 0.90f 对应 0.10f 遮罩，原亮 1.00f 无遮罩，下限钳位于 0.30f（0.70f 遮罩）
-        assertEquals(0.10f, computeAppDimOverlayAlpha(0.90f), 0.0001f)
+        // 全局统一亮度：默认 1.00f 原亮无遮罩，0.90f 对应 0.10f 遮罩，0.70f 对应 0.30f 遮罩，下限钳位于 0.30f（0.70f 遮罩）
         assertEquals(0.00f, computeAppDimOverlayAlpha(1.00f), 0.0001f)
+        assertEquals(0.10f, computeAppDimOverlayAlpha(0.90f), 0.0001f)
+        assertEquals(0.30f, computeAppDimOverlayAlpha(0.70f), 0.0001f)
         assertEquals(0.70f, computeAppDimOverlayAlpha(0.10f), 0.0001f)
-        // 播放器相对详情页其他部分亮 20%（上限 1.00f）：默认 90% 时播放器为 100% 无遮罩，70% 时为 90%（0.10f 遮罩）
-        assertEquals(1.00f, computePlayerBrightness(0.90f), 0.0001f)
-        assertEquals(0.00f, computePlayerDimOverlayAlpha(0.90f), 0.0001f)
-        assertEquals(0.90f, computePlayerBrightness(0.70f), 0.0001f)
-        assertEquals(0.10f, computePlayerDimOverlayAlpha(0.70f), 0.0001f)
-        assertEquals(0.70f, computePlayerBrightness(0.50f), 0.0001f)
-        assertEquals(0.30f, computePlayerDimOverlayAlpha(0.50f), 0.0001f)
-        assertEquals(0.50f, computePlayerBrightness(0.30f), 0.0001f)
-        assertEquals(0.50f, computePlayerDimOverlayAlpha(0.30f), 0.0001f)
     }
 
     @Test

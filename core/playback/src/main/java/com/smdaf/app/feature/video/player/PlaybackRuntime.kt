@@ -16,10 +16,10 @@ class PlaybackRuntime(context: Context) {
     private val appContext = context.applicationContext
 
     internal val mediaHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectionPool(ConnectionPool(8, 2, TimeUnit.MINUTES))
-        .connectTimeout(4, TimeUnit.SECONDS)
-        .readTimeout(8, TimeUnit.SECONDS)
-        .writeTimeout(8, TimeUnit.SECONDS)
+        .connectionPool(ConnectionPool(12, 2, TimeUnit.MINUTES))
+        .connectTimeout(5, TimeUnit.SECONDS)
+        .readTimeout(12, TimeUnit.SECONDS)
+        .writeTimeout(12, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(false)
@@ -34,7 +34,18 @@ class PlaybackRuntime(context: Context) {
 
     val mediaCache = VideoMediaCache(appContext)
 
+    val deviceCapabilities: VideoDeviceCapabilities by lazy {
+        VideoDeviceCapabilities.detect(appContext)
+    }
+
     internal val bandwidthMeter: DefaultBandwidthMeter by lazy {
-        DefaultBandwidthMeter.Builder(appContext).build()
+        // 预留高码率初始带宽估算（50 Mbps），避免冷启动阶段因保守初值将 1080P60/4K/未来高码率外站流压低至低画质
+        DefaultBandwidthMeter.Builder(appContext)
+            .setInitialBitrateEstimate(INITIAL_BITRATE_ESTIMATE_BPS)
+            .build()
+    }
+
+    companion object {
+        private const val INITIAL_BITRATE_ESTIMATE_BPS = 50_000_000L
     }
 }

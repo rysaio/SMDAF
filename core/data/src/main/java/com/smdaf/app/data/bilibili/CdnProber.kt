@@ -99,22 +99,49 @@ class CdnRouteOptimizer(
     private val maxWaitMs: Long = DEFAULT_MAX_WAIT_MS,
     private val maxConcurrentProbes: Int = DEFAULT_MAX_CONCURRENT_PROBES,
 ) {
+    /** 可选开启：并发扩展并探测同厂商官方 UPOS 镜像节点，降低高码率流回源与 PCDN 卡顿概率。 */
+    @Volatile
+    var preferOfficialUposMirrors: Boolean = false
+
     suspend fun optimize(source: PlaybackSource): PlaybackSource {
-        val targets = selectProbeTargets(source)
+        val prepared = expandMirrorsIfEnabled(source)
+        val targets = selectProbeTargets(prepared)
         if (targets.isNotEmpty()) {
-            probeHosts(targets, source.headers)
+            probeHosts(targets, prepared.headers)
         }
-        return reorderOnly(source)
+        return reorderOnly(prepared)
     }
 
-    fun reorderOnly(source: PlaybackSource): PlaybackSource = when (source) {
-        is PlaybackSource.Dash -> source.copy(
-            video = source.video.map { track -> track.copy(urls = health.rankUrls(track.urls)) },
-            audio = source.audio.map { track -> track.copy(urls = health.rankUrls(track.urls)) },
-        )
-        is PlaybackSource.Progressive -> source.copy(
-            parts = source.parts.map { part -> part.copy(urls = health.rankUrls(part.urls)) },
-        )
+    fun reorderOnly(source: PlaybackSource): PlaybackSource {
+        val prepared = expandMirrorsIfEnabled(source)
+        return when (prepared) {
+            is PlaybackSource.Dash -> prepared.copy(
+                video = prepared.video.map { track -> track.copy(urls = health.rankUrls(track.urls)) },
+                audio = prepared.audio.map { track -> track.copy(urls = health.rankUrls(track.urls)) },
+            )
+            is PlaybackSource.Progressive -> prepared.copy(
+                parts = prepared.parts.map { part -> part.copy(urls = health.rankUrls(part.urls)) },
+            )
+        }
+    }
+
+    private fun expandMirrorsIfEnabled(source: PlaybackSource): PlaybackSource {
+        if (!preferOfficialUposMirrors) return source
+        return when (source) {
+            is PlaybackSource.Dash -> source.copy(
+                video = source.video.map { track ->
+                    track.copy(urls = CdnClassifier.expandOfficialUposMirrors(track.urls))
+                },
+                audio = source.audio.map { track ->
+                    track.copy(urls = CdnClassifier.expandOfficialUposMirrors(track.urls))
+                },
+            )
+            is PlaybackSource.Progressive -> source.copy(
+                parts = source.parts.map { part ->
+                    part.copy(urls = CdnClassifier.expandOfficialUposMirrors(part.urls))
+                },
+            )
+        }
     }
 
     private fun selectProbeTargets(source: PlaybackSource): List<Pair<String, String>> {
