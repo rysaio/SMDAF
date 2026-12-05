@@ -93,11 +93,12 @@ internal class PlaybackMediaSource(
     fun create(
         excludedVideoMimeTypes: Set<String>,
         mediaMetadata: MediaMetadata = MediaMetadata.EMPTY,
+        mediaId: String = "",
     ): MediaSource = when (source) {
         is PlaybackSource.Progressive -> {
-            if (source.parts.size == 1) file(source.parts.first().urls.first(), mediaMetadata)
+            if (source.parts.size == 1) file(source.parts.first().urls.first(), mediaMetadata, mediaId)
             else ConcatenatingMediaSource2.Builder()
-                .setMediaItem(MediaItem.Builder().setMediaMetadata(mediaMetadata).build())
+                .setMediaItem(canonicalMediaItem(mediaId, mediaMetadata))
                 .apply {
                     source.parts.forEach { add(file(it.urls.first()), it.durationMs) }
                 }.build()
@@ -115,20 +116,36 @@ internal class PlaybackMediaSource(
                 )
                 DashMediaSource.Factory(data)
                     .setLoadErrorHandlingPolicy(policy)
-                    .createMediaSource(manifest, MediaItem.Builder().setMediaMetadata(mediaMetadata).build())
+                    .createMediaSource(manifest, canonicalMediaItem(mediaId, mediaMetadata))
             } else {
-                val video = file(videos.compatibleVideo().urls.first(), mediaMetadata)
+                val video = file(videos.compatibleVideo().urls.first(), mediaMetadata, mediaId)
                 val audio = source.audio.maxByOrNull { it.bandwidth }
                 if (audio == null) video else MergingMediaSource(video, file(audio.urls.first()))
             }
         }
     }
 
+    private fun canonicalMediaItem(mediaId: String, mediaMetadata: MediaMetadata): MediaItem =
+        MediaItem.Builder()
+            .setMediaMetadata(mediaMetadata)
+            .apply {
+                if (mediaId.isNotBlank()) {
+                    setMediaId(mediaId)
+                    setUri("$CANONICAL_VIDEO_URI_PREFIX$mediaId")
+                }
+            }
+            .build()
+
     private fun file(
         url: String,
         mediaMetadata: MediaMetadata = MediaMetadata.EMPTY,
+        mediaId: String = "",
     ) = progressive.createMediaSource(
-        MediaItem.Builder().setUri(url).setMediaMetadata(mediaMetadata).build(),
+        MediaItem.Builder()
+            .setUri(url)
+            .setMediaMetadata(mediaMetadata)
+            .apply { if (mediaId.isNotBlank()) setMediaId(mediaId) }
+            .build(),
     )
 
     private fun adaptationSet(type: Int, tracks: List<PlaybackTrack>): AdaptationSet? {

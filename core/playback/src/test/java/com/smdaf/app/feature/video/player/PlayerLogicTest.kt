@@ -132,17 +132,62 @@ class PlayerLogicTest {
     }
 
     @Test
-    fun `queue media session commands expose skip-next iff play queue has a next item`() {
-        assertTrue(isQueueNextCommand(Player.COMMAND_SEEK_TO_NEXT))
-        assertTrue(isQueueNextCommand(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM))
-        assertFalse(isQueueNextCommand(Player.COMMAND_PLAY_PAUSE))
+    fun `loop settings map directly to Media3 native repeat modes`() {
+        assertEquals(Player.REPEAT_MODE_OFF, resolvePlayerRepeatMode(singleLoop = false, listLoop = false))
+        assertEquals(Player.REPEAT_MODE_ONE, resolvePlayerRepeatMode(singleLoop = true, listLoop = false))
+        assertEquals(Player.REPEAT_MODE_ONE, resolvePlayerRepeatMode(singleLoop = true, listLoop = true))
+        assertEquals(Player.REPEAT_MODE_ALL, resolvePlayerRepeatMode(singleLoop = false, listLoop = true))
+    }
 
-        assertTrue(resolveSessionCommandAvailability(Player.COMMAND_SEEK_TO_NEXT, baseAvailable = false, canSkipNext = true))
-        assertTrue(resolveSessionCommandAvailability(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, baseAvailable = false, canSkipNext = true))
-        assertFalse(resolveSessionCommandAvailability(Player.COMMAND_SEEK_TO_NEXT, baseAvailable = true, canSkipNext = false))
-        assertFalse(resolveSessionCommandAvailability(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, baseAvailable = true, canSkipNext = false))
-        assertTrue(resolveSessionCommandAvailability(Player.COMMAND_PLAY_PAUSE, baseAvailable = true, canSkipNext = false))
-        assertFalse(resolveSessionCommandAvailability(Player.COMMAND_PLAY_PAUSE, baseAvailable = false, canSkipNext = true))
+    @Test
+    fun `native Media3 playlist sync preserves playing item while updating surrounding queue items`() {
+        fun applySync(existing: List<String>, currentIndex: Int, desired: List<String>): Pair<List<String>, Int> {
+            val plan = checkNotNull(planQueuePlaylistSync(existing, currentIndex, desired))
+            val list = existing.toMutableList()
+            if (plan.removePrefixCount > 0) {
+                list.subList(0, plan.removePrefixCount).clear()
+            }
+            if (!plan.insertPrefixIndices.isEmpty()) {
+                list.addAll(0, plan.insertPrefixIndices.map { desired[it] })
+            }
+            if (plan.removeSuffixEndExclusive > plan.removeSuffixStart) {
+                list.subList(plan.removeSuffixStart, plan.removeSuffixEndExclusive).clear()
+            }
+            if (!plan.insertSuffixIndices.isEmpty()) {
+                list.addAll(plan.removeSuffixStart, plan.insertSuffixIndices.map { desired[it] })
+            }
+            return list to plan.anchorIndexAfterPrefix
+        }
+
+        // 1. 单条播放时加入「下一个播放」与合集后续项：仅追加后缀，不触碰当前项 A
+        val (appended, anchor1) = applySync(listOf("A"), 0, listOf("A", "B", "C"))
+        assertEquals(listOf("A", "B", "C"), appended)
+        assertEquals(0, anchor1)
+
+        // 2. 从合集中间集激活完整顺序：在当前项 A 前后插入上下文条目，保持 A 不断播
+        val (surrounded, anchor2) = applySync(listOf("A"), 0, listOf("P1", "P2", "A", "N1", "N2"))
+        assertEquals(listOf("P1", "P2", "A", "N1", "N2"), surrounded)
+        assertEquals(2, anchor2)
+
+        // 3. 拖动队列重排后续项：前缀不变，仅更新后缀，保持当前项 A 原地不动
+        val reorderPlan = checkNotNull(planQueuePlaylistSync(surrounded, anchor2, listOf("P1", "P2", "A", "N2", "N1")))
+        assertEquals(0, reorderPlan.removePrefixCount)
+        assertTrue(reorderPlan.insertPrefixIndices.isEmpty())
+        val (reordered, anchor3) = applySync(surrounded, anchor2, listOf("P1", "P2", "A", "N2", "N1"))
+        assertEquals(listOf("P1", "P2", "A", "N2", "N1"), reordered)
+        assertEquals(2, anchor3)
+
+        // 4. 队列未变化时无结构操作
+        val noopPlan = checkNotNull(planQueuePlaylistSync(reordered, anchor3, reordered))
+        assertFalse(noopPlan.hasStructuralChanges)
+
+        // 5. 收窄为单条目队列：移除前后缀，仅保留当前项 A
+        val (trimmed, anchor4) = applySync(reordered, anchor3, listOf("A"))
+        assertEquals(listOf("A"), trimmed)
+        assertEquals(0, anchor4)
+
+        // 6. 当前条目不在目标队列中时返回 null（不破坏当前播放）
+        assertNull(planQueuePlaylistSync(listOf("A"), 0, listOf("B", "C")))
     }
 
     @Test

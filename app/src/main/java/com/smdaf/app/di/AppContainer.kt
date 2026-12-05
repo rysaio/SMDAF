@@ -24,23 +24,22 @@ import com.smdaf.app.data.recommend.PreferenceProfileStore
 import com.smdaf.app.data.recommend.RecommendationRepository
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.SmdafSettings
-import com.smdaf.app.feature.video.canSkipToNextInPlaybackQueue
 import com.smdaf.app.feature.video.continuePlaybackQueue
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.feature.video.player.playerTime
-import com.smdaf.app.feature.video.skipToNextInPlaybackQueue
 import com.smdaf.app.feature.video.toLibraryVideo
 import com.smdaf.app.navigation.AppRoute
+import com.smdaf.app.navigation.isSettings
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import okhttp3.ConnectionPool
@@ -65,7 +64,7 @@ class AppContainer(context: Context) {
     val secrets = SecretVault(context)
     internal data class PlaybackAdvance(val endedBvid: String, val item: PlaylistItem, val autoPlay: Boolean)
 
-    private val playbackAdvance = Channel<PlaybackAdvance>(Channel.CONFLATED)
+    private val playbackAdvance = Channel<PlaybackAdvance>(Channel.UNLIMITED)
     internal val playbackAdvances = playbackAdvance.receiveAsFlow()
     internal var playbackRoute: AppRoute? = null
     private val mutableSessionCleared = MutableSharedFlow<Unit>(
@@ -131,8 +130,8 @@ class AppContainer(context: Context) {
                 ),
             )
         },
-        hasNextInQueue = ::canPlayNextInQueue,
-        onPlayNextInQueue = ::playNextInQueue,
+        onQueueItemTransition = ::onQueueItemTransition,
+        shouldAutoPlayAutoTransition = ::shouldAutoPlayAutoTransition,
     )
     val recommendPrefs = PreferenceProfileStore(context, json)
     val recommendations = RecommendationRepository(
@@ -150,16 +149,16 @@ class AppContainer(context: Context) {
         secrets.retainOnly(setOf(SecretVault.AI_API_KEY))
         playbackScope.launch {
             settings.settings.collect { next ->
-                val loopChanged = latestSettings.playerListLoop != next.playerListLoop
                 latestSettings = next
-                if (loopChanged) {
-                    activePlayback.notifyQueueCommandsChanged()
-                }
+                activePlayback.setLoopMode(
+                    singleLoop = next.playerSingleLoop,
+                    listLoop = next.playerListLoop,
+                )
             }
         }
         playbackScope.launch {
-            playbackQueue.activePlaylist.collect {
-                activePlayback.notifyQueueCommandsChanged()
+            playbackQueue.activePlaylist.collect { playlist ->
+                activePlayback.syncPlaybackQueue(playlist?.orderedItems().orEmpty())
             }
         }
     }
@@ -188,27 +187,37 @@ class AppContainer(context: Context) {
         playbackResolver.clearCache()
     }
 
-    fun canPlayNextInQueue(): Boolean = canSkipToNextInPlaybackQueue(
-        currentBvid = activePlayback.currentMediaBvid(),
-        playlist = playbackQueue.activePlaylist.value,
-        wrapAround = latestSettings.playerListLoop,
-    )
+    private fun shouldAutoPlayAutoTransition(@Suppress("UNUSED_PARAMETER") nextBvid: String): Boolean {
+        if (activePlayback.isInBackground) return latestSettings.backgroundPlayback
+        val route = playbackRoute
+        if (route == AppRoute.Login || route?.isSettings == true) return false
+        if (route !is AppRoute.Video) {
+            return if (route == null) latestSettings.backgroundPlayback else latestSettings.miniPlayerOnExit
+        }
+        val playlist = playbackQueue.activePlaylist.value
+        return latestSettings.playerListLoop ||
+            playlist?.sourceType?.isNativeCollectionOrSeries == true ||
+            latestSettings.autoPlayOnOpen
+    }
 
-    fun playNextInQueue(): Boolean {
-        val currentBvid = activePlayback.currentMediaBvid()
-        val next = skipToNextInPlaybackQueue(
-            currentBvid = currentBvid,
-            settings = latestSettings,
-            queue = playbackQueue,
-            route = playbackRoute,
-            openDetailItem = { item, autoPlay ->
-                playbackAdvance.trySend(PlaybackAdvance(currentBvid, item, autoPlay))
-            },
-            openMiniItem = activePlayback::openMiniItem,
-            inBackground = activePlayback.isInBackground,
+    private fun onQueueItemTransition(previousBvid: String, nextBvid: String, autoPlay: Boolean) {
+        val jumped = playbackQueue.jumpTo(nextBvid)
+        val snap = activePlayback.snapshot.value
+        val item = jumped ?: PlaylistItem(
+            bvid = nextBvid,
+            title = snap.title,
+            creatorName = snap.creatorName,
+            creatorId = snap.creatorId,
+            coverUrl = snap.coverUrl,
+            publishedAtEpochSeconds = snap.publishedAtEpochSeconds,
         )
-        activePlayback.notifyQueueCommandsChanged()
-        return next != null
+        val route = playbackRoute
+        if (route is AppRoute.Video &&
+            (previousBvid.isBlank() || route.bvid == previousBvid) &&
+            route.bvid != nextBvid
+        ) {
+            playbackAdvance.trySend(PlaybackAdvance(route.bvid, item, autoPlay))
+        }
     }
 
     private fun onVideoEnded(bvid: String) {

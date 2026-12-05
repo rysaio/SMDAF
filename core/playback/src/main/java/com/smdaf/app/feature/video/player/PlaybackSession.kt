@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -21,7 +22,9 @@ import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.source.MediaSource
 import com.smdaf.app.data.bilibili.PlaybackSource
+import com.smdaf.app.domain.PlaylistItem
 
 internal const val LONG_PRESS_BOOST_SPEED = 2f
 
@@ -31,9 +34,68 @@ internal fun resolveLongPressPlaybackSpeed(baseSpeed: Float, boosting: Boolean):
 internal fun playOnSourceLoad(sameVideo: Boolean, playWhenReady: Boolean, autoPlay: Boolean): Boolean =
     if (sameVideo) playWhenReady else autoPlay
 
+/** 将单集循环/列表循环开关映射为 Media3 原生 `Player.RepeatMode`：列表循环对应 `REPEAT_MODE_ALL`（单条目队列天然单集循环）。 */
+internal fun resolvePlayerRepeatMode(singleLoop: Boolean, listLoop: Boolean): Int = when {
+    singleLoop -> Player.REPEAT_MODE_ONE
+    listLoop -> Player.REPEAT_MODE_ALL
+    else -> Player.REPEAT_MODE_OFF
+}
+
+/** 在不中断当前正在播放条目的前提下，计算将 Media3 原生播放列表同步至目标队列所需的最小前后缀增删操作。 */
+internal data class QueuePlaylistSyncPlan(
+    val removePrefixCount: Int,
+    val insertPrefixIndices: IntRange,
+    val anchorIndexAfterPrefix: Int,
+    val removeSuffixStart: Int,
+    val removeSuffixEndExclusive: Int,
+    val insertSuffixIndices: IntRange,
+) {
+    val hasStructuralChanges: Boolean
+        get() = removePrefixCount > 0 ||
+            !insertPrefixIndices.isEmpty() ||
+            removeSuffixEndExclusive > removeSuffixStart ||
+            !insertSuffixIndices.isEmpty()
+}
+
+internal fun planQueuePlaylistSync(
+    existingBvids: List<String>,
+    currentIndex: Int,
+    desiredBvids: List<String>,
+): QueuePlaylistSyncPlan? {
+    if (currentIndex !in existingBvids.indices || desiredBvids.isEmpty()) return null
+    val currentBvid = existingBvids[currentIndex]
+    if (currentBvid.isBlank()) return null
+    val targetIndex = desiredBvids.indexOf(currentBvid)
+    if (targetIndex < 0) return null
+
+    val existingPrefix = existingBvids.subList(0, currentIndex)
+    val desiredPrefix = desiredBvids.subList(0, targetIndex)
+    val prefixMatches = existingPrefix == desiredPrefix
+    val removePrefixCount = if (prefixMatches) 0 else currentIndex
+    val insertPrefixIndices = if (prefixMatches) IntRange.EMPTY else 0 until targetIndex
+    val anchorAfterPrefix = if (prefixMatches) currentIndex else targetIndex
+
+    val existingSuffix = existingBvids.subList(currentIndex + 1, existingBvids.size)
+    val desiredSuffix = desiredBvids.subList(targetIndex + 1, desiredBvids.size)
+    val suffixMatches = existingSuffix == desiredSuffix
+    val countAfterPrefix = anchorAfterPrefix + 1 + existingSuffix.size
+    val removeSuffixStart = anchorAfterPrefix + 1
+    val removeSuffixEndExclusive = if (suffixMatches) removeSuffixStart else countAfterPrefix
+    val insertSuffixIndices = if (suffixMatches) IntRange.EMPTY else (targetIndex + 1) until desiredBvids.size
+
+    return QueuePlaylistSyncPlan(
+        removePrefixCount = removePrefixCount,
+        insertPrefixIndices = insertPrefixIndices,
+        anchorIndexAfterPrefix = anchorAfterPrefix,
+        removeSuffixStart = removeSuffixStart,
+        removeSuffixEndExclusive = removeSuffixEndExclusive,
+        insertSuffixIndices = insertSuffixIndices,
+    )
+}
+
 /**
  * 判断同一 `(bvid, cid)` 是否可直接复用当前健康播放流：
- * - MiniPlayer 展开新建 ViewModel（`revision <= 1`）或 CDN 优选重排 URL 时，只要当前流无错误，一律零中断复用；
+ * - MiniPlayer 展开或后台切集回前台新建 ViewModel（`revision <= 1`）时，只要当前流无错误，一律零中断复用；
  * - 仅在流已失败或显式触发刷新（`revision > 1 && revision != loadedRevision`）时重新 open。
  */
 internal fun shouldReuseLoadedStream(
@@ -115,16 +177,19 @@ internal class PlaybackSession(
     var onExpiredUrlRefresh: (() -> Unit)? = null
     var onPlaybackStarted: (() -> Unit)? = null
     var onPlaybackEnded: (() -> Unit)? = null
+    var onMediaItemTransitioned: ((mediaId: String, reason: Int) -> Unit)? = null
 
     private var defaultPlaybackSpeed: Float = 1f
     private var preferredPlaybackSpeed: Float = 1f
     private var source: PlaybackSource? = null
+    private var currentMediaId: String = ""
     private var currentMetadata: MediaMetadata = MediaMetadata.EMPTY
-    private lateinit var media: PlaybackMediaSource
+    private var media: PlaybackMediaSource? = null
     private val excludedCodecs = mutableSetOf<String>()
     private var resumeOnStart = false
     private var expiredRefreshAttempted = false
     private var endedNotified = false
+    private var isInternalPlaylistMutation = false
 
     val currentSource: PlaybackSource?
         get() = source
@@ -135,6 +200,7 @@ internal class PlaybackSession(
         autoPlay: Boolean = false,
         mediaMetadata: MediaMetadata = MediaMetadata.EMPTY,
         resetForNewVideo: Boolean = false,
+        mediaId: String = "",
     ) {
         if (resetForNewVideo) {
             setLongPressBoost(false)
@@ -149,36 +215,143 @@ internal class PlaybackSession(
         }
         val wasStarted = hasStartedPlayback
         this.source = source
+        this.currentMediaId = mediaId
         currentMetadata = mediaMetadata
-        media = PlaybackMediaSource(source, runtime)
+        val builtMedia = PlaybackMediaSource(source, runtime)
+        media = builtMedia
         excludedCodecs.clear()
         failure = null
         hasRenderedFirstFrame = false
         hasStartedPlayback = hasStartedPlayback || autoPlay
         endedNotified = false
-        if (player.playlistMetadata != mediaMetadata) {
-            player.playlistMetadata = mediaMetadata
+        if (player.playlistMetadata != MediaMetadata.EMPTY) {
+            player.playlistMetadata = MediaMetadata.EMPTY
         }
         player.playWhenReady = autoPlay
-        prepareAtCurrentPosition(startPositionMs)
+        prepareSingleSourceAt(builtMedia, startPositionMs)
         if (!wasStarted && hasStartedPlayback) {
             onPlaybackStarted?.invoke()
         }
     }
 
-    fun updateMediaMetadata(metadata: MediaMetadata) {
-        if (currentMetadata == metadata) return
-        currentMetadata = metadata
-        if (player.mediaItemCount == 0) return
-        // 始终通过 playlistMetadata 更新媒体会话元信息，避免 replaceMediaItem 对无 URI 的 DASH 源触发重建与清缓冲
-        if (player.playlistMetadata != metadata) {
-            player.playlistMetadata = metadata
+    /** 懒解析队列条目完成解析后挂接当前活跃流元信息，供解码回退与失效刷新复用。 */
+    fun attachResolvedSource(mediaId: String, source: PlaybackSource) {
+        if (currentMediaId.isNotEmpty() && currentMediaId != mediaId) return
+        currentMediaId = mediaId
+        this.source = source
+        this.media = PlaybackMediaSource(source, runtime)
+        excludedCodecs.clear()
+        failure = null
+    }
+
+    /** 以 Media3 原生 `replaceMediaItem` 原地刷新条目元信息（依赖规范 URI，不触发清缓冲与重连）。 */
+    fun updateMediaMetadata(metadata: MediaMetadata, mediaId: String = currentMediaId) {
+        val count = player.mediaItemCount
+        if (count == 0) {
+            if (mediaId.isBlank() || mediaId == currentMediaId) {
+                currentMetadata = metadata
+            }
+            return
+        }
+        val targetIndex = if (mediaId.isNotBlank()) {
+            (0 until count).firstOrNull { player.getMediaItemAt(it).mediaId == mediaId }
+        } else {
+            player.currentMediaItemIndex.takeIf { it in 0 until count }
+        } ?: return
+        val existing = player.getMediaItemAt(targetIndex)
+        if (targetIndex == player.currentMediaItemIndex) {
+            currentMetadata = metadata
+        }
+        if (existing.mediaMetadata != metadata) {
+            player.replaceMediaItem(
+                targetIndex,
+                existing.buildUpon().setMediaMetadata(metadata).build(),
+            )
+        }
+    }
+
+    /** 将应用播放队列同步到 Media3 原生播放列表（仅微调当前项前后的懒解析条目，零中断当前播放）。 */
+    fun syncQueue(
+        items: List<PlaylistItem>,
+        createDeferredSource: (PlaylistItem) -> MediaSource,
+    ) {
+        val count = player.mediaItemCount
+        if (count == 0 || items.isEmpty()) return
+        val currentIdx = player.currentMediaItemIndex
+        val existingBvids = List(count) { player.getMediaItemAt(it).mediaId }
+        val desiredBvids = items.map { it.bvid }
+        val plan = planQueuePlaylistSync(existingBvids, currentIdx, desiredBvids) ?: return
+
+        if (plan.hasStructuralChanges) {
+            isInternalPlaylistMutation = true
+            try {
+                if (plan.removePrefixCount > 0) {
+                    player.removeMediaItems(0, plan.removePrefixCount)
+                }
+                if (!plan.insertPrefixIndices.isEmpty()) {
+                    val prefixSources = plan.insertPrefixIndices.map { createDeferredSource(items[it]) }
+                    player.addMediaSources(0, prefixSources)
+                }
+                if (plan.removeSuffixEndExclusive > plan.removeSuffixStart) {
+                    player.removeMediaItems(plan.removeSuffixStart, plan.removeSuffixEndExclusive)
+                }
+                if (!plan.insertSuffixIndices.isEmpty()) {
+                    val suffixSources = plan.insertSuffixIndices.map { createDeferredSource(items[it]) }
+                    player.addMediaSources(plan.removeSuffixStart, suffixSources)
+                }
+            } finally {
+                isInternalPlaylistMutation = false
+            }
+        }
+
+        val updatedCount = player.mediaItemCount
+        if (updatedCount == items.size) {
+            for (i in items.indices) {
+                val existing = player.getMediaItemAt(i)
+                if (existing.mediaId != items[i].bvid) continue
+                val merged = mergeMediaMetadata(existing.mediaMetadata, items[i].toMediaMetadata())
+                if (merged != existing.mediaMetadata) {
+                    player.replaceMediaItem(i, existing.buildUpon().setMediaMetadata(merged).build())
+                }
+            }
         }
     }
 
     override fun onRenderedFirstFrame() {
         hasRenderedFirstFrame = true
         expiredRefreshAttempted = false
+    }
+
+    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+        if (isInternalPlaylistMutation) return
+        if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
+            endedNotified = false
+            return
+        }
+        if (reason != Player.MEDIA_ITEM_TRANSITION_REASON_AUTO &&
+            reason != Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
+        ) {
+            return
+        }
+        val nextId = mediaItem?.mediaId.orEmpty()
+        setLongPressBoost(false)
+        selectPlaybackSpeed(defaultPlaybackSpeed)
+        resumeOnStart = false
+        expiredRefreshAttempted = false
+        endedNotified = false
+        excludedCodecs.clear()
+        failure = null
+        qualities = emptyList()
+        preferredQuality = null
+        currentQualityLabel = null
+        hasRenderedFirstFrame = false
+        hasStartedPlayback = player.playWhenReady
+        source = null
+        media = null
+        currentMediaId = nextId
+        currentMetadata = mediaItem?.mediaMetadata ?: MediaMetadata.EMPTY
+        volumeEqualizer.resetForNewVideo()
+        onMediaItemTransitioned?.invoke(nextId, reason)
     }
 
     override fun onEvents(player: Player, events: Player.Events) {
@@ -224,7 +397,7 @@ internal class PlaybackSession(
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-        if (playWhenReady && source != null && !hasStartedPlayback) {
+        if (playWhenReady && (source != null || player.mediaItemCount > 0) && !hasStartedPlayback) {
             hasStartedPlayback = true
             onPlaybackStarted?.invoke()
         }
@@ -232,7 +405,7 @@ internal class PlaybackSession(
 
     override fun onPlaybackStateChanged(playbackState: Int) {
         if (playbackState == Player.STATE_ENDED &&
-            player.repeatMode != Player.REPEAT_MODE_ONE &&
+            player.repeatMode == Player.REPEAT_MODE_OFF &&
             !endedNotified
         ) {
             endedNotified = true
@@ -242,8 +415,8 @@ internal class PlaybackSession(
         }
     }
 
-    fun setSingleLoop(enabled: Boolean) {
-        val target = if (enabled) Player.REPEAT_MODE_ONE else Player.REPEAT_MODE_OFF
+    fun setLoopMode(singleLoop: Boolean, listLoop: Boolean) {
+        val target = resolvePlayerRepeatMode(singleLoop = singleLoop, listLoop = listLoop)
         if (player.repeatMode != target) {
             player.repeatMode = target
         }
@@ -265,18 +438,45 @@ internal class PlaybackSession(
         }
     }
 
-    private fun prepareAtCurrentPosition(position: Long = player.currentPosition) {
-        player.setMediaSource(media.create(excludedCodecs, currentMetadata), position)
-        player.prepare()
+    private fun prepareSingleSourceAt(builtMedia: PlaybackMediaSource, position: Long) {
+        isInternalPlaylistMutation = true
+        try {
+            player.setMediaSource(
+                builtMedia.create(excludedCodecs, currentMetadata, mediaId = currentMediaId),
+                position,
+            )
+            player.prepare()
+        } finally {
+            isInternalPlaylistMutation = false
+        }
+    }
+
+    private fun replaceCurrentSourceForCodecFallback(builtMedia: PlaybackMediaSource, position: Long) {
+        val idx = player.currentMediaItemIndex
+        isInternalPlaylistMutation = true
+        try {
+            val replacement = builtMedia.create(excludedCodecs, currentMetadata, mediaId = currentMediaId)
+            if (idx in 0 until player.mediaItemCount && player.mediaItemCount > 1) {
+                player.removeMediaItem(idx)
+                player.addMediaSource(idx, replacement)
+                player.seekTo(idx, position)
+            } else {
+                player.setMediaSource(replacement, position)
+            }
+            player.prepare()
+        } finally {
+            isInternalPlaylistMutation = false
+        }
     }
 
     override fun onPlayerError(error: PlaybackException) {
         val dash = source as? PlaybackSource.Dash
+        val builtMedia = media
         val mime = (error as? ExoPlaybackException)?.rendererFormat?.sampleMimeType
-        if (dash != null && error.isDecoderFailure && mime != null && MimeTypes.isVideo(mime) &&
+        if (dash != null && builtMedia != null && error.isDecoderFailure && mime != null && MimeTypes.isVideo(mime) &&
             excludedCodecs.add(mime) && dash.video.any { it.videoMimeType !in excludedCodecs }
         ) {
-            prepareAtCurrentPosition()
+            replaceCurrentSourceForCodecFallback(builtMedia, player.currentPosition.coerceAtLeast(0L))
             return
         }
         val refresh = onExpiredUrlRefresh
@@ -351,25 +551,42 @@ internal class PlaybackSession(
         }
     }
 
-    fun stopAndReset() {
+    /** 自动切集但当前策略要求停留封面待播时，暂停并重置起播标记以便播放页展示封面。 */
+    fun pauseAwaitingManualStart() {
         setLongPressBoost(false)
-        selectPlaybackSpeed(defaultPlaybackSpeed)
         resumeOnStart = false
-        expiredRefreshAttempted = false
-        endedNotified = false
-        source = null
-        currentMetadata = MediaMetadata.EMPTY
-        excludedCodecs.clear()
-        failure = null
-        qualities = emptyList()
-        preferredQuality = null
-        currentQualityLabel = null
-        hasRenderedFirstFrame = false
+        if (player.playWhenReady) {
+            player.pause()
+        }
         hasStartedPlayback = false
-        volumeEqualizer.resetForNewVideo()
-        player.stop()
-        player.clearMediaItems()
-        player.playlistMetadata = MediaMetadata.EMPTY
+    }
+
+    fun stopAndReset() {
+        isInternalPlaylistMutation = true
+        try {
+            setLongPressBoost(false)
+            selectPlaybackSpeed(defaultPlaybackSpeed)
+            resumeOnStart = false
+            expiredRefreshAttempted = false
+            endedNotified = false
+            source = null
+            media = null
+            currentMediaId = ""
+            currentMetadata = MediaMetadata.EMPTY
+            excludedCodecs.clear()
+            failure = null
+            qualities = emptyList()
+            preferredQuality = null
+            currentQualityLabel = null
+            hasRenderedFirstFrame = false
+            hasStartedPlayback = false
+            volumeEqualizer.resetForNewVideo()
+            player.stop()
+            player.clearMediaItems()
+            player.playlistMetadata = MediaMetadata.EMPTY
+        } finally {
+            isInternalPlaylistMutation = false
+        }
     }
 
     fun release() {
@@ -385,6 +602,13 @@ internal class PlaybackSession(
         private const val BACK_BUFFER_MS = 15_000
     }
 }
+
+private fun mergeMediaMetadata(existing: MediaMetadata, incoming: MediaMetadata): MediaMetadata =
+    existing.buildUpon().apply {
+        if (existing.title.isNullOrBlank() && !incoming.title.isNullOrBlank()) setTitle(incoming.title)
+        if (existing.artist.isNullOrBlank() && !incoming.artist.isNullOrBlank()) setArtist(incoming.artist)
+        if (existing.artworkUri == null && incoming.artworkUri != null) setArtworkUri(incoming.artworkUri)
+    }.build()
 
 private val PlaybackException.isExpiredMediaUrlError: Boolean
     @OptIn(UnstableApi::class)

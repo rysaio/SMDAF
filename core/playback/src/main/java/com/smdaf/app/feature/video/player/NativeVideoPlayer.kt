@@ -175,8 +175,10 @@ fun NativeVideoPlayer(
     }
 
     val canControlSession = isTopRoute && !blockedByMiniPlayer && !deferPlaybackTakeover
-    LaunchedEffect(session, singleLoop, canControlSession) {
-        if (canControlSession) session.setSingleLoop(singleLoop)
+    LaunchedEffect(session, singleLoop, listLoop, canControlSession) {
+        if (canControlSession && activePlayback == null) {
+            session.setLoopMode(singleLoop = singleLoop, listLoop = listLoop)
+        }
     }
     LaunchedEffect(session, playerVolume, volumeEqualizerEnabled, defaultPlaybackSpeed, canControlSession) {
         if (canControlSession && activePlayback == null) {

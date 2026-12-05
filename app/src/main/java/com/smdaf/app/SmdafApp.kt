@@ -105,6 +105,12 @@ fun SmdafApp(container: AppContainer) {
     LaunchedEffect(settingsState.settings.backgroundPlayback) {
         container.activePlayback.setBackgroundPlayback(settingsState.settings.backgroundPlayback)
     }
+    LaunchedEffect(settingsState.settings.playerSingleLoop, settingsState.settings.playerListLoop) {
+        container.activePlayback.setLoopMode(
+            singleLoop = settingsState.settings.playerSingleLoop,
+            listLoop = settingsState.settings.playerListLoop,
+        )
+    }
     LaunchedEffect(settingsState.settings.playerVolume) {
         container.activePlayback.setPlayerVolume(settingsState.settings.playerVolume)
     }
