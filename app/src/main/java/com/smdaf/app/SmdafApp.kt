@@ -43,14 +43,15 @@ import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.author.AuthorEntry
 import com.smdaf.app.feature.home.AllSubscriptionsEntry
-import com.smdaf.app.feature.home.HomeEntry
 import com.smdaf.app.feature.home.HomeViewModel
 import com.smdaf.app.feature.library.LibraryEntry
 import com.smdaf.app.feature.library.LibraryViewModel
 import com.smdaf.app.feature.login.LoginEntry
+import com.smdaf.app.feature.search.DiscoverViewModel
 import com.smdaf.app.feature.search.RecommendLabEntry
 import com.smdaf.app.feature.search.SearchEntry
 import com.smdaf.app.feature.search.SearchResultsEntry
+import com.smdaf.app.ui.HomeRootScreen
 import com.smdaf.app.feature.settings.SettingsEntry
 import com.smdaf.app.feature.settings.SettingsViewModel
 import com.smdaf.app.feature.video.VideoEntry
@@ -96,6 +97,7 @@ fun SmdafApp(container: AppContainer) {
     val current = routes.last()
     val latestCurrent by rememberUpdatedState(current)
     val homeViewModel: HomeViewModel = viewModel { pages.home() }
+    val discoverViewModel: DiscoverViewModel = viewModel { pages.discover() }
     val settingsViewModel: SettingsViewModel = viewModel { pages.settings() }
     val settingsState by settingsViewModel.state.collectAsStateWithLifecycle()
     val pinnedMiniBvid by container.activePlayback.pinnedMiniBvid.collectAsStateWithLifecycle()
@@ -519,6 +521,7 @@ fun SmdafApp(container: AppContainer) {
                         pages = pages,
                         rootOwner = rootOwner,
                         homeViewModel = homeViewModel,
+                        discoverViewModel = discoverViewModel,
                         settingsViewModel = settingsViewModel,
                         onOpenVideo = openVideoTracked,
                     )
@@ -579,7 +582,7 @@ private data class VideoTransitionHandoff(
 private fun routeAnimationKey(route: AppRoute): String = when (route) {
     AppRoute.Following -> "following"
     AppRoute.AllSubscriptions -> "subscriptions"
-    AppRoute.Search -> "discover"
+    AppRoute.Search -> "search"
     AppRoute.Library -> "library"
     is AppRoute.LibraryPage -> "library-${route.page}"
     is AppRoute.SearchResults -> "search-results"
@@ -600,6 +603,7 @@ private fun RootContent(
     pages: PageViewModels,
     rootOwner: ViewModelStoreOwner,
     homeViewModel: HomeViewModel,
+    discoverViewModel: DiscoverViewModel,
     settingsViewModel: SettingsViewModel,
     onOpenVideo: (String, String) -> Unit,
 ) {
@@ -618,8 +622,9 @@ private fun RootContent(
                 modifier = Modifier.fillMaxSize(),
                 color = MaterialTheme.colorScheme.background,
             ) {
-                HomeEntry(
-                    viewModel = homeViewModel,
+                HomeRootScreen(
+                    homeViewModel = homeViewModel,
+                    discoverViewModel = discoverViewModel,
                     contentPadding = rootContentPadding,
                     chromeState = chromeState,
                     onOpenVideo = onOpenVideo,
@@ -628,6 +633,9 @@ private fun RootContent(
                     },
                     onLogin = navigator::openLogin,
                     onOpenAllSubscriptions = { navigator.push(AppRoute.AllSubscriptions) },
+                    onOpenSearch = {
+                        if (navigator.current != AppRoute.Search) navigator.push(AppRoute.Search)
+                    },
                 )
             }
             AppRoute.AllSubscriptions -> AllSubscriptionsEntry(
@@ -649,9 +657,8 @@ private fun RootContent(
                 SearchEntry(
                     onBack = { navigator.back() },
                     viewModel = viewModel { pages.search(createSavedStateHandle()) },
-                    contentPadding = rootContentPadding,
+                    contentPadding = PaddingValues(bottom = navBottomInset),
                     onOpenSearchResults = navigator::openSearchResults,
-                    onOpenRecommendLab = navigator::openRecommendLab,
                     onOpenVideo = onOpenVideo,
                     onOpenAuthor = { mid, name, avatar ->
                         navigator.openAuthor(mid, name, avatar)

@@ -1,0 +1,29 @@
+package com.smdaf.app.feature.search
+
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import com.smdaf.app.ui.components.FeedChromeState
+
+/** 发现页功能模块统一入口。 */
+@Composable
+fun DiscoverEntry(
+    viewModel: DiscoverViewModel,
+    contentPadding: PaddingValues,
+    topContentPadding: Dp = 0.dp,
+    chromeState: FeedChromeState? = null,
+    isActive: Boolean = true,
+    onOpenVideo: (String, String) -> Unit,
+    onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
+) {
+    DiscoverScreen(
+        viewModel = viewModel,
+        contentPadding = contentPadding,
+        topContentPadding = topContentPadding,
+        chromeState = chromeState,
+        isActive = isActive,
+        onOpenVideo = onOpenVideo,
+        onOpenAuthor = onOpenAuthor,
+    )
+}

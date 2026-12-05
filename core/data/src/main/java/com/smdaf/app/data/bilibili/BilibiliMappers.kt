@@ -221,6 +221,7 @@ internal fun mapSearchRecommendationCandidates(
             title = cleanHtml(item.string("title")),
             creatorName = creatorName,
             creatorId = item.long("mid"),
+            creatorAvatar = normalizeUrl(item.string("upic")),
             isOfficialAccount = creatorName.contains("官方"),
             coverUrl = normalizeUrl(item.string("pic")),
             durationSeconds = durationSec,

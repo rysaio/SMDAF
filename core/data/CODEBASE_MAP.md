@@ -9,6 +9,7 @@ OWNERSHIP
 
 GOTCHAS
 - BilibiliMappers 主动剥离推广/广告/相关推荐字段，禁止回流。
+- DiscoverRepository 仅走官方号空间投稿与限定主题词搜索，不读首页推荐流；质量过滤规则与离线蒸馏模型同在 data/recommend/。
 - 本地存储经 LibraryLocalDataSource 接口解耦以支持纯 JVM 单测；脱敏 API fixture 在 core/data/src/test/resources/。
 
 VERIFY

@@ -64,10 +64,11 @@ class AppNavigatorTest {
     }
 
     @Test
-    fun `search results pushes on discover root replaces top on repeat search and pops back to discover`() {
+    fun `search results pushes on search page replaces top on repeat search and pops back to search`() {
         val navigator = AppNavigator()
-        navigator.selectRoot(AppRoute.Search)
+        navigator.push(AppRoute.Search)
         assertEquals(AppRoute.Search, navigator.current)
+        assertEquals(2, navigator.routes.value.size)
 
         navigator.openSearchResults("  Compose  ")
         assertEquals(3, navigator.routes.value.size)
@@ -99,7 +100,7 @@ class AppNavigatorTest {
         assertEquals(10001L, topVideo.blockedAuthorMid)
 
         navigator.selectRoot(AppRoute.Following)
-        navigator.selectRoot(AppRoute.Search)
+        navigator.push(AppRoute.Search)
         navigator.openRecommendLab()
         assertEquals(3, navigator.routes.value.size)
         assertEquals("recommend_lab", navigator.routeLabel())
@@ -229,12 +230,12 @@ class AppNavigatorTest {
     fun `tabs restore the actual parent page including nested subscriptions and library lists`() {
         val navigator = AppNavigator()
         navigator.push(AppRoute.AllSubscriptions)
-        navigator.selectRoot(AppRoute.Search)
+        navigator.push(AppRoute.Search)
         assertTrue(navigator.back())
         assertEquals(AppRoute.AllSubscriptions, navigator.current)
         navigator.selectRoot(AppRoute.Library)
         navigator.push(AppRoute.LibraryPage(LibrarySubPage.HISTORY))
-        navigator.selectRoot(AppRoute.Search)
+        navigator.push(AppRoute.Search)
         assertTrue(navigator.back())
         assertEquals(AppRoute.LibraryPage(LibrarySubPage.HISTORY), navigator.current)
         navigator.selectRoot(AppRoute.Following)
@@ -262,7 +263,7 @@ class AppNavigatorTest {
     @Test
     fun `reopening a video creates a fresh entry and always pops exactly one level`() {
         val navigator = AppNavigator()
-        navigator.selectRoot(AppRoute.Search)
+        navigator.push(AppRoute.Search)
         val visits = mutableSetOf<Long>()
         repeat(8) {
             navigator.openVideo("BV1A")

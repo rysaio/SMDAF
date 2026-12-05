@@ -117,7 +117,6 @@ val AppRoute.tab: AppRoute?
     get() = when (this) {
         AppRoute.Following, AppRoute.AllSubscriptions -> AppRoute.Following
         AppRoute.Library, is AppRoute.LibraryPage -> AppRoute.Library
-        AppRoute.Search -> AppRoute.Search
         else -> null
     }
 

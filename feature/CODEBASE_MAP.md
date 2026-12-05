@@ -9,6 +9,7 @@ RULES
 NON-OBVIOUS ROUTING
 - 播放内核/硬解/播控 UI/小窗在 core/playback/，不在 feature/video/（此处仅管详情、队列、评论/AI）。
 - 推荐实验室(RecommendLab)在 feature/search/（算法与画像在 core/data/.../recommend/）。
+- 发现页(DiscoverScreen/ViewModel)在 feature/search/，由 app/HomeRootScreen 与关注页组装为同一首页；召回与过滤在 core/data/.../recommend/DiscoverRepository。
 - feature/settings/ 禁依赖 core/playback/，且严禁暴露 Agent 入口(AgentBoundaryTest)。
 - 关注流/UP 分类持久化在 core/data/.../feed/，不常驻 feature/home/。
 

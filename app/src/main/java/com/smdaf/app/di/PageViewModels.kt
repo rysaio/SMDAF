@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import com.smdaf.app.feature.author.AuthorViewModel
 import com.smdaf.app.feature.home.HomeViewModel
 import com.smdaf.app.feature.library.LibraryViewModel
+import com.smdaf.app.feature.search.DiscoverViewModel
 import com.smdaf.app.feature.search.RecommendLabViewModel
 import com.smdaf.app.feature.search.SearchViewModel
 import com.smdaf.app.feature.settings.SettingsViewModel
@@ -106,8 +107,12 @@ internal class PageViewModels(private val container: AppContainer) {
         savedState = savedState,
     )
 
-    fun recommendLab() = RecommendLabViewModel(
-        configFlow = container.recommendPrefs.config,
+    fun discover() = DiscoverViewModel(
+        refreshAction = { force -> container.discover.refresh(force) },
+        loadMoreAction = { container.discover.loadMore() },
+    )
+
+    fun recommendLab() = RecommendLabViewModel(        configFlow = container.recommendPrefs.config,
         historyFlow = container.library.history,
         favoritesFlow = container.library.favorites,
         addSeedsAction = container.recommendPrefs::addSeedBvids,

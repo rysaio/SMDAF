@@ -51,7 +51,7 @@ class PlaybackContinuationTest {
 
     @Test
     fun `consecutive back actions keep deepest mini player until dismissed then allow current video mini`() {
-        nav.selectRoot(AppRoute.Search)
+        nav.push(AppRoute.Search)
         nav.openVideo("A")
         nav.openVideo("B")
         nav.openVideo("C")
@@ -108,14 +108,14 @@ class PlaybackContinuationTest {
             ),
         )
         assertEquals(AppRoute.Search, nav.current)
-        assertEquals(VideoCloseTarget(toMiniPlayer = true, aboveBottomBar = true), exitA.target)
+        assertEquals(VideoCloseTarget(toMiniPlayer = true, aboveBottomBar = false), exitA.target)
         assertEquals("A", pinnedMini)
         assertTrue(stopped.isEmpty())
     }
 
     @Test
     fun `disabling keepMiniOnVideoParent stops child video on back to parent video while keeping outermost mini`() {
-        nav.selectRoot(AppRoute.Search)
+        nav.push(AppRoute.Search)
         nav.openVideo("A")
         nav.openVideo("B")
         var pinnedMini: String? = null
@@ -152,7 +152,7 @@ class PlaybackContinuationTest {
             ),
         )
         assertEquals(AppRoute.Search, nav.current)
-        assertEquals(VideoCloseTarget(toMiniPlayer = true, aboveBottomBar = true), exitA.target)
+        assertEquals(VideoCloseTarget(toMiniPlayer = true, aboveBottomBar = false), exitA.target)
         assertNull(exitA.frame)
         assertEquals("A", pinnedMini)
         assertEquals(listOf("B"), stopped)
@@ -190,7 +190,7 @@ class PlaybackContinuationTest {
 
     @Test
     fun `detail advances only its own video respects non-native autoplay and skips settings subpages`() {
-        nav.selectRoot(AppRoute.Search)
+        nav.push(AppRoute.Search)
         nav.openVideo("other")
         val onDetail: (PlaylistItem, Boolean) -> Unit = { item, play ->
             nav.replaceTopVideo(item.bvid, item.coverUrl, autoPlay = play)

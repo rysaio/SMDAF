@@ -438,8 +438,8 @@ class UiCoreTest {
     }
 
     @Test
-    fun `all tab pairs and subscriptions to discover use push and pop`() {
-        val tabs = listOf(AppRoute.Following, AppRoute.Search, AppRoute.Library)
+    fun `root tab pairs use push and pop and search page pushes above the current root`() {
+        val tabs = listOf(AppRoute.Following, AppRoute.Library)
         for (from in tabs) for (to in tabs.filter { it != from }) {
             val nav = AppNavigator()
             nav.selectRoot(from)
@@ -451,13 +451,13 @@ class UiCoreTest {
         val nav = AppNavigator()
         nav.push(AppRoute.AllSubscriptions)
         val before = nav.routes.value.size
-        nav.selectRoot(AppRoute.Search)
+        nav.push(AppRoute.Search)
         val after = nav.routes.value.size
-        assertEquals(PageMotion.PUSH, pageMotion(before, after, false, switchingTabs = true))
+        assertEquals(PageMotion.PUSH, pageMotion(before, after, false, switchingTabs = false))
         nav.back()
         assertEquals(AppRoute.AllSubscriptions, nav.current)
         assertEquals(PageMotion.PUSH, pageMotion(2, 2, false, switchingTabs = true))
-        assertEquals(PageMotion.POP, pageMotion(after, nav.routes.value.size, true, switchingTabs = true))
+        assertEquals(PageMotion.POP, pageMotion(after, nav.routes.value.size, true, switchingTabs = false))
     }
 
     @Test

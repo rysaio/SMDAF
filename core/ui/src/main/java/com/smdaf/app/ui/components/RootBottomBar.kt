@@ -64,7 +64,6 @@ import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
 fun RootBottomBar(
     selected: AppRoute,
     onSelectFollowing: () -> Unit,
-    onSelectSearch: () -> Unit,
     onSelectLibrary: () -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
@@ -96,13 +95,6 @@ fun RootBottomBar(
                 icon = SmdafIcons.Home,
                 contentDescription = "关注",
                 onClick = onSelectFollowing,
-            )
-            CompactBottomNavItem(
-                selected = selected == AppRoute.Search,
-                enabled = enabled,
-                icon = SmdafIcons.Discover,
-                contentDescription = "发现",
-                onClick = onSelectSearch,
             )
             CompactBottomNavItem(
                 selected = selected == AppRoute.Library,
@@ -241,9 +233,11 @@ fun BoxScope.RootTabsBar(
                 onSelectFollowing = {
                     if (selected == AppRoute.Following) chromeState.requestCurrentTabRefresh()
                     else if (selected == AppRoute.AllSubscriptions) navigator.back()
-                    else selectRootTab(AppRoute.Following)
+                    else {
+                        chromeState.requestFollowingPage()
+                        selectRootTab(AppRoute.Following)
+                    }
                 },
-                onSelectSearch = { selectRootTab(AppRoute.Search) },
                 onSelectLibrary = { selectRootTab(AppRoute.Library) },
             )
         }
