@@ -46,6 +46,10 @@ import androidx.compose.ui.util.lerp
 import com.smdaf.app.feature.video.player.computeDefaultMiniPlayerRect
 import com.smdaf.app.navigation.VideoLaunchRect
 import com.smdaf.app.ui.components.ROOT_BOTTOM_BAR_HEIGHT
+import com.smdaf.app.ui.theme.LocalAppBrightness
+import com.smdaf.app.ui.theme.brightnessDimOverlay
+import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
+import com.smdaf.app.ui.theme.computePlayerDimOverlayAlpha
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
@@ -340,6 +344,9 @@ internal fun VideoTransitionHost(
     val closeVeilColor = if (isDark) Color(0xFF2E2F34) else Color(0xFFEAECEF)
     val backgroundColor = MaterialTheme.colorScheme.background
     val veilColor = if (phase == VideoOverlayPhase.EXPANDING) backgroundColor else closeVeilColor
+    val appBrightness = LocalAppBrightness.current
+    val appDimAlpha = computeAppDimOverlayAlpha(appBrightness)
+    val playerDimAlpha = computePlayerDimOverlayAlpha(appBrightness)
     val revealReady = phase != VideoOverlayPhase.EXPANDING || expandRevealReached || isFromMiniPlayer
     // 仅在跨过触控释放阈值时触发一次重组，避免动画每帧在 Composition 阶段读取 progress.value
     val touchMode by remember(fullscreen, phase, progress) {
@@ -457,6 +464,7 @@ internal fun VideoTransitionHost(
                     modifier = Modifier
                         .fillMaxSize()
                         .graphicsLayer { alpha = resolveFrame().veilAlpha }
+                        .brightnessDimOverlay(appDimAlpha)
                         .background(veilColor),
                 )
             }
@@ -493,6 +501,7 @@ internal fun VideoTransitionHost(
                             this@drawWithContent.drawContent()
                         }
                     }
+                    .brightnessDimOverlay(appDimAlpha)
                     .background(backgroundColor),
             ) {
                 detailContent(Modifier.fillMaxSize())
@@ -530,7 +539,7 @@ internal fun VideoTransitionHost(
                     clip = true
                 }
         }
-        Box(modifier = canvasContainerModifier) {
+        Box(modifier = canvasContainerModifier.brightnessDimOverlay(playerDimAlpha)) {
             videoCanvas(Modifier.fillMaxSize(), !fullscreen && phase == VideoOverlayPhase.CLOSING, fullscreen || revealReady)
         }
     }

@@ -116,6 +116,7 @@ internal class PlaybackSession(
     var onPlaybackStarted: (() -> Unit)? = null
     var onPlaybackEnded: (() -> Unit)? = null
 
+    private var defaultPlaybackSpeed: Float = 1f
     private var preferredPlaybackSpeed: Float = 1f
     private var source: PlaybackSource? = null
     private var currentMetadata: MediaMetadata = MediaMetadata.EMPTY
@@ -133,7 +134,19 @@ internal class PlaybackSession(
         startPositionMs: Long = player.currentPosition,
         autoPlay: Boolean = false,
         mediaMetadata: MediaMetadata = MediaMetadata.EMPTY,
+        resetForNewVideo: Boolean = false,
     ) {
+        if (resetForNewVideo) {
+            setLongPressBoost(false)
+            selectPlaybackSpeed(defaultPlaybackSpeed)
+            resumeOnStart = false
+            expiredRefreshAttempted = false
+            qualities = emptyList()
+            preferredQuality = null
+            currentQualityLabel = null
+            hasStartedPlayback = false
+            volumeEqualizer.resetForNewVideo()
+        }
         val wasStarted = hasStartedPlayback
         this.source = source
         currentMetadata = mediaMetadata
@@ -143,6 +156,9 @@ internal class PlaybackSession(
         hasRenderedFirstFrame = false
         hasStartedPlayback = hasStartedPlayback || autoPlay
         endedNotified = false
+        if (player.playlistMetadata != mediaMetadata) {
+            player.playlistMetadata = mediaMetadata
+        }
         player.playWhenReady = autoPlay
         prepareAtCurrentPosition(startPositionMs)
         if (!wasStarted && hasStartedPlayback) {
@@ -176,6 +192,14 @@ internal class PlaybackSession(
         if (!isLongPressBoosting && speed != playbackSpeed) {
             preferredPlaybackSpeed = speed
             playbackSpeed = speed
+        }
+    }
+
+    fun setDefaultPlaybackSpeed(speed: Float, applyImmediately: Boolean = false) {
+        val clamped = speed.coerceIn(0.25f, 3f)
+        defaultPlaybackSpeed = clamped
+        if (applyImmediately) {
+            selectPlaybackSpeed(clamped)
         }
     }
 
@@ -329,6 +353,7 @@ internal class PlaybackSession(
 
     fun stopAndReset() {
         setLongPressBoost(false)
+        selectPlaybackSpeed(defaultPlaybackSpeed)
         resumeOnStart = false
         expiredRefreshAttempted = false
         endedNotified = false

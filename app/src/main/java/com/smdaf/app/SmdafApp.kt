@@ -111,6 +111,9 @@ fun SmdafApp(container: AppContainer) {
     LaunchedEffect(settingsState.settings.volumeEqualizerEnabled) {
         container.activePlayback.setVolumeEqualizerEnabled(settingsState.settings.volumeEqualizerEnabled)
     }
+    LaunchedEffect(settingsState.settings.playerPlaybackSpeed) {
+        container.activePlayback.setDefaultPlaybackSpeed(settingsState.settings.playerPlaybackSpeed)
+    }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
     DisposableEffect(container.activePlayback, lifecycle) {

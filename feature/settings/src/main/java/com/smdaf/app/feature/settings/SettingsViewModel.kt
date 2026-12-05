@@ -28,6 +28,7 @@ internal interface SettingsGateway {
 
     suspend fun saveAi(endpoint: String, model: String)
     suspend fun setFontScale(fontScale: Float)
+    suspend fun setAppBrightness(brightness: Float)
     suspend fun setNotificationsEnabled(enabled: Boolean)
     suspend fun setBackgroundPlayback(enabled: Boolean)
     suspend fun setAutoPlayOnOpen(enabled: Boolean)
@@ -36,6 +37,7 @@ internal interface SettingsGateway {
     suspend fun setPlayerSingleLoop(enabled: Boolean)
     suspend fun setPlayerListLoop(enabled: Boolean)
     suspend fun setPlayerAspectMode(mode: PlayerAspectMode)
+    suspend fun setPlayerPlaybackSpeed(speed: Float)
     suspend fun setPlayerVolume(volume: Float)
     suspend fun setVolumeEqualizerEnabled(enabled: Boolean)
     fun putAiKey(apiKey: String?)
@@ -55,6 +57,10 @@ private class StoreSettingsGateway(
 
     override suspend fun setFontScale(fontScale: Float) {
         store.setFontScale(fontScale)
+    }
+
+    override suspend fun setAppBrightness(brightness: Float) {
+        store.setAppBrightness(brightness)
     }
 
     override suspend fun setNotificationsEnabled(enabled: Boolean) {
@@ -87,6 +93,10 @@ private class StoreSettingsGateway(
 
     override suspend fun setPlayerAspectMode(mode: PlayerAspectMode) {
         store.setPlayerAspectMode(mode)
+    }
+
+    override suspend fun setPlayerPlaybackSpeed(speed: Float) {
+        store.setPlayerPlaybackSpeed(speed)
     }
 
     override suspend fun setPlayerVolume(volume: Float) {
@@ -135,6 +145,16 @@ class SettingsViewModel internal constructor(
         }
     }
 
+    fun updateAppBrightness(brightness: Float) {
+        val clamped = brightness.coerceIn(
+            SettingsStore.MIN_APP_BRIGHTNESS,
+            SettingsStore.MAX_APP_BRIGHTNESS,
+        )
+        updateSetting("亮度配置保存失败") {
+            gateway.setAppBrightness(clamped)
+        }
+    }
+
     fun setNotificationsEnabled(enabled: Boolean) {
         updateSetting("通知设置保存失败") {
             gateway.setNotificationsEnabled(enabled)
@@ -180,6 +200,13 @@ class SettingsViewModel internal constructor(
     fun setPlayerAspectMode(mode: PlayerAspectMode) {
         updateSetting("画面比例设置保存失败") {
             gateway.setPlayerAspectMode(mode)
+        }
+    }
+
+    fun setPlayerPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(SettingsStore.MIN_PLAYBACK_SPEED, SettingsStore.MAX_PLAYBACK_SPEED)
+        updateSetting("播放速度设置保存失败") {
+            gateway.setPlayerPlaybackSpeed(clamped)
         }
     }
 

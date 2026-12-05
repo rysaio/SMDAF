@@ -8,7 +8,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.drag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,6 +34,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerInputChange
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
@@ -46,6 +49,42 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.smdaf.app.ui.designsystem.SmdafIcons
+
+/** 长按 2.0x 倍速的触发阈值（短于系统默认 400~500ms 长按延迟，按住即刻响应）。 */
+internal const val LONG_PRESS_SPEED_TIMEOUT_MS = 200L
+
+private enum class PressOutcome {
+    UP,
+    CANCELLED,
+    TIMEOUT,
+}
+
+private suspend fun AwaitPointerEventScope.awaitReleaseOrCancelBefore(
+    down: PointerInputChange,
+    timeoutMillis: Long,
+): PressOutcome {
+    val touchSlop = viewConfiguration.touchSlop
+    return withTimeoutOrNull(timeoutMillis) {
+        while (true) {
+            val event = awaitPointerEvent(PointerEventPass.Main)
+            val change = event.changes.firstOrNull { it.id == down.id }
+                ?: return@withTimeoutOrNull PressOutcome.CANCELLED
+            if (change.isConsumed) return@withTimeoutOrNull PressOutcome.CANCELLED
+            if (change.changedToUpIgnoreConsumed()) {
+                change.consume()
+                return@withTimeoutOrNull PressOutcome.UP
+            }
+            if ((change.position - down.position).getDistance() > touchSlop) {
+                return@withTimeoutOrNull PressOutcome.CANCELLED
+            }
+            if (event.changes.count { it.pressed } > 1) {
+                return@withTimeoutOrNull PressOutcome.CANCELLED
+            }
+        }
+        @Suppress("UNREACHABLE_CODE")
+        PressOutcome.CANCELLED
+    } ?: PressOutcome.TIMEOUT
+}
 
 @Composable
 internal fun PlayerGestures(
@@ -80,6 +119,22 @@ internal fun PlayerGestures(
         }
     }
 
+    suspend fun AwaitPointerEventScope.holdSpeedBoostUntilRelease() {
+        if (!enabled || !canBoost || dragging) return
+        speedBoosting = true
+        speedBoostChange(true)
+        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+        try {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Main)
+                event.changes.forEach { it.consume() }
+                if (event.changes.none { it.pressed }) break
+            }
+        } finally {
+            stopSpeedBoost()
+        }
+    }
+
     LaunchedEffect(enabled, canBoostSpeed) {
         if (!enabled || !canBoostSpeed) {
             stopSpeedBoost()
@@ -97,26 +152,32 @@ internal fun PlayerGestures(
                 true
             }
         }.pointerInput(enabled) {
-            detectTapGestures(
-                onPress = {
-                    try {
-                        tryAwaitRelease()
-                    } finally {
-                        stopSpeedBoost()
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = true)
+                when (awaitReleaseOrCancelBefore(down, LONG_PRESS_SPEED_TIMEOUT_MS)) {
+                    PressOutcome.TIMEOUT -> holdSpeedBoostUntilRelease()
+                    PressOutcome.CANCELLED -> Unit
+                    PressOutcome.UP -> {
+                        val secondDown = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) {
+                            val minTime = down.uptimeMillis + viewConfiguration.doubleTapMinTimeMillis
+                            var candidate: PointerInputChange
+                            do {
+                                candidate = awaitFirstDown(requireUnconsumed = true)
+                            } while (candidate.uptimeMillis < minTime)
+                            candidate
+                        }
+                        if (secondDown == null) {
+                            toggleControls()
+                        } else {
+                            when (awaitReleaseOrCancelBefore(secondDown, LONG_PRESS_SPEED_TIMEOUT_MS)) {
+                                PressOutcome.UP -> if (enabled) togglePlayback() else toggleControls()
+                                PressOutcome.TIMEOUT -> holdSpeedBoostUntilRelease()
+                                PressOutcome.CANCELLED -> Unit
+                            }
+                        }
                     }
-                },
-                onLongPress = {
-                    if (enabled && canBoost && !dragging) {
-                        speedBoosting = true
-                        speedBoostChange(true)
-                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    }
-                },
-                onTap = { toggleControls() },
-                onDoubleTap = {
-                    if (enabled) togglePlayback()
-                },
-            )
+                }
+            }
         }.pointerInput(enabled, seekable, durationMs) {
             if (!enabled || !seekable || durationMs <= 0L) return@pointerInput
             val edge = 24.dp.toPx()
@@ -160,7 +221,7 @@ internal fun PlayerGestures(
                 .clipToBounds().padding(top = 6.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
-            AnimatedVisibility(speedBoosting, enter = fadeIn(tween(110)), exit = fadeOut(tween(180))) {
+            AnimatedVisibility(speedBoosting, enter = fadeIn(tween(65)), exit = fadeOut(tween(110))) {
                 Row(
                     modifier = Modifier
                         .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(16.dp))

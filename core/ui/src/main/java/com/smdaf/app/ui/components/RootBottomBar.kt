@@ -51,6 +51,9 @@ import com.smdaf.app.navigation.AppRoute
 import com.smdaf.app.navigation.tab
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.smdafTranslucentBar
+import com.smdaf.app.ui.theme.LocalAppBrightness
+import com.smdaf.app.ui.theme.brightnessDimOverlay
+import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
 
 /**
  * 极简微透模糊底栏（对照 YouTube 参考图）：
@@ -66,9 +69,11 @@ fun RootBottomBar(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
 ) {
+    val dimAlpha = computeAppDimOverlayAlpha(LocalAppBrightness.current)
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .brightnessDimOverlay(dimAlpha)
             .smdafTranslucentBar()
             .windowInsetsPadding(
                 WindowInsets.navigationBars.union(WindowInsets.displayCutout)

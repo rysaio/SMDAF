@@ -1,6 +1,7 @@
 package com.smdaf.app.feature.video.player
 
 import kotlin.math.abs
+import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 internal data class PlayerControlsState(
@@ -59,12 +60,40 @@ internal fun seekBarRelativeDragFraction(
     return (currentFraction.coerceIn(0f, 1f) + deltaX / trackWidthPx).coerceIn(0f, 1f)
 }
 
+internal enum class SeekPillVerticalAnchor { Top, Bottom }
+
+internal data class SeekPillAnchorSpec(
+    val fraction: Float,
+    val anchor: SeekPillVerticalAnchor,
+)
+
 /**
- * 进度拖动时间药丸顶部对齐比例（自视频画幅顶部向下计量）：
- * - 竖屏全屏：1/16；
- * - 非全屏与横屏全屏：1/4。
+ * 进度拖动时间药丸纵向定位规范（自视频画幅顶部向下计量）：
+ * - 竖屏全屏：顶边对齐 1/16；
+ * - 横向全屏：底边对齐 3/16；
+ * - 缩小态：底边对齐 1/4。
  */
-internal fun seekPillTopFraction(
+internal fun seekPillAnchorSpec(
     fullscreen: Boolean,
     fullscreenPortrait: Boolean,
-): Float = if (fullscreen && fullscreenPortrait) 1f / 16f else 1f / 4f
+): SeekPillAnchorSpec = when {
+    fullscreen && fullscreenPortrait -> SeekPillAnchorSpec(1f / 16f, SeekPillVerticalAnchor.Top)
+    fullscreen -> SeekPillAnchorSpec(3f / 16f, SeekPillVerticalAnchor.Bottom)
+    else -> SeekPillAnchorSpec(1f / 4f, SeekPillVerticalAnchor.Bottom)
+}
+
+/** 计算时间药丸顶边相对画幅顶部的像素偏移，保证不超出画幅上边界。 */
+internal fun computeSeekPillTopOffsetPx(
+    containerHeightPx: Int,
+    pillHeightPx: Int,
+    fullscreen: Boolean,
+    fullscreenPortrait: Boolean,
+): Int {
+    val spec = seekPillAnchorSpec(fullscreen, fullscreenPortrait)
+    val anchorY = (containerHeightPx * spec.fraction).roundToInt()
+    val rawTop = when (spec.anchor) {
+        SeekPillVerticalAnchor.Top -> anchorY
+        SeekPillVerticalAnchor.Bottom -> anchorY - pillHeightPx
+    }
+    return rawTop.coerceIn(0, (containerHeightPx - pillHeightPx).coerceAtLeast(0))
+}

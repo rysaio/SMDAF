@@ -29,8 +29,8 @@ val VideoCardTitleBarLight = Color(0xFFF8F8F8)
 val VideoCardTitleBarDark = Color(0xFF121212)
 
 // 视频详情页信息卡片（加深贴近背景）、相关推荐标题栏卡片（深于常规卡片、浅于背景与信息栏）与中性浅色关注胶囊
-val VideoDetailInfoCardLight = Color(0xFFEEEEEE)
-val VideoDetailInfoCardDark = Color(0xFF0C0C0C)
+val VideoDetailInfoCardLight = Color(0xFFE9E9E9)
+val VideoDetailInfoCardDark = Color(0xFF090909)
 val VideoRelatedCardTitleBarLight = Color(0xFFF6F6F6)
 val VideoRelatedCardTitleBarDark = Color(0xFF101010)
 val FollowPillContainerLight = Color(0xFFE2E2E2)

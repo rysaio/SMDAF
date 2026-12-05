@@ -1,6 +1,7 @@
 package com.smdaf.app.feature.video.player
 
 import androidx.media3.common.C
+import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.AudioProcessor.StreamMetadata
 import java.nio.ByteBuffer
@@ -56,10 +57,34 @@ class PlayerLogicTest {
     }
 
     @Test
-    fun `seek pill top alignment uses quarter height normally and sixteenth in portrait fullscreen`() {
-        assertEquals(0.25f, seekPillTopFraction(fullscreen = false, fullscreenPortrait = false), 0.0001f)
-        assertEquals(0.25f, seekPillTopFraction(fullscreen = true, fullscreenPortrait = false), 0.0001f)
-        assertEquals(1f / 16f, seekPillTopFraction(fullscreen = true, fullscreenPortrait = true), 0.0001f)
+    fun `seek pill positioning anchors bottom at quarter in compact, 3-16 in landscape, and top at 1-16 in portrait`() {
+        // 缩小态：底边对齐画幅 1/4（高 400px，药丸高 24px -> 顶边 = 100 - 24 = 76）
+        assertEquals(
+            SeekPillAnchorSpec(1f / 4f, SeekPillVerticalAnchor.Bottom),
+            seekPillAnchorSpec(fullscreen = false, fullscreenPortrait = false),
+        )
+        assertEquals(
+            76,
+            computeSeekPillTopOffsetPx(containerHeightPx = 400, pillHeightPx = 24, fullscreen = false, fullscreenPortrait = false),
+        )
+        // 横向全屏：底边对齐画幅 3/16（高 800px，药丸高 30px -> 顶边 = 150 - 30 = 120）
+        assertEquals(
+            SeekPillAnchorSpec(3f / 16f, SeekPillVerticalAnchor.Bottom),
+            seekPillAnchorSpec(fullscreen = true, fullscreenPortrait = false),
+        )
+        assertEquals(
+            120,
+            computeSeekPillTopOffsetPx(containerHeightPx = 800, pillHeightPx = 30, fullscreen = true, fullscreenPortrait = false),
+        )
+        // 竖屏全屏：保持顶边对齐画幅 1/16（高 1600px，药丸高 30px -> 顶边 = 100）
+        assertEquals(
+            SeekPillAnchorSpec(1f / 16f, SeekPillVerticalAnchor.Top),
+            seekPillAnchorSpec(fullscreen = true, fullscreenPortrait = true),
+        )
+        assertEquals(
+            100,
+            computeSeekPillTopOffsetPx(containerHeightPx = 1600, pillHeightPx = 30, fullscreen = true, fullscreenPortrait = true),
+        )
     }
 
     @Test
@@ -93,6 +118,10 @@ class PlayerLogicTest {
 
     @Test
     fun `long press speed boost switches to 2x and restores previous playback speed cleanly`() {
+        assertTrue(
+            "Long-press speed boost timeout should be much faster than Android default 400ms",
+            LONG_PRESS_SPEED_TIMEOUT_MS in 150L..250L,
+        )
         assertEquals(2f, resolveLongPressPlaybackSpeed(baseSpeed = 1f, boosting = true), 0.001f)
         assertEquals(1f, resolveLongPressPlaybackSpeed(baseSpeed = 1f, boosting = false), 0.001f)
         assertEquals(2f, resolveLongPressPlaybackSpeed(baseSpeed = 1.5f, boosting = true), 0.001f)
@@ -100,6 +129,20 @@ class PlayerLogicTest {
         assertEquals(2f, resolveLongPressPlaybackSpeed(baseSpeed = 0.75f, boosting = true), 0.001f)
         assertEquals(0.75f, resolveLongPressPlaybackSpeed(baseSpeed = 0.75f, boosting = false), 0.001f)
         assertEquals(2f, resolveLongPressPlaybackSpeed(baseSpeed = 2f, boosting = false), 0.001f)
+    }
+
+    @Test
+    fun `queue media session commands expose skip-next iff play queue has a next item`() {
+        assertTrue(isQueueNextCommand(Player.COMMAND_SEEK_TO_NEXT))
+        assertTrue(isQueueNextCommand(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM))
+        assertFalse(isQueueNextCommand(Player.COMMAND_PLAY_PAUSE))
+
+        assertTrue(resolveSessionCommandAvailability(Player.COMMAND_SEEK_TO_NEXT, baseAvailable = false, canSkipNext = true))
+        assertTrue(resolveSessionCommandAvailability(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, baseAvailable = false, canSkipNext = true))
+        assertFalse(resolveSessionCommandAvailability(Player.COMMAND_SEEK_TO_NEXT, baseAvailable = true, canSkipNext = false))
+        assertFalse(resolveSessionCommandAvailability(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM, baseAvailable = true, canSkipNext = false))
+        assertTrue(resolveSessionCommandAvailability(Player.COMMAND_PLAY_PAUSE, baseAvailable = true, canSkipNext = false))
+        assertFalse(resolveSessionCommandAvailability(Player.COMMAND_PLAY_PAUSE, baseAvailable = false, canSkipNext = true))
     }
 
     @Test

@@ -39,6 +39,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -103,9 +104,11 @@ fun NativeVideoPlayer(
     singleLoop: Boolean = false,
     listLoop: Boolean = false,
     aspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
+    defaultPlaybackSpeed: Float = 1f,
     backgroundPlayback: Boolean = false,
     playerVolume: Float = 1f,
     volumeEqualizerEnabled: Boolean = false,
+    playStartSignal: Int = 0,
     playerSettingsVisible: Boolean = false,
     onPlayerSettingsVisibleChange: (Boolean) -> Unit = {},
     externalPanelVisible: Boolean = false,
@@ -175,10 +178,11 @@ fun NativeVideoPlayer(
     LaunchedEffect(session, singleLoop, canControlSession) {
         if (canControlSession) session.setSingleLoop(singleLoop)
     }
-    LaunchedEffect(session, playerVolume, volumeEqualizerEnabled, canControlSession) {
+    LaunchedEffect(session, playerVolume, volumeEqualizerEnabled, defaultPlaybackSpeed, canControlSession) {
         if (canControlSession && activePlayback == null) {
             session.setPlayerVolume(playerVolume)
             session.setVolumeEqualizerEnabled(volumeEqualizerEnabled)
+            session.setDefaultPlaybackSpeed(defaultPlaybackSpeed, applyImmediately = true)
         }
     }
     LaunchedEffect(session, backgroundPlayback, canControlSession) {
@@ -269,6 +273,16 @@ fun NativeVideoPlayer(
         if (activePlayback?.ownsSource(videoBvid) ?: ownsSource) {
             if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
             player.play()
+        }
+    }
+    val latestStartPlayback by rememberUpdatedState(startPlayback)
+    var lastHandledPlayStartSignal by remember(videoBvid, resetPositionKey) { mutableIntStateOf(playStartSignal) }
+    LaunchedEffect(playStartSignal, videoBvid, resetPositionKey) {
+        if (playStartSignal != lastHandledPlayStartSignal) {
+            lastHandledPlayStartSignal = playStartSignal
+            if (!playRequested && !hasStartedThis) {
+                latestStartPlayback()
+            }
         }
     }
 
@@ -462,6 +476,7 @@ fun NativeVideoPlayer(
                 activeQualityLabel = session.currentQualityLabel,
                 fallbackQualityLabel = fallbackQualityLabel,
                 playbackSpeed = session.playbackSpeed,
+                showAspectMode = fullscreen,
                 showSpeed = !fullscreen,
                 darkSurface = isPortraitFullscreen,
                 floating = true,
@@ -505,13 +520,21 @@ private fun PlayerCoverOverlay(
             modifier = Modifier
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
-                .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent)))
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0.0f to Color.Black.copy(alpha = 0.45f),
+                            0.65f to Color.Black.copy(alpha = 0.12f),
+                            1.0f to Color.Transparent,
+                        ),
+                    ),
+                )
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {},
                 )
-                .padding(start = 4.dp, end = if (fullscreen) 10.dp else 8.dp, top = 2.dp, bottom = 10.dp),
+                .padding(start = 4.dp, end = if (fullscreen) 10.dp else 8.dp, top = 0.dp, bottom = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             PlayerBackButton(
@@ -572,14 +595,22 @@ private fun PlayerCoverOverlay(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
-                    .height(34.dp)
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.55f))))
+                    .height(22.dp)
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.40f to Color.Transparent,
+                                1.0f to Color.Black.copy(alpha = 0.44f),
+                            ),
+                        ),
+                    )
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
                         onClick = {},
                     )
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 7.dp),
                 contentAlignment = Alignment.BottomCenter,
             ) {
                 Box(

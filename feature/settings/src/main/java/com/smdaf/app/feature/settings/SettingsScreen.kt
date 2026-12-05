@@ -43,6 +43,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -74,6 +75,7 @@ import com.smdaf.app.ui.components.smdafNeutralOutlinedTextFieldColors
 import com.smdaf.app.ui.components.smdafNeutralSliderColors
 import com.smdaf.app.ui.components.smdafNeutralTextButtonColors
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.theme.LocalAppBrightnessPreview
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -85,6 +87,17 @@ private val FONT_PRESETS = listOf(
     FontPreset("偏大", 1.12f),
     FontPreset("大", 1.24f),
 )
+
+private data class BrightnessPreset(val label: String, val brightness: Float)
+
+private val BRIGHTNESS_PRESETS = listOf(
+    BrightnessPreset("暗", 0.50f),
+    BrightnessPreset("护眼", 0.70f),
+    BrightnessPreset("默认", SettingsStore.DEFAULT_APP_BRIGHTNESS),
+    BrightnessPreset("原亮", 1.00f),
+)
+
+private val PLAYBACK_SPEED_PRESETS = listOf(0.75f, 1.00f, 1.25f, 1.50f, 2.00f)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -167,7 +180,9 @@ fun SettingsScreen(
                         )
                         SettingsCategory.APPEARANCE -> AppearanceSettingsSection(
                             fontScale = state.settings.fontScale,
+                            appBrightness = state.settings.appBrightness,
                             onFontScaleChange = viewModel::updateFontScale,
+                            onAppBrightnessChange = viewModel::updateAppBrightness,
                         )
                         SettingsCategory.PLAYBACK -> PlaybackSettingsSection(
                             state = state,
@@ -223,7 +238,7 @@ private fun SettingsCategoryIndex(
         YouTubeCategoryRow(
             icon = SmdafIcons.Palette,
             title = "外观",
-            summary = "${fontScaleLabel(settings.fontScale)} · ${(settings.fontScale * 100f).roundToInt()}%",
+            summary = "${fontScaleLabel(settings.fontScale)} · 亮度 ${(settings.appBrightness * 100f).roundToInt()}%",
             onClick = { onOpenCategory(SettingsCategory.APPEARANCE) },
         )
         YouTubeCategoryRow(
@@ -367,15 +382,103 @@ private fun AccountSettingsSection(
 @Composable
 private fun AppearanceSettingsSection(
     fontScale: Float,
+    appBrightness: Float,
     onFontScaleChange: (Float) -> Unit,
+    onAppBrightnessChange: (Float) -> Unit,
 ) {
     var sliderFontScale by remember { mutableFloatStateOf(fontScale) }
+    var sliderBrightness by remember { mutableFloatStateOf(appBrightness) }
+    val setBrightnessPreview = LocalAppBrightnessPreview.current
     LaunchedEffect(fontScale) { sliderFontScale = fontScale }
+    LaunchedEffect(appBrightness) { sliderBrightness = appBrightness }
+    DisposableEffect(setBrightnessPreview) {
+        onDispose { setBrightnessPreview(null) }
+    }
     val colors = MaterialTheme.colorScheme
     val percent = (sliderFontScale * 100f).roundToInt()
     val presetLabel = fontScaleLabel(sliderFontScale)
+    val brightnessPercent = (sliderBrightness * 100f).roundToInt()
 
     Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsSectionLabel("亮度")
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    Icon(
+                        imageVector = SmdafIcons.Brightness,
+                        contentDescription = null,
+                        tint = colors.onSurface,
+                        modifier = Modifier.size(19.dp),
+                    )
+                    Text(
+                        text = "全局画面亮度",
+                        fontSize = 16.sp,
+                        color = colors.onSurface,
+                    )
+                }
+                Text(
+                    text = if (abs(sliderBrightness - SettingsStore.DEFAULT_APP_BRIGHTNESS) < 0.015f) {
+                        "$brightnessPercent%（默认）"
+                    } else {
+                        "$brightnessPercent%"
+                    },
+                    fontSize = 14.sp,
+                    color = colors.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            Text(
+                text = "统一调节应用页面亮度（默认 90%），视频播放器自动较页面提亮 20%",
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            Slider(
+                value = sliderBrightness,
+                onValueChange = {
+                    sliderBrightness = it
+                    setBrightnessPreview(it)
+                },
+                onValueChangeFinished = {
+                    onAppBrightnessChange(sliderBrightness)
+                    setBrightnessPreview(null)
+                },
+                valueRange = SettingsStore.MIN_APP_BRIGHTNESS..SettingsStore.MAX_APP_BRIGHTNESS,
+                colors = smdafNeutralSliderColors(),
+                modifier = Modifier.padding(top = 6.dp),
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 4.dp),
+            ) {
+                BRIGHTNESS_PRESETS.forEach { preset ->
+                    SmdafChoiceChip(
+                        label = "${preset.label} ${(preset.brightness * 100f).roundToInt()}%",
+                        selected = abs(sliderBrightness - preset.brightness) < 0.025f,
+                        onClick = {
+                            sliderBrightness = preset.brightness
+                            setBrightnessPreview(null)
+                            onAppBrightnessChange(preset.brightness)
+                        },
+                    )
+                }
+            }
+        }
+
+        SettingsSectionDivider()
         SettingsSectionLabel("显示与字号")
         Column(
             modifier = Modifier
@@ -503,7 +606,7 @@ private fun PlaybackSettingsSection(
         )
         YouTubeSettingsSwitchRow(
             title = "列表循环",
-            subtitle = null,
+            subtitle = "循环播放当前播放队列；仅含当前视频时以队列循环实现单集循环",
             checked = settings.playerListLoop,
             onCheckedChange = viewModel::setPlayerListLoop,
         )
@@ -527,6 +630,31 @@ private fun PlaybackSettingsSection(
                         label = mode.label,
                         selected = settings.playerAspectMode == mode,
                         onClick = { viewModel.setPlayerAspectMode(mode) },
+                    )
+                }
+            }
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+        ) {
+            Text(
+                text = "默认播放速度",
+                fontSize = 16.sp,
+                color = colors.onSurface,
+                modifier = Modifier.padding(bottom = 10.dp),
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PLAYBACK_SPEED_PRESETS.forEach { speed ->
+                    val label = if (abs(speed - 1f) < 0.01f) "正常" else "${speed}×"
+                    SmdafChoiceChip(
+                        label = label,
+                        selected = abs(settings.playerPlaybackSpeed - speed) < 0.01f,
+                        onClick = { viewModel.setPlayerPlaybackSpeed(speed) },
                     )
                 }
             }

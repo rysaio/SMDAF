@@ -5,11 +5,17 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.ui.ShaderPrewarmer
 import com.smdaf.app.ui.applyPreferredHighRefreshRate
+import com.smdaf.app.ui.theme.LocalAppBrightness
+import com.smdaf.app.ui.theme.LocalAppBrightnessPreview
 import com.smdaf.app.ui.theme.SmdafTheme
 
 class MainActivity : ComponentActivity() {
@@ -23,8 +29,15 @@ class MainActivity : ComponentActivity() {
             val settings by container.settings.settings.collectAsStateWithLifecycle(
                 initialValue = SmdafSettings(),
             )
-            SmdafTheme(fontScale = settings.fontScale) {
-                SmdafApp(container)
+            var previewBrightness by remember { mutableStateOf<Float?>(null) }
+            val effectiveBrightness = previewBrightness ?: settings.appBrightness
+            CompositionLocalProvider(
+                LocalAppBrightness provides effectiveBrightness,
+                LocalAppBrightnessPreview provides { previewBrightness = it },
+            ) {
+                SmdafTheme(fontScale = settings.fontScale) {
+                    SmdafApp(container)
+                }
             }
         }
     }

@@ -42,6 +42,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -98,6 +99,7 @@ fun PlayerSettingsSheet(
     activeQualityLabel: String?,
     fallbackQualityLabel: String,
     playbackSpeed: Float,
+    showAspectMode: Boolean = true,
     showSpeed: Boolean,
     darkSurface: Boolean,
     floating: Boolean,
@@ -125,6 +127,7 @@ fun PlayerSettingsSheet(
             activeQualityLabel = activeQualityLabel,
             fallbackQualityLabel = fallbackQualityLabel,
             playbackSpeed = playbackSpeed,
+            showAspectMode = showAspectMode,
             showSpeed = showSpeed,
             darkSurface = darkSurface,
             singleLoop = singleLoop,
@@ -223,6 +226,7 @@ internal fun PlayerSettingsSidebar(
             activeQualityLabel = activeQualityLabel,
             fallbackQualityLabel = fallbackQualityLabel,
             playbackSpeed = 1f,
+            showAspectMode = true,
             showSpeed = false,
             darkSurface = true,
             singleLoop = singleLoop,
@@ -245,6 +249,7 @@ private fun PlayerSettingsMenuContent(
     activeQualityLabel: String?,
     fallbackQualityLabel: String,
     playbackSpeed: Float,
+    showAspectMode: Boolean,
     showSpeed: Boolean,
     darkSurface: Boolean,
     singleLoop: Boolean,
@@ -257,6 +262,11 @@ private fun PlayerSettingsMenuContent(
     modifier: Modifier = Modifier,
 ) {
     var subPage by remember { mutableStateOf<PlayerSettingsSubPage?>(null) }
+    LaunchedEffect(showAspectMode) {
+        if (!showAspectMode && subPage == PlayerSettingsSubPage.ASPECT) {
+            subPage = null
+        }
+    }
     BackHandler(enabled = subPage != null) { subPage = null }
 
     val colors = MaterialTheme.colorScheme
@@ -290,16 +300,18 @@ private fun PlayerSettingsMenuContent(
     ) { page ->
         when (page) {
             null -> Column(modifier = Modifier.fillMaxWidth()) {
-                // 1. 画面比例（置顶）
-                YouTubeActionRow(
-                    icon = SmdafIcons.Maximize,
-                    title = "画面比例",
-                    trailingValue = aspectMode.label,
-                    showChevron = true,
-                    primaryText = primaryText,
-                    mutedText = mutedText,
-                    onClick = { subPage = PlayerSettingsSubPage.ASPECT },
-                )
+                // 1. 画面比例（仅全屏展示）
+                if (showAspectMode) {
+                    YouTubeActionRow(
+                        icon = SmdafIcons.Maximize,
+                        title = "画面比例",
+                        trailingValue = aspectMode.label,
+                        showChevron = true,
+                        primaryText = primaryText,
+                        mutedText = mutedText,
+                        onClick = { subPage = PlayerSettingsSubPage.ASPECT },
+                    )
+                }
                 // 2. 画质
                 YouTubeActionRow(
                     icon = SmdafIcons.Settings,

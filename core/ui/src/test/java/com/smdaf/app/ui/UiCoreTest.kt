@@ -48,6 +48,9 @@ import com.smdaf.app.ui.theme.VideoDetailInfoCardDark
 import com.smdaf.app.ui.theme.VideoDetailInfoCardLight
 import com.smdaf.app.ui.theme.VideoRelatedCardTitleBarDark
 import com.smdaf.app.ui.theme.VideoRelatedCardTitleBarLight
+import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
+import com.smdaf.app.ui.theme.computePlayerBrightness
+import com.smdaf.app.ui.theme.computePlayerDimOverlayAlpha
 import com.smdaf.app.ui.theme.smdafColorScheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -192,6 +195,7 @@ class UiCoreTest {
             SmdafIcons.MoreVertical,
             SmdafIcons.Minimize,
             SmdafIcons.Copy,
+            SmdafIcons.Brightness,
         )
         icons.forEach { icon ->
             assertTrue("Icon ${icon.name} should have positive defaultWidth", icon.defaultWidth.value > 0f)
@@ -308,6 +312,19 @@ class UiCoreTest {
         assertTrue(VideoRelatedCardTitleBarLight.luminance() < VideoCardTitleBarLight.luminance())
         assertTrue(FollowPillContainerDark.luminance() > 0.65f)
         assertTrue(FollowPillContentDark.luminance() < 0.05f)
+        // 默认亮度 0.90f 对应 0.10f 遮罩，原亮 1.00f 无遮罩，下限钳位于 0.30f（0.70f 遮罩）
+        assertEquals(0.10f, computeAppDimOverlayAlpha(0.90f), 0.0001f)
+        assertEquals(0.00f, computeAppDimOverlayAlpha(1.00f), 0.0001f)
+        assertEquals(0.70f, computeAppDimOverlayAlpha(0.10f), 0.0001f)
+        // 播放器相对详情页其他部分亮 20%（上限 1.00f）：默认 90% 时播放器为 100% 无遮罩，70% 时为 90%（0.10f 遮罩）
+        assertEquals(1.00f, computePlayerBrightness(0.90f), 0.0001f)
+        assertEquals(0.00f, computePlayerDimOverlayAlpha(0.90f), 0.0001f)
+        assertEquals(0.90f, computePlayerBrightness(0.70f), 0.0001f)
+        assertEquals(0.10f, computePlayerDimOverlayAlpha(0.70f), 0.0001f)
+        assertEquals(0.70f, computePlayerBrightness(0.50f), 0.0001f)
+        assertEquals(0.30f, computePlayerDimOverlayAlpha(0.50f), 0.0001f)
+        assertEquals(0.50f, computePlayerBrightness(0.30f), 0.0001f)
+        assertEquals(0.50f, computePlayerDimOverlayAlpha(0.30f), 0.0001f)
     }
 
     @Test

@@ -149,6 +149,8 @@ class SettingsViewModelTest {
         advanceUntilIdle()
 
         val saved = viewModel.state.value.settings
+        assertEquals(0.90f, saved.appBrightness, 0.001f)
+        assertEquals(1.00f, saved.playerPlaybackSpeed, 0.001f)
         assertFalse(saved.autoPlayOnOpen)
         assertFalse(saved.miniPlayerOnExit)
         assertFalse(saved.keepMiniPlayerOnNewVideo)
@@ -156,6 +158,7 @@ class SettingsViewModelTest {
         assertFalse(saved.playerListLoop)
 
         viewModel.updateFontScale(2.0f)
+        viewModel.updateAppBrightness(0.62f)
         viewModel.setNotificationsEnabled(false)
         viewModel.setBackgroundPlayback(true)
         viewModel.setAutoPlayOnOpen(true)
@@ -164,12 +167,14 @@ class SettingsViewModelTest {
         viewModel.setPlayerSingleLoop(true)
         viewModel.setPlayerListLoop(true)
         viewModel.setPlayerAspectMode(PlayerAspectMode.FILL)
+        viewModel.setPlayerPlaybackSpeed(1.5f)
         viewModel.setPlayerVolume(0.65f)
         viewModel.setVolumeEqualizerEnabled(true)
         advanceUntilIdle()
 
         val updated = viewModel.state.value.settings
         assertEquals(1.30f, updated.fontScale, 0.001f)
+        assertEquals(0.62f, updated.appBrightness, 0.001f)
         assertFalse(updated.notificationsEnabled)
         assertTrue(updated.backgroundPlayback)
         assertTrue(updated.autoPlayOnOpen)
@@ -178,13 +183,16 @@ class SettingsViewModelTest {
         assertFalse(updated.playerSingleLoop)
         assertTrue(updated.playerListLoop)
         assertEquals(PlayerAspectMode.FILL, updated.playerAspectMode)
+        assertEquals(1.5f, updated.playerPlaybackSpeed, 0.001f)
         assertEquals(0.65f, updated.playerVolume, 0.001f)
         assertTrue(updated.volumeEqualizerEnabled)
 
         viewModel.setPlayerSingleLoop(true)
+        viewModel.updateAppBrightness(0.05f)
         advanceUntilIdle()
         assertTrue(viewModel.state.value.settings.playerSingleLoop)
         assertFalse(viewModel.state.value.settings.playerListLoop)
+        assertEquals(0.30f, viewModel.state.value.settings.appBrightness, 0.001f)
     }
 
     private fun viewModel(
@@ -220,6 +228,10 @@ class SettingsViewModelTest {
 
         override suspend fun setFontScale(fontScale: Float) {
             this.settings.value = this.settings.value.copy(fontScale = fontScale)
+        }
+
+        override suspend fun setAppBrightness(brightness: Float) {
+            this.settings.value = this.settings.value.copy(appBrightness = brightness)
         }
 
         override suspend fun setNotificationsEnabled(enabled: Boolean) {
@@ -258,6 +270,10 @@ class SettingsViewModelTest {
 
         override suspend fun setPlayerAspectMode(mode: PlayerAspectMode) {
             this.settings.value = this.settings.value.copy(playerAspectMode = mode)
+        }
+
+        override suspend fun setPlayerPlaybackSpeed(speed: Float) {
+            this.settings.value = this.settings.value.copy(playerPlaybackSpeed = speed)
         }
 
         override suspend fun setPlayerVolume(volume: Float) {

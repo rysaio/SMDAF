@@ -49,6 +49,9 @@ import coil.compose.AsyncImage
 import com.smdaf.app.navigation.VideoLaunchRect
 import com.smdaf.app.ui.components.ROOT_BOTTOM_BAR_HEIGHT
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.theme.LocalAppBrightness
+import com.smdaf.app.ui.theme.brightnessDimOverlay
+import com.smdaf.app.ui.theme.computePlayerDimOverlayAlpha
 import kotlinx.coroutines.delay
 
 /** 将悬浮小窗位置限制在屏幕安全区域内（自由停放、不自动吸边）。 */
@@ -149,6 +152,7 @@ fun FloatingMiniPlayerOverlay(
         val miniHeightDp = with(density) { defaultRect.heightPx.toDp() }
         val shape = RoundedCornerShape(12.dp)
 
+        val playerDimAlpha = computePlayerDimOverlayAlpha(LocalAppBrightness.current)
         Surface(
             shape = shape,
             color = Color.Black,
@@ -188,7 +192,7 @@ fun FloatingMiniPlayerOverlay(
                     }
                 },
         ) {
-            Box(modifier = Modifier.fillMaxSize()) {
+            Box(modifier = Modifier.fillMaxSize().brightnessDimOverlay(playerDimAlpha)) {
                 if (activePlayback.hasStartedVideo(snapshot.bvid)) {
                     activePlayback.movablePlayerSurface(
                         Modifier.fillMaxSize(),

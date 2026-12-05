@@ -23,10 +23,13 @@ import com.smdaf.app.data.playlist.PlaybackQueueStore
 import com.smdaf.app.data.recommend.PreferenceProfileStore
 import com.smdaf.app.data.recommend.RecommendationRepository
 import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.SmdafSettings
+import com.smdaf.app.feature.video.canSkipToNextInPlaybackQueue
 import com.smdaf.app.feature.video.continuePlaybackQueue
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.feature.video.player.playerTime
+import com.smdaf.app.feature.video.skipToNextInPlaybackQueue
 import com.smdaf.app.feature.video.toLibraryVideo
 import com.smdaf.app.navigation.AppRoute
 import java.util.concurrent.TimeUnit
@@ -103,6 +106,7 @@ class AppContainer(context: Context) {
     val authors = AuthorRepository(bilibiliApi)
     val playbackQueue = PlaybackQueueStore()
     private val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private var latestSettings: SmdafSettings = SmdafSettings()
     val activePlayback = ActivePlaybackHost(
         context, playbackRuntime, playbackProgressDao, playbackScope,
         loadMiniMedia = { bvid, refresh ->
@@ -127,6 +131,8 @@ class AppContainer(context: Context) {
                 ),
             )
         },
+        hasNextInQueue = ::canPlayNextInQueue,
+        onPlayNextInQueue = ::playNextInQueue,
     )
     val recommendPrefs = PreferenceProfileStore(context, json)
     val recommendations = RecommendationRepository(
@@ -142,6 +148,20 @@ class AppContainer(context: Context) {
 
     init {
         secrets.retainOnly(setOf(SecretVault.AI_API_KEY))
+        playbackScope.launch {
+            settings.settings.collect { next ->
+                val loopChanged = latestSettings.playerListLoop != next.playerListLoop
+                latestSettings = next
+                if (loopChanged) {
+                    activePlayback.notifyQueueCommandsChanged()
+                }
+            }
+        }
+        playbackScope.launch {
+            playbackQueue.activePlaylist.collect {
+                activePlayback.notifyQueueCommandsChanged()
+            }
+        }
     }
 
     /**
@@ -168,6 +188,29 @@ class AppContainer(context: Context) {
         playbackResolver.clearCache()
     }
 
+    fun canPlayNextInQueue(): Boolean = canSkipToNextInPlaybackQueue(
+        currentBvid = activePlayback.currentMediaBvid(),
+        playlist = playbackQueue.activePlaylist.value,
+        wrapAround = latestSettings.playerListLoop,
+    )
+
+    fun playNextInQueue(): Boolean {
+        val currentBvid = activePlayback.currentMediaBvid()
+        val next = skipToNextInPlaybackQueue(
+            currentBvid = currentBvid,
+            settings = latestSettings,
+            queue = playbackQueue,
+            route = playbackRoute,
+            openDetailItem = { item, autoPlay ->
+                playbackAdvance.trySend(PlaybackAdvance(currentBvid, item, autoPlay))
+            },
+            openMiniItem = activePlayback::openMiniItem,
+            inBackground = activePlayback.isInBackground,
+        )
+        activePlayback.notifyQueueCommandsChanged()
+        return next != null
+    }
+
     private fun onVideoEnded(bvid: String) {
         playbackScope.launch {
             val preferences = settings.settings.first()
@@ -179,6 +222,8 @@ class AppContainer(context: Context) {
                 route = playbackRoute,
                 openDetailItem = { item, autoPlay -> playbackAdvance.trySend(PlaybackAdvance(bvid, item, autoPlay)) },
                 openMiniItem = activePlayback::openMiniItem,
+                inBackground = activePlayback.isInBackground,
+                replayCurrent = { activePlayback.replayCurrent(bvid) },
             )
         }
     }

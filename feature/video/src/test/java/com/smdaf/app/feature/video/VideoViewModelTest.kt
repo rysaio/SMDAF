@@ -384,18 +384,25 @@ class VideoViewModelTest {
         assertTrue(favored.value)
         assertTrue(viewModel.state.value.playerSingleLoop)
         assertFalse(viewModel.state.value.playerListLoop)
+        // 视频右上角设置的画面比例仅在本视频内生效，不覆盖全局默认设置
         assertEquals(PlayerAspectMode.FILL, viewModel.state.value.playerAspectMode)
         assertTrue(viewModel.state.value.backgroundPlayback)
         assertTrue(settings.value.playerSingleLoop)
-        assertEquals(PlayerAspectMode.FILL, settings.value.playerAspectMode)
+        assertEquals(PlayerAspectMode.FIT, settings.value.playerAspectMode)
         assertTrue(settings.value.backgroundPlayback)
 
+        // 其他全局设置变化时保留本视频的局部画面比例覆盖；仅当全局画面比例本身变更时再同步
         viewModel.setListLoop(true)
         advanceUntilIdle()
         assertFalse(viewModel.state.value.playerSingleLoop)
         assertTrue(viewModel.state.value.playerListLoop)
         assertTrue(settings.value.playerListLoop)
         assertFalse(settings.value.playerSingleLoop)
+        assertEquals(PlayerAspectMode.FILL, viewModel.state.value.playerAspectMode)
+
+        settings.value = settings.value.copy(playerAspectMode = PlayerAspectMode.STRETCH)
+        advanceUntilIdle()
+        assertEquals(PlayerAspectMode.STRETCH, viewModel.state.value.playerAspectMode)
     }
 
     @Test

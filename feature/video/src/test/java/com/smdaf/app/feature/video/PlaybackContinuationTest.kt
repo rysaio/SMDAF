@@ -353,4 +353,216 @@ class PlaybackContinuationTest {
         assertEquals("@UP主  500次观看", buildDetailMetaLine("UP主", 500L, 0L))
         assertEquals("@UP主", buildDetailMetaLine("UP主", 0L, 0L))
     }
+
+    @Test
+    fun `background playback advances playlist directly via player host and syncs video route across episodes`() {
+        val bgNav = AppNavigator()
+        bgNav.openVideo("A")
+        val bgQueue = PlaybackQueueStore().apply {
+            startPlaylist(
+                PlaybackPlaylist(
+                    id = "trail",
+                    title = "本次播放列表",
+                    sourceType = PlaylistSourceType.SESSION_TRAIL,
+                    items = items,
+                    reverseOrder = false,
+                ),
+            )
+        }
+        val bgSettings = SmdafSettings(
+            backgroundPlayback = true,
+            autoPlayOnOpen = false,
+            miniPlayerOnExit = false,
+            playerListLoop = false,
+        )
+        val detailCalls = mutableListOf<Pair<String, Boolean>>()
+        val miniCalls = mutableListOf<Pair<String, Boolean>>()
+        val onDetail: (PlaylistItem, Boolean) -> Unit = { item, play ->
+            detailCalls += item.bvid to play
+            bgNav.replaceTopVideo(item.bvid, item.coverUrl, autoPlay = play)
+        }
+        val onMini: (PlaylistItem, Boolean) -> Unit = { item, play ->
+            miniCalls += item.bvid to play
+        }
+
+        // 关闭后台播放开关时在后台不自动切集
+        continuePlaybackQueue(
+            endedBvid = "A",
+            settings = bgSettings.copy(backgroundPlayback = false),
+            queue = bgQueue,
+            route = bgNav.current,
+            openDetailItem = onDetail,
+            openMiniItem = onMini,
+            inBackground = true,
+        )
+        assertTrue(miniCalls.isEmpty())
+        assertTrue(detailCalls.isEmpty())
+
+        // 开启后台播放后，即使停留在视频页且关闭了 autoPlayOnOpen，也在后台直接由播放器宿主加载并续播 B -> C，同时同步路由
+        continuePlaybackQueue(
+            endedBvid = "A",
+            settings = bgSettings,
+            queue = bgQueue,
+            route = bgNav.current,
+            openDetailItem = onDetail,
+            openMiniItem = onMini,
+            inBackground = true,
+        )
+        continuePlaybackQueue(
+            endedBvid = "B",
+            settings = bgSettings,
+            queue = bgQueue,
+            route = bgNav.current,
+            openDetailItem = onDetail,
+            openMiniItem = onMini,
+            inBackground = true,
+        )
+        assertEquals(listOf("B" to true, "C" to true), miniCalls)
+        assertEquals(listOf("B" to true, "C" to true), detailCalls)
+        assertEquals("C", bgNav.currentVideoBvid())
+        assertEquals("C", bgQueue.activePlaylist.value?.currentItem()?.bvid)
+
+        // 开启列表循环时，后台末集 C 播完自动回绕首集 A 并继续播放
+        continuePlaybackQueue(
+            endedBvid = "C",
+            settings = bgSettings.copy(playerListLoop = true),
+            queue = bgQueue,
+            route = bgNav.current,
+            openDetailItem = onDetail,
+            openMiniItem = onMini,
+            inBackground = true,
+        )
+        assertEquals(listOf("B" to true, "C" to true, "A" to true), miniCalls)
+        assertEquals("A", bgNav.currentVideoBvid())
+    }
+
+    @Test
+    fun `list loop on single-item queue loops current video via queue wrap-around in foreground and background`() {
+        val singleQueue = PlaybackQueueStore().apply {
+            recordVideoPlayed(items.first())
+        }
+        val singleNav = AppNavigator().apply { openVideo("A") }
+        var replayCount = 0
+        val unexpectedDetail: (PlaylistItem, Boolean) -> Unit = { _, _ -> fail("Single-item queue loop should replay in place") }
+        val unexpectedMini: (PlaylistItem, Boolean) -> Unit = { _, _ -> fail("Single-item queue loop should replay in place") }
+
+        // 关闭列表循环时单视频队列结束不重播
+        continuePlaybackQueue(
+            endedBvid = "A",
+            settings = SmdafSettings(playerListLoop = false),
+            queue = singleQueue,
+            route = singleNav.current,
+            openDetailItem = unexpectedDetail,
+            openMiniItem = unexpectedMini,
+            replayCurrent = { replayCount += 1 },
+        )
+        assertEquals(0, replayCount)
+
+        // 开启列表循环时：前台视频页单视频队列以队列循环呈现单集循环效果
+        continuePlaybackQueue(
+            endedBvid = "A",
+            settings = SmdafSettings(playerListLoop = true),
+            queue = singleQueue,
+            route = singleNav.current,
+            openDetailItem = unexpectedDetail,
+            openMiniItem = unexpectedMini,
+            replayCurrent = { replayCount += 1 },
+        )
+        assertEquals(1, replayCount)
+        assertEquals("A", singleQueue.activePlaylist.value?.currentItem()?.bvid)
+
+        // 后台播放开启列表循环时：单视频队列同样原地循环重播
+        continuePlaybackQueue(
+            endedBvid = "A",
+            settings = SmdafSettings(playerListLoop = true, backgroundPlayback = true),
+            queue = singleQueue,
+            route = singleNav.current,
+            openDetailItem = unexpectedDetail,
+            openMiniItem = unexpectedMini,
+            inBackground = true,
+            replayCurrent = { replayCount += 1 },
+        )
+        assertEquals(2, replayCount)
+    }
+
+    @Test
+    fun `system play-next queue interface advances queue across foreground detail, mini player, and background`() {
+        val q = PlaybackQueueStore().apply {
+            startPlaylist(
+                PlaybackPlaylist("trail", "播放队列", sourceType = PlaylistSourceType.SESSION_TRAIL, items = items, reverseOrder = false),
+            )
+        }
+        val singleOnly = PlaybackPlaylist("single", "播放队列", sourceType = PlaylistSourceType.SESSION_TRAIL, items = listOf(items.first()), reverseOrder = false)
+        assertFalse(canSkipToNextInPlaybackQueue("A", null, wrapAround = false))
+        assertFalse(canSkipToNextInPlaybackQueue("A", singleOnly, wrapAround = false))
+        assertFalse(canSkipToNextInPlaybackQueue("A", singleOnly, wrapAround = true))
+        assertTrue(canSkipToNextInPlaybackQueue("A", q.activePlaylist.value, wrapAround = false))
+        assertFalse(canSkipToNextInPlaybackQueue("C", q.activePlaylist.value?.jumpTo("C"), wrapAround = false))
+        assertTrue(canSkipToNextInPlaybackQueue("C", q.activePlaylist.value?.jumpTo("C"), wrapAround = true))
+
+        val n = AppNavigator().apply { openVideo("A") }
+        val detailCalls = mutableListOf<Pair<String, Boolean>>()
+        val miniCalls = mutableListOf<Pair<String, Boolean>>()
+        val onDetail: (PlaylistItem, Boolean) -> Unit = { item, play ->
+            detailCalls += item.bvid to play
+            n.replaceTopVideo(item.bvid, item.coverUrl, autoPlay = play)
+        }
+        val onMini: (PlaylistItem, Boolean) -> Unit = { item, play ->
+            miniCalls += item.bvid to play
+        }
+
+        // 前台详情页：触发系统下一首 -> 推进详情页路由到 B 并立即起播
+        val firstNext = skipToNextInPlaybackQueue(
+            currentBvid = "A",
+            settings = SmdafSettings(playerListLoop = false),
+            queue = q,
+            route = n.current,
+            openDetailItem = onDetail,
+            openMiniItem = onMini,
+            inBackground = false,
+        )
+        assertEquals("B", firstNext?.bvid)
+        assertEquals(listOf("B" to true), detailCalls)
+        assertTrue(miniCalls.isEmpty())
+
+        // 后台播放且路由停留在 B：触发系统下一首 -> 同时推进播放宿主与路由到 C
+        val secondNext = skipToNextInPlaybackQueue(
+            currentBvid = "B",
+            settings = SmdafSettings(playerListLoop = false, backgroundPlayback = true),
+            queue = q,
+            route = n.current,
+            openDetailItem = onDetail,
+            openMiniItem = onMini,
+            inBackground = true,
+        )
+        assertEquals("C", secondNext?.bvid)
+        assertEquals(listOf("C" to true), miniCalls)
+        assertEquals(listOf("B" to true, "C" to true), detailCalls)
+
+        // 末集未开启列表循环时不可切下一首
+        assertNull(
+            skipToNextInPlaybackQueue(
+                currentBvid = "C",
+                settings = SmdafSettings(playerListLoop = false),
+                queue = q,
+                route = n.current,
+                openDetailItem = onDetail,
+                openMiniItem = onMini,
+                inBackground = false,
+            ),
+        )
+
+        // 开启列表循环且切至外部页面（小窗态）：末集 C 触发系统下一首回绕首集 A 并走小窗宿主
+        val wrapped = skipToNextInPlaybackQueue(
+            currentBvid = "C",
+            settings = SmdafSettings(playerListLoop = true),
+            queue = q,
+            route = AppRoute.Following,
+            openDetailItem = onDetail,
+            openMiniItem = onMini,
+            inBackground = false,
+        )
+        assertEquals("A", wrapped?.bvid)
+        assertEquals(listOf("C" to true, "A" to true), miniCalls)
+    }
 }

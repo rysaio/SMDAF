@@ -50,6 +50,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -147,6 +148,7 @@ fun VideoScreen(
     var collectionReverseOverride by remember(viewModel) { mutableStateOf<Boolean?>(null) }
     var detailTopPx by remember(viewModel) { mutableStateOf<Int?>(null) }
     var collapsedHeaderHeightPx by remember(viewModel) { mutableStateOf<Int?>(null) }
+    var playStartSignal by remember(viewModel) { mutableIntStateOf(0) }
     val fullscreen = fullscreenPortrait != null
     val detailScroll = rememberFeedListState()
 
@@ -257,17 +259,11 @@ fun VideoScreen(
         },
         fullscreen = fullscreen,
         videoCanvas = { canvasModifier, folding, revealReady ->
-            val playerSettingsCallbacks = remember(viewModel, nativeCollection, onOpenSettings) {
+            val playerSettingsCallbacks = remember(viewModel, onOpenSettings) {
                 PlayerSettingsCallbacks(
                     onAspectModeChange = viewModel::setAspectMode,
                     onSingleLoopChange = viewModel::setSingleLoop,
-                    onListLoopChange = { enabled ->
-                        val activeQueueSize = viewModel.state.value.activePlaylist?.orderedItems()?.size ?: 0
-                        if (enabled && activeQueueSize <= 1 && nativeCollection != null) {
-                            viewModel.activateNativeCollection(nativeCollection)
-                        }
-                        viewModel.setListLoop(enabled)
-                    },
+                    onListLoopChange = viewModel::setListLoop,
                     onBackgroundPlaybackChange = viewModel::setBackgroundPlayback,
                     onOpenMorePlaybackSettings = {
                         fullscreenPortrait = null
@@ -303,9 +299,11 @@ fun VideoScreen(
                 singleLoop = state.playerSingleLoop,
                 listLoop = state.playerListLoop,
                 aspectMode = state.playerAspectMode,
+                defaultPlaybackSpeed = state.playerPlaybackSpeed,
                 backgroundPlayback = state.backgroundPlayback,
                 playerVolume = state.playerVolume,
                 volumeEqualizerEnabled = state.volumeEqualizerEnabled,
+                playStartSignal = playStartSignal,
                 playerSettingsVisible = playerSettingsVisible,
                 onPlayerSettingsVisibleChange = { visible ->
                     if (visible) playbackQueueVisible = false
@@ -411,6 +409,9 @@ fun VideoScreen(
                             onPlayCollectionInCurrentOrder = {
                                 val collection = nativeCollection ?: return@YouTubeVideoDetailFeed
                                 viewModel.activateNativeCollection(collection)
+                                if (activePlayback?.hasStartedVideo(viewModel.videoBvid) != true) {
+                                    playStartSignal += 1
+                                }
                                 val orderLabel = if (collection.reverseOrder) "倒序" else "正序"
                                 Toast.makeText(context, "已按${orderLabel}顺序播放", Toast.LENGTH_SHORT).show()
                                 playlistExpanded = false
@@ -532,7 +533,7 @@ private fun YouTubeVideoDetailFeed(
                 ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 2.dp)
+                    .padding(bottom = 6.dp)
                     .onGloballyPositioned { coords ->
                         if (coords.isAttached && !descTransition.currentState && !descTransition.targetState) {
                             onCollapsedHeaderHeightChanged(coords.size.height)
@@ -940,7 +941,9 @@ private fun VideoDetailLoadingSkeleton(modifier: Modifier = Modifier) {
                 bottomStart = 14.dp,
                 bottomEnd = 14.dp,
             ),
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(bottom = 4.dp),
         ) {
             Column(
                 modifier = Modifier

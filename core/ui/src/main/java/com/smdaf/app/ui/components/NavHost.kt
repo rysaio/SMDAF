@@ -41,6 +41,9 @@ import com.smdaf.app.navigation.AppRoute
 import com.smdaf.app.navigation.tab
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafMotionTokens
+import com.smdaf.app.ui.theme.LocalAppBrightness
+import com.smdaf.app.ui.theme.brightnessDimOverlay
+import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
 
 /** 当前路由层是否位于栈顶，用于防止被覆盖的底层页面拦截返回键或继续播放媒体。 */
 val LocalIsTopRoute = compositionLocalOf { true }
@@ -161,9 +164,11 @@ fun SmdafNavHost(
             ) {
                 val isTopLayer = entry == latestActive
                 val isTransparent = entry is AppRoute.Video
+                val dimAlpha = if (isTransparent) 0f else computeAppDimOverlayAlpha(LocalAppBrightness.current)
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
+                        .brightnessDimOverlay(dimAlpha)
                         .then(if (isTransparent) Modifier else Modifier.background(backgroundColor)),
                 ) {
                     CompositionLocalProvider(

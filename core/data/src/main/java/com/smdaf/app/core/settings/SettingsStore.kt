@@ -23,6 +23,9 @@ class SettingsStore(private val context: Context) {
             aiEndpoint = values[AI_ENDPOINT].orEmpty(),
             aiModel = values[AI_MODEL].orEmpty(),
             fontScale = values[FONT_SCALE]?.toFloatOrNull()?.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE) ?: 1f,
+            appBrightness = values[APP_BRIGHTNESS]?.toFloatOrNull()
+                ?.coerceIn(MIN_APP_BRIGHTNESS, MAX_APP_BRIGHTNESS)
+                ?: DEFAULT_APP_BRIGHTNESS,
             notificationsEnabled = values[NOTIFICATIONS] ?: true,
             backgroundPlayback = values[BACKGROUND_PLAYBACK] ?: false,
             autoPlayOnOpen = values[AUTO_PLAY_ON_OPEN] ?: false,
@@ -31,6 +34,9 @@ class SettingsStore(private val context: Context) {
             playerSingleLoop = values[PLAYER_SINGLE_LOOP] ?: false,
             playerListLoop = if (values[PLAYER_SINGLE_LOOP] == true) false else (values[PLAYER_LIST_LOOP] ?: false),
             playerAspectMode = parseAspectMode(values[PLAYER_ASPECT_MODE]),
+            playerPlaybackSpeed = values[PLAYER_PLAYBACK_SPEED]?.toFloatOrNull()
+                ?.coerceIn(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED)
+                ?: DEFAULT_PLAYBACK_SPEED,
             playerVolume = values[PLAYER_VOLUME]?.toFloatOrNull()?.coerceIn(0f, 1f) ?: 1f,
             volumeEqualizerEnabled = values[VOLUME_EQUALIZER_ENABLED] ?: false,
         )
@@ -54,6 +60,12 @@ class SettingsStore(private val context: Context) {
     suspend fun setFontScale(fontScale: Float) {
         context.settingsDataStore.edit {
             it[FONT_SCALE] = fontScale.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE).toString()
+        }
+    }
+
+    suspend fun setAppBrightness(brightness: Float) {
+        context.settingsDataStore.edit {
+            it[APP_BRIGHTNESS] = brightness.coerceIn(MIN_APP_BRIGHTNESS, MAX_APP_BRIGHTNESS).toString()
         }
     }
 
@@ -107,6 +119,12 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setPlayerPlaybackSpeed(speed: Float) {
+        context.settingsDataStore.edit {
+            it[PLAYER_PLAYBACK_SPEED] = speed.coerceIn(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED).toString()
+        }
+    }
+
     suspend fun setPlayerVolume(volume: Float) {
         context.settingsDataStore.edit {
             it[PLAYER_VOLUME] = volume.coerceIn(0f, 1f).toString()
@@ -125,10 +143,17 @@ class SettingsStore(private val context: Context) {
     companion object {
         const val MIN_FONT_SCALE = 0.85f
         const val MAX_FONT_SCALE = 1.30f
+        const val MIN_APP_BRIGHTNESS = 0.30f
+        const val MAX_APP_BRIGHTNESS = 1.00f
+        const val DEFAULT_APP_BRIGHTNESS = 0.90f
+        const val MIN_PLAYBACK_SPEED = 0.25f
+        const val MAX_PLAYBACK_SPEED = 3.00f
+        const val DEFAULT_PLAYBACK_SPEED = 1.00f
 
         private val AI_ENDPOINT = stringPreferencesKey("ai_endpoint")
         private val AI_MODEL = stringPreferencesKey("ai_model")
         private val FONT_SCALE = stringPreferencesKey("font_scale")
+        private val APP_BRIGHTNESS = stringPreferencesKey("app_brightness")
         private val NOTIFICATIONS = booleanPreferencesKey("notifications_enabled")
         private val BACKGROUND_PLAYBACK = booleanPreferencesKey("background_playback")
         private val AUTO_PLAY_ON_OPEN = booleanPreferencesKey("auto_play_on_open")
@@ -137,6 +162,7 @@ class SettingsStore(private val context: Context) {
         private val PLAYER_SINGLE_LOOP = booleanPreferencesKey("player_single_loop")
         private val PLAYER_LIST_LOOP = booleanPreferencesKey("player_list_loop")
         private val PLAYER_ASPECT_MODE = stringPreferencesKey("player_aspect_mode")
+        private val PLAYER_PLAYBACK_SPEED = stringPreferencesKey("player_playback_speed")
         private val PLAYER_VOLUME = stringPreferencesKey("player_volume")
         private val VOLUME_EQUALIZER_ENABLED = booleanPreferencesKey("volume_equalizer_enabled")
     }

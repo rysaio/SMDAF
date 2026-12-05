@@ -48,6 +48,7 @@ data class VideoUiState(
     val miniPlayerOnExit: Boolean = false,
     val keepMiniPlayerOnNewVideo: Boolean = false,
     val playerAspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
+    val playerPlaybackSpeed: Float = 1f,
     val backgroundPlayback: Boolean = false,
     val playerVolume: Float = 1f,
     val volumeEqualizerEnabled: Boolean = false,
@@ -158,6 +159,8 @@ class VideoViewModel(
     private var loadJob: Job? = null
     private var followJob: Job? = null
     private var recommendJob: Job? = null
+    private var localAspectModeOverride: PlayerAspectMode? = null
+    private var lastGlobalAspectMode: PlayerAspectMode? = null
 
     init {
         syncQueueOnOpen(bvid)
@@ -202,6 +205,12 @@ class VideoViewModel(
         }
         viewModelScope.launch {
             settingsFlow.collect { settings ->
+                val globalAspectChanged = lastGlobalAspectMode != null && lastGlobalAspectMode != settings.playerAspectMode
+                lastGlobalAspectMode = settings.playerAspectMode
+                if (globalAspectChanged) {
+                    localAspectModeOverride = null
+                }
+                val effectiveAspectMode = localAspectModeOverride ?: settings.playerAspectMode
                 mutableState.update {
                     it.copy(
                         playerSingleLoop = settings.playerSingleLoop,
@@ -209,7 +218,8 @@ class VideoViewModel(
                         autoPlayOnOpen = settings.autoPlayOnOpen,
                         miniPlayerOnExit = settings.miniPlayerOnExit,
                         keepMiniPlayerOnNewVideo = settings.keepMiniPlayerOnNewVideo,
-                        playerAspectMode = settings.playerAspectMode,
+                        playerAspectMode = effectiveAspectMode,
+                        playerPlaybackSpeed = settings.playerPlaybackSpeed,
                         backgroundPlayback = settings.backgroundPlayback,
                         playerVolume = settings.playerVolume,
                         volumeEqualizerEnabled = settings.volumeEqualizerEnabled,
@@ -236,6 +246,7 @@ class VideoViewModel(
                     miniPlayerOnExit = current.miniPlayerOnExit,
                     keepMiniPlayerOnNewVideo = current.keepMiniPlayerOnNewVideo,
                     playerAspectMode = current.playerAspectMode,
+                    playerPlaybackSpeed = current.playerPlaybackSpeed,
                     backgroundPlayback = current.backgroundPlayback,
                     playerVolume = current.playerVolume,
                     volumeEqualizerEnabled = current.volumeEqualizerEnabled,
@@ -399,9 +410,10 @@ class VideoViewModel(
         viewModelScope.launch { saveKeepMiniPlayerOnNewVideo(enabled) }
     }
 
+    /** 视频右上角设置内的画面比例仅在本视频内生效，不覆盖全局默认设置。 */
     fun setAspectMode(mode: PlayerAspectMode) {
+        localAspectModeOverride = mode
         mutableState.update { it.copy(playerAspectMode = mode) }
-        viewModelScope.launch { saveAspectMode(mode) }
     }
 
     fun setBackgroundPlayback(enabled: Boolean) {

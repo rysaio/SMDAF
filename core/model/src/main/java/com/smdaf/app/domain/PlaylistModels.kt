@@ -79,7 +79,7 @@ data class PlaybackPlaylist(
         val candidate = currentIndex + 1
         return when {
             candidate in ordered.indices -> candidate
-            wrapAround && ordered.size > 1 -> 0
+            wrapAround -> 0
             else -> null
         }
     }

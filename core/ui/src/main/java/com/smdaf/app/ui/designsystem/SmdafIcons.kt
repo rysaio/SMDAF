@@ -38,6 +38,7 @@ import com.composables.icons.lucide.SkipForward
 import com.composables.icons.lucide.SlidersHorizontal
 import com.composables.icons.lucide.Sparkles
 import com.composables.icons.lucide.Star
+import com.composables.icons.lucide.Sun
 import com.composables.icons.lucide.ThumbsUp
 import com.composables.icons.lucide.Trash
 import com.composables.icons.lucide.User
@@ -90,4 +91,5 @@ object SmdafIcons {
     val Headphones: ImageVector get() = Lucide.Headphones
     val Sliders: ImageVector get() = Lucide.SlidersHorizontal
     val Volume: ImageVector get() = Lucide.Volume2
+    val Brightness: ImageVector get() = Lucide.Sun
 }

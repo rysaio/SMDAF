@@ -70,7 +70,10 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import com.smdaf.app.ui.theme.LocalAppBrightness
 import com.smdaf.app.ui.theme.NightSurfaceContainerLow
+import com.smdaf.app.ui.theme.brightnessDimOverlay
+import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
@@ -362,6 +365,7 @@ private fun SheetLayer(entry: SheetEntry, onRemoved: () -> Unit) {
                 WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom),
             )
         }
+        val appDimAlpha = computeAppDimOverlayAlpha(LocalAppBrightness.current)
         CompositionLocalProvider(LocalContentColor provides contentColor) {
             Column(
                 modifier = Modifier
@@ -381,6 +385,7 @@ private fun SheetLayer(entry: SheetEntry, onRemoved: () -> Unit) {
                         },
                     )
                     .clip(sheetShape)
+                    .brightnessDimOverlay(appDimAlpha)
                     .background(surfaceColor)
                     .then(
                         if (dismissing) Modifier else Modifier

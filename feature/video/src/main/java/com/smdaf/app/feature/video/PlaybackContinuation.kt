@@ -69,6 +69,70 @@ fun shouldAutoPlayOnPlaylistSwitch(
     autoPlayOnOpen
 }
 
+/**
+ * 判断当前播放队列是否存在可切换的下一视频（供系统媒体会话「下一首」按键使用）：
+ * 队列须至少包含 2 个视频，且按当前顺序存在下一项（或开启列表循环时可回绕至队首且与当前视频不同）。
+ */
+fun canSkipToNextInPlaybackQueue(
+    currentBvid: String,
+    playlist: PlaybackPlaylist?,
+    wrapAround: Boolean,
+): Boolean {
+    if (playlist == null) return false
+    val ordered = playlist.orderedItems()
+    if (ordered.size <= 1) return false
+    val aligned = if (currentBvid.isNotBlank() && ordered.any { it.bvid == currentBvid }) {
+        playlist.jumpTo(currentBvid)
+    } else {
+        playlist
+    }
+    val nextIdx = aligned.nextIndex(wrapAround = wrapAround) ?: return false
+    val nextItem = aligned.orderedItems()[nextIdx]
+    return currentBvid.isBlank() || nextItem.bvid != currentBvid
+}
+
+/**
+ * 供系统媒体弹窗/锁屏/线控「播放下一个」接口调用的播放队列切集逻辑：
+ * - 严格按当前播放队列顺序推进（开启列表循环时末集回绕队首）；
+ * - 无论前台详情页、前台小窗或后台播放，均切至下一视频并立即起播，同时保持视频详情路由同步。
+ */
+fun skipToNextInPlaybackQueue(
+    currentBvid: String,
+    settings: SmdafSettings,
+    queue: PlaybackQueueStore,
+    route: AppRoute?,
+    openDetailItem: (PlaylistItem, Boolean) -> Unit,
+    openMiniItem: (PlaylistItem, Boolean) -> Unit,
+    inBackground: Boolean = false,
+): PlaylistItem? {
+    val playlist = queue.activePlaylist.value ?: return null
+    val ordered = playlist.orderedItems()
+    if (ordered.size <= 1) return null
+    if (currentBvid.isNotBlank() &&
+        playlist.currentItem()?.bvid != currentBvid &&
+        ordered.any { it.bvid == currentBvid }
+    ) {
+        queue.jumpTo(currentBvid)
+    }
+    val aligned = queue.activePlaylist.value ?: return null
+    val nextIdx = aligned.nextIndex(wrapAround = settings.playerListLoop) ?: return null
+    val candidate = aligned.orderedItems()[nextIdx]
+    if (currentBvid.isNotBlank() && candidate.bvid == currentBvid) return null
+    val next = queue.advanceNext(wrapAround = settings.playerListLoop) ?: return null
+    val onSameVideoRoute = route is AppRoute.Video && (currentBvid.isBlank() || route.bvid == currentBvid)
+    if (inBackground) {
+        openMiniItem(next, true)
+        if (onSameVideoRoute) {
+            openDetailItem(next, true)
+        }
+    } else if (onSameVideoRoute) {
+        openDetailItem(next, true)
+    } else {
+        openMiniItem(next, true)
+    }
+    return next
+}
+
 fun continuePlaybackQueue(
     endedBvid: String,
     settings: SmdafSettings,
@@ -76,24 +140,51 @@ fun continuePlaybackQueue(
     route: AppRoute?,
     openDetailItem: (PlaylistItem, Boolean) -> Unit,
     openMiniItem: (PlaylistItem, Boolean) -> Unit,
+    inBackground: Boolean = false,
+    replayCurrent: () -> Unit = {},
 ) {
     val playlist = queue.activePlaylist.value ?: return
     if (settings.playerSingleLoop || playlist.currentItem()?.bvid != endedBvid) return
-    val autoPlayNext = settings.playerListLoop ||
+    val autoPlayNext = inBackground ||
+        settings.playerListLoop ||
         playlist.sourceType.isNativeCollectionOrSeries ||
         settings.autoPlayOnOpen
+    if (inBackground) {
+        // 退入后台（ON_STOP）时 Compose 路由层停止重组，必须由 ActivePlaybackHost 直接加载并续播下一集，
+        // 同时若栈顶为当前视频页则同步推进导航栈，确保回到前台时无缝承接新剧集。
+        if (!settings.backgroundPlayback) return
+        if (route == AppRoute.Login || route?.isSettings == true) return
+        val next = queue.advanceNext(wrapAround = settings.playerListLoop) ?: return
+        if (next.bvid == endedBvid) {
+            replayCurrent()
+            return
+        }
+        openMiniItem(next, autoPlayNext)
+        if (route is AppRoute.Video && route.bvid == endedBvid) {
+            openDetailItem(next, autoPlayNext)
+        }
+        return
+    }
     when (route) {
         is AppRoute.Video -> {
             if (route.bvid != endedBvid) return
             val next = queue.advanceNext(wrapAround = settings.playerListLoop) ?: return
-            openDetailItem(next, autoPlayNext)
+            if (next.bvid == endedBvid) {
+                replayCurrent()
+            } else {
+                openDetailItem(next, autoPlayNext)
+            }
         }
         AppRoute.Login, AppRoute.Settings, is AppRoute.SettingsPage -> Unit
         else -> {
             val canContinue = if (route == null) settings.backgroundPlayback else settings.miniPlayerOnExit
             if (!canContinue) return
             val next = queue.advanceNext(wrapAround = settings.playerListLoop) ?: return
-            openMiniItem(next, autoPlayNext)
+            if (next.bvid == endedBvid) {
+                replayCurrent()
+            } else {
+                openMiniItem(next, autoPlayNext)
+            }
         }
     }
 }

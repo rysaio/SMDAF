@@ -2,13 +2,7 @@ package com.smdaf.app.feature.video.player
 
 import android.content.res.Configuration
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -34,7 +28,6 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -56,7 +49,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -78,6 +70,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
@@ -91,7 +84,6 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -105,9 +97,7 @@ import com.smdaf.app.ui.theme.SmdafTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.Locale
-import kotlin.math.roundToInt
 import kotlin.math.roundToLong
-import kotlin.math.sin
 
 @Composable
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -209,7 +199,6 @@ private fun PlayerControlsContent(
     var speedMenuExpanded by remember { mutableStateOf(false) }
     var speedBoosting by remember { mutableStateOf(false) }
     var pillTimeMs by remember { mutableLongStateOf(0L) }
-    var pillProgress by remember { mutableFloatStateOf(0f) }
     var pillVisible by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     val accent = if (colors.background.luminance() < 0.5f) colors.primary else colors.primaryContainer
@@ -241,17 +230,12 @@ private fun PlayerControlsContent(
             controls = controls.hideAfterTimeout(playback.isPlaying)
         }
     }
-    LaunchedEffect(controls.seekPositionMs, playback.durationMs, speedBoosting) {
+    LaunchedEffect(controls.seekPositionMs, speedBoosting) {
         val preview = controls.seekPositionMs
         when {
             speedBoosting -> pillVisible = false
             preview != null -> {
                 pillTimeMs = preview
-                pillProgress = if (playback.durationMs > 0L) {
-                    (preview.toFloat() / playback.durationMs).coerceIn(0f, 1f)
-                } else {
-                    0f
-                }
                 pillVisible = true
             }
             pillVisible -> {
@@ -275,7 +259,7 @@ private fun PlayerControlsContent(
 
     val hideForSidebar = fullscreen && panelVisible
     BoxWithConstraints(modifier) {
-        val pillTopOffsetPx = (constraints.maxHeight * seekPillTopFraction(fullscreen, fullscreenPortrait)).roundToInt()
+        val containerHeightPx = constraints.maxHeight
 
         PlayerGestures(
             controlsVisible = controls.visible,
@@ -303,7 +287,15 @@ private fun PlayerControlsContent(
                 color = Color.Transparent,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.65f), Color.Transparent))),
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Black.copy(alpha = 0.48f),
+                                0.65f to Color.Black.copy(alpha = 0.14f),
+                                1.0f to Color.Transparent,
+                            ),
+                        ),
+                    ),
             ) {
                 val topActionButtonSize = if (fullscreen) 46.dp else 44.dp
                 val topActionIconSize = if (fullscreen) 24.dp else 22.dp
@@ -311,7 +303,7 @@ private fun PlayerControlsContent(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 4.dp, end = if (fullscreen) 10.dp else 8.dp, top = 2.dp, bottom = 10.dp),
+                        .padding(start = 4.dp, end = if (fullscreen) 10.dp else 8.dp, top = 0.dp, bottom = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     PlayerBackButton(
@@ -364,14 +356,32 @@ private fun PlayerControlsContent(
                 color = Color.Transparent,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.8f)))),
+                    .background(
+                        Brush.verticalGradient(
+                            colorStops = if (fullscreen) {
+                                arrayOf(
+                                    0.0f to Color.Transparent,
+                                    0.32f to Color.Transparent,
+                                    0.72f to Color.Black.copy(alpha = 0.28f),
+                                    1.0f to Color.Black.copy(alpha = 0.58f),
+                                )
+                            } else {
+                                arrayOf(
+                                    0.0f to Color.Transparent,
+                                    0.38f to Color.Transparent,
+                                    0.74f to Color.Black.copy(alpha = 0.26f),
+                                    1.0f to Color.Black.copy(alpha = 0.54f),
+                                )
+                            },
+                        ),
+                    ),
             ) {
                 if (!fullscreen) {
                     // 缩小态底部控件：上方左侧时间药丸 + 底部单行（微左移播放键 + 居中对齐进度条 + 右侧线形全屏键，去除倍速键）
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .padding(start = 2.dp, end = 4.dp, top = 4.dp, bottom = 3.dp),
+                            .padding(start = 2.dp, end = 4.dp, top = 0.dp, bottom = 1.dp),
                     ) {
                         Box(
                             modifier = Modifier
@@ -393,9 +403,8 @@ private fun PlayerControlsContent(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(38.dp),
+                                .height(42.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             IconButton(
                                 onClick = {
@@ -415,6 +424,7 @@ private fun PlayerControlsContent(
                                     modifier = Modifier.size(23.dp),
                                 )
                             }
+                            Spacer(Modifier.width(8.dp))
                             PlayerSeekBar(
                                 progress = progress,
                                 buffered = buffered,
@@ -426,7 +436,7 @@ private fun PlayerControlsContent(
                                 activeStrokeDp = 3.dp,
                                 idleThumbDp = 4.dp,
                                 activeThumbDp = 6.dp,
-                                horizontalInsetDp = 4.dp,
+                                horizontalInsetDp = 2.dp,
                                 onTouchDown = { controls = controls.show() },
                                 onScrub = { targetMs ->
                                     controls = controls.scrub(targetMs, playback.durationMs)
@@ -446,18 +456,19 @@ private fun PlayerControlsContent(
                                     .weight(1f)
                                     .height(24.dp),
                             )
+                            Spacer(Modifier.width(10.dp))
                             IconButton(
                                 onClick = {
                                     onToggleFullscreen()
                                     controls = controls.show()
                                 },
-                                modifier = Modifier.size(38.dp),
+                                modifier = Modifier.size(42.dp),
                             ) {
                                 Icon(
                                     painterResource(R.drawable.ic_fullscreen),
                                     contentDescription = "全屏",
                                     tint = Color.White,
-                                    modifier = Modifier.size(22.dp),
+                                    modifier = Modifier.size(24.dp),
                                 )
                             }
                         }
@@ -468,7 +479,7 @@ private fun PlayerControlsContent(
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
+                            .padding(start = 8.dp, end = 8.dp, top = 0.dp, bottom = 2.dp),
                     ) {
                         PlayerSeekBar(
                             progress = progress,
@@ -574,13 +585,13 @@ private fun PlayerControlsContent(
                                     onToggleFullscreen()
                                     controls = controls.show()
                                 },
-                                modifier = Modifier.size(buttonRowHeight),
+                                modifier = Modifier.size(46.dp),
                             ) {
                                 Icon(
                                     painterResource(R.drawable.ic_fullscreen_exit),
                                     contentDescription = "退出全屏",
                                     tint = Color.White,
-                                    modifier = Modifier.size(24.dp),
+                                    modifier = Modifier.size(25.dp),
                                 )
                             }
                         }
@@ -600,11 +611,21 @@ private fun PlayerControlsContent(
             ),
             modifier = Modifier
                 .align(Alignment.TopCenter)
-                .offset { IntOffset(0, pillTopOffsetPx) },
+                .layout { measurable, itemConstraints ->
+                    val placeable = measurable.measure(itemConstraints)
+                    val topY = computeSeekPillTopOffsetPx(
+                        containerHeightPx = containerHeightPx,
+                        pillHeightPx = placeable.height,
+                        fullscreen = fullscreen,
+                        fullscreenPortrait = fullscreenPortrait,
+                    )
+                    layout(placeable.width, placeable.height) {
+                        placeable.placeRelative(0, topY)
+                    }
+                },
         ) {
             LiquidGlassSeekPill(
                 timeText = playerTime(pillTimeMs),
-                scrubProgress = pillProgress,
                 fullscreen = fullscreen,
             )
         }
@@ -758,29 +779,13 @@ private fun PlayerSeekBar(
     }
 }
 
-/** 仿液态玻璃透润动态时间药丸：随拖动进度与微光相位实时呈现折射高光与液面反光。 */
+/** 透明晶莹液态玻璃时间药丸：无条纹动效与亮边轮廓，全部画刷在 drawWithCache 内单次缓存以实现零每帧分配。 */
 @Composable
 private fun LiquidGlassSeekPill(
     timeText: String,
-    scrubProgress: Float,
     fullscreen: Boolean,
     modifier: Modifier = Modifier,
 ) {
-    val smoothProgress by animateFloatAsState(
-        targetValue = scrubProgress.coerceIn(0f, 1f),
-        animationSpec = spring(dampingRatio = 0.86f, stiffness = 420f),
-        label = "seek-pill-progress",
-    )
-    val infinite = rememberInfiniteTransition(label = "liquid-glass-sheen")
-    val ambientPhase by infinite.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 2800, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart,
-        ),
-        label = "liquid-glass-phase",
-    )
     val horizontalPad = if (fullscreen) 14.dp else 10.dp
     val verticalPad = if (fullscreen) 3.5.dp else 2.dp
     val textSize = if (fullscreen) 14.sp else 11.sp
@@ -791,74 +796,68 @@ private fun LiquidGlassSeekPill(
             .clip(CircleShape)
             .drawWithCache {
                 val corner = CornerRadius(size.height / 2f, size.height / 2f)
-                val strokeWidthPx = (if (fullscreen) 1.dp else 0.85.dp).toPx()
-                val baseBrush = Brush.verticalGradient(
-                    colors = listOf(
-                        Color(0xFF202832).copy(alpha = 0.44f),
-                        Color(0xFF0C1016).copy(alpha = 0.56f),
+                val edgeFeatherPx = (if (fullscreen) 1.6.dp else 1.25.dp).toPx()
+                // 1. 透明晶莹底色（中部通透，靠近下缘柔和加深）
+                val crystalBase = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color(0xFF14181F).copy(alpha = 0.24f),
+                        0.55f to Color(0xFF0C1016).copy(alpha = 0.30f),
+                        1.0f to Color(0xFF05070A).copy(alpha = 0.44f),
                     ),
                 )
-                val meniscusBrush = Brush.verticalGradient(
+                // 2. 顶部曲面液态玻璃折射光（水滴穹顶透润光效）
+                val domeGlow = Brush.radialGradient(
+                    colors = listOf(
+                        Color.White.copy(alpha = 0.28f),
+                        Color(0xFFDCEEFF).copy(alpha = 0.11f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.5f, size.height * 0.04f),
+                    radius = (size.width * 0.62f).coerceAtLeast(1f),
+                )
+                // 3. 上半段液面轻柔反光
+                val meniscusSheen = Brush.verticalGradient(
                     colorStops = arrayOf(
-                        0.0f to Color.White.copy(alpha = 0.24f),
-                        0.42f to Color.White.copy(alpha = 0.05f),
+                        0.0f to Color.White.copy(alpha = 0.16f),
+                        0.44f to Color.White.copy(alpha = 0.03f),
                         1.0f to Color.Transparent,
                     ),
                 )
+                // 4. 下缘内部微弱焦散透光（营造曲面透镜质感）
+                val lowerCaustic = Brush.radialGradient(
+                    colors = listOf(
+                        Color(0xFFD2EBFF).copy(alpha = 0.12f),
+                        Color.Transparent,
+                    ),
+                    center = Offset(size.width * 0.5f, size.height * 0.96f),
+                    radius = (size.width * 0.52f).coerceAtLeast(1f),
+                )
+                // 5. 透明渐黑边沿（无亮白轮廓线，四边柔和暗透收边）
+                val darkEdgeBrush = Brush.verticalGradient(
+                    colorStops = arrayOf(
+                        0.0f to Color.Black.copy(alpha = 0.14f),
+                        0.45f to Color.Black.copy(alpha = 0.22f),
+                        1.0f to Color.Black.copy(alpha = 0.38f),
+                    ),
+                )
+                val edgeRectTopLeft = Offset(edgeFeatherPx / 2f, edgeFeatherPx / 2f)
+                val edgeRectSize = Size(
+                    (size.width - edgeFeatherPx).coerceAtLeast(0f),
+                    (size.height - edgeFeatherPx).coerceAtLeast(0f),
+                )
+                val edgeStroke = Stroke(width = edgeFeatherPx)
+
                 onDrawBehind {
-                    drawRoundRect(brush = baseBrush, cornerRadius = corner)
-
-                    val wave = sin(ambientPhase * (2.0 * Math.PI)).toFloat() * 0.5f + 0.5f
-                    val focusX = size.width * (0.14f + 0.72f * (smoothProgress * 0.78f + wave * 0.22f))
+                    drawRoundRect(brush = crystalBase, cornerRadius = corner)
+                    drawRoundRect(brush = domeGlow, cornerRadius = corner)
+                    drawRoundRect(brush = meniscusSheen, cornerRadius = corner)
+                    drawRoundRect(brush = lowerCaustic, cornerRadius = corner)
                     drawRoundRect(
-                        brush = Brush.radialGradient(
-                            colors = listOf(
-                                Color(0xFFD8ECFF).copy(alpha = 0.20f),
-                                Color(0xFF9AC8FF).copy(alpha = 0.06f),
-                                Color.Transparent,
-                            ),
-                            center = Offset(focusX, size.height * 0.18f),
-                            radius = (size.width * 0.62f).coerceAtLeast(1f),
-                        ),
+                        brush = darkEdgeBrush,
+                        topLeft = edgeRectTopLeft,
+                        size = edgeRectSize,
                         cornerRadius = corner,
-                    )
-
-                    val sheenSpan = size.width * 0.42f
-                    val sheenX = size.width * (-0.15f + 1.30f * ((smoothProgress * 0.68f + ambientPhase * 0.32f) % 1f))
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            colors = listOf(
-                                Color.Transparent,
-                                Color.White.copy(alpha = 0.22f),
-                                Color.Transparent,
-                            ),
-                            start = Offset(sheenX - sheenSpan * 0.5f, 0f),
-                            end = Offset(sheenX + sheenSpan * 0.5f, size.height),
-                        ),
-                        cornerRadius = corner,
-                    )
-
-                    drawRoundRect(brush = meniscusBrush, cornerRadius = corner)
-
-                    val tiltShift = (smoothProgress - 0.5f) * size.width * 0.28f
-                    drawRoundRect(
-                        brush = Brush.linearGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.White.copy(alpha = 0.56f),
-                                0.45f to Color.White.copy(alpha = 0.16f),
-                                0.85f to Color(0xFFD6EAFF).copy(alpha = 0.26f),
-                                1.0f to Color.White.copy(alpha = 0.40f),
-                            ),
-                            start = Offset(size.width * 0.5f + tiltShift, 0f),
-                            end = Offset(size.width * 0.5f - tiltShift, size.height),
-                        ),
-                        topLeft = Offset(strokeWidthPx / 2f, strokeWidthPx / 2f),
-                        size = Size(
-                            (size.width - strokeWidthPx).coerceAtLeast(0f),
-                            (size.height - strokeWidthPx).coerceAtLeast(0f),
-                        ),
-                        cornerRadius = corner,
-                        style = Stroke(width = strokeWidthPx),
+                        style = edgeStroke,
                     )
                 }
             }
@@ -876,7 +875,7 @@ private fun LiquidGlassSeekPill(
             style = TextStyle(
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
                 shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.42f),
+                    color = Color.Black.copy(alpha = 0.45f),
                     offset = Offset(0f, 1f),
                     blurRadius = 3f,
                 ),

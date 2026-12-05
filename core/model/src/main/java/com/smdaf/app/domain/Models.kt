@@ -109,6 +109,7 @@ data class SmdafSettings(
     val aiEndpoint: String = "",
     val aiModel: String = "",
     val fontScale: Float = 1f,
+    val appBrightness: Float = 0.90f,
     val notificationsEnabled: Boolean = true,
     val backgroundPlayback: Boolean = false,
     val autoPlayOnOpen: Boolean = false,
@@ -117,6 +118,7 @@ data class SmdafSettings(
     val playerSingleLoop: Boolean = false,
     val playerListLoop: Boolean = false,
     val playerAspectMode: PlayerAspectMode = PlayerAspectMode.FIT,
+    val playerPlaybackSpeed: Float = 1f,
     val playerVolume: Float = 1f,
     val volumeEqualizerEnabled: Boolean = false,
 )
