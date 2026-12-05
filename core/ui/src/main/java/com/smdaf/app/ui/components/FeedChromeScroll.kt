@@ -106,6 +106,9 @@ class FeedChromeState {
     var bottomBarReturnRevealNonce: Int by mutableIntStateOf(0)
         private set
 
+    var followingPageRequestNonce: Int by mutableIntStateOf(0)
+        private set
+
     private var accumulatedDeltaPx: Float by mutableFloatStateOf(0f)
 
     fun updateTopBarCollapsed(collapsed: Boolean) {
@@ -146,7 +149,13 @@ class FeedChromeState {
         topBarCollapsed = false
         bottomBarVisible = true
         accumulatedDeltaPx = 0f
+        followingPageRequestNonce += 1
         bottomRefreshNonce += 1
+    }
+
+    /** 从其他根 Tab 返回关注页时，把首页横向容器切回关注子页。 */
+    fun requestFollowingPage() {
+        followingPageRequestNonce += 1
     }
 }
 

@@ -96,6 +96,9 @@ fun FollowingScreen(
     viewModel: HomeViewModel,
     contentPadding: PaddingValues,
     chromeState: FeedChromeState? = null,
+    topChromeHeight: Dp = 0.dp,
+    isActive: Boolean = true,
+    horizontalPagerEnabled: Boolean = false,
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
     onLogin: () -> Unit,
@@ -106,6 +109,9 @@ fun FollowingScreen(
         state = state,
         contentPadding = contentPadding,
         chromeState = chromeState,
+        topChromeHeight = topChromeHeight,
+        isActive = isActive,
+        horizontalPagerEnabled = horizontalPagerEnabled,
         onRefresh = { viewModel.refresh(forceRefresh = true) },
         onRefreshAuthor = viewModel::refreshAuthor,
         onRefreshCurrentSection = viewModel::refreshCurrentSection,
@@ -178,6 +184,9 @@ internal fun FollowingScreenContent(
     state: HomeUiState,
     contentPadding: PaddingValues,
     chromeState: FeedChromeState? = null,
+    topChromeHeight: Dp = 0.dp,
+    isActive: Boolean = true,
+    horizontalPagerEnabled: Boolean = false,
     onRefresh: () -> Unit,
     onRefreshAuthor: (Long) -> Unit = { _ -> onRefresh() },
     onRefreshCurrentSection: () -> Unit = onRefresh,
@@ -252,6 +261,9 @@ internal fun FollowingScreenContent(
         authorRowState = authorRowState,
         contentPadding = contentPadding,
         chromeState = chromeState,
+        topChromeHeight = topChromeHeight,
+        isActive = isActive,
+        horizontalPagerEnabled = horizontalPagerEnabled,
         onRefresh = {
             lastTriggeredAuthorCount = -1
             onRefresh()
@@ -276,6 +288,9 @@ private fun HomeFeedContent(
     authorRowState: LazyListState,
     contentPadding: PaddingValues,
     chromeState: FeedChromeState?,
+    topChromeHeight: Dp,
+    isActive: Boolean,
+    horizontalPagerEnabled: Boolean,
     onRefresh: () -> Unit,
     onRefreshAuthor: (Long) -> Unit,
     onRefreshCurrentSection: () -> Unit,
@@ -333,7 +348,8 @@ private fun HomeFeedContent(
     val statusTopInset = WindowInsets.safeDrawing.only(WindowInsetsSides.Top)
         .asPaddingValues()
         .calculateTopPadding()
-    val expandedTopOverlayHeight = if (showAuthorStrip) statusTopInset + TOP_STRIP_EXPANDED_HEIGHT else statusTopInset
+    val expandedTopOverlayHeight = statusTopInset + topChromeHeight +
+        if (showAuthorStrip) TOP_STRIP_EXPANDED_HEIGHT else 0.dp
     val feedTopPadding = if (showAuthorStrip) expandedTopOverlayHeight + TOP_STRIP_CONTENT_GAP else expandedTopOverlayHeight
     val bottomPadding = contentPadding.calculateBottomPadding() + 18.dp
     // 越过首个视频顶部后，复用上下栏共享的回滑显隐信号在隐藏与紧凑弹出之间切换
@@ -455,6 +471,8 @@ private fun HomeFeedContent(
                             AuthorVideosPage(
                                 section = section,
                                 isActivePage = isTargetActive,
+                                chromeActive = isActive,
+                                horizontalPagerEnabled = horizontalPagerEnabled,
                                 homeError = state.error,
                                 isRefreshing = state.refreshing && state.authorSections.isNotEmpty(),
                                 topPadding = feedTopPadding,
@@ -501,7 +519,9 @@ private fun HomeFeedContent(
                 },
                 onScrollToTop = { section -> triggerScrollToTopAndRefresh(section) },
                 onOpenAllSubscriptions = onOpenAllSubscriptions,
-                modifier = Modifier.align(Alignment.TopCenter),
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .padding(top = topChromeHeight),
             )
         }
     }
@@ -511,6 +531,8 @@ private fun HomeFeedContent(
 private fun AuthorVideosPage(
     section: FollowingAuthorSection,
     isActivePage: Boolean,
+    chromeActive: Boolean,
+    horizontalPagerEnabled: Boolean,
     homeError: String?,
     isRefreshing: Boolean,
     topPadding: Dp,
@@ -549,14 +571,14 @@ private fun AuthorVideosPage(
         }
     }
 
-    LaunchedEffect(isActivePage, shouldCollapse) {
-        if (isActivePage) {
+    LaunchedEffect(isActivePage, chromeActive, shouldCollapse) {
+        if (isActivePage && chromeActive) {
             latestOnCollapsedChanged(shouldCollapse)
         }
     }
 
-    LaunchedEffect(isActivePage, isAtTop) {
-        if (isActivePage && isAtTop) {
+    LaunchedEffect(isActivePage, chromeActive, isAtTop) {
+        if (isActivePage && chromeActive && isAtTop) {
             latestChromeState?.showBottomBar()
         }
     }
@@ -570,7 +592,7 @@ private fun AuthorVideosPage(
     }
 
     val chromeNestedScroll = rememberFeedChromeNestedScroll(
-        chromeState = if (isActivePage) chromeState else null,
+        chromeState = if (isActivePage && chromeActive) chromeState else null,
         isAtTopProvider = {
             videoListState.firstVisibleItemIndex == 0 && videoListState.firstVisibleItemScrollOffset <= 4
         },
@@ -617,7 +639,7 @@ private fun AuthorVideosPage(
         loadMoreBuffer = FOLLOWING_LOAD_MORE_REMAINING_THRESHOLD,
         loadMoreMinVisibleIndex = FOLLOWING_LOAD_MORE_MIN_VISIBLE_INDEX,
         onLoadMore = triggerLoadMore,
-        blockHorizontalDragClick = true,
+        blockHorizontalDragClick = !horizontalPagerEnabled,
         flingBehavior = rememberFollowingFling(),
     ) {
         if (homeError != null) {

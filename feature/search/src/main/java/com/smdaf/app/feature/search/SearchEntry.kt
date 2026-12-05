@@ -4,13 +4,12 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
 import com.smdaf.app.domain.PlaybackPlaylist
 
-/** 主动发现页功能模块统一入口。 */
+/** 主动搜索页功能模块统一入口。 */
 @Composable
 fun SearchEntry(
     viewModel: SearchViewModel,
     contentPadding: PaddingValues,
     onOpenSearchResults: (String) -> Unit = {},
-    onOpenRecommendLab: () -> Unit = {},
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
     onBack: () -> Unit,
@@ -20,7 +19,6 @@ fun SearchEntry(
         viewModel = viewModel,
         contentPadding = contentPadding,
         onOpenSearchResults = onOpenSearchResults,
-        onOpenRecommendLab = onOpenRecommendLab,
         onOpenVideo = onOpenVideo,
         onOpenAuthor = onOpenAuthor,
     )

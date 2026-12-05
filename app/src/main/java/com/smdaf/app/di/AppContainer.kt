@@ -20,6 +20,7 @@ import com.smdaf.app.data.local.LegacyLibraryMigrator
 import com.smdaf.app.data.local.RoomLibraryLocalDataSource
 import com.smdaf.app.data.local.SmdafDatabase
 import com.smdaf.app.data.playlist.PlaybackQueueStore
+import com.smdaf.app.data.recommend.DiscoverRepository
 import com.smdaf.app.data.recommend.PreferenceProfileStore
 import com.smdaf.app.data.recommend.RecommendationRepository
 import com.smdaf.app.domain.PlaylistItem
@@ -146,6 +147,13 @@ class AppContainer(context: Context) {
         authors = authors,
         prefs = recommendPrefs,
     )
+    val discover = DiscoverRepository(
+        api = bilibiliApi,
+        authors = authors,
+        library = library,
+        following = following,
+        prefs = recommendPrefs,
+    )
     val commentFilter = CommentQualityFilter()
     val summarizer = AiCommentSummarizer(settings, secrets, httpClient, json)
     val discussions = DiscussionService(bilibiliApi, commentFilter, summarizer)
@@ -193,6 +201,7 @@ class AppContainer(context: Context) {
         playbackQueue.clear()
         activePlayback.stopAndClear()
         recommendations.clearSession()
+        discover.clearSession()
         mutableSessionCleared.tryEmit(Unit)
     }
 

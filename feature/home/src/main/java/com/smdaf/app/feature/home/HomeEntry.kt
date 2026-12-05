@@ -2,6 +2,8 @@ package com.smdaf.app.feature.home
 
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
 import com.smdaf.app.ui.components.FeedChromeState
 
 /** 首页关注页功能模块统一入口。 */
@@ -10,6 +12,9 @@ fun HomeEntry(
     viewModel: HomeViewModel,
     contentPadding: PaddingValues,
     chromeState: FeedChromeState? = null,
+    topChromeHeight: Dp = 0.dp,
+    isActive: Boolean = true,
+    horizontalPagerEnabled: Boolean = false,
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
     onLogin: () -> Unit,
@@ -19,6 +24,9 @@ fun HomeEntry(
         viewModel = viewModel,
         contentPadding = contentPadding,
         chromeState = chromeState,
+        topChromeHeight = topChromeHeight,
+        isActive = isActive,
+        horizontalPagerEnabled = horizontalPagerEnabled,
         onOpenVideo = onOpenVideo,
         onOpenAuthor = onOpenAuthor,
         onLogin = onLogin,

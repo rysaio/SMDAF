@@ -77,7 +77,6 @@ fun SearchScreen(
     viewModel: SearchViewModel,
     contentPadding: PaddingValues,
     onOpenSearchResults: (String) -> Unit = {},
-    onOpenRecommendLab: () -> Unit = {},
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
 ) {
@@ -89,7 +88,7 @@ fun SearchScreen(
     var historyExpanded by rememberSaveable { mutableStateOf(false) }
     var blankInputHint by remember { mutableStateOf(false) }
 
-    // 仅响应显式聚焦触发，进入发现页默认不弹输入法
+    // 仅响应显式聚焦触发，进入搜索页默认不弹输入法
     LaunchedEffect(state.focusTrigger) {
         if (state.focusTrigger > 0) {
             focusRequester.requestFocus()
@@ -140,13 +139,35 @@ fun SearchScreen(
                 bottom = contentPadding.calculateBottomPadding() + 18.dp,
             ),
     ) {
-        Text(
-            text = "发现",
-            fontSize = 22.sp,
-            lineHeight = 28.sp,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
-        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 2.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            IconButton(
+                onClick = {
+                    focusManager.clearFocus()
+                    keyboardController?.hide()
+                    onBack()
+                },
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = SmdafIcons.Back,
+                    contentDescription = "返回",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(22.dp),
+                )
+            }
+            Text(
+                text = "搜索",
+                fontSize = 22.sp,
+                lineHeight = 28.sp,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(start = 4.dp, top = 2.dp, bottom = 2.dp),
+            )
+        }
 
         Spacer(Modifier.height(6.dp))
 
@@ -216,53 +237,6 @@ fun SearchScreen(
                 onSelectHistory = navigateWithQuery,
                 onRemoveHistory = viewModel::removeSearchHistory,
                 onClearHistory = viewModel::clearSearchHistory,
-            )
-            Spacer(Modifier.height(12.dp))
-        }
-
-        if (SHOW_RECOMMEND_LAB) {
-            DiscoverRecommendLabCard(onClick = onOpenRecommendLab)
-        }
-    }
-}
-
-private const val SHOW_RECOMMEND_LAB = false
-
-@Composable
-private fun DiscoverRecommendLabCard(onClick: () -> Unit) {
-    SmdafFlatCard(
-        modifier = Modifier.clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector = SmdafIcons.Sparkles,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.size(18.dp),
-            )
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "画像推送测试",
-                    fontSize = 14.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                )
-                Text(
-                    text = "种子视频 · 主题权重 · 喜好主播",
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Icon(
-                imageVector = SmdafIcons.ChevronRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(16.dp),
             )
         }
     }
