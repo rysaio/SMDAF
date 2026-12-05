@@ -1,4 +1,4 @@
-package com.smdaf.app.feature.video.player
+package com.smdaf.app.feature.video.player.ui
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween

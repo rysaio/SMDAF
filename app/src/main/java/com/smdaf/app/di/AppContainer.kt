@@ -28,7 +28,7 @@ import com.smdaf.app.feature.video.continuePlaybackQueue
 import com.smdaf.app.feature.video.shouldReplaceVideoRouteOnQueueTransition
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.PlaybackRuntime
-import com.smdaf.app.feature.video.player.playerTime
+import com.smdaf.app.feature.video.player.ui.playerTime
 import com.smdaf.app.feature.video.toLibraryVideo
 import com.smdaf.app.navigation.AppRoute
 import com.smdaf.app.navigation.isSettings
@@ -167,6 +167,8 @@ class AppContainer(context: Context) {
                     singleLoop = next.playerSingleLoop,
                     listLoop = next.playerListLoop,
                 )
+                activePlayback.setVideoCodecPreference(next.videoCodecPreference)
+                activePlayback.setPlayerEngine(next.playerEngine)
             }
         }
         playbackScope.launch {

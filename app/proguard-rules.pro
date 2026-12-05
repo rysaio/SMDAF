@@ -19,3 +19,7 @@
 -keep class * extends androidx.room.RoomDatabase
 -keep @androidx.room.Entity class *
 -dontwarn androidx.room.paging.**
+
+# Keep libmpv JNI callbacks and observer bridge intact under R8.
+-keep class dev.jdtech.mpv.MPVLib { *; }
+-keep class dev.jdtech.mpv.MPVLib$* { *; }

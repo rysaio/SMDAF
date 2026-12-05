@@ -1,0 +1,926 @@
+package com.smdaf.app.feature.video.player.engine.mpv
+
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
+import android.util.Log
+import android.view.Surface
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.media3.common.Player
+import com.smdaf.app.data.bilibili.PlaybackSource
+import com.smdaf.app.data.bilibili.VideoDynamicRange
+import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.domain.PlayerEngineType
+import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.VideoCodecPreference
+import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.feature.video.player.PlaybackRuntime
+import com.smdaf.app.feature.video.player.engine.EngineCallbacks
+import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
+import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
+import com.smdaf.app.feature.video.player.engine.EngineTransitionReason
+import com.smdaf.app.feature.video.player.engine.PlaybackEngine
+import com.smdaf.app.feature.video.player.engine.resolveLongPressPlaybackSpeed
+import com.smdaf.app.feature.video.player.engine.shouldSelfHealRenderedFirstFrame
+import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
+import com.smdaf.app.feature.video.player.stream.shortVideoCodecLabel
+import dev.jdtech.mpv.MPVLib
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlin.math.roundToLong
+
+/**
+ * 进阶高画质内核（mpv-android / libmpv 独立实现）：
+ * - 懒加载原生 `libmpv.so`，仅当用户切换到 libmpv 内核并首次打开视频时初始化，默认 Media3 模式零开销；
+ * - 独立优化高画质管线：`vo=gpu-next`（libplacebo）、`spline36`/`mitchell` 缩放、轻度 `deband`、
+ *   `bt.2446a` HDR→SDR 色调映射，以及按 `VideoDeviceCapabilities` 自动生成的 `--hwdec-codecs`；
+ * - 完整支持 B 站 DASH 分离音视频轨加载、主备 CDN 容错、实时画质/编码切换、长按 2x 保调倍速、
+ *   音频焦点与耳机拔出自动暂停、后台熄屏切纯音频省电模式及系统媒体控制。
+ */
+internal class MpvPlaybackEngine(
+    context: Context,
+    private val runtime: PlaybackRuntime? = null,
+) : PlaybackEngine, MPVLib.EventObserver, MPVLib.LogObserver {
+
+    override val engineType: PlayerEngineType = PlayerEngineType.LIBMPV
+    override val callbacks = EngineCallbacks()
+    override var allowBackgroundPlayback: Boolean = false
+
+    private val appContext = context.applicationContext
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private val deviceCapabilities: VideoDeviceCapabilities =
+        runtime?.deviceCapabilities ?: VideoDeviceCapabilities.detect(appContext)
+    private val audioManager = appContext.getSystemService(AudioManager::class.java)
+
+    private val mutableState = MutableStateFlow(EnginePlaybackState(engineType = PlayerEngineType.LIBMPV))
+    override val state: StateFlow<EnginePlaybackState> = mutableState.asStateFlow()
+
+    private var mpv: MPVLib? = null
+    private var released = false
+    private var activeVo: String = MpvConfig.PRIMARY_VO
+    private var videoOutputDisabledForBackground = false
+
+    private var codecPreference: VideoCodecPreference = VideoCodecPreference.AUTO
+    private var aspectMode: PlayerAspectMode = PlayerAspectMode.FIT
+    private var defaultPlaybackSpeed: Float = 1f
+    private var preferredPlaybackSpeed: Float = 1f
+    private var isLongPressBoosting: Boolean = false
+    private var playerVolume: Float = 1f
+    private var volumeEqualizerEnabled: Boolean = false
+    private var singleLoop: Boolean = false
+    private var listLoop: Boolean = false
+
+    private var source: PlaybackSource? = null
+    private var planner: MpvTrackPlanner? = null
+    private var activePlan: MpvPlaybackPlan? = null
+    private var activeMediaId: String = ""
+    private var currentMetadata: EngineMediaMetadata = EngineMediaMetadata.EMPTY
+    private var queueItems: List<PlaylistItem> = emptyList()
+
+    private var positionMs: Long = 0L
+    private var durationMs: Long = 0L
+    private var bufferedMs: Long = 0L
+    private var playWhenReady: Boolean = false
+    private var pausedByMpv: Boolean = true
+    private var isBuffering: Boolean = false
+    private var isEnded: Boolean = false
+    private var isSeekable: Boolean = false
+    private var hasRenderedFirstFrame: Boolean = false
+    private var hasStartedPlayback: Boolean = false
+    private var fileLoadedForCurrentPlan: Boolean = false
+    private var resumeOnStart: Boolean = false
+    private var expiredRefreshAttempted: Boolean = false
+    private var endedNotified: Boolean = false
+    private var videoWidth: Int = 0
+    private var videoHeight: Int = 0
+    private var pixelAspect: Float = 1f
+    private var detectedFps: Float = 0f
+    private var detectedCodecLabel: String? = null
+    private var qualities: List<String> = emptyList()
+    private var preferredQuality: String? = null
+    private var failure: String? = null
+    private var lastErrorLog: String = ""
+    private var lastHttpErrorCode: Int? = null
+    private var pendingLoadToken: Long = 0L
+    private var suppressingEndFile: Boolean = false
+    private var audioFallbackAttempts: Int = 0
+
+    private var hasAudioFocus = false
+    private var noisyReceiverRegistered = false
+    private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        mainHandler.post {
+            when (change) {
+                AudioManager.AUDIOFOCUS_LOSS,
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
+                -> if (playWhenReady) pause()
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK ->
+                    mpv?.setPropertyDouble("volume", MpvConfig.volumePercentDouble(playerVolume) * 0.25)
+                AudioManager.AUDIOFOCUS_GAIN ->
+                    mpv?.setPropertyDouble("volume", MpvConfig.volumePercentDouble(playerVolume))
+            }
+        }
+    }
+    private val audioFocusRequest: AudioFocusRequest = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
+        .setAudioAttributes(
+            AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_MOVIE)
+                .build(),
+        )
+        .setOnAudioFocusChangeListener(audioFocusListener)
+        .build()
+
+    private val noisyReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && playWhenReady) {
+                pause()
+            }
+        }
+    }
+
+    private val surfaceHost = MpvSurfaceHost(
+        onSurfaceAttached = ::handleSurfaceAttached,
+        onSurfaceResized = ::handleSurfaceResized,
+        onSurfaceDetached = ::handleSurfaceDetached,
+    )
+
+    private val sessionPlayer: MpvMediaSessionPlayer by lazy {
+        MpvMediaSessionPlayer(
+            looper = Looper.getMainLooper(),
+            readState = { mutableState.value },
+            readMetadata = { currentMetadata },
+            readCurrentMediaId = { activeMediaId },
+            readQueue = { queueItems },
+            readRepeatMode = {
+                when {
+                    singleLoop -> Player.REPEAT_MODE_ONE
+                    listLoop -> Player.REPEAT_MODE_ALL
+                    else -> Player.REPEAT_MODE_OFF
+                }
+            },
+            onPlay = ::play,
+            onPause = ::pause,
+            onSeekTo = ::seekTo,
+            onJumpToQueueItem = { targetBvid ->
+                callbacks.onMediaItemTransitioned?.invoke(targetBvid, EngineTransitionReason.SEEK)
+            },
+        )
+    }
+
+    override val currentSource: PlaybackSource?
+        get() = source
+
+    override val currentMediaId: String
+        get() = activeMediaId
+
+    @Composable
+    override fun RenderSurface(
+        modifier: Modifier,
+        aspectMode: PlayerAspectMode,
+        useTextureView: Boolean,
+    ) {
+        if (this.aspectMode != aspectMode) {
+            this.aspectMode = aspectMode
+            applyAspectMode()
+        }
+        surfaceHost.Render(modifier = modifier, useTextureView = useTextureView)
+    }
+
+    override fun captureCurrentFrame(): ImageBitmap? =
+        surfaceHost.captureCurrentFrame(hasRenderedFirstFrame)
+
+    override fun mediaSessionPlayer(): Player = sessionPlayer
+
+    override fun open(
+        source: PlaybackSource,
+        startPositionMs: Long,
+        autoPlay: Boolean,
+        metadata: EngineMediaMetadata,
+        resetForNewVideo: Boolean,
+        mediaId: String,
+    ) {
+        if (resetForNewVideo) {
+            setLongPressBoost(false)
+            selectPlaybackSpeed(defaultPlaybackSpeed)
+            resumeOnStart = false
+            expiredRefreshAttempted = false
+            qualities = emptyList()
+            preferredQuality = null
+            hasStartedPlayback = false
+            videoWidth = 0
+            videoHeight = 0
+            detectedFps = 0f
+            detectedCodecLabel = null
+        }
+        val wasStarted = hasStartedPlayback
+        this.source = source
+        activeMediaId = mediaId
+        currentMetadata = metadata
+        planner = MpvTrackPlanner(
+            source = source,
+            capabilities = deviceCapabilities,
+            onHostFailed = { host, status -> runtime?.cdnHealth?.recordFailure(host, status) },
+        )
+        failure = null
+        lastErrorLog = ""
+        lastHttpErrorCode = null
+        endedNotified = false
+        isEnded = false
+        hasRenderedFirstFrame = false
+        fileLoadedForCurrentPlan = false
+        positionMs = startPositionMs.coerceAtLeast(0L)
+        bufferedMs = positionMs
+        playWhenReady = autoPlay
+        hasStartedPlayback = hasStartedPlayback || autoPlay
+
+        val engine = ensureInitialized()
+        if (engine == null) {
+            failure = "libmpv 原生库初始化失败，可在播放设置中切回 Media3 内核"
+            publishState()
+            return
+        }
+        val plan = planner?.plan(preferredQuality, codecPreference)
+        if (plan == null) {
+            failure = "当前视频没有可用的播放流"
+            publishState()
+            return
+        }
+        loadPlan(engine, plan, startPositionMs.coerceAtLeast(0L), autoPlay)
+        if (!wasStarted && hasStartedPlayback) {
+            callbacks.onPlaybackStarted?.invoke()
+        }
+    }
+
+    override fun attachResolvedSource(mediaId: String, source: PlaybackSource) {
+        if (activeMediaId.isNotEmpty() && activeMediaId != mediaId) return
+        activeMediaId = mediaId
+        this.source = source
+        planner = MpvTrackPlanner(
+            source = source,
+            capabilities = deviceCapabilities,
+            onHostFailed = { host, status -> runtime?.cdnHealth?.recordFailure(host, status) },
+        )
+    }
+
+    override fun updateMediaMetadata(metadata: EngineMediaMetadata, mediaId: String) {
+        if (mediaId.isNotBlank() && activeMediaId.isNotBlank() && mediaId != activeMediaId) return
+        currentMetadata = metadata
+        sessionPlayer.notifyStateUpdated()
+    }
+
+    override fun syncQueue(
+        items: List<PlaylistItem>,
+        resolveMedia: suspend (String) -> Pair<VideoDetail, PlaybackSource>,
+        onDeferredResolved: (String, VideoDetail, PlaybackSource) -> Unit,
+    ) {
+        queueItems = items
+        sessionPlayer.notifyStateUpdated()
+    }
+
+    override fun canReuseDeferredItem(mediaId: String): Boolean = false
+
+    override fun play() {
+        val engine = mpv ?: return
+        val wasStarted = hasStartedPlayback
+        if (isEnded) {
+            isEnded = false
+            endedNotified = false
+            positionMs = 0L
+            engine.command(arrayOf("seek", "0", "absolute"))
+        }
+        playWhenReady = true
+        hasStartedPlayback = true
+        requestAudioFocus()
+        engine.setPropertyBoolean("pause", false)
+        publishState()
+        if (!wasStarted) {
+            callbacks.onPlaybackStarted?.invoke()
+        }
+    }
+
+    override fun pause() {
+        playWhenReady = false
+        mpv?.setPropertyBoolean("pause", true)
+        abandonAudioFocus()
+        publishState()
+        callbacks.onSavePositionRequested?.invoke()
+    }
+
+    override fun seekTo(positionMs: Long) {
+        val clamped = if (durationMs > 0L) positionMs.coerceIn(0L, durationMs) else positionMs.coerceAtLeast(0L)
+        this.positionMs = clamped
+        if (isEnded && clamped < durationMs) {
+            isEnded = false
+            endedNotified = false
+        }
+        val seconds = clamped / 1_000.0
+        mpv?.command(arrayOf("seek", seconds.toString(), "absolute"))
+        publishState()
+        callbacks.onSavePositionRequested?.invoke()
+    }
+
+    override fun refreshPositionSnapshot(): EnginePlaybackState {
+        val engine = mpv
+        if (engine != null && fileLoadedForCurrentPlan) {
+            engine.getPropertyDouble("time-pos")?.takeIf { it.isFinite() && it >= 0.0 }?.let { sec ->
+                positionMs = (sec * 1_000.0).roundToLong()
+            }
+            engine.getPropertyDouble("demuxer-cache-time")?.takeIf { it.isFinite() && it >= 0.0 }?.let { sec ->
+                bufferedMs = maxOf(positionMs, (sec * 1_000.0).roundToLong())
+            }
+        }
+        return publishState()
+    }
+
+    override fun selectQuality(label: String?) {
+        if (preferredQuality == label) return
+        preferredQuality = label
+        reloadCurrentPlanIfChanged()
+    }
+
+    override fun setVideoCodecPreference(preference: VideoCodecPreference) {
+        if (codecPreference == preference) return
+        codecPreference = preference
+        reloadCurrentPlanIfChanged()
+    }
+
+    override fun setDefaultPlaybackSpeed(speed: Float, applyImmediately: Boolean) {
+        val clamped = speed.coerceIn(0.25f, 3f)
+        defaultPlaybackSpeed = clamped
+        if (applyImmediately) {
+            selectPlaybackSpeed(clamped)
+        }
+    }
+
+    override fun selectPlaybackSpeed(speed: Float) {
+        val clamped = speed.coerceIn(0.25f, 3f)
+        preferredPlaybackSpeed = clamped
+        isLongPressBoosting = false
+        mpv?.setPropertyDouble("speed", clamped.toDouble())
+        publishState()
+    }
+
+    override fun setLongPressBoost(active: Boolean) {
+        if (isLongPressBoosting == active) return
+        isLongPressBoosting = active
+        val target = resolveLongPressPlaybackSpeed(preferredPlaybackSpeed, active)
+        mpv?.setPropertyDouble("speed", target.toDouble())
+        publishState()
+    }
+
+    override fun setLoopMode(singleLoop: Boolean, listLoop: Boolean) {
+        this.singleLoop = singleLoop
+        this.listLoop = listLoop
+        mpv?.setPropertyString("loop-file", if (singleLoop) "inf" else "no")
+        sessionPlayer.notifyStateUpdated()
+    }
+
+    override fun setPlayerVolume(volume: Float) {
+        playerVolume = volume.coerceIn(0f, 1f)
+        mpv?.setPropertyDouble("volume", MpvConfig.volumePercentDouble(playerVolume))
+    }
+
+    override fun setVolumeEqualizerEnabled(enabled: Boolean) {
+        volumeEqualizerEnabled = enabled
+        mpv?.setPropertyString("replaygain", MpvConfig.replayGainMode(enabled))
+    }
+
+    override fun background() {
+        setLongPressBoost(false)
+        if (allowBackgroundPlayback) {
+            resumeOnStart = false
+            // 后台纯音频播放：关闭视频输出与解码以大幅省电
+            videoOutputDisabledForBackground = true
+            mpv?.let { engine ->
+                engine.setPropertyString("vo", "null")
+                engine.setPropertyString("vid", "no")
+            }
+            return
+        }
+        resumeOnStart = playWhenReady && !isEnded
+        if (playWhenReady) pause()
+    }
+
+    override fun foreground() {
+        if (videoOutputDisabledForBackground) {
+            videoOutputDisabledForBackground = false
+            mpv?.let { engine ->
+                engine.setPropertyString("vid", "auto")
+                if (surfaceHost.hasAttachedSurface) {
+                    engine.setPropertyString("vo", activeVo)
+                }
+            }
+        }
+        if (resumeOnStart) play()
+        resumeOnStart = false
+    }
+
+    override fun pauseForCover() {
+        setLongPressBoost(false)
+        resumeOnStart = false
+        if (playWhenReady) pause()
+    }
+
+    override fun pauseAwaitingManualStart() {
+        setLongPressBoost(false)
+        resumeOnStart = false
+        if (playWhenReady) pause()
+        hasStartedPlayback = false
+        publishState()
+    }
+
+    override fun stopAndReset() {
+        setLongPressBoost(false)
+        selectPlaybackSpeed(defaultPlaybackSpeed)
+        resumeOnStart = false
+        expiredRefreshAttempted = false
+        endedNotified = false
+        source = null
+        planner = null
+        activePlan = null
+        activeMediaId = ""
+        currentMetadata = EngineMediaMetadata.EMPTY
+        qualities = emptyList()
+        preferredQuality = null
+        positionMs = 0L
+        durationMs = 0L
+        bufferedMs = 0L
+        playWhenReady = false
+        pausedByMpv = true
+        isBuffering = false
+        isEnded = false
+        isSeekable = false
+        hasRenderedFirstFrame = false
+        hasStartedPlayback = false
+        fileLoadedForCurrentPlan = false
+        videoWidth = 0
+        videoHeight = 0
+        detectedFps = 0f
+        detectedCodecLabel = null
+        failure = null
+        lastErrorLog = ""
+        lastHttpErrorCode = null
+        pendingLoadToken += 1
+        abandonAudioFocus()
+        mpv?.let { engine ->
+            suppressingEndFile = true
+            runCatching { engine.command(arrayOf("stop")) }
+            runCatching { engine.command(arrayOf("change-list", "audio-files", "clr", "")) }
+        }
+        publishState()
+    }
+
+    override fun release() {
+        if (released) return
+        released = true
+        pendingLoadToken += 1
+        mainHandler.removeCallbacksAndMessages(null)
+        abandonAudioFocus()
+        unregisterNoisyReceiver()
+        surfaceHost.detachAll()
+        mpv?.let { engine ->
+            runCatching { engine.removeObserver(this) }
+            runCatching { engine.removeLogObserver(this) }
+            runCatching { engine.destroy() }
+        }
+        mpv = null
+    }
+
+    private fun ensureInitialized(): MPVLib? {
+        if (released) return null
+        mpv?.let { return it }
+        return runCatching {
+            val instance = MPVLib.create(appContext) ?: return@runCatching null
+            MpvConfig.buildInitOptions(deviceCapabilities).forEach { (key, value) ->
+                instance.setOptionString(key, value)
+            }
+            instance.init()
+            instance.addObserver(this)
+            instance.addLogObserver(this)
+            observeMpvProperties(instance)
+            instance.setPropertyBoolean("mute", false)
+            instance.setPropertyDouble("volume", MpvConfig.volumePercentDouble(playerVolume))
+            instance.setPropertyString("replaygain", MpvConfig.replayGainMode(volumeEqualizerEnabled))
+            instance.setPropertyString("loop-file", if (singleLoop) "inf" else "no")
+            instance.setPropertyDouble("speed", preferredPlaybackSpeed.toDouble())
+            mpv = instance
+            applyAspectMode()
+            registerNoisyReceiver()
+            instance
+        }.getOrNull()
+    }
+
+    private fun observeMpvProperties(instance: MPVLib) {
+        instance.observeProperty("time-pos", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        instance.observeProperty("duration", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        instance.observeProperty("demuxer-cache-time", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        instance.observeProperty("pause", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+        instance.observeProperty("paused-for-cache", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+        instance.observeProperty("eof-reached", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+        instance.observeProperty("seekable", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+        instance.observeProperty("speed", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        instance.observeProperty("video-params/w", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+        instance.observeProperty("video-params/h", MPVLib.MpvFormat.MPV_FORMAT_INT64)
+        instance.observeProperty("video-params/aspect", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        instance.observeProperty("container-fps", MPVLib.MpvFormat.MPV_FORMAT_DOUBLE)
+        instance.observeProperty("video-codec", MPVLib.MpvFormat.MPV_FORMAT_STRING)
+        instance.observeProperty("vo-configured", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
+    }
+
+    private fun loadPlan(
+        engine: MPVLib,
+        plan: MpvPlaybackPlan,
+        startPositionMs: Long,
+        autoPlay: Boolean,
+    ) {
+        activePlan = plan
+        qualities = plan.qualities
+        durationMs = plan.durationMs.coerceAtLeast(durationMs)
+        detectedFps = plan.selectedFrameRate
+        detectedCodecLabel = plan.selectedVideoCodecLabel
+        fileLoadedForCurrentPlan = false
+        hasRenderedFirstFrame = false
+        isBuffering = true
+        isEnded = false
+        endedNotified = false
+        failure = null
+        lastErrorLog = ""
+        lastHttpErrorCode = null
+        audioFallbackAttempts = 0
+        pendingLoadToken += 1
+
+        val headerProps = MpvConfig.buildHeaderProperties(plan.headers)
+        headerProps.userAgent?.let { engine.setPropertyString("user-agent", it) }
+        headerProps.referrer?.let { engine.setPropertyString("referrer", it) }
+        MpvConfig.buildExtraHeaderCommands(headerProps.extraHeaderLines).forEach { cmd ->
+            engine.command(cmd.toTypedArray())
+        }
+
+        engine.setPropertyString("start", if (startPositionMs > 0L) "+${startPositionMs / 1_000.0}" else "none")
+        engine.setPropertyString("aid", "auto")
+        engine.setPropertyBoolean("mute", false)
+        engine.setPropertyDouble("volume", MpvConfig.volumePercentDouble(playerVolume))
+        MpvConfig.buildAudioFilesCommands(plan.audioUrl).forEach { cmd ->
+            engine.command(cmd.toTypedArray())
+        }
+        engine.setPropertyBoolean("pause", !autoPlay)
+        if (autoPlay) requestAudioFocus() else abandonAudioFocus()
+
+        suppressingEndFile = true
+        engine.command(arrayOf("loadfile", plan.videoUrl, "replace"))
+        plan.extraPartUrls.forEach { extraUrl ->
+            engine.command(arrayOf("loadfile", extraUrl, "append"))
+        }
+        publishState()
+    }
+
+    private fun reloadCurrentPlanIfChanged() {
+        val engine = mpv ?: return
+        val currentPlanner = planner ?: return
+        val nextPlan = currentPlanner.plan(preferredQuality, codecPreference) ?: return
+        val current = activePlan
+        if (current != null &&
+            current.videoUrl == nextPlan.videoUrl &&
+            current.audioUrl == nextPlan.audioUrl
+        ) {
+            qualities = nextPlan.qualities
+            publishState()
+            return
+        }
+        val resumeMs = refreshPositionSnapshot().positionMs
+        loadPlan(engine, nextPlan, resumeMs, playWhenReady)
+    }
+
+    private fun handleSurfaceAttached(surface: Surface, width: Int, height: Int) {
+        val engine = ensureInitialized() ?: return
+        engine.attachSurface(surface)
+        if (!videoOutputDisabledForBackground) {
+            engine.setPropertyString("force-window", "yes")
+            engine.setPropertyString("vo", activeVo)
+            if (width > 0 && height > 0) {
+                engine.setPropertyString("android-surface-size", "${width}x${height}")
+            }
+            applyAspectMode()
+        }
+    }
+
+    private fun handleSurfaceResized(width: Int, height: Int) {
+        if (width <= 0 || height <= 0) return
+        mpv?.setPropertyString("android-surface-size", "${width}x${height}")
+    }
+
+    private fun handleSurfaceDetached() {
+        mpv?.let { engine ->
+            engine.setPropertyString("vo", "null")
+            engine.setPropertyString("force-window", "no")
+            engine.detachSurface()
+        }
+    }
+
+    private fun applyAspectMode() {
+        val engine = mpv ?: return
+        val props = MpvConfig.aspectProperties(aspectMode)
+        engine.setPropertyString("keepaspect", props.keepAspect)
+        engine.setPropertyDouble("panscan", props.panscan)
+        engine.setPropertyString("video-aspect-override", props.videoAspectOverride)
+    }
+
+    override fun eventProperty(property: String) = Unit
+
+    override fun eventProperty(property: String, value: Long) {
+        mainHandler.post {
+            if (released) return@post
+            when (property) {
+                "video-params/w" -> if (value > 0L) videoWidth = value.toInt()
+                "video-params/h" -> if (value > 0L) videoHeight = value.toInt()
+                else -> return@post
+            }
+            selfHealFirstFrameIfNeeded()
+            publishState()
+        }
+    }
+
+    override fun eventProperty(property: String, value: Double) {
+        mainHandler.post {
+            if (released || !value.isFinite()) return@post
+            when (property) {
+                "time-pos" -> {
+                    if (value >= 0.0) {
+                        positionMs = (value * 1_000.0).roundToLong()
+                        selfHealFirstFrameIfNeeded()
+                    }
+                }
+                "duration" -> if (value > 0.0) durationMs = (value * 1_000.0).roundToLong()
+                "demuxer-cache-time" -> if (value >= 0.0) {
+                    bufferedMs = maxOf(positionMs, (value * 1_000.0).roundToLong())
+                }
+                "speed" -> if (!isLongPressBoosting && value > 0.0) {
+                    preferredPlaybackSpeed = value.toFloat()
+                }
+                "container-fps" -> if (value > 0.0) detectedFps = value.toFloat()
+                "video-params/aspect" -> {
+                    if (value > 0.0 && videoWidth > 0 && videoHeight > 0) {
+                        val rawRatio = videoWidth.toDouble() / videoHeight.toDouble()
+                        pixelAspect = (value / rawRatio).toFloat().takeIf { it.isFinite() && it > 0f } ?: 1f
+                    }
+                }
+                else -> return@post
+            }
+            publishState()
+        }
+    }
+
+    override fun eventProperty(property: String, value: Boolean) {
+        mainHandler.post {
+            if (released) return@post
+            when (property) {
+                "pause" -> {
+                    pausedByMpv = value
+                    if (!value && !isEnded) playWhenReady = true
+                }
+                "paused-for-cache" -> isBuffering = value
+                "seekable" -> isSeekable = value
+                "vo-configured" -> {
+                    if (value && fileLoadedForCurrentPlan) {
+                        hasRenderedFirstFrame = true
+                        expiredRefreshAttempted = false
+                    }
+                }
+                "eof-reached" -> {
+                    if (value && fileLoadedForCurrentPlan && !singleLoop) {
+                        isEnded = true
+                        isBuffering = false
+                        playWhenReady = false
+                        abandonAudioFocus()
+                        callbacks.onSavePositionRequested?.invoke()
+                        if (!endedNotified) {
+                            endedNotified = true
+                            publishState()
+                            callbacks.onPlaybackEnded?.invoke()
+                            return@post
+                        }
+                    } else if (!value) {
+                        isEnded = false
+                        endedNotified = false
+                    }
+                }
+                else -> return@post
+            }
+            selfHealFirstFrameIfNeeded()
+            publishState()
+        }
+    }
+
+    override fun eventProperty(property: String, value: String) {
+        mainHandler.post {
+            if (released) return@post
+            if (property == "video-codec" && value.isNotBlank()) {
+                val parsed = shortVideoCodecLabel(null, value.substringBefore(' '))
+                if (parsed != null) detectedCodecLabel = parsed
+                publishState()
+            }
+        }
+    }
+
+    override fun event(eventId: Int) {
+        mainHandler.post {
+            if (released) return@post
+            when (eventId) {
+                MPVLib.MpvEvent.MPV_EVENT_START_FILE -> {
+                    suppressingEndFile = false
+                    isBuffering = true
+                    publishState()
+                }
+                MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
+                    fileLoadedForCurrentPlan = true
+                    isBuffering = false
+                    isSeekable = mpv?.getPropertyBoolean("seekable") ?: true
+                    mpv?.getPropertyDouble("duration")?.takeIf { it.isFinite() && it > 0.0 }?.let { sec ->
+                        durationMs = (sec * 1_000.0).roundToLong()
+                    }
+                    ensureExternalAudioAttachedIfMissing()
+                    publishState()
+                }
+                MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART,
+                MPVLib.MpvEvent.MPV_EVENT_VIDEO_RECONFIG,
+                -> {
+                    if (fileLoadedForCurrentPlan) {
+                        isBuffering = false
+                        hasRenderedFirstFrame = true
+                        expiredRefreshAttempted = false
+                    }
+                    publishState()
+                }
+                MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
+                    if (suppressingEndFile) {
+                        suppressingEndFile = false
+                        return@post
+                    }
+                    if (!fileLoadedForCurrentPlan && activePlan != null) {
+                        handleLoadFailure()
+                    }
+                }
+            }
+        }
+    }
+
+    override fun logMessage(prefix: String, level: Int, text: String) {
+        if (level > MPVLib.MpvLogLevel.MPV_LOG_LEVEL_ERROR) return
+        val cleaned = text.trim()
+        if (cleaned.isEmpty()) return
+        mainHandler.post {
+            if (released) return@post
+            Log.w(TAG, "$prefix: $cleaned")
+            lastErrorLog = "$prefix: $cleaned"
+            HTTP_STATUS_REGEX.find(cleaned)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { code ->
+                lastHttpErrorCode = code
+            }
+            if (prefix.contains("vo", ignoreCase = true) && activeVo == MpvConfig.PRIMARY_VO) {
+                activeVo = MpvConfig.FALLBACK_VO
+                if (surfaceHost.hasAttachedSurface && !videoOutputDisabledForBackground) {
+                    mpv?.setPropertyString("vo", activeVo)
+                }
+            }
+        }
+    }
+
+    private fun ensureExternalAudioAttachedIfMissing() {
+        val engine = mpv ?: return
+        val expectedAudioUrl = activePlan?.audioUrl?.takeIf { it.isNotBlank() } ?: return
+        val hasActiveAudio = engine.getPropertyString("current-tracks/audio/type") == "audio" ||
+            !engine.getPropertyString("audio-codec-name").isNullOrBlank()
+        if (hasActiveAudio || audioFallbackAttempts >= MAX_AUDIO_FALLBACK_ATTEMPTS) return
+        audioFallbackAttempts += 1
+        val nextUrl = planner?.advanceAudioOnMissingOrFailedTrack(lastHttpErrorCode)
+            ?: if (audioFallbackAttempts == 1) expectedAudioUrl else null
+        if (nextUrl != null) {
+            Log.w(TAG, "External audio missing after file load; attaching fallback audio stream (attempt=$audioFallbackAttempts)")
+            engine.command(arrayOf("audio-add", nextUrl, "select"))
+        }
+    }
+
+    private fun handleLoadFailure() {
+        val engine = mpv ?: return
+        val currentPlanner = planner
+        val statusCode = lastHttpErrorCode
+        val fallbackByCdn = currentPlanner?.advanceCdnOnLoadFailure(
+            statusCode = statusCode,
+            preferredQuality = preferredQuality,
+            codecPreference = codecPreference,
+        )
+        if (fallbackByCdn != null) {
+            loadPlan(engine, fallbackByCdn, positionMs, playWhenReady)
+            return
+        }
+        val fallbackByTrack = currentPlanner?.fallbackAfterDecodeOrTrackError(
+            preferredQuality = preferredQuality,
+            codecPreference = codecPreference,
+        )
+        if (fallbackByTrack != null) {
+            loadPlan(engine, fallbackByTrack, positionMs, playWhenReady)
+            return
+        }
+        val refresh = callbacks.onExpiredUrlRefresh
+        if (statusCode in setOf(403, 404, 410) && !expiredRefreshAttempted && refresh != null) {
+            expiredRefreshAttempted = true
+            refresh()
+            return
+        }
+        isBuffering = false
+        failure = MpvConfig.formatFailureMessage(statusCode, lastErrorLog)
+        publishState()
+    }
+
+    private fun selfHealFirstFrameIfNeeded() {
+        val isPlayingNow = playWhenReady && !pausedByMpv && !isBuffering && !isEnded
+        if (shouldSelfHealRenderedFirstFrame(
+                hasRenderedFirstFrame = hasRenderedFirstFrame,
+                isReady = fileLoadedForCurrentPlan,
+                isPlaying = isPlayingNow,
+                videoWidth = videoWidth,
+                videoHeight = videoHeight,
+                currentPositionMs = positionMs,
+            )
+        ) {
+            hasRenderedFirstFrame = true
+        }
+    }
+
+    private fun requestAudioFocus() {
+        if (hasAudioFocus) return
+        val granted = runCatching {
+            audioManager?.requestAudioFocus(audioFocusRequest) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+        }.getOrDefault(true)
+        hasAudioFocus = granted
+    }
+
+    private fun abandonAudioFocus() {
+        if (!hasAudioFocus) return
+        hasAudioFocus = false
+        runCatching { audioManager?.abandonAudioFocusRequest(audioFocusRequest) }
+    }
+
+    private fun registerNoisyReceiver() {
+        if (noisyReceiverRegistered) return
+        runCatching {
+            appContext.registerReceiver(noisyReceiver, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
+            noisyReceiverRegistered = true
+        }
+    }
+
+    private fun unregisterNoisyReceiver() {
+        if (!noisyReceiverRegistered) return
+        noisyReceiverRegistered = false
+        runCatching { appContext.unregisterReceiver(noisyReceiver) }
+    }
+
+    private fun publishState(): EnginePlaybackState {
+        val plan = activePlan
+        val isPlayingNow = playWhenReady && !pausedByMpv && !isBuffering && !isEnded && failure == null
+        val next = EnginePlaybackState(
+            engineType = PlayerEngineType.LIBMPV,
+            positionMs = positionMs.coerceAtLeast(0L),
+            durationMs = durationMs.coerceAtLeast(0L),
+            bufferedMs = bufferedMs.coerceAtLeast(positionMs),
+            isPlaying = isPlayingNow,
+            playWhenReady = playWhenReady && !isEnded,
+            isBuffering = isBuffering,
+            isEnded = isEnded,
+            isSeekable = isSeekable,
+            playbackSpeed = preferredPlaybackSpeed,
+            isLongPressBoosting = isLongPressBoosting,
+            hasRenderedFirstFrame = hasRenderedFirstFrame,
+            isTransitioningMediaItem = false,
+            hasStartedPlayback = hasStartedPlayback,
+            qualities = qualities,
+            preferredQuality = preferredQuality,
+            currentQualityLabel = plan?.selectedQualityLabel,
+            activeVideoCodecLabel = detectedCodecLabel ?: plan?.selectedVideoCodecLabel,
+            activeVideoDynamicRange = plan?.selectedDynamicRange ?: VideoDynamicRange.SDR,
+            activeVideoFrameRate = detectedFps.takeIf { it > 0f } ?: plan?.selectedFrameRate ?: 0f,
+            videoWidth = videoWidth,
+            videoHeight = videoHeight,
+            pixelWidthHeightRatio = pixelAspect,
+            failure = failure,
+        )
+        mutableState.value = next
+        callbacks.onStateChanged?.invoke(next)
+        sessionPlayer.notifyStateUpdated()
+        return next
+    }
+
+    companion object {
+        private const val TAG = "MpvPlaybackEngine"
+        private const val MAX_AUDIO_FALLBACK_ATTEMPTS = 3
+        private val HTTP_STATUS_REGEX = Regex("\\b(403|404|410|429|50[0-4])\\b")
+    }
+}

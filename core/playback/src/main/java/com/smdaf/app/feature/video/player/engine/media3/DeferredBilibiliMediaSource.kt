@@ -1,11 +1,9 @@
-package com.smdaf.app.feature.video.player
+package com.smdaf.app.feature.video.player.engine.media3
 
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.OptIn
-import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.TransferListener
@@ -14,41 +12,15 @@ import androidx.media3.exoplayer.source.MediaPeriod
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.Allocator
 import com.smdaf.app.data.bilibili.PlaybackSource
-import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.feature.video.player.PlaybackRuntime
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-
-internal const val CANONICAL_VIDEO_URI_PREFIX = "smdaf://video/"
-
-internal fun PlaylistItem.toMediaMetadata(): MediaMetadata =
-    MediaMetadata.Builder()
-        .apply {
-            if (title.isNotBlank()) setTitle(title)
-            if (creatorName.isNotBlank()) setArtist(creatorName)
-            if (coverUrl.isNotBlank()) setArtworkUri(coverUrl.toUri())
-        }
-        .build()
-
-internal fun PlaylistItem.toQueueMediaItem(): MediaItem =
-    MediaItem.Builder()
-        .setMediaId(bvid)
-        .setUri("$CANONICAL_VIDEO_URI_PREFIX$bvid")
-        .setMediaMetadata(toMediaMetadata())
-        .build()
-
-internal fun VideoDetail.toMediaMetadata(): MediaMetadata =
-    MediaMetadata.Builder()
-        .apply {
-            if (title.isNotBlank()) setTitle(title)
-            if (creatorName.isNotBlank()) setArtist(creatorName)
-            if (coverUrl.isNotBlank()) setArtworkUri(coverUrl.toUri())
-        }
-        .build()
 
 /**
  * 面向 Media3 原生播放列表的懒解析 B 站 `MediaSource`（标准 `CompositeMediaSource`）：
@@ -62,6 +34,7 @@ internal class DeferredBilibiliMediaSource(
     val bvid: String,
     initialMediaItem: MediaItem,
     private val runtime: PlaybackRuntime?,
+    private val codecPreferenceProvider: () -> VideoCodecPreference,
     private val resolveScope: CoroutineScope,
     private val resolveMedia: suspend (String) -> Pair<VideoDetail, PlaybackSource>,
     private val onResolved: (String, VideoDetail, PlaybackSource) -> Unit,
@@ -96,9 +69,10 @@ internal class DeferredBilibiliMediaSource(
         resolveJob = resolveScope.launch(Dispatchers.IO) {
             try {
                 val (detail, source) = resolveMedia(bvid)
-                val fullMetadata = detail.toMediaMetadata()
-                val child = PlaybackMediaSource(source, runtime).create(
+                val fullMetadata = detail.toMedia3Metadata()
+                val child = Media3SourceFactory(source, runtime).create(
                     excludedVideoMimeTypes = emptySet(),
+                    codecPreference = codecPreferenceProvider(),
                     mediaMetadata = fullMetadata,
                     mediaId = bvid,
                 )

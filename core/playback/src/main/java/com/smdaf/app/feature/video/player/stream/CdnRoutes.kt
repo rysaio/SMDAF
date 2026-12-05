@@ -1,4 +1,4 @@
-package com.smdaf.app.feature.video.player
+package com.smdaf.app.feature.video.player.stream
 
 import com.smdaf.app.data.bilibili.CdnClassifier
 

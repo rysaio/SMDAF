@@ -1,4 +1,4 @@
-package com.smdaf.app.feature.video.player
+package com.smdaf.app.feature.video.player.engine.media3
 
 import androidx.annotation.OptIn
 import androidx.core.net.toUri
@@ -31,9 +31,22 @@ import androidx.media3.exoplayer.upstream.LoadErrorHandlingPolicy.LoadErrorInfo
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
+import com.smdaf.app.domain.VideoCodecPreference
+import com.smdaf.app.feature.video.player.PlaybackRuntime
+import com.smdaf.app.feature.video.player.stream.CdnRoutes
+import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
+import com.smdaf.app.feature.video.player.stream.audioMimeType
+import com.smdaf.app.feature.video.player.stream.compatibleVideo
+import com.smdaf.app.feature.video.player.stream.encodeTrackFormatId
+import com.smdaf.app.feature.video.player.stream.filterPlayableVideoTracks
+import com.smdaf.app.feature.video.player.stream.rankAudioTracks
+import com.smdaf.app.feature.video.player.stream.rankVideoCandidates
+import com.smdaf.app.feature.video.player.stream.selectAutoVideoCandidate
+import com.smdaf.app.feature.video.player.stream.toVideoCandidate
+import com.smdaf.app.feature.video.player.stream.videoMimeType
 
 @OptIn(UnstableApi::class)
-internal class PlaybackMediaSource(
+internal class Media3SourceFactory(
     private val source: PlaybackSource,
     private val runtime: PlaybackRuntime? = null,
 ) {
@@ -97,6 +110,7 @@ internal class PlaybackMediaSource(
         excludedDynamicRanges: Set<VideoDynamicRange> = emptySet(),
         deviceCapabilities: VideoDeviceCapabilities = runtime?.deviceCapabilities
             ?: VideoDeviceCapabilities.conservativeFallback(),
+        codecPreference: VideoCodecPreference = VideoCodecPreference.AUTO,
         mediaMetadata: MediaMetadata = MediaMetadata.EMPTY,
         mediaId: String = "",
     ): MediaSource = when (source) {
@@ -114,17 +128,18 @@ internal class PlaybackMediaSource(
                 capabilities = deviceCapabilities,
                 excludedVideoMimeTypes = excludedVideoMimeTypes,
                 excludedDynamicRanges = excludedDynamicRanges,
+                allowHdrToneMapping = false,
             ).ifEmpty {
                 source.video.filter { it.videoMimeType !in excludedVideoMimeTypes }.ifEmpty { source.video }
             }
             val rankedVideos = rankVideoCandidates(
                 items = playableVideos,
                 capabilities = deviceCapabilities,
+                codecPreference = codecPreference,
+                allowHdrToneMapping = false,
                 selector = PlaybackTrack::toVideoCandidate,
             )
-            val playableAudio = source.audio
-                .filter { it.audioMimeType !in excludedAudioMimeTypes }
-                .ifEmpty { source.audio }
+            val playableAudio = rankAudioTracks(source.audio, excludedAudioMimeTypes)
 
             val videoSets = videoAdaptationSets(rankedVideos)
             val audioSets = audioAdaptationSets(playableAudio)
@@ -142,8 +157,9 @@ internal class PlaybackMediaSource(
                 val chosenVideo = selectAutoVideoCandidate(
                     rankedItems = rankedVideos,
                     capabilities = deviceCapabilities,
+                    codecPreference = codecPreference,
                     selector = PlaybackTrack::toVideoCandidate,
-                ) ?: rankedVideos.compatibleVideo(deviceCapabilities)
+                ) ?: rankedVideos.compatibleVideo(deviceCapabilities, codecPreference)
                 val video = file(chosenVideo.urls.first(), mediaMetadata, mediaId)
                 val audio = playableAudio.firstOrNull()
                 if (audio == null) video else MergingMediaSource(video, file(audio.urls.first()))
@@ -194,10 +210,6 @@ internal class PlaybackMediaSource(
         }
     }
 
-    /**
-     * 按音频样本 MIME 拆分为独立 `AdaptationSet`（Hi-Res FLAC / 杜比 E-AC-3 / Opus / AAC 各自成组），
-     * 确保不支持杜比或无损解码的设备可由 Media3 干净跳过并自动回退至最高码率 AAC。
-     */
     private fun audioAdaptationSets(tracks: List<PlaybackTrack>): List<AdaptationSet> {
         val grouped = LinkedHashMap<String, MutableList<Pair<Int, PlaybackTrack>>>()
         tracks.forEachIndexed { index, track ->
@@ -227,7 +239,7 @@ internal class PlaybackMediaSource(
             val containerMime = resolveContainerMimeType(track, isVideo)
             val bitrate = track.bandwidth.takeIf { it > 0 } ?: Format.NO_VALUE
             val format = Format.Builder()
-                .setId(encodeTrackFormatId(type, index, track))
+                .setId(encodeTrackFormatId(isVideo, index, track))
                 .setSampleMimeType(mime)
                 .setContainerMimeType(containerMime)
                 .setCodecs(track.codec.takeIf { it.isNotBlank() })
@@ -274,53 +286,4 @@ internal class PlaybackMediaSource(
         private const val AUDIO_ADAPTATION_SET_ID_BASE = 200L
         private val REROUTABLE_HTTP_STATUSES = setOf(403, 404, 408, 410, 416, 429)
     }
-}
-
-internal val PlaybackTrack.videoMimeType: String?
-    @OptIn(UnstableApi::class)
-    get() = resolveVideoSampleMimeType(codec = codec, fallbackMimeType = mimeType)
-
-internal val PlaybackTrack.audioMimeType: String?
-    @OptIn(UnstableApi::class)
-    get() = resolveAudioSampleMimeType(codec = codec, fallbackMimeType = mimeType)
-
-@OptIn(UnstableApi::class)
-internal fun resolveVideoSampleMimeType(codec: String, fallbackMimeType: String = ""): String? {
-    MimeTypes.getMediaMimeType(codec)?.takeIf(MimeTypes::isVideo)?.let { return it }
-    val lower = codec.trim().lowercase()
-    return when {
-        lower.startsWith("dvh1") || lower.startsWith("dvhe") || lower.startsWith("dav1") || lower.startsWith("dvav") ->
-            MimeTypes.VIDEO_DOLBY_VISION
-        lower.startsWith("av01") -> MimeTypes.VIDEO_AV1
-        lower.startsWith("hev1") || lower.startsWith("hvc1") -> MimeTypes.VIDEO_H265
-        lower.startsWith("vp09") || lower.startsWith("vp9") -> MimeTypes.VIDEO_VP9
-        lower.startsWith("avc") -> MimeTypes.VIDEO_H264
-        fallbackMimeType.isNotBlank() && MimeTypes.isVideo(fallbackMimeType) &&
-            fallbackMimeType != MimeTypes.VIDEO_MP4 && fallbackMimeType != MimeTypes.VIDEO_WEBM ->
-            fallbackMimeType
-        else -> null
-    }
-}
-
-@OptIn(UnstableApi::class)
-internal fun resolveAudioSampleMimeType(codec: String, fallbackMimeType: String = ""): String? {
-    MimeTypes.getMediaMimeType(codec)?.takeIf(MimeTypes::isAudio)?.let { return it }
-    val lower = codec.trim().lowercase()
-    return when {
-        lower.startsWith("flac") -> MimeTypes.AUDIO_FLAC
-        lower.startsWith("ec-3") || lower.startsWith("ec+3") || lower.startsWith("eac3") -> MimeTypes.AUDIO_E_AC3
-        lower.startsWith("ac-3") || lower.startsWith("ac3") -> MimeTypes.AUDIO_AC3
-        lower.startsWith("opus") -> MimeTypes.AUDIO_OPUS
-        lower.startsWith("mp4a") -> MimeTypes.AUDIO_AAC
-        fallbackMimeType.equals(MimeTypes.AUDIO_FLAC, ignoreCase = true) -> MimeTypes.AUDIO_FLAC
-        else -> null
-    }
-}
-
-internal fun List<PlaybackTrack>.compatibleVideo(
-    capabilities: VideoDeviceCapabilities = VideoDeviceCapabilities.conservativeFallback(),
-): PlaybackTrack {
-    val ranked = rankVideoCandidates(this, capabilities, PlaybackTrack::toVideoCandidate)
-    return selectAutoVideoCandidate(ranked, capabilities, PlaybackTrack::toVideoCandidate)
-        ?: ranked.first()
 }

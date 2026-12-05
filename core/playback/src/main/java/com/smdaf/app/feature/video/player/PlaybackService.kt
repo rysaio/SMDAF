@@ -9,7 +9,8 @@ import androidx.media3.session.MediaSessionService
 
 /**
  * 后台播放保活服务（标准 Jetpack Media3 `MediaSessionService`）：
- * - 直接复用 `ActivePlaybackHost` 独占的原生 Media3 `ExoPlayer`（含原生多条目播放列表与循环模式）挂载 `MediaSession`；
+ * - 复用 `ActivePlaybackHost` 当前活跃内核的 `Player` 挂载 `MediaSession`（默认 Media3 `ExoPlayer`，
+ *   切换 libmpv 内核时自动无缝切换至 `MpvMediaSessionPlayer` 桥接层）；
  * - 播放与后台切集期间由 Media3 原生接管 `mediaPlayback` 前台服务保活、系统媒体弹窗（标题/UP 主/封面/进度/上下集）与线控；
  * - 播放器生命周期归 `ActivePlaybackHost` 所有，此处仅创建与释放会话。
  */
@@ -20,10 +21,14 @@ class PlaybackService : MediaSessionService() {
     }
 
     private var mediaSession: MediaSession? = null
+    private val onPlayerSwapped: (androidx.media3.common.Player) -> Unit = { nextPlayer ->
+        mediaSession?.player = nextPlayer
+    }
 
     override fun onCreate() {
         super.onCreate()
-        val player = (application as Host).activePlayback.obtainSession().player
+        val playbackHost = (application as Host).activePlayback
+        val player = playbackHost.mediaSessionPlayer()
         val launchIntent = requireNotNull(packageManager.getLaunchIntentForPackage(packageName))
             .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val openApp = PendingIntent.getActivity(
@@ -35,11 +40,13 @@ class PlaybackService : MediaSessionService() {
         mediaSession = MediaSession.Builder(this, player)
             .setSessionActivity(openApp)
             .build()
+        playbackHost.registerMediaSessionListener(onPlayerSwapped)
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? = mediaSession
 
     override fun onDestroy() {
+        (application as? Host)?.activePlayback?.unregisterMediaSessionListener(onPlayerSwapped)
         mediaSession?.release()
         mediaSession = null
         super.onDestroy()

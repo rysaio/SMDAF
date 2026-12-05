@@ -66,7 +66,11 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.core.settings.SettingsStore
+import com.smdaf.app.domain.CodecDecodeSupport
+import com.smdaf.app.domain.DeviceCodecReport
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.domain.PlayerEngineType
+import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.navigation.SettingsCategory
 import com.smdaf.app.ui.components.SmdafChoiceChip
 import com.smdaf.app.ui.components.SmdafSwitch
@@ -232,7 +236,7 @@ private fun SettingsCategoryIndex(
         YouTubeCategoryRow(
             icon = SmdafIcons.Play,
             title = "播放设置",
-            summary = settings.playerAspectMode.label,
+            summary = "${settings.playerEngine.shortLabel} · ${settings.videoCodecPreference.shortLabel}",
             onClick = { onOpenCategory(SettingsCategory.PLAYBACK) },
         )
         YouTubeCategoryRow(
@@ -712,7 +716,100 @@ private fun PlaybackSettingsSection(
         )
 
         SettingsSectionDivider()
-        SettingsSectionLabel("画质与线路（可选）")
+        SettingsSectionLabel("解码与编码偏好")
+        DeviceHardwareDecodeCard(
+            report = state.deviceCodecReport,
+            modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
+        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+        ) {
+            Text(
+                text = "优先视频编码",
+                fontSize = 16.sp,
+                color = colors.onSurface,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                VideoCodecPreference.entries.forEach { codec ->
+                    val chipLabel = when (codec) {
+                        VideoCodecPreference.AUTO -> codec.label
+                        else -> {
+                            val hw = state.deviceCodecReport.supportFor(codec)?.hardwareSupported == true
+                            "${codec.shortLabel}（${if (hw) "硬解" else "软解"}）"
+                        }
+                    }
+                    SmdafChoiceChip(
+                        label = chipLabel,
+                        selected = settings.videoCodecPreference == codec,
+                        onClick = { viewModel.setVideoCodecPreference(codec) },
+                    )
+                }
+            }
+            val codecHint = when (settings.videoCodecPreference) {
+                VideoCodecPreference.AUTO -> state.deviceCodecReport.autoRecommendationSummary()
+                else -> {
+                    val support = state.deviceCodecReport.supportFor(settings.videoCodecPreference)
+                    if (support?.hardwareSupported == true) {
+                        "同画质档位优先选用 ${settings.videoCodecPreference.shortLabel}（当前设备支持硬件解码，视频无该编码时自动回退）"
+                    } else {
+                        "同画质档位优先选用 ${settings.videoCodecPreference.shortLabel}（当前设备仅支持软解，4K 或高帧率可能增加耗电与发热）"
+                    }
+                }
+            }
+            Text(
+                text = codecHint,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
+
+        SettingsSectionDivider()
+        SettingsSectionLabel("进阶设置")
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+        ) {
+            Text(
+                text = "播放内核",
+                fontSize = 16.sp,
+                color = colors.onSurface,
+                modifier = Modifier.padding(bottom = 8.dp),
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                PlayerEngineType.entries.forEach { engine ->
+                    SmdafChoiceChip(
+                        label = engine.label,
+                        selected = settings.playerEngine == engine,
+                        onClick = { viewModel.setPlayerEngine(engine) },
+                    )
+                }
+            }
+            val engineHint = when (settings.playerEngine) {
+                PlayerEngineType.MEDIA3 ->
+                    "默认内核：系统原生硬解直出、低功耗流畅，支持后台队列零中断预缓冲与原生媒体控制"
+                PlayerEngineType.LIBMPV ->
+                    "高画质内核：独立 mpv-android (libmpv + libplacebo) 管线，支持高质量 GPU 缩放、去色带与 HDR 色调映射"
+            }
+            Text(
+                text = engineHint,
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(top = 8.dp),
+            )
+        }
         YouTubeSettingsSwitchRow(
             title = "优选官方 UPOS 镜像",
             subtitle = "并发探测同厂商官方 UPOS 边缘节点以减少 PCDN 限速和高码率卡顿，异常自动回退原地址",
@@ -724,6 +821,86 @@ private fun PlaybackSettingsSection(
             subtitle = "标准接口遇风控或清晰度被压低至 1080P 以下时，自动从播放页元数据补充高画质流",
             checked = settings.enableWebPlayinfoFallback,
             onCheckedChange = viewModel::setEnableWebPlayinfoFallback,
+        )
+    }
+}
+
+@Composable
+private fun DeviceHardwareDecodeCard(
+    report: DeviceCodecReport,
+    modifier: Modifier = Modifier,
+) {
+    val colors = MaterialTheme.colorScheme
+    val isDark = colors.background.luminance() < 0.5f
+    Surface(
+        modifier = modifier.fillMaxWidth(),
+        color = if (isDark) Color.White.copy(alpha = 0.07f) else colors.surfaceVariant.copy(alpha = 0.55f),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "设备硬解能力检测",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.onSurface,
+                )
+                val displaySummary = buildList {
+                    add("${report.maxDisplayRefreshRate.roundToInt()}Hz")
+                    if (report.supportsHdr10Pipeline) add("HDR10")
+                    if (report.supportsDolbyVisionPipeline) add("杜比视界")
+                }.joinToString(" · ")
+                Text(
+                    text = displaySummary,
+                    fontSize = 12.sp,
+                    color = colors.onSurfaceVariant,
+                )
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                DeviceCodecStatusRow(label = "AV1", support = report.av1)
+                DeviceCodecStatusRow(label = "HEVC (H.265)", support = report.hevc)
+                DeviceCodecStatusRow(label = "AVC (H.264)", support = report.avc)
+            }
+            Text(
+                text = "自动推荐：${report.recommendedAutoCodec.shortLabel} 优先",
+                fontSize = 12.5.sp,
+                color = colors.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DeviceCodecStatusRow(
+    label: String,
+    support: CodecDecodeSupport,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            fontSize = 13.5.sp,
+            color = colors.onSurface,
+        )
+        Text(
+            text = buildString {
+                append(support.statusBadge)
+                if (support.supports10BitHardware) append(" · 10bit")
+            },
+            fontSize = 13.sp,
+            fontWeight = if (support.hardwareSupported) FontWeight.Medium else FontWeight.Normal,
+            color = if (support.hardwareSupported) colors.onSurface else colors.onSurfaceVariant,
         )
     }
 }

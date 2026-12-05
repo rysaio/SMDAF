@@ -1,8 +1,12 @@
 package com.smdaf.app.feature.settings
 
 import com.smdaf.app.data.bilibili.NavData
+import com.smdaf.app.domain.CodecDecodeSupport
+import com.smdaf.app.domain.DeviceCodecReport
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.SmdafSettings
+import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.testing.MainDispatcherRule
 import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -158,6 +162,8 @@ class SettingsViewModelTest {
         assertFalse(saved.playerListLoop)
         assertFalse(saved.preferOfficialUposCdn)
         assertFalse(saved.enableWebPlayinfoFallback)
+        assertEquals(VideoCodecPreference.AUTO, saved.videoCodecPreference)
+        assertEquals(PlayerEngineType.MEDIA3, saved.playerEngine)
 
         viewModel.updateFontScale(2.0f)
         viewModel.updateAppBrightness(0.62f)
@@ -172,6 +178,8 @@ class SettingsViewModelTest {
         viewModel.setPlayerPlaybackSpeed(1.5f)
         viewModel.setPlayerVolume(0.65f)
         viewModel.setVolumeEqualizerEnabled(true)
+        viewModel.setVideoCodecPreference(VideoCodecPreference.AV1)
+        viewModel.setPlayerEngine(PlayerEngineType.LIBMPV)
         viewModel.setPreferOfficialUposCdn(true)
         viewModel.setEnableWebPlayinfoFallback(true)
         advanceUntilIdle()
@@ -190,6 +198,8 @@ class SettingsViewModelTest {
         assertEquals(1.5f, updated.playerPlaybackSpeed, 0.001f)
         assertEquals(0.65f, updated.playerVolume, 0.001f)
         assertTrue(updated.volumeEqualizerEnabled)
+        assertEquals(VideoCodecPreference.AV1, updated.videoCodecPreference)
+        assertEquals(PlayerEngineType.LIBMPV, updated.playerEngine)
         assertTrue(updated.preferOfficialUposCdn)
         assertTrue(updated.enableWebPlayinfoFallback)
 
@@ -199,6 +209,28 @@ class SettingsViewModelTest {
         assertTrue(viewModel.state.value.settings.playerSingleLoop)
         assertFalse(viewModel.state.value.settings.playerListLoop)
         assertEquals(0.30f, viewModel.state.value.settings.appBrightness, 0.001f)
+    }
+
+    @Test
+    fun `exposes device hardware codec report and auto recommendation`() = runTest {
+        val report = DeviceCodecReport(
+            av1 = CodecDecodeSupport(VideoCodecPreference.AV1, hardwareSupported = true, maxHardwareResolutionLabel = "4K60"),
+            hevc = CodecDecodeSupport(VideoCodecPreference.HEVC, hardwareSupported = true, maxHardwareResolutionLabel = "4K60"),
+            avc = CodecDecodeSupport(VideoCodecPreference.AVC, hardwareSupported = true, maxHardwareResolutionLabel = "4K60"),
+            supportsHdr10Display = true,
+            supportsHdr10HardwareDecode = true,
+            maxDisplayRefreshRate = 120f,
+        )
+        val viewModel = SettingsViewModel(
+            gateway = FakeSettingsGateway(),
+            readAccount = { NavData() },
+            clearSession = {},
+            deviceCodecReport = report,
+        )
+        advanceUntilIdle()
+        assertEquals(VideoCodecPreference.AV1, viewModel.state.value.deviceCodecReport.recommendedAutoCodec)
+        assertTrue(viewModel.state.value.deviceCodecReport.supportsHdr10Pipeline)
+        assertEquals("硬解 · 4K60", viewModel.state.value.deviceCodecReport.av1.statusBadge)
     }
 
     private fun viewModel(
@@ -288,6 +320,14 @@ class SettingsViewModelTest {
 
         override suspend fun setVolumeEqualizerEnabled(enabled: Boolean) {
             this.settings.value = this.settings.value.copy(volumeEqualizerEnabled = enabled)
+        }
+
+        override suspend fun setVideoCodecPreference(preference: VideoCodecPreference) {
+            this.settings.value = this.settings.value.copy(videoCodecPreference = preference)
+        }
+
+        override suspend fun setPlayerEngine(engine: PlayerEngineType) {
+            this.settings.value = this.settings.value.copy(playerEngine = engine)
         }
 
         override suspend fun setPreferOfficialUposCdn(enabled: Boolean) {

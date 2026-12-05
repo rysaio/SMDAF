@@ -1,6 +1,5 @@
-package com.smdaf.app.feature.video.player
+package com.smdaf.app.feature.video.player.ui
 
-import androidx.annotation.OptIn
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -43,9 +42,10 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.AspectRatioFrameLayout
 import coil.compose.AsyncImage
+import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.feature.video.player.ActivePlaybackHost
+import com.smdaf.app.feature.video.player.ActivePlaybackSnapshot
 import com.smdaf.app.navigation.VideoLaunchRect
 import com.smdaf.app.ui.components.ROOT_BOTTOM_BAR_HEIGHT
 import com.smdaf.app.ui.designsystem.SmdafIcons
@@ -74,7 +74,6 @@ internal fun clampMiniPlayerPosition(
  * - 支持全屏安全区内自由拖动、松手原地停放（不吸边）；
  * - 极简无进度条，单击切换半透控件层（左下角播放/暂停、右上角关闭；再次点击画面展开回详情页）。
  */
-@OptIn(UnstableApi::class)
 @Composable
 fun FloatingMiniPlayerOverlay(
     activePlayback: ActivePlaybackHost,
@@ -196,7 +195,7 @@ fun FloatingMiniPlayerOverlay(
                 if (activePlayback.hasStartedVideo(snapshot.bvid)) {
                     activePlayback.RenderPlayerSurface(
                         modifier = Modifier.fillMaxSize(),
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT,
+                        aspectMode = PlayerAspectMode.FIT,
                         useTextureView = true,
                     )
                 } else if (!snapshot.playWhenReady) {

@@ -76,8 +76,8 @@ import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.NativeVideoPlayer
 import com.smdaf.app.feature.video.player.PlaybackRuntime
-import com.smdaf.app.feature.video.player.PlayerFullscreen
-import com.smdaf.app.feature.video.player.PlayerSettingsCallbacks
+import com.smdaf.app.feature.video.player.ui.PlayerFullscreen
+import com.smdaf.app.feature.video.player.ui.PlayerSettingsCallbacks
 import com.smdaf.app.navigation.VideoTransitionSeed
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.FEED_CARD_SPACING
@@ -305,6 +305,8 @@ fun VideoScreen(
                 backgroundPlayback = state.backgroundPlayback,
                 playerVolume = state.playerVolume,
                 volumeEqualizerEnabled = state.volumeEqualizerEnabled,
+                videoCodecPreference = state.videoCodecPreference,
+                playerEngine = state.playerEngine,
                 playStartSignal = playStartSignal,
                 playerSettingsVisible = playerSettingsVisible,
                 onPlayerSettingsVisibleChange = { visible ->

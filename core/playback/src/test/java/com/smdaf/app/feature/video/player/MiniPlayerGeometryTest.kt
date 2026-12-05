@@ -1,5 +1,6 @@
 package com.smdaf.app.feature.video.player
 
+import com.smdaf.app.feature.video.player.ui.clampMiniPlayerPosition
 import org.junit.Assert.assertEquals
 import org.junit.Test
 

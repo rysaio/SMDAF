@@ -44,7 +44,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
-import com.smdaf.app.feature.video.player.computeDefaultMiniPlayerRect
+import com.smdaf.app.feature.video.player.ui.computeDefaultMiniPlayerRect
 import com.smdaf.app.navigation.VideoLaunchRect
 import com.smdaf.app.ui.components.ROOT_BOTTOM_BAR_HEIGHT
 import com.smdaf.app.ui.theme.LocalAppBrightness

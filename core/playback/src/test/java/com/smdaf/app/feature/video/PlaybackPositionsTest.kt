@@ -1,7 +1,7 @@
 package com.smdaf.app.feature.video
 
 import com.smdaf.app.data.local.PlaybackProgressEntity
-import com.smdaf.app.feature.video.player.PlaybackPositions
+import com.smdaf.app.feature.video.player.host.PlaybackPositions
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals

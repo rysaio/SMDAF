@@ -50,7 +50,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
-import com.smdaf.app.feature.video.player.PlayerOverlaySidebar
+import com.smdaf.app.feature.video.player.ui.PlayerOverlaySidebar
 import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.components.SmdafBottomSheet
 import com.smdaf.app.ui.components.VideoDurationBadge

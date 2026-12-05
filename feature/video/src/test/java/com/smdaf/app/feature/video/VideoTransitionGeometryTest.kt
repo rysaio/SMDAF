@@ -1,6 +1,6 @@
 package com.smdaf.app.feature.video
 
-import com.smdaf.app.feature.video.player.computeDefaultMiniPlayerRect
+import com.smdaf.app.feature.video.player.ui.computeDefaultMiniPlayerRect
 import com.smdaf.app.navigation.VideoLaunchRect
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue

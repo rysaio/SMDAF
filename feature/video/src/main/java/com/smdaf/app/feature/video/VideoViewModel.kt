@@ -10,13 +10,15 @@ import com.smdaf.app.domain.DiscussionComment
 import com.smdaf.app.domain.LibraryVideo
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.PlaylistSourceType
 import com.smdaf.app.domain.RecommendationBatch
 import com.smdaf.app.domain.SmdafSettings
+import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.domain.normalizeChronologicalOrder
-import com.smdaf.app.feature.video.player.playerTime
+import com.smdaf.app.feature.video.player.ui.playerTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.Flow
@@ -52,6 +54,8 @@ data class VideoUiState(
     val backgroundPlayback: Boolean = false,
     val playerVolume: Float = 1f,
     val volumeEqualizerEnabled: Boolean = false,
+    val videoCodecPreference: VideoCodecPreference = VideoCodecPreference.AUTO,
+    val playerEngine: PlayerEngineType = PlayerEngineType.MEDIA3,
     val commentsVisible: Boolean = false,
     val commentsLoading: Boolean = false,
     val commentsLoaded: Boolean = false,
@@ -223,6 +227,8 @@ class VideoViewModel(
                         backgroundPlayback = settings.backgroundPlayback,
                         playerVolume = settings.playerVolume,
                         volumeEqualizerEnabled = settings.volumeEqualizerEnabled,
+                        videoCodecPreference = settings.videoCodecPreference,
+                        playerEngine = settings.playerEngine,
                     )
                 }
             }
@@ -250,6 +256,8 @@ class VideoViewModel(
                     backgroundPlayback = current.backgroundPlayback,
                     playerVolume = current.playerVolume,
                     volumeEqualizerEnabled = current.volumeEqualizerEnabled,
+                    videoCodecPreference = current.videoCodecPreference,
+                    playerEngine = current.playerEngine,
                     activePlaylist = current.activePlaylist,
                     activeNativeCollection = current.activeNativeCollection,
                 )

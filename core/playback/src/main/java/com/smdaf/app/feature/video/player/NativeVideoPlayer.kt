@@ -1,41 +1,21 @@
 package com.smdaf.app.feature.video.player
 
 import android.content.pm.ActivityInfo
-import android.view.LayoutInflater
 import androidx.activity.compose.LocalActivity
-import androidx.annotation.OptIn
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -50,8 +30,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
@@ -60,29 +38,35 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.ui.AspectRatioFrameLayout
-import androidx.media3.ui.PlayerView
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.smdaf.app.core.playback.R
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.domain.PlayerEngineType
+import com.smdaf.app.domain.VideoCodecPreference
+import com.smdaf.app.feature.video.player.engine.PlaybackEngine
+import com.smdaf.app.feature.video.player.engine.media3.Media3PlaybackEngine
+import com.smdaf.app.feature.video.player.engine.mpv.MpvPlaybackEngine
+import com.smdaf.app.feature.video.player.engine.playOnSourceLoad
+import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
+import com.smdaf.app.feature.video.player.ui.PlayerControls
+import com.smdaf.app.feature.video.player.ui.PlayerCoverOverlay
+import com.smdaf.app.feature.video.player.ui.PlayerErrorOverlay
+import com.smdaf.app.feature.video.player.ui.PlayerSettingsCallbacks
+import com.smdaf.app.feature.video.player.ui.PlayerSettingsSheet
+import com.smdaf.app.feature.video.player.ui.PlayerSettingsSidebar
 import com.smdaf.app.ui.applyPlaybackRefreshRate
 import com.smdaf.app.ui.applyPreferredHighRefreshRate
 import com.smdaf.app.ui.biliFitThumbnailUrl
 import com.smdaf.app.ui.components.LocalIsTopRoute
 import com.smdaf.app.ui.computeHighResThumbnailSizePx
-import com.smdaf.app.ui.designsystem.SmdafIcons
 import kotlin.math.roundToInt
 
-@OptIn(UnstableApi::class)
 @Composable
 fun NativeVideoPlayer(
     source: PlaybackSource?,
@@ -115,6 +99,8 @@ fun NativeVideoPlayer(
     backgroundPlayback: Boolean = false,
     playerVolume: Float = 1f,
     volumeEqualizerEnabled: Boolean = false,
+    videoCodecPreference: VideoCodecPreference = VideoCodecPreference.AUTO,
+    playerEngine: PlayerEngineType = PlayerEngineType.MEDIA3,
     playStartSignal: Int = 0,
     playerSettingsVisible: Boolean = false,
     onPlayerSettingsVisibleChange: (Boolean) -> Unit = {},
@@ -133,14 +119,23 @@ fun NativeVideoPlayer(
     val context = LocalContext.current.applicationContext
     val isTopRoute = LocalIsTopRoute.current
 
-    // 生产路径优先复用顶层 ActivePlaybackHost 中的单一 ExoPlayer，消除进播放页首帧构造耗时并支撑 MiniPlayer 不断播
-    val ownedSession = if (activePlayback == null) {
-        remember(context, playbackRuntime) { PlaybackSession(context, playbackRuntime) }
+    // 生产路径优先复用顶层 ActivePlaybackHost 中的当前活跃内核实例，消除进播放页首帧构造耗时并支撑 MiniPlayer 不断播
+    val ownedEngine: PlaybackEngine? = if (activePlayback == null) {
+        remember(context, playbackRuntime, playerEngine) {
+            when (playerEngine) {
+                PlayerEngineType.MEDIA3 -> Media3PlaybackEngine(context, playbackRuntime)
+                PlayerEngineType.LIBMPV -> MpvPlaybackEngine(context, playbackRuntime)
+            }
+        }
     } else {
         null
     }
-    val session = activePlayback?.obtainSession() ?: checkNotNull(ownedSession)
-    val player = session.player
+    // 订阅 engineVersion 以便在设置页热切换内核时自动重新绑定新引擎
+    val activeEngineVersion = activePlayback?.engineVersion ?: 0
+    val engine: PlaybackEngine = remember(activePlayback, activeEngineVersion, ownedEngine) {
+        activePlayback?.obtainEngine() ?: checkNotNull(ownedEngine)
+    }
+    val engineState by engine.state.collectAsStateWithLifecycle()
 
     val hasStartedThis = activePlayback != null &&
         videoBvid.isNotBlank() &&
@@ -157,22 +152,22 @@ fun NativeVideoPlayer(
         }
     }
 
-    if (ownedSession != null) {
+    if (ownedEngine != null) {
         val latestOnEnded by rememberUpdatedState(onPlaybackEnded)
-        DisposableEffect(ownedSession, isTopRoute) {
-            if (isTopRoute) ownedSession.onPlaybackEnded = { latestOnEnded?.invoke() }
-            onDispose { ownedSession.onPlaybackEnded = null }
+        DisposableEffect(ownedEngine, isTopRoute) {
+            if (isTopRoute) ownedEngine.callbacks.onPlaybackEnded = { latestOnEnded?.invoke() }
+            onDispose { ownedEngine.callbacks.onPlaybackEnded = null }
         }
         val lifecycle = LocalLifecycleOwner.current.lifecycle
-        DisposableEffect(ownedSession) { onDispose(ownedSession::release) }
-        LaunchedEffect(ownedSession, isTopRoute) {
-            if (!isTopRoute) ownedSession.pauseForCover()
+        DisposableEffect(ownedEngine) { onDispose(ownedEngine::release) }
+        LaunchedEffect(ownedEngine, isTopRoute) {
+            if (!isTopRoute) ownedEngine.pauseForCover()
         }
-        DisposableEffect(ownedSession, lifecycle) {
+        DisposableEffect(ownedEngine, lifecycle) {
             val observer = LifecycleEventObserver { _, event ->
                 when (event) {
-                    Lifecycle.Event.ON_STOP -> ownedSession.background()
-                    Lifecycle.Event.ON_START -> ownedSession.foreground()
+                    Lifecycle.Event.ON_STOP -> ownedEngine.background()
+                    Lifecycle.Event.ON_START -> ownedEngine.foreground()
                     else -> Unit
                 }
             }
@@ -182,31 +177,39 @@ fun NativeVideoPlayer(
     }
 
     val canControlSession = isTopRoute && !blockedByMiniPlayer && !deferPlaybackTakeover
-    LaunchedEffect(session, singleLoop, listLoop, canControlSession) {
+    LaunchedEffect(engine, singleLoop, listLoop, canControlSession) {
         if (canControlSession && activePlayback == null) {
-            session.setLoopMode(singleLoop = singleLoop, listLoop = listLoop)
+            engine.setLoopMode(singleLoop = singleLoop, listLoop = listLoop)
         }
     }
-    LaunchedEffect(session, playerVolume, volumeEqualizerEnabled, defaultPlaybackSpeed, canControlSession) {
+    LaunchedEffect(
+        engine,
+        playerVolume,
+        volumeEqualizerEnabled,
+        defaultPlaybackSpeed,
+        videoCodecPreference,
+        canControlSession,
+    ) {
         if (canControlSession && activePlayback == null) {
-            session.setPlayerVolume(playerVolume)
-            session.setVolumeEqualizerEnabled(volumeEqualizerEnabled)
-            session.setDefaultPlaybackSpeed(defaultPlaybackSpeed, applyImmediately = true)
+            engine.setPlayerVolume(playerVolume)
+            engine.setVolumeEqualizerEnabled(volumeEqualizerEnabled)
+            engine.setDefaultPlaybackSpeed(defaultPlaybackSpeed, applyImmediately = true)
+            engine.setVideoCodecPreference(videoCodecPreference)
         }
     }
-    LaunchedEffect(session, backgroundPlayback, canControlSession) {
+    LaunchedEffect(engine, backgroundPlayback, canControlSession) {
         if (!canControlSession) return@LaunchedEffect
         if (activePlayback != null) {
             activePlayback.setBackgroundPlayback(backgroundPlayback)
         } else {
-            session.allowBackgroundPlayback = backgroundPlayback
+            engine.allowBackgroundPlayback = backgroundPlayback
         }
     }
-    DisposableEffect(session, onRetry, canControlSession) {
-        if (canControlSession) session.onExpiredUrlRefresh = onRetry
+    DisposableEffect(engine, onRetry, canControlSession) {
+        if (canControlSession) engine.callbacks.onExpiredUrlRefresh = onRetry
         onDispose {
-            if (canControlSession && session.onExpiredUrlRefresh === onRetry) {
-                session.onExpiredUrlRefresh = null
+            if (canControlSession && engine.callbacks.onExpiredUrlRefresh === onRetry) {
+                engine.callbacks.onExpiredUrlRefresh = null
             }
         }
     }
@@ -217,10 +220,10 @@ fun NativeVideoPlayer(
             }
         }
     }
-    var loadedLocalVideo by remember(session) { mutableStateOf<Any?>(null) }
-    var localRevision by remember(session) { mutableStateOf<Int?>(null) }
+    var loadedLocalVideo by remember(engine) { mutableStateOf<Any?>(null) }
+    var localRevision by remember(engine) { mutableStateOf<Int?>(null) }
     LaunchedEffect(
-        session,
+        engine,
         activePlayback,
         videoBvid,
         videoCid,
@@ -246,39 +249,33 @@ fun NativeVideoPlayer(
                 )
             } else {
                 val sameVideo = loadedLocalVideo == resetPositionKey
-                if (sameVideo && localRevision == revision && session.currentSource == source && session.failure == null) {
-                    if (effectiveAutoPlay && !session.hasStartedPlayback) {
-                        player.play()
+                if (sameVideo && localRevision == revision && engine.currentSource == source && engine.state.value.failure == null) {
+                    if (effectiveAutoPlay && !engine.state.value.hasStartedPlayback) {
+                        engine.play()
                     }
                     return@LaunchedEffect
                 }
-                if (!sameVideo && loadedLocalVideo != null) session.stopAndReset()
+                if (!sameVideo && loadedLocalVideo != null) engine.stopAndReset()
                 loadedLocalVideo = resetPositionKey
                 localRevision = revision
-                session.open(
+                val startPos = if (sameVideo) engine.refreshPositionSnapshot().positionMs else 0L
+                engine.open(
                     source = source,
-                    startPositionMs = if (sameVideo) player.currentPosition else 0L,
-                    autoPlay = playOnSourceLoad(sameVideo, player.playWhenReady, effectiveAutoPlay),
+                    startPositionMs = startPos,
+                    autoPlay = playOnSourceLoad(sameVideo, engine.state.value.playWhenReady, effectiveAutoPlay),
                 )
             }
         }
     }
 
-    val resizeMode = when (aspectMode) {
-        PlayerAspectMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-        PlayerAspectMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-        PlayerAspectMode.RATIO_16_9,
-        PlayerAspectMode.RATIO_4_3,
-        PlayerAspectMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
-    }
     val effectiveSource = source ?: activePlayback?.currentSourceFor(videoBvid)
     val ownsSource = activePlayback?.ownsSource(videoBvid) ?: (loadedLocalVideo == resetPositionKey)
     val displayPlayer = playRequested && ownsSource && ownsDisplay && !blockedByMiniPlayer && surfaceReady
 
     // 仅在 SurfaceView 实际播放 HDR / 杜比视界流时动态开启窗口 HDR 色彩模式，SDR 内容保持默认避免压暗界面
     val activity = LocalActivity.current
-    val activeDynamicRange = session.activeVideoDynamicRange
-    val activeFrameRate = session.activeVideoFrameRate
+    val activeDynamicRange = engineState.activeVideoDynamicRange
+    val activeFrameRate = engineState.activeVideoFrameRate
     DisposableEffect(activity, displayPlayer, useTextureSurface, activeDynamicRange) {
         val window = activity?.window
         if (window != null && displayPlayer && !useTextureSurface && activeDynamicRange != VideoDynamicRange.SDR) {
@@ -309,15 +306,15 @@ fun NativeVideoPlayer(
             activity?.applyPreferredHighRefreshRate()
         }
     }
-    val hasError = (ownsSource && session.failure != null) || (effectiveSource == null && !isLoading && !fallbackMessage.isNullOrBlank())
+    val hasError = (ownsSource && engineState.failure != null) || (effectiveSource == null && !isLoading && !fallbackMessage.isNullOrBlank())
     val startPlayback: () -> Unit = {
         if (blockedByMiniPlayer) {
             onRequestManualTakeover()
         }
         playRequested = true
         if (activePlayback?.ownsSource(videoBvid) ?: ownsSource) {
-            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0)
-            player.play()
+            if (engine.state.value.isEnded) engine.seekTo(0L)
+            engine.play()
         }
     }
     val latestStartPlayback by rememberUpdatedState(startPlayback)
@@ -358,44 +355,26 @@ fun NativeVideoPlayer(
                 }
 
                 if (exitFrame != null) {
-                    val contentScale = when (resizeMode) {
-                        AspectRatioFrameLayout.RESIZE_MODE_ZOOM -> ContentScale.Crop
-                        AspectRatioFrameLayout.RESIZE_MODE_FILL -> ContentScale.FillBounds
-                        else -> ContentScale.Fit
+                    val contentScale = when (aspectMode) {
+                        PlayerAspectMode.FILL -> ContentScale.Crop
+                        PlayerAspectMode.RATIO_16_9,
+                        PlayerAspectMode.RATIO_4_3,
+                        PlayerAspectMode.STRETCH -> ContentScale.FillBounds
+                        PlayerAspectMode.FIT -> ContentScale.Fit
                     }
                     Image(exitFrame, null, modifier = playerFrameModifier, contentScale = contentScale)
                 } else if (activePlayback != null) {
                     activePlayback.RenderPlayerSurface(
                         modifier = playerFrameModifier,
-                        resizeMode = resizeMode,
+                        aspectMode = aspectMode,
                         useTextureView = useTextureSurface,
                     )
                 } else {
-                    val layoutId = if (useTextureSurface) {
-                        R.layout.view_exo_texture_player
-                    } else {
-                        R.layout.view_exo_surface_player
-                    }
-                    key(layoutId) {
-                        AndroidView(
-                            factory = { ctx ->
-                                val inflated = LayoutInflater.from(ctx)
-                                    .inflate(layoutId, null, false) as PlayerView
-                                inflated.apply {
-                                    useController = false
-                                    artworkDisplayMode = PlayerView.ARTWORK_DISPLAY_MODE_OFF
-                                    setKeepContentOnPlayerReset(false)
-                                    this.resizeMode = resizeMode
-                                    this.player = player
-                                }
-                            },
-                            update = { view ->
-                                if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
-                            },
-                            onRelease = { it.player = null },
-                            modifier = playerFrameModifier,
-                        )
-                    }
+                    engine.RenderSurface(
+                        modifier = playerFrameModifier,
+                        aspectMode = aspectMode,
+                        useTextureView = useTextureSurface,
+                    )
                 }
             }
         }
@@ -446,10 +425,10 @@ fun NativeVideoPlayer(
         }
         val showVideoControls = shouldShowPlayerControls(
             displayPlayer = displayPlayer,
-            hasRenderedFirstFrame = session.hasRenderedFirstFrame,
+            hasRenderedFirstFrame = engineState.hasRenderedFirstFrame,
             hasSource = effectiveSource != null,
-            isTransitioningMediaItem = session.isTransitioningMediaItem,
-            playWhenReady = player.playWhenReady,
+            isTransitioningMediaItem = engineState.isTransitioningMediaItem,
+            playWhenReady = engineState.playWhenReady,
         )
         val fallbackQualityLabel = when (effectiveSource) {
             is PlaybackSource.Dash -> "自动"
@@ -460,7 +439,7 @@ fun NativeVideoPlayer(
         if (interactive && revealReady) {
             when {
                 hasError -> PlayerErrorOverlay(
-                    message = if (effectiveSource == null) fallbackMessage else session.failure,
+                    message = if (effectiveSource == null) fallbackMessage else engineState.failure,
                     onBack = onBack,
                     onRetry = onRetry,
                     fullscreen = fullscreen,
@@ -468,17 +447,27 @@ fun NativeVideoPlayer(
                     modifier = Modifier.fillMaxSize().then(safeControls),
                 )
                 showVideoControls -> PlayerControls(
-                    player = player,
+                    sessionKey = engine,
+                    engineState = engineState,
                     fullscreen = fullscreen,
                     fullscreenPortrait = fullscreenPortrait,
-                    onToggleFullscreen = {
-                        val size = player.videoSize
-                        onToggleFullscreen(size.height > size.width * size.pixelWidthHeightRatio)
-                    },
+                    onToggleFullscreen = { onToggleFullscreen(engineState.isPortraitVideo) },
                     failed = false,
                     onBack = onBack,
-                    onSetSpeed = session::selectPlaybackSpeed,
-                    onSpeedBoostChange = session::setLongPressBoost,
+                    onTogglePlayback = {
+                        if (engine.state.value.isEnded) {
+                            engine.seekTo(0L)
+                            engine.play()
+                        } else if (engine.state.value.playWhenReady) {
+                            engine.pause()
+                        } else {
+                            engine.play()
+                        }
+                    },
+                    onSeek = engine::seekTo,
+                    onRefreshPosition = { engine.refreshPositionSnapshot() },
+                    onSetSpeed = engine::selectPlaybackSpeed,
+                    onSpeedBoostChange = engine::setLongPressBoost,
                     minimizeOnBack = minimizeOnBack,
                     panelVisible = playerSettingsVisible || externalPanelVisible,
                     modifier = Modifier.fillMaxSize().then(safeControls),
@@ -515,14 +504,15 @@ fun NativeVideoPlayer(
             PlayerSettingsSidebar(
                 visible = playerSettingsVisible,
                 aspectMode = aspectMode,
-                qualities = session.qualities,
-                preferredQuality = session.preferredQuality,
-                activeQualityLabel = session.currentQualityLabel,
+                qualities = engineState.qualities,
+                preferredQuality = engineState.preferredQuality,
+                activeQualityLabel = engineState.currentQualityLabel,
+                activeVideoFrameRate = engineState.activeVideoFrameRate,
                 fallbackQualityLabel = fallbackQualityLabel,
                 singleLoop = singleLoop,
                 listLoop = listLoop,
                 backgroundPlayback = backgroundPlayback,
-                onSelectQuality = session::selectQuality,
+                onSelectQuality = engine::selectQuality,
                 callbacks = playerSettingsCallbacks,
                 onDismiss = { onPlayerSettingsVisibleChange(false) },
             )
@@ -533,11 +523,12 @@ fun NativeVideoPlayer(
             val isPortraitFullscreen = fullscreen && fullscreenPortrait
             PlayerSettingsSheet(
                 aspectMode = aspectMode,
-                qualities = session.qualities,
-                preferredQuality = session.preferredQuality,
-                activeQualityLabel = session.currentQualityLabel,
+                qualities = engineState.qualities,
+                preferredQuality = engineState.preferredQuality,
+                activeQualityLabel = engineState.currentQualityLabel,
+                activeVideoFrameRate = engineState.activeVideoFrameRate,
                 fallbackQualityLabel = fallbackQualityLabel,
-                playbackSpeed = session.playbackSpeed,
+                playbackSpeed = engineState.playbackSpeed,
                 showAspectMode = fullscreen,
                 showSpeed = !fullscreen,
                 darkSurface = isPortraitFullscreen,
@@ -545,8 +536,8 @@ fun NativeVideoPlayer(
                 singleLoop = singleLoop,
                 listLoop = listLoop,
                 backgroundPlayback = backgroundPlayback,
-                onSelectQuality = session::selectQuality,
-                onSelectSpeed = session::selectPlaybackSpeed,
+                onSelectQuality = engine::selectQuality,
+                onSelectSpeed = engine::selectPlaybackSpeed,
                 callbacks = playerSettingsCallbacks,
                 onDismiss = { onPlayerSettingsVisibleChange(false) },
                 anchorTopPx = if (isPortraitFullscreen) null else settingsAnchorTopPx,
@@ -556,166 +547,3 @@ fun NativeVideoPlayer(
     }
 }
 
-/** 播前稳态封面覆盖层：单击除进度条/收起键外的任意区域直接起播。 */
-@Composable
-private fun PlayerCoverOverlay(
-    showPlayIcon: Boolean,
-    fullscreen: Boolean,
-    minimizeOnBack: Boolean,
-    onBack: () -> Unit,
-    onPlay: () -> Unit,
-    onOpenPlaybackQueue: () -> Unit,
-    onOpenPlayerSettings: () -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    Box(
-        modifier = modifier.clickable(
-            interactionSource = remember { MutableInteractionSource() },
-            indication = null,
-            onClick = onPlay,
-        ),
-    ) {
-        val topActionButtonSize = if (fullscreen) 46.dp else 44.dp
-        val topActionIconSize = if (fullscreen) 24.dp else 22.dp
-        val topActionGap = if (fullscreen) 8.dp else 6.dp
-        Row(
-            modifier = Modifier
-                .align(Alignment.TopCenter)
-                .fillMaxWidth()
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0.0f to Color.Black.copy(alpha = 0.45f),
-                            0.65f to Color.Black.copy(alpha = 0.12f),
-                            1.0f to Color.Transparent,
-                        ),
-                    ),
-                )
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = {},
-                )
-                .padding(start = 4.dp, end = if (fullscreen) 10.dp else 8.dp, top = 0.dp, bottom = 2.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            PlayerBackButton(
-                onBack = onBack,
-                minimize = !fullscreen && minimizeOnBack,
-                fullscreen = fullscreen,
-            )
-            Spacer(Modifier.weight(1f))
-            IconButton(
-                onClick = onOpenPlaybackQueue,
-                modifier = Modifier.size(topActionButtonSize),
-            ) {
-                Icon(
-                    imageVector = SmdafIcons.ListVideo,
-                    contentDescription = "播放队列",
-                    tint = Color.White,
-                    modifier = Modifier.size(topActionIconSize),
-                )
-            }
-            Spacer(Modifier.width(topActionGap))
-            IconButton(
-                onClick = onOpenPlayerSettings,
-                modifier = Modifier.size(topActionButtonSize),
-            ) {
-                Icon(
-                    imageVector = SmdafIcons.Settings,
-                    contentDescription = "播放器设置",
-                    tint = Color.White,
-                    modifier = Modifier.size(topActionIconSize),
-                )
-            }
-        }
-
-        AnimatedVisibility(
-            visible = showPlayIcon,
-            enter = fadeIn(tween(140)),
-            exit = fadeOut(tween(140)),
-            modifier = Modifier.align(Alignment.Center),
-        ) {
-            Box(
-                modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.56f)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = SmdafIcons.Play,
-                    contentDescription = "播放视频",
-                    tint = Color.White,
-                    modifier = Modifier.size(32.dp),
-                )
-            }
-        }
-
-        if (!fullscreen) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(22.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.Transparent,
-                                0.40f to Color.Transparent,
-                                1.0f to Color.Black.copy(alpha = 0.44f),
-                            ),
-                        ),
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    )
-                    .padding(horizontal = 16.dp, vertical = 7.dp),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.5.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.28f)),
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PlayerErrorOverlay(
-    message: String?,
-    onBack: () -> Unit,
-    onRetry: (() -> Unit)?,
-    fullscreen: Boolean,
-    minimizeOnBack: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    Box(modifier = modifier) {
-        PlayerBackButton(
-            onBack = onBack,
-            minimize = !fullscreen && minimizeOnBack,
-            fullscreen = fullscreen,
-            modifier = Modifier.align(Alignment.TopStart).padding(4.dp),
-        )
-        Column(
-            modifier = Modifier
-                .align(Alignment.Center)
-                .background(Color.Black.copy(alpha = 0.72f))
-                .padding(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-        ) {
-            message?.let { text ->
-                Text(text, color = Color.White, style = MaterialTheme.typography.bodySmall)
-            }
-            onRetry?.let { retry ->
-                TextButton(onClick = retry) { Text("重试播放", color = Color.White) }
-            }
-        }
-    }
-}

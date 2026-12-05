@@ -1,4 +1,4 @@
-package com.smdaf.app.feature.video.player
+package com.smdaf.app.feature.video.player.host
 
 import com.smdaf.app.data.local.PlaybackProgressEntity
 import kotlinx.coroutines.CoroutineScope

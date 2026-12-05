@@ -1,4 +1,4 @@
-package com.smdaf.app.feature.video.player
+package com.smdaf.app.feature.video.player.ui
 
 import android.content.pm.ActivityInfo
 import android.os.Build

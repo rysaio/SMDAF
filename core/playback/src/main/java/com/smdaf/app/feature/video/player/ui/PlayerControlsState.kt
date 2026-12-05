@@ -1,4 +1,4 @@
-package com.smdaf.app.feature.video.player
+package com.smdaf.app.feature.video.player.ui
 
 import kotlin.math.abs
 import kotlin.math.roundToInt

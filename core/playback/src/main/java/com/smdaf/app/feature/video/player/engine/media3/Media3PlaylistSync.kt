@@ -1,0 +1,217 @@
+package com.smdaf.app.feature.video.player.engine.media3
+
+import androidx.annotation.OptIn
+import androidx.core.net.toUri
+import androidx.media3.common.C
+import androidx.media3.common.ColorInfo
+import androidx.media3.common.Format
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.MimeTypes
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.HttpDataSource
+import androidx.media3.ui.AspectRatioFrameLayout
+import com.smdaf.app.data.bilibili.VideoDynamicRange
+import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
+import com.smdaf.app.feature.video.player.stream.VideoTrackCandidate
+import com.smdaf.app.feature.video.player.stream.parseTrackFormatMeta
+
+internal const val CANONICAL_VIDEO_URI_PREFIX = "smdaf://video/"
+
+internal fun isSameMediaItemSeek(
+    currentMediaId: String,
+    nextMediaId: String,
+    reason: Int,
+): Boolean = nextMediaId.isNotBlank() &&
+    nextMediaId == currentMediaId &&
+    reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK
+
+/** 将单集循环/列表循环开关映射为 Media3 原生 `Player.RepeatMode`：列表循环对应 `REPEAT_MODE_ALL`。 */
+internal fun resolvePlayerRepeatMode(singleLoop: Boolean, listLoop: Boolean): Int = when {
+    singleLoop -> Player.REPEAT_MODE_ONE
+    listLoop -> Player.REPEAT_MODE_ALL
+    else -> Player.REPEAT_MODE_OFF
+}
+
+@OptIn(UnstableApi::class)
+internal fun PlayerAspectMode.toMedia3ResizeMode(): Int = when (this) {
+    PlayerAspectMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+    PlayerAspectMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+    PlayerAspectMode.RATIO_16_9,
+    PlayerAspectMode.RATIO_4_3,
+    PlayerAspectMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
+}
+
+/** 在不中断当前正在播放条目的前提下，计算将 Media3 原生播放列表同步至目标队列所需的最小前后缀增删操作。 */
+internal data class QueuePlaylistSyncPlan(
+    val removePrefixCount: Int,
+    val insertPrefixIndices: IntRange,
+    val anchorIndexAfterPrefix: Int,
+    val removeSuffixStart: Int,
+    val removeSuffixEndExclusive: Int,
+    val insertSuffixIndices: IntRange,
+) {
+    val hasStructuralChanges: Boolean
+        get() = removePrefixCount > 0 ||
+            !insertPrefixIndices.isEmpty() ||
+            removeSuffixEndExclusive > removeSuffixStart ||
+            !insertSuffixIndices.isEmpty()
+}
+
+internal fun planQueuePlaylistSync(
+    existingBvids: List<String>,
+    currentIndex: Int,
+    desiredBvids: List<String>,
+): QueuePlaylistSyncPlan? {
+    if (currentIndex !in existingBvids.indices || desiredBvids.isEmpty()) return null
+    val currentBvid = existingBvids[currentIndex]
+    if (currentBvid.isBlank()) return null
+    val targetIndex = desiredBvids.indexOf(currentBvid)
+    if (targetIndex < 0) return null
+
+    val existingPrefix = existingBvids.subList(0, currentIndex)
+    val desiredPrefix = desiredBvids.subList(0, targetIndex)
+    val prefixMatches = existingPrefix == desiredPrefix
+    val removePrefixCount = if (prefixMatches) 0 else currentIndex
+    val insertPrefixIndices = if (prefixMatches) IntRange.EMPTY else 0 until targetIndex
+    val anchorAfterPrefix = if (prefixMatches) currentIndex else targetIndex
+
+    val existingSuffix = existingBvids.subList(currentIndex + 1, existingBvids.size)
+    val desiredSuffix = desiredBvids.subList(targetIndex + 1, desiredBvids.size)
+    val suffixMatches = existingSuffix == desiredSuffix
+    val countAfterPrefix = anchorAfterPrefix + 1 + existingSuffix.size
+    val removeSuffixStart = anchorAfterPrefix + 1
+    val removeSuffixEndExclusive = if (suffixMatches) removeSuffixStart else countAfterPrefix
+    val insertSuffixIndices = if (suffixMatches) IntRange.EMPTY else (targetIndex + 1) until desiredBvids.size
+
+    return QueuePlaylistSyncPlan(
+        removePrefixCount = removePrefixCount,
+        insertPrefixIndices = insertPrefixIndices,
+        anchorIndexAfterPrefix = anchorAfterPrefix,
+        removeSuffixStart = removeSuffixStart,
+        removeSuffixEndExclusive = removeSuffixEndExclusive,
+        insertSuffixIndices = insertSuffixIndices,
+    )
+}
+
+internal fun EngineMediaMetadata.toMedia3Metadata(): MediaMetadata =
+    MediaMetadata.Builder()
+        .apply {
+            if (title.isNotBlank()) setTitle(title)
+            if (creatorName.isNotBlank()) setArtist(creatorName)
+            if (coverUrl.isNotBlank()) setArtworkUri(coverUrl.toUri())
+        }
+        .build()
+
+internal fun PlaylistItem.toMedia3Metadata(): MediaMetadata =
+    MediaMetadata.Builder()
+        .apply {
+            if (title.isNotBlank()) setTitle(title)
+            if (creatorName.isNotBlank()) setArtist(creatorName)
+            if (coverUrl.isNotBlank()) setArtworkUri(coverUrl.toUri())
+        }
+        .build()
+
+internal fun PlaylistItem.toQueueMediaItem(): MediaItem =
+    MediaItem.Builder()
+        .setMediaId(bvid)
+        .setUri("$CANONICAL_VIDEO_URI_PREFIX$bvid")
+        .setMediaMetadata(toMedia3Metadata())
+        .build()
+
+internal fun VideoDetail.toMedia3Metadata(): MediaMetadata =
+    MediaMetadata.Builder()
+        .apply {
+            if (title.isNotBlank()) setTitle(title)
+            if (creatorName.isNotBlank()) setArtist(creatorName)
+            if (coverUrl.isNotBlank()) setArtworkUri(coverUrl.toUri())
+        }
+        .build()
+
+internal fun mergeMediaMetadata(existing: MediaMetadata, incoming: MediaMetadata): MediaMetadata =
+    existing.buildUpon().apply {
+        if (existing.title.isNullOrBlank() && !incoming.title.isNullOrBlank()) setTitle(incoming.title)
+        if (existing.artist.isNullOrBlank() && !incoming.artist.isNullOrBlank()) setArtist(incoming.artist)
+        if (existing.artworkUri == null && incoming.artworkUri != null) setArtworkUri(incoming.artworkUri)
+    }.build()
+
+internal fun mergeMediaMetadataPreferIncoming(existing: MediaMetadata, incoming: MediaMetadata): MediaMetadata =
+    existing.buildUpon().apply {
+        if (!incoming.title.isNullOrBlank()) setTitle(incoming.title)
+        if (!incoming.artist.isNullOrBlank()) setArtist(incoming.artist)
+        if (incoming.artworkUri != null) setArtworkUri(incoming.artworkUri)
+    }.build()
+
+@OptIn(UnstableApi::class)
+internal fun resolveFormatDynamicRange(format: Format): VideoDynamicRange {
+    val parsed = parseTrackFormatMeta(format.id).dynamicRange
+    if (parsed != VideoDynamicRange.SDR) return parsed
+    if (format.sampleMimeType == MimeTypes.VIDEO_DOLBY_VISION) return VideoDynamicRange.DOLBY_VISION
+    val colorInfo: ColorInfo = format.colorInfo ?: return VideoDynamicRange.SDR
+    return when (colorInfo.colorTransfer) {
+        C.COLOR_TRANSFER_ST2084,
+        C.COLOR_TRANSFER_HLG,
+        -> VideoDynamicRange.HDR
+        else -> VideoDynamicRange.SDR
+    }
+}
+
+@OptIn(UnstableApi::class)
+internal fun Format.toVideoCandidate(): VideoTrackCandidate {
+    val meta = parseTrackFormatMeta(id)
+    val effectiveBitrate = when {
+        bitrate != Format.NO_VALUE && bitrate > 0 -> bitrate
+        averageBitrate != Format.NO_VALUE && averageBitrate > 0 -> averageBitrate
+        peakBitrate != Format.NO_VALUE && peakBitrate > 0 -> peakBitrate
+        else -> 0
+    }
+    val fps = if (frameRate != Format.NO_VALUE.toFloat() && frameRate > 0f) frameRate else 0f
+    val fallbackLabel = label ?: height.takeIf { it > 0 }?.let { "${it}P" } ?: "自动"
+    return VideoTrackCandidate(
+        label = fallbackLabel,
+        qualityId = meta.qualityId,
+        mimeType = sampleMimeType,
+        bitrate = effectiveBitrate,
+        width = width.coerceAtLeast(0),
+        height = height.coerceAtLeast(0),
+        frameRate = fps,
+        dynamicRange = resolveFormatDynamicRange(this),
+    )
+}
+
+internal val PlaybackException.isExpiredMediaUrlError: Boolean
+    @OptIn(UnstableApi::class)
+    get() = generateSequence(cause) { it.cause }
+        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+        .firstOrNull()
+        ?.responseCode in setOf(403, 404, 410)
+
+internal val PlaybackException.isDecoderFailure: Boolean
+    get() = when (errorCode) {
+        PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FAILED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+        PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES -> true
+        else -> false
+    }
+
+@OptIn(UnstableApi::class)
+internal fun PlaybackException.playbackMessage(): String {
+    val status = generateSequence(cause) { it.cause }
+        .filterIsInstance<HttpDataSource.InvalidResponseCodeException>().firstOrNull()?.responseCode
+    return when {
+        status == 403 -> "媒体服务器拒绝访问（HTTP 403），请重试或切换网络"
+        status == 404 || status == 410 -> "播放地址已失效（HTTP $status），请重试获取新地址"
+        status == 429 -> "媒体请求过于频繁（HTTP 429），请稍后重试"
+        status != null -> "媒体服务器返回 HTTP $status，请稍后重试"
+        isDecoderFailure -> "当前设备无法解码此播放流"
+        errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED ||
+            errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT -> "媒体网络连接失败，请检查网络后重试"
+        else -> "播放失败（错误码 $errorCode），请重试"
+    }
+}

@@ -189,6 +189,7 @@ internal class PageViewModels(private val container: AppContainer) {
         secrets = container.secrets,
         readAccount = container.bilibiliApi::nav,
         clearSession = container::clearBilibiliSession,
+        deviceCodecReport = container.playbackRuntime.deviceCodecReport,
     )
 
     fun library(savedState: SavedStateHandle) = LibraryViewModel(

@@ -1,4 +1,4 @@
-package com.smdaf.app.feature.video.player
+package com.smdaf.app.feature.video.player.engine.media3
 
 import androidx.annotation.OptIn
 import androidx.media3.common.C

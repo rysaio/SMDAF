@@ -13,7 +13,7 @@
 | `:core:data` | API、仓库、Room、DataStore 与密钥存储 | `model`、平台与存储库 |
 | `:core:navigation` | 路由、返回栈与导航状态 | Navigation 3、kotlinx |
 | `:core:ui` | 共享 Compose 组件、主题、设计令牌与页面展示容器 | `model`、`data`、`navigation` |
-| `:core:playback` | Media3 播放器、视频表面、小窗与媒体会话服务 | `model`、`data`、`navigation`、`ui` |
+| `:core:playback` | 音视频流硬解选轨、Media3/libmpv 双内核、播控 UI、小窗与媒体会话服务（详见 `core/playback/CODEBASE_MAP.md`） | `model`、`data`、`navigation`、`ui` |
 | `:feature:home` | 关注流、UP 分类与全部订阅 | 共享模块 |
 | `:feature:author` | UP 主资料、视频、合集与动态 | 共享模块 |
 | `:feature:search` | 主动搜索与推荐实验室 | 共享模块 |

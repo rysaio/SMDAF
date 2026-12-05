@@ -5,8 +5,11 @@ import androidx.lifecycle.viewModelScope
 import com.smdaf.app.core.security.SecretVault
 import com.smdaf.app.core.settings.SettingsStore
 import com.smdaf.app.data.bilibili.NavData
+import com.smdaf.app.domain.DeviceCodecReport
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.SmdafSettings
+import com.smdaf.app.domain.VideoCodecPreference
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -16,6 +19,7 @@ import kotlinx.coroutines.launch
 
 data class SettingsUiState(
     val settings: SmdafSettings = SmdafSettings(),
+    val deviceCodecReport: DeviceCodecReport = DeviceCodecReport.Fallback,
     val hasAiKey: Boolean = false,
     val loggedIn: Boolean = false,
     val accountName: String = "",
@@ -40,6 +44,8 @@ internal interface SettingsGateway {
     suspend fun setPlayerPlaybackSpeed(speed: Float)
     suspend fun setPlayerVolume(volume: Float)
     suspend fun setVolumeEqualizerEnabled(enabled: Boolean)
+    suspend fun setVideoCodecPreference(preference: VideoCodecPreference)
+    suspend fun setPlayerEngine(engine: PlayerEngineType)
     suspend fun setPreferOfficialUposCdn(enabled: Boolean)
     suspend fun setEnableWebPlayinfoFallback(enabled: Boolean)
     fun putAiKey(apiKey: String?)
@@ -109,6 +115,14 @@ private class StoreSettingsGateway(
         store.setVolumeEqualizerEnabled(enabled)
     }
 
+    override suspend fun setVideoCodecPreference(preference: VideoCodecPreference) {
+        store.setVideoCodecPreference(preference)
+    }
+
+    override suspend fun setPlayerEngine(engine: PlayerEngineType) {
+        store.setPlayerEngine(engine)
+    }
+
     override suspend fun setPreferOfficialUposCdn(enabled: Boolean) {
         store.setPreferOfficialUposCdn(enabled)
     }
@@ -126,16 +140,21 @@ class SettingsViewModel internal constructor(
     private val gateway: SettingsGateway,
     private val readAccount: suspend () -> NavData,
     private val clearSession: () -> Unit,
+    deviceCodecReport: DeviceCodecReport = DeviceCodecReport.Fallback,
 ) : ViewModel() {
     constructor(
         settings: SettingsStore,
         secrets: SecretVault,
         readAccount: suspend () -> NavData,
         clearSession: () -> Unit,
-    ) : this(StoreSettingsGateway(settings, secrets), readAccount, clearSession)
+        deviceCodecReport: DeviceCodecReport = DeviceCodecReport.Fallback,
+    ) : this(StoreSettingsGateway(settings, secrets), readAccount, clearSession, deviceCodecReport)
 
     private val mutableState = MutableStateFlow(
-        SettingsUiState(hasAiKey = gateway.hasAiKey),
+        SettingsUiState(
+            deviceCodecReport = deviceCodecReport,
+            hasAiKey = gateway.hasAiKey,
+        ),
     )
     val state: StateFlow<SettingsUiState> = mutableState.asStateFlow()
 
@@ -230,6 +249,18 @@ class SettingsViewModel internal constructor(
     fun setVolumeEqualizerEnabled(enabled: Boolean) {
         updateSetting("音量均衡设置保存失败") {
             gateway.setVolumeEqualizerEnabled(enabled)
+        }
+    }
+
+    fun setVideoCodecPreference(preference: VideoCodecPreference) {
+        updateSetting("视频编码偏好保存失败") {
+            gateway.setVideoCodecPreference(preference)
+        }
+    }
+
+    fun setPlayerEngine(engine: PlayerEngineType) {
+        updateSetting("播放内核设置保存失败") {
+            gateway.setPlayerEngine(engine)
         }
     }
 

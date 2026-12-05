@@ -7,6 +7,41 @@ import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.AudioProcessor.StreamMetadata
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
+import com.smdaf.app.domain.VideoCodecPreference
+import com.smdaf.app.feature.video.player.engine.media3.MediaHttpOpenResult
+import com.smdaf.app.feature.video.player.engine.media3.MediaHttpRequestSpec
+import com.smdaf.app.feature.video.player.engine.media3.OkHttpMediaStream
+import com.smdaf.app.feature.video.player.engine.media3.VolumeEqualizerAudioProcessor
+import com.smdaf.app.feature.video.player.engine.media3.canonicalMediaCacheKey
+import com.smdaf.app.feature.video.player.engine.media3.isSameMediaItemSeek
+import com.smdaf.app.feature.video.player.engine.media3.planQueuePlaylistSync
+import com.smdaf.app.feature.video.player.engine.media3.resolvePlayerRepeatMode
+import com.smdaf.app.feature.video.player.engine.resolveLongPressPlaybackSpeed
+import com.smdaf.app.feature.video.player.engine.shouldSelfHealRenderedFirstFrame
+import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
+import com.smdaf.app.feature.video.player.stream.CdnRoutes
+import com.smdaf.app.feature.video.player.stream.StreamMimeTypes
+import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
+import com.smdaf.app.feature.video.player.stream.encodeTrackFormatId
+import com.smdaf.app.feature.video.player.stream.filterPlayableVideoTracks
+import com.smdaf.app.feature.video.player.stream.parseTrackFormatMeta
+import com.smdaf.app.feature.video.player.stream.preferredVideoMimeTypes
+import com.smdaf.app.feature.video.player.stream.rankVideoCandidates
+import com.smdaf.app.feature.video.player.stream.selectAutoVideoCandidate
+import com.smdaf.app.feature.video.player.stream.toVideoCandidate
+import com.smdaf.app.feature.video.player.stream.videoMimeType
+import com.smdaf.app.feature.video.player.ui.DragAxis
+import com.smdaf.app.feature.video.player.ui.LONG_PRESS_SPEED_TIMEOUT_MS
+import com.smdaf.app.feature.video.player.ui.PlayerControlsState
+import com.smdaf.app.feature.video.player.ui.formatQualityDisplayLabel
+import com.smdaf.app.feature.video.player.ui.SeekPillAnchorSpec
+import com.smdaf.app.feature.video.player.ui.SeekPillVerticalAnchor
+import com.smdaf.app.feature.video.player.ui.computeSeekPillTopOffsetPx
+import com.smdaf.app.feature.video.player.ui.dragAxis
+import com.smdaf.app.feature.video.player.ui.dragPosition
+import com.smdaf.app.feature.video.player.ui.seekBarRelativeDragFraction
+import com.smdaf.app.feature.video.player.ui.seekBarTapPositionMs
+import com.smdaf.app.feature.video.player.ui.seekPillAnchorSpec
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -243,7 +278,7 @@ class PlayerLogicTest {
         assertFalse(
             shouldSelfHealRenderedFirstFrame(
                 hasRenderedFirstFrame = true,
-                playbackState = Player.STATE_READY,
+                isReady = true,
                 isPlaying = true,
                 videoWidth = 1920,
                 videoHeight = 1080,
@@ -253,7 +288,7 @@ class PlayerLogicTest {
         assertFalse(
             shouldSelfHealRenderedFirstFrame(
                 hasRenderedFirstFrame = false,
-                playbackState = Player.STATE_BUFFERING,
+                isReady = false,
                 isPlaying = false,
                 videoWidth = 1920,
                 videoHeight = 1080,
@@ -263,7 +298,7 @@ class PlayerLogicTest {
         assertFalse(
             shouldSelfHealRenderedFirstFrame(
                 hasRenderedFirstFrame = false,
-                playbackState = Player.STATE_READY,
+                isReady = true,
                 isPlaying = true,
                 videoWidth = 1920,
                 videoHeight = 1080,
@@ -273,7 +308,7 @@ class PlayerLogicTest {
         assertFalse(
             shouldSelfHealRenderedFirstFrame(
                 hasRenderedFirstFrame = false,
-                playbackState = Player.STATE_READY,
+                isReady = true,
                 isPlaying = true,
                 videoWidth = 0,
                 videoHeight = 0,
@@ -283,7 +318,7 @@ class PlayerLogicTest {
         assertTrue(
             shouldSelfHealRenderedFirstFrame(
                 hasRenderedFirstFrame = false,
-                playbackState = Player.STATE_READY,
+                isReady = true,
                 isPlaying = true,
                 videoWidth = 1920,
                 videoHeight = 1080,
@@ -566,26 +601,26 @@ class PlayerLogicTest {
         // 1. SDR 且无 AV1 硬解机型：过滤不支持的 HDR/杜比视界，菜单严格按 8K > 1080P60 > 1080P+ > 1080P 排序
         val sdrPlayable = filterPlayableVideoTracks(tracks, midRangeSdrPhone)
         assertTrue(sdrPlayable.none { it.dynamicRange != VideoDynamicRange.SDR })
-        val sdrRanked = rankVideoCandidates(sdrPlayable, midRangeSdrPhone, PlaybackTrack::toVideoCandidate)
+        val sdrRanked = rankVideoCandidates(sdrPlayable, midRangeSdrPhone, selector = PlaybackTrack::toVideoCandidate)
         assertEquals(listOf("8K", "1080P60", "1080P+", "1080P"), sdrRanked.map { it.qualityLabel }.distinct())
         // 1080P60 档位中，硬件 HEVC 胜过软解 AV1 与低效率 AVC
         val sdr1080p60 = sdrRanked.first { it.qualityLabel == "1080P60" }
         assertEquals(MimeTypes.VIDEO_H265, sdr1080p60.videoMimeType)
         // 1080p 屏幕自动模式跳过 8K，首选硬件 1080P60 HEVC
-        val sdrAuto = selectAutoVideoCandidate(sdrRanked, midRangeSdrPhone, PlaybackTrack::toVideoCandidate)
+        val sdrAuto = selectAutoVideoCandidate(sdrRanked, midRangeSdrPhone, selector = PlaybackTrack::toVideoCandidate)
         assertEquals("1080P60", sdrAuto?.qualityLabel)
         assertEquals(MimeTypes.VIDEO_H265, sdrAuto?.videoMimeType)
 
         // 2. 支持 AV1 硬解 + HDR + 杜比视界旗舰机型：保留杜比视界/HDR 且 AV1 凭更高编码效率胜出
         val flagshipPlayable = filterPlayableVideoTracks(tracks, flagshipHdrDvPhone)
-        val flagshipRanked = rankVideoCandidates(flagshipPlayable, flagshipHdrDvPhone, PlaybackTrack::toVideoCandidate)
+        val flagshipRanked = rankVideoCandidates(flagshipPlayable, flagshipHdrDvPhone, selector = PlaybackTrack::toVideoCandidate)
         assertEquals(
             listOf("8K", "杜比视界", "HDR", "1080P60", "1080P+", "1080P"),
             flagshipRanked.map { it.qualityLabel }.distinct(),
         )
         val flagship1080pPlus = flagshipRanked.first { it.qualityLabel == "1080P+" }
         assertEquals(MimeTypes.VIDEO_AV1, flagship1080pPlus.videoMimeType)
-        val flagshipAuto = selectAutoVideoCandidate(flagshipRanked, flagshipHdrDvPhone, PlaybackTrack::toVideoCandidate)
+        val flagshipAuto = selectAutoVideoCandidate(flagshipRanked, flagshipHdrDvPhone, selector = PlaybackTrack::toVideoCandidate)
         assertEquals("杜比视界", flagshipAuto?.qualityLabel)
 
         // 3. 同档位若 AV1 被严重压低码率（如 1.2M vs 4.5M HEVC），有效码率自动选择画质更好的 HEVC
@@ -593,11 +628,11 @@ class PlayerLogicTest {
             track(qn = 112, label = "1080P+", codec = "av01.0.08M.08", bw = 1_200_000, h = 1080, fps = 30f),
             track(qn = 112, label = "1080P+", codec = "hev1.1.6.L120.90", bw = 4_500_000, h = 1080, fps = 30f),
         )
-        val rankedStarved = rankVideoCandidates(starvedAv1, flagshipHdrDvPhone, PlaybackTrack::toVideoCandidate)
+        val rankedStarved = rankVideoCandidates(starvedAv1, flagshipHdrDvPhone, selector = PlaybackTrack::toVideoCandidate)
         assertEquals(MimeTypes.VIDEO_H265, rankedStarved.first().videoMimeType)
 
         // 4. 编码与解析 Format 元信息无损往返
-        val encodedId = encodeTrackFormatId(C.TRACK_TYPE_VIDEO, 2, tracks.first { it.qualityId == 126 })
+        val encodedId = encodeTrackFormatId(isVideo = true, index = 2, track = tracks.first { it.qualityId == 126 })
         val parsedMeta = parseTrackFormatMeta(encodedId)
         assertEquals(126, parsedMeta.qualityId)
         assertEquals(VideoDynamicRange.DOLBY_VISION, parsedMeta.dynamicRange)
@@ -608,8 +643,98 @@ class PlayerLogicTest {
             track(qn = 0, label = "2K60", codec = "vp09.00.50.08", bw = 16_000_000, w = 2560, h = 1440, fps = 60f),
             track(qn = 0, label = "4K60 HDR", codec = "av01.0.09M.10.0.110.09.16.09.0", bw = 35_000_000, w = 3840, h = 2160, fps = 60f, dr = VideoDynamicRange.HDR),
         )
-        val rankedExternal = rankVideoCandidates(externalTracks, flagshipHdrDvPhone, PlaybackTrack::toVideoCandidate)
+        val rankedExternal = rankVideoCandidates(externalTracks, flagshipHdrDvPhone, selector = PlaybackTrack::toVideoCandidate)
         assertEquals(listOf("4K60 HDR", "2K60", "1080P60"), rankedExternal.map { it.qualityLabel })
+    }
+
+    @Test
+    fun `codec preference respects explicit av1 hevc avc selection and auto-configures high-quality av1 on hardware devices`() {
+        val av1HwDevice = VideoDeviceCapabilities(
+            hardwareVideoMimeTypes = setOf(StreamMimeTypes.VIDEO_H264, StreamMimeTypes.VIDEO_H265, StreamMimeTypes.VIDEO_AV1),
+            supportedDisplayHdrTypes = emptySet(),
+            supportsHdr10HardwareDecode = false,
+            supportsDolbyVisionHardwareDecode = false,
+        )
+        val hevcOnlyHwDevice = VideoDeviceCapabilities(
+            hardwareVideoMimeTypes = setOf(StreamMimeTypes.VIDEO_H264, StreamMimeTypes.VIDEO_H265),
+            supportedDisplayHdrTypes = emptySet(),
+            supportsHdr10HardwareDecode = false,
+            supportsDolbyVisionHardwareDecode = false,
+        )
+        val avcOnlyHwDevice = VideoDeviceCapabilities(
+            hardwareVideoMimeTypes = setOf(StreamMimeTypes.VIDEO_H264),
+            supportedDisplayHdrTypes = emptySet(),
+            supportsHdr10HardwareDecode = false,
+            supportsDolbyVisionHardwareDecode = false,
+        )
+
+        // 设备硬解报告与智能推荐编码
+        assertEquals(VideoCodecPreference.AV1, av1HwDevice.recommendedAutoCodec())
+        assertEquals(VideoCodecPreference.HEVC, hevcOnlyHwDevice.recommendedAutoCodec())
+        assertEquals(VideoCodecPreference.AVC, avcOnlyHwDevice.recommendedAutoCodec())
+        assertEquals(VideoCodecPreference.AV1, av1HwDevice.toDeviceCodecReport().recommendedAutoCodec)
+        assertTrue(VideoDeviceCapabilities.isSoftwareDecoderName("c2.android.av1-dav1d.decoder"))
+        assertFalse(VideoDeviceCapabilities.isSoftwareDecoderName("c2.qti.av1.decoder"))
+
+        // B 站常见 1080P60 码率比（AV1 ~4.0M / HEVC ~4.9M / AVC ~5.8M）
+        val tracks = listOf(
+            track(qn = 116, label = "1080P60", codec = "avc1.640032", bw = 5_800_000, h = 1080, fps = 60f),
+            track(qn = 116, label = "1080P60", codec = "hev1.1.6.L123.90", bw = 4_900_000, h = 1080, fps = 60f),
+            track(qn = 116, label = "1080P60", codec = "av01.0.09M.08", bw = 4_000_000, h = 1080, fps = 60f),
+            // 4K 仅提供 HEVC（测试显式选择 AVC 时高画质轨不会丢失，同档位缺失平滑回退）
+            track(qn = 120, label = "4K", codec = "hev1.1.6.L150.90", bw = 12_000_000, w = 3840, h = 2160, fps = 30f),
+        )
+
+        // 1. AUTO 模式：AV1 硬解机自动选 AV1；HEVC 硬解机自动选 HEVC；AVC 硬解机自动选 AVC
+        val only1080p60 = tracks.filter { it.qualityId == 116 }
+        assertEquals(
+            StreamMimeTypes.VIDEO_AV1,
+            selectAutoVideoCandidate(
+                rankVideoCandidates(only1080p60, av1HwDevice, VideoCodecPreference.AUTO, selector = PlaybackTrack::toVideoCandidate),
+                av1HwDevice,
+                VideoCodecPreference.AUTO,
+                PlaybackTrack::toVideoCandidate,
+            )?.videoMimeType,
+        )
+        assertEquals(
+            StreamMimeTypes.VIDEO_H265,
+            selectAutoVideoCandidate(
+                rankVideoCandidates(only1080p60, hevcOnlyHwDevice, VideoCodecPreference.AUTO, selector = PlaybackTrack::toVideoCandidate),
+                hevcOnlyHwDevice,
+                VideoCodecPreference.AUTO,
+                PlaybackTrack::toVideoCandidate,
+            )?.videoMimeType,
+        )
+        assertEquals(
+            StreamMimeTypes.VIDEO_H264,
+            selectAutoVideoCandidate(
+                rankVideoCandidates(only1080p60, avcOnlyHwDevice, VideoCodecPreference.AUTO, selector = PlaybackTrack::toVideoCandidate),
+                avcOnlyHwDevice,
+                VideoCodecPreference.AUTO,
+                PlaybackTrack::toVideoCandidate,
+            )?.videoMimeType,
+        )
+
+        // 2. 显式偏好：即使在无 AV1 硬解机上强制选 AV1，同画质仍优先 AV1；选 AVC 时同档位优先 AVC，4K 仍保留并回退 HEVC
+        val forcedAv1 = rankVideoCandidates(only1080p60, hevcOnlyHwDevice, VideoCodecPreference.AV1, selector = PlaybackTrack::toVideoCandidate)
+        assertEquals(
+            StreamMimeTypes.VIDEO_AV1,
+            selectAutoVideoCandidate(forcedAv1, hevcOnlyHwDevice, VideoCodecPreference.AV1, PlaybackTrack::toVideoCandidate)?.videoMimeType,
+        )
+        val forcedAvc = rankVideoCandidates(tracks, av1HwDevice, VideoCodecPreference.AVC, selector = PlaybackTrack::toVideoCandidate)
+        assertEquals(listOf("4K", "1080P60"), forcedAvc.map { it.qualityLabel }.distinct())
+        assertEquals(StreamMimeTypes.VIDEO_H264, forcedAvc.first { it.qualityId == 116 }.videoMimeType)
+        assertEquals(StreamMimeTypes.VIDEO_H265, forcedAvc.first { it.qualityId == 120 }.videoMimeType)
+
+        // 3. MIME 首选数组排序与硬解/偏好一致
+        assertEquals(
+            listOf(StreamMimeTypes.VIDEO_AV1, StreamMimeTypes.VIDEO_H265, StreamMimeTypes.VIDEO_H264, StreamMimeTypes.VIDEO_VP9),
+            preferredVideoMimeTypes(av1HwDevice, VideoCodecPreference.AUTO).toList(),
+        )
+        assertEquals(
+            listOf(StreamMimeTypes.VIDEO_H264, StreamMimeTypes.VIDEO_AV1, StreamMimeTypes.VIDEO_H265, StreamMimeTypes.VIDEO_VP9),
+            preferredVideoMimeTypes(av1HwDevice, VideoCodecPreference.AVC).toList(),
+        )
     }
 
     @Test
@@ -649,6 +774,18 @@ class PlayerLogicTest {
         buf32.flip()
         processor.queueInput(buf32)
         assertEquals(samples * 4, processor.output.remaining())
+    }
+
+    @Test
+    fun `quality display label formats resolution and framerate without video codec`() {
+        assertEquals("1080P 60", formatQualityDisplayLabel("1080P60"))
+        assertEquals("1080P 60", formatQualityDisplayLabel("1080P60", frameRate = 60f))
+        assertEquals("720P 60", formatQualityDisplayLabel("720P60"))
+        assertEquals("4K 60 HDR", formatQualityDisplayLabel("4K60 HDR", frameRate = 60f))
+        assertEquals("4K 60", formatQualityDisplayLabel("4K", frameRate = 60f))
+        assertEquals("1080P", formatQualityDisplayLabel("1080P", frameRate = 30f))
+        assertEquals("1080P+", formatQualityDisplayLabel("1080P+", frameRate = 30f))
+        assertEquals("自动", formatQualityDisplayLabel("自动", frameRate = 60f))
     }
 
     private fun track(

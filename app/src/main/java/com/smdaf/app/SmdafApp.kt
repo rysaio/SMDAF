@@ -55,7 +55,7 @@ import com.smdaf.app.feature.settings.SettingsEntry
 import com.smdaf.app.feature.settings.SettingsViewModel
 import com.smdaf.app.feature.video.VideoEntry
 import com.smdaf.app.feature.video.VideoExit
-import com.smdaf.app.feature.video.player.FloatingMiniPlayerOverlay
+import com.smdaf.app.feature.video.player.ui.FloatingMiniPlayerOverlay
 import com.smdaf.app.feature.video.popWithVideoFrame
 import com.smdaf.app.feature.video.shouldKeepMiniPlayerOnExit
 import com.smdaf.app.feature.video.shouldReplaceVideoRouteOnQueueTransition

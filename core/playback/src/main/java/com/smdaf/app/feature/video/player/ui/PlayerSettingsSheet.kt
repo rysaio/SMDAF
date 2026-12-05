@@ -1,4 +1,4 @@
-package com.smdaf.app.feature.video.player
+package com.smdaf.app.feature.video.player.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -97,6 +97,7 @@ fun PlayerSettingsSheet(
     qualities: List<String>,
     preferredQuality: String?,
     activeQualityLabel: String?,
+    activeVideoFrameRate: Float = 0f,
     fallbackQualityLabel: String,
     playbackSpeed: Float,
     showAspectMode: Boolean = true,
@@ -125,6 +126,7 @@ fun PlayerSettingsSheet(
             qualities = qualities,
             preferredQuality = preferredQuality,
             activeQualityLabel = activeQualityLabel,
+            activeVideoFrameRate = activeVideoFrameRate,
             fallbackQualityLabel = fallbackQualityLabel,
             playbackSpeed = playbackSpeed,
             showAspectMode = showAspectMode,
@@ -203,6 +205,7 @@ internal fun PlayerSettingsSidebar(
     qualities: List<String>,
     preferredQuality: String?,
     activeQualityLabel: String?,
+    activeVideoFrameRate: Float = 0f,
     fallbackQualityLabel: String,
     singleLoop: Boolean,
     listLoop: Boolean,
@@ -224,6 +227,7 @@ internal fun PlayerSettingsSidebar(
             qualities = qualities,
             preferredQuality = preferredQuality,
             activeQualityLabel = activeQualityLabel,
+            activeVideoFrameRate = activeVideoFrameRate,
             fallbackQualityLabel = fallbackQualityLabel,
             playbackSpeed = 1f,
             showAspectMode = true,
@@ -247,6 +251,7 @@ private fun PlayerSettingsMenuContent(
     qualities: List<String>,
     preferredQuality: String?,
     activeQualityLabel: String?,
+    activeVideoFrameRate: Float = 0f,
     fallbackQualityLabel: String,
     playbackSpeed: Float,
     showAspectMode: Boolean,
@@ -275,11 +280,15 @@ private fun PlayerSettingsMenuContent(
     val dividerColor = if (darkSurface) YouTubeDarkDivider else colors.outline.copy(alpha = 0.45f)
 
     val canSelectQuality = qualities.size > 1
+    val activeQualityDisplay = activeQualityLabel
+        ?.takeIf { it.isNotBlank() && it != "自动" }
+        ?.let { formatQualityDisplayLabel(it, activeVideoFrameRate) }
     val qualityValue = when {
-        preferredQuality != null -> preferredQuality
-        !activeQualityLabel.isNullOrBlank() && activeQualityLabel != "自动" -> "自动 ($activeQualityLabel)"
-        qualities.size == 1 -> qualities.first()
-        fallbackQualityLabel.isNotBlank() && fallbackQualityLabel != "自动" -> "自动 ($fallbackQualityLabel)"
+        preferredQuality != null -> formatQualityDisplayLabel(preferredQuality, activeVideoFrameRate)
+        activeQualityDisplay != null -> "自动 ($activeQualityDisplay)"
+        qualities.size == 1 -> formatQualityDisplayLabel(qualities.first(), activeVideoFrameRate)
+        fallbackQualityLabel.isNotBlank() && fallbackQualityLabel != "自动" ->
+            "自动 (${formatQualityDisplayLabel(fallbackQualityLabel, activeVideoFrameRate)})"
         else -> "自动"
     }
     val speedValue = formatSpeedDisplay(playbackSpeed)
@@ -405,8 +414,8 @@ private fun PlayerSettingsMenuContent(
                 dividerColor = dividerColor,
                 onBack = { subPage = null },
             ) {
-                val autoLabel = if (!activeQualityLabel.isNullOrBlank() && activeQualityLabel != "自动") {
-                    "自动 ($activeQualityLabel)"
+                val autoLabel = if (activeQualityDisplay != null) {
+                    "自动 ($activeQualityDisplay)"
                 } else {
                     "自动"
                 }
@@ -421,7 +430,7 @@ private fun PlayerSettingsMenuContent(
                 )
                 qualities.forEach { quality ->
                     YouTubeRadioOptionRow(
-                        label = quality,
+                        label = formatQualityDisplayLabel(quality),
                         selected = preferredQuality == quality,
                         primaryText = primaryText,
                         onClick = {
@@ -622,3 +631,21 @@ private fun YouTubeRadioOptionRow(
 
 private fun formatSpeedDisplay(speed: Float): String =
     if (abs(speed - 1f) < 0.01f) "正常" else "${speed}×"
+
+private val ATTACHED_FPS_REGEX = Regex("(?<=[PK])(?=(?:60|120)\\b)")
+private val STANDALONE_FPS_REGEX = Regex("\\b(?:60|120)\\b")
+
+/**
+ * 格式化画质菜单展示文案：只展示清晰度与高帧率（如 `1080P60` -> `1080P 60`、`4K` + 60fps -> `4K 60`），
+ * 不混入视频编码名称（AV1/HEVC/AVC）。
+ */
+internal fun formatQualityDisplayLabel(rawLabel: String, frameRate: Float = 0f): String {
+    val trimmed = rawLabel.trim()
+    if (trimmed.isEmpty() || trimmed == "自动") return trimmed
+    val spaced = ATTACHED_FPS_REGEX.replace(trimmed, " ")
+    if (frameRate >= 50f && !STANDALONE_FPS_REGEX.containsMatchIn(spaced)) {
+        val fpsLabel = if (frameRate >= 100f) 120 else 60
+        return "$spaced $fpsLabel"
+    }
+    return spaced
+}

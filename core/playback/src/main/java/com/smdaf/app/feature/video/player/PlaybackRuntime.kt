@@ -7,6 +7,9 @@ import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.smdaf.app.data.bilibili.CdnHealthTracker
 import com.smdaf.app.data.bilibili.CdnRouteOptimizer
 import com.smdaf.app.data.bilibili.OkHttpCdnUrlProbe
+import com.smdaf.app.domain.DeviceCodecReport
+import com.smdaf.app.feature.video.player.engine.media3.VideoMediaCache
+import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -36,6 +39,10 @@ class PlaybackRuntime(context: Context) {
 
     val deviceCapabilities: VideoDeviceCapabilities by lazy {
         VideoDeviceCapabilities.detect(appContext)
+    }
+
+    val deviceCodecReport: DeviceCodecReport by lazy {
+        deviceCapabilities.toDeviceCodecReport()
     }
 
     internal val bandwidthMeter: DefaultBandwidthMeter by lazy {

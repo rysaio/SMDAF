@@ -8,7 +8,9 @@ import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.SmdafSettings
+import com.smdaf.app.domain.VideoCodecPreference
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -39,6 +41,8 @@ class SettingsStore(private val context: Context) {
                 ?: DEFAULT_PLAYBACK_SPEED,
             playerVolume = values[PLAYER_VOLUME]?.toFloatOrNull()?.coerceIn(0f, 1f) ?: 1f,
             volumeEqualizerEnabled = values[VOLUME_EQUALIZER_ENABLED] ?: false,
+            videoCodecPreference = parseVideoCodecPreference(values[VIDEO_CODEC_PREFERENCE]),
+            playerEngine = parsePlayerEngine(values[PLAYER_ENGINE]),
             preferOfficialUposCdn = values[PREFER_OFFICIAL_UPOS_CDN] ?: false,
             enableWebPlayinfoFallback = values[ENABLE_WEB_PLAYINFO_FALLBACK] ?: false,
         )
@@ -139,6 +143,18 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setVideoCodecPreference(preference: VideoCodecPreference) {
+        context.settingsDataStore.edit {
+            it[VIDEO_CODEC_PREFERENCE] = preference.name
+        }
+    }
+
+    suspend fun setPlayerEngine(engine: PlayerEngineType) {
+        context.settingsDataStore.edit {
+            it[PLAYER_ENGINE] = engine.name
+        }
+    }
+
     suspend fun setPreferOfficialUposCdn(enabled: Boolean) {
         context.settingsDataStore.edit {
             it[PREFER_OFFICIAL_UPOS_CDN] = enabled
@@ -153,6 +169,12 @@ class SettingsStore(private val context: Context) {
 
     private fun parseAspectMode(raw: String?): PlayerAspectMode =
         PlayerAspectMode.entries.firstOrNull { it.name == raw } ?: PlayerAspectMode.FIT
+
+    private fun parseVideoCodecPreference(raw: String?): VideoCodecPreference =
+        VideoCodecPreference.entries.firstOrNull { it.name == raw } ?: VideoCodecPreference.AUTO
+
+    private fun parsePlayerEngine(raw: String?): PlayerEngineType =
+        PlayerEngineType.entries.firstOrNull { it.name == raw } ?: PlayerEngineType.MEDIA3
 
     companion object {
         const val MIN_FONT_SCALE = 0.85f
@@ -179,6 +201,8 @@ class SettingsStore(private val context: Context) {
         private val PLAYER_PLAYBACK_SPEED = stringPreferencesKey("player_playback_speed")
         private val PLAYER_VOLUME = stringPreferencesKey("player_volume")
         private val VOLUME_EQUALIZER_ENABLED = booleanPreferencesKey("volume_equalizer_enabled")
+        private val VIDEO_CODEC_PREFERENCE = stringPreferencesKey("video_codec_preference")
+        private val PLAYER_ENGINE = stringPreferencesKey("player_engine")
         private val PREFER_OFFICIAL_UPOS_CDN = booleanPreferencesKey("prefer_official_upos_cdn")
         private val ENABLE_WEB_PLAYINFO_FALLBACK = booleanPreferencesKey("enable_web_playinfo_fallback")
     }

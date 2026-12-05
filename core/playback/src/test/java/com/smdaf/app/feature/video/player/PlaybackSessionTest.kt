@@ -1,5 +1,7 @@
 package com.smdaf.app.feature.video.player
 
+import com.smdaf.app.feature.video.player.engine.playOnSourceLoad
+import com.smdaf.app.feature.video.player.engine.shouldReuseLoadedStream
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test

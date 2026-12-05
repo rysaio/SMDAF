@@ -105,6 +105,89 @@ enum class PlayerAspectMode(val label: String) {
     STRETCH("拉伸填满"),
 }
 
+enum class VideoCodecPreference(
+    val label: String,
+    val shortLabel: String,
+) {
+    AUTO("智能自动", "自动"),
+    AV1("AV1", "AV1"),
+    HEVC("HEVC / H.265", "HEVC"),
+    AVC("AVC / H.264", "AVC"),
+}
+
+enum class PlayerEngineType(
+    val label: String,
+    val shortLabel: String,
+) {
+    MEDIA3("Media3 内核（默认）", "Media3"),
+    LIBMPV("libmpv 内核（高画质）", "libmpv"),
+}
+
+data class CodecDecodeSupport(
+    val codec: VideoCodecPreference,
+    val hardwareSupported: Boolean,
+    val softwareSupported: Boolean = true,
+    val hardwareDecoderName: String = "",
+    val maxHardwareResolutionLabel: String = "",
+    val supports10BitHardware: Boolean = false,
+) {
+    val statusBadge: String
+        get() = when {
+            hardwareSupported && maxHardwareResolutionLabel.isNotBlank() -> "硬解 · $maxHardwareResolutionLabel"
+            hardwareSupported -> "支持硬解"
+            softwareSupported -> "仅软解"
+            else -> "不支持"
+        }
+}
+
+data class DeviceCodecReport(
+    val av1: CodecDecodeSupport,
+    val hevc: CodecDecodeSupport,
+    val avc: CodecDecodeSupport,
+    val supportsHdr10Display: Boolean = false,
+    val supportsHdr10HardwareDecode: Boolean = false,
+    val supportsDolbyVisionDisplay: Boolean = false,
+    val supportsDolbyVisionHardwareDecode: Boolean = false,
+    val maxDisplayRefreshRate: Float = 60f,
+) {
+    val recommendedAutoCodec: VideoCodecPreference
+        get() = when {
+            av1.hardwareSupported -> VideoCodecPreference.AV1
+            hevc.hardwareSupported -> VideoCodecPreference.HEVC
+            else -> VideoCodecPreference.AVC
+        }
+
+    val supportsHdr10Pipeline: Boolean
+        get() = supportsHdr10HardwareDecode && supportsHdr10Display
+
+    val supportsDolbyVisionPipeline: Boolean
+        get() = supportsDolbyVisionHardwareDecode && supportsDolbyVisionDisplay
+
+    fun supportFor(preference: VideoCodecPreference): CodecDecodeSupport? = when (preference) {
+        VideoCodecPreference.AUTO -> supportFor(recommendedAutoCodec)
+        VideoCodecPreference.AV1 -> av1
+        VideoCodecPreference.HEVC -> hevc
+        VideoCodecPreference.AVC -> avc
+    }
+
+    fun autoRecommendationSummary(): String = when (recommendedAutoCodec) {
+        VideoCodecPreference.AV1 ->
+            "检测到设备支持 AV1 硬解，智能模式将优先自动选用 AV1 高画质流"
+        VideoCodecPreference.HEVC ->
+            "检测到设备支持 HEVC 硬解（AV1 仅软解），智能模式将优先自动选用 HEVC 高画质流"
+        else ->
+            "检测到设备优先支持 AVC 硬解，智能模式将优先选用 AVC 以保证流畅省电"
+    }
+
+    companion object {
+        val Fallback = DeviceCodecReport(
+            av1 = CodecDecodeSupport(VideoCodecPreference.AV1, hardwareSupported = false, softwareSupported = true),
+            hevc = CodecDecodeSupport(VideoCodecPreference.HEVC, hardwareSupported = true, softwareSupported = true),
+            avc = CodecDecodeSupport(VideoCodecPreference.AVC, hardwareSupported = true, softwareSupported = true),
+        )
+    }
+}
+
 data class SmdafSettings(
     val aiEndpoint: String = "",
     val aiModel: String = "",
@@ -121,6 +204,8 @@ data class SmdafSettings(
     val playerPlaybackSpeed: Float = 1f,
     val playerVolume: Float = 1f,
     val volumeEqualizerEnabled: Boolean = false,
+    val videoCodecPreference: VideoCodecPreference = VideoCodecPreference.AUTO,
+    val playerEngine: PlayerEngineType = PlayerEngineType.MEDIA3,
     val preferOfficialUposCdn: Boolean = false,
     val enableWebPlayinfoFallback: Boolean = false,
 )
