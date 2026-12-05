@@ -14,10 +14,9 @@
 ## 本机环境与密钥准备
 
 1. **Android SDK**：设置环境变量 `ANDROID_HOME`，或在仓库根目录创建 `local.properties`（参考 [local.properties.example](../../local.properties.example)）。
-2. **正式签名密钥**：
-   - 首次初始化可运行 `.\scripts\release\init-keystore.ps1`，在用户目录 `~/.smdaf/smdaf-release.jks` 生成正式密钥并写入仓库根 `keystore.properties`（已加入 `.gitignore`）。
-   - 若 `~/.smdaf/smdaf-release.jks` 已存在但缺少配置文件，请按以下任一方式自行提供凭据（严禁提交密钥或口令至 Git）：
-     - **方式一（推荐）**：复制 [keystore.properties.example](../../keystore.properties.example) 为仓库根 `keystore.properties` 并填写 `storeFile`、`storePassword`、`keyAlias`、`keyPassword`；
+2. **正式签名密钥**（本机与 GitHub Actions 共用同一份密钥，仓库不提供密钥生成脚本）：
+   - 将既有正式签名密钥放置于项目内被 `.gitignore` 忽略的 `.signing/smdaf-release.jks`（并保留离线加密备份），按以下任一方式提供凭据（严禁提交密钥或口令至 Git）：
+     - **方式一（推荐）**：复制 [keystore.properties.example](../../keystore.properties.example) 为仓库根 `keystore.properties`，使用项目内相对路径 `storeFile=.signing/smdaf-release.jks` 并填写 `storePassword`、`keyAlias`、`keyPassword`；
      - **方式二**：在当前终端或系统用户环境变量中设置 `SMDAF_KEYSTORE_PATH`、`SMDAF_KEYSTORE_PASSWORD`、`SMDAF_KEY_ALIAS`（PKCS12 格式下 `SMDAF_KEY_PASSWORD` 可与 `SMDAF_KEYSTORE_PASSWORD` 相同或省略）。
 
 ## 标准构建命令

@@ -61,7 +61,7 @@ val requireReleaseSigning = (findProperty("requireReleaseSigning")?.toString()?.
 
 if (requireReleaseSigning) {
     check(hasReleaseSigning) {
-        "未配置正式签名：请在仓库根目录准备 keystore.properties（参考 keystore.properties.example 或运行 .\\scripts\\release\\init-keystore.ps1），或设置环境变量 SMDAF_KEYSTORE_PATH/SMDAF_KEYSTORE_PASSWORD/SMDAF_KEY_ALIAS/SMDAF_KEY_PASSWORD。"
+        "未配置正式签名：请在仓库根目录准备 keystore.properties 并放置项目内密钥文件（如 .signing/smdaf-release.jks，参考 keystore.properties.example），或设置环境变量 SMDAF_KEYSTORE_PATH/SMDAF_KEYSTORE_PASSWORD/SMDAF_KEY_ALIAS/SMDAF_KEY_PASSWORD。"
     }
     val store = rootProject.file(releaseStoreFilePath!!)
     check(store.isFile) {

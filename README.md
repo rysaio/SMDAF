@@ -18,7 +18,7 @@ SMDAF 不展示热搜、排行榜、直播、分区或。视频使用原生 Medi
 
 ## 环境与构建
 
-安装 JDK 17、Android SDK Platform 36 和 Build Tools 36.0.0。首次构建前按 [构建说明](scripts/README.md) 配置本机正式签名（`.\scripts\release\init-keystore.ps1` 或参考 [keystore.properties.example](keystore.properties.example)）。
+安装 JDK 17、Android SDK Platform 36 和 Build Tools 36.0.0。项目自带正式签名链路，日常拉取代码验证可直接运行单测与 Debug 构建（`.\gradlew.bat testDebugUnitTest :app:assembleDebug`）；维护者本机打包正式签名包时按 [构建说明](scripts/README.md) 与 [keystore.properties.example](keystore.properties.example) 将正式密钥置于被 Git 忽略的 `.signing/smdaf-release.jks` 并配置 `keystore.properties`。
 
 ```powershell
 # 小阶段单域测试并构建正式签名测试 APK
@@ -41,8 +41,8 @@ SMDAF 不展示热搜、排行榜、直播、分区或。视频使用原生 Medi
 | 各模块 `src/test` | 所属业务的 JVM 测试；应用保留跨模块架构检查 |
 | `core/model/src/testFixtures` | 共享协程测试工具 |
 | `integrations` | 外部适配器及其专属测试 |
-| `scripts` | 单域测试、全量校验、密钥初始化与规范发版脚本 |
-| `.github/workflows` | GitHub Actions 自动校验与正式 Release 发布工作流 |
+| `scripts` | 单域测试、全量校验与本地预发归档/打 Tag 脚本 |
+| `.github/workflows` | GitHub Actions 隔离 Debug CI（`ci.yml`）与受保护正式 Release 工作流（`release.yml`） |
 | `docs` | 架构、设计、交付流程、调研与决策 |
 | `artifacts/dev`、`artifacts/releases` | 本机日常测试包与正式版本发布产物（Git 忽略） |
 | `tools`、`.tmp` | 本机工具链与按用途组织的临时文件 |

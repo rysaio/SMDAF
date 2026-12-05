@@ -4,39 +4,37 @@ on:
   push:
     tags:
       - 'v*'
-  workflow_dispatch:
-    inputs:
-      tag:
-        description: '需要构建发布的标签（例如 v0.1.0-alpha.8）'
-        required: true
-        type: string
 
-permissions:
-  contents: write
+permissions: {}
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
-  release:
+  verify:
+    name: Verify tag, tests, and Lint
+    if: github.repository == 'rysaio/SMDAF' && github.actor == 'rysaio' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@v4
+      - name: Checkout tag
+        uses: actions/checkout@v6
         with:
-          ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
+          persist-credentials: false
 
-      - name: Validate version and generate release notes
-        id: meta
+      - name: Validate tag matches gradle.properties
         shell: python3 {0}
         env:
-          INPUT_TAG: ${{ inputs.tag || github.ref_name }}
-          REPO: ${{ github.repository }}
+          TAG_NAME: ${{ github.ref_name }}
         run: |
-          import os, re, subprocess
+          import os, re
 
-          tag = os.environ["INPUT_TAG"].strip()
-          repo = os.environ["REPO"].strip()
-          if not tag.startswith("v"):
-              raise SystemExit(f"Tag 必须以 'v' 开头：{tag}")
+          tag = os.environ["TAG_NAME"].strip()
+          if not re.match(r"^v\d+\.\d+\.\d+(?:-(alpha|beta|rc)(?:\.\d+)?)?$", tag):
+              raise SystemExit(f"非法版本标签格式（需满足 vX.Y.Z 或预发布后缀）：{tag}")
           version = tag[1:]
 
           prop_version = None
@@ -54,6 +52,73 @@ jobs:
               raise SystemExit("无法从根目录 gradle.properties 解析 version 字段")
           if prop_version != version:
               raise SystemExit(f"Tag 版本 ({version}) 与 gradle.properties 中的 version ({prop_version}) 不一致")
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Ensure Android SDK 36 and Build Tools 36.0.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
+            echo "未找到 Android SDK 目录" >&2
+            exit 1
+          fi
+          if [ ! -d "${SDK_ROOT}/platforms/android-36" ] || [ ! -d "${SDK_ROOT}/build-tools/36.0.0" ]; then
+            SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
+            if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+              echo "未找到 sdkmanager，无法安装 Android SDK 36 / Build Tools 36.0.0" >&2
+              exit 1
+            fi
+            (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "build-tools;36.0.0"
+          fi
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+
+      - name: Run unit tests and Lint
+        shell: bash
+        run: |
+          chmod +x gradlew
+          ./gradlew testDebugUnitTest :agent:test :core:model:test :app:lintDebug --console=plain
+
+      - name: Run Agent Bridge unit tests
+        shell: bash
+        run: |
+          python3 -m unittest discover -s integrations/agent-bridge/tests -p 'test_*.py' -v
+
+  release:
+    name: Sign and publish GitHub Release
+    needs: verify
+    if: github.repository == 'rysaio/SMDAF' && github.actor == 'rysaio' && startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout tag
+        uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Generate release notes metadata
+        id: meta
+        shell: python3 {0}
+        env:
+          TAG_NAME: ${{ github.ref_name }}
+        run: |
+          import os, re, subprocess
+
+          tag = os.environ["TAG_NAME"].strip()
+          if not tag.startswith("v"):
+              raise SystemExit(f"Tag 必须以 'v' 开头：{tag}")
+          version = tag[1:]
 
           prev_tag = ""
           desc = subprocess.run(
@@ -86,14 +151,11 @@ jobs:
               "chore": "📦",
           }
 
-          def format_commit_item(sha: str, subject: str, author: str) -> str:
+          def format_commit_item(subject: str) -> str:
               text = subject.strip()
               pr_match = re.search(r"\s*\(#(\d+)\)\s*$", text)
               if pr_match:
-                  link = f"https://github.com/{repo}/pull/{pr_match.group(1)}"
                   text = text[:pr_match.start()].strip()
-              else:
-                  link = f"https://github.com/{repo}/commit/{sha}"
 
               if not has_leading_emoji(text):
                   conv = re.match(r"^([a-zA-Z]+)(?:\(([^)]+)\))?!?:\s*(.+)$", text)
@@ -107,8 +169,7 @@ jobs:
                   else:
                       text = f"🔹 {text}"
 
-              author_label = f"@{author}" if re.match(r"^[A-Za-z0-9-]+$", author) else author
-              return f"* {text}（by {author_label}，{link}）"
+              return f"* {text}"
 
           if tag_body:
               if re.match(r"^##\s+", tag_body):
@@ -118,18 +179,17 @@ jobs:
           else:
               rev_range = f"{prev_tag}..{tag}" if prev_tag else tag
               log_output = subprocess.check_output(
-                  ["git", "log", "--no-merges", "--format=%H%x1f%s%x1f%an", rev_range],
+                  ["git", "log", "--no-merges", "--format=%s", rev_range],
                   text=True,
               ).splitlines()
               items = []
-              for entry in log_output:
-                  parts = entry.split("\x1f")
-                  if len(parts) != 3:
+              for raw_subject in log_output:
+                  subject = raw_subject.strip()
+                  if not subject:
                       continue
-                  sha, subject, author = parts
-                  if re.match(r"^(🔖\s*Release Version\b|release:\s*v)", subject.strip(), re.IGNORECASE):
+                  if re.match(r"^(🔖\s*Release Version\b|release:\s*v)", subject, re.IGNORECASE):
                       continue
-                  items.append(format_commit_item(sha, subject, author.strip()))
+                  items.append(format_commit_item(subject))
               if items:
                   changes_md = "## 更新内容\n\n" + "\n".join(items)
               else:
@@ -147,48 +207,81 @@ jobs:
               out.write(f"prerelease={prerelease}\n")
 
       - name: Set up JDK 17
-        uses: actions/setup-java@v4
+        uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
+      - name: Ensure Android SDK 36 and Build Tools 36.0.0
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
+          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
+            echo "未找到 Android SDK 目录" >&2
+            exit 1
+          fi
+          if [ ! -d "${SDK_ROOT}/platforms/android-36" ] || [ ! -d "${SDK_ROOT}/build-tools/36.0.0" ]; then
+            SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
+            if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
+              echo "未找到 sdkmanager，无法安装 Android SDK 36 / Build Tools 36.0.0" >&2
+              exit 1
+            fi
+            (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "build-tools;36.0.0"
+          fi
+
       - name: Setup Gradle
-        uses: gradle/actions/setup-gradle@v4
+        uses: gradle/actions/setup-gradle@v6
 
       - name: Decode and verify release keystore
+        shell: bash
         env:
           SMDAF_KEYSTORE_BASE64: ${{ secrets.SMDAF_KEYSTORE_BASE64 }}
           SMDAF_KEYSTORE_PASSWORD: ${{ secrets.SMDAF_KEYSTORE_PASSWORD }}
           SMDAF_KEY_ALIAS: ${{ secrets.SMDAF_KEY_ALIAS }}
         run: |
-          if [ -z "$SMDAF_KEYSTORE_BASE64" ]; then
-            echo "缺少 GitHub Secret：SMDAF_KEYSTORE_BASE64" >&2
+          set +x
+          set -euo pipefail
+          umask 077
+          if [ -z "${SMDAF_KEYSTORE_BASE64:-}" ]; then
+            echo "缺少 GitHub Secret（建议配置在 release Environment）：SMDAF_KEYSTORE_BASE64" >&2
             exit 1
           fi
-          if [ -z "$SMDAF_KEYSTORE_PASSWORD" ]; then
-            echo "缺少 GitHub Secret：SMDAF_KEYSTORE_PASSWORD" >&2
+          if [ -z "${SMDAF_KEYSTORE_PASSWORD:-}" ]; then
+            echo "缺少 GitHub Secret（建议配置在 release Environment）：SMDAF_KEYSTORE_PASSWORD" >&2
             exit 1
           fi
-          if [ -z "$SMDAF_KEY_ALIAS" ]; then
-            echo "缺少 GitHub Secret：SMDAF_KEY_ALIAS" >&2
+          if [ -z "${SMDAF_KEY_ALIAS:-}" ]; then
+            echo "缺少 GitHub Secret（建议配置在 release Environment）：SMDAF_KEY_ALIAS" >&2
             exit 1
           fi
           KEYSTORE_FILE="${RUNNER_TEMP}/smdaf-release.jks"
           printf '%s' "$SMDAF_KEYSTORE_BASE64" | tr -d '[:space:]' | base64 --decode > "$KEYSTORE_FILE"
-          if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$SMDAF_KEYSTORE_PASSWORD" -alias "$SMDAF_KEY_ALIAS" >/dev/null 2>&1; then
+          chmod 600 "$KEYSTORE_FILE"
+          if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass:env SMDAF_KEYSTORE_PASSWORD -alias "$SMDAF_KEY_ALIAS" >/dev/null 2>&1; then
             echo "签名密钥校验失败：请核对 SMDAF_KEYSTORE_BASE64、SMDAF_KEYSTORE_PASSWORD 与 SMDAF_KEY_ALIAS。" >&2
             exit 1
           fi
 
-      - name: Run tests, Lint, and build Release APK
+      - name: Build signed Release APK
+        shell: bash
         env:
           SMDAF_KEYSTORE_PATH: ${{ runner.temp }}/smdaf-release.jks
           SMDAF_KEYSTORE_PASSWORD: ${{ secrets.SMDAF_KEYSTORE_PASSWORD }}
           SMDAF_KEY_ALIAS: ${{ secrets.SMDAF_KEY_ALIAS }}
           SMDAF_KEY_PASSWORD: ${{ secrets.SMDAF_KEY_PASSWORD || secrets.SMDAF_KEYSTORE_PASSWORD }}
         run: |
+          set +x
+          set -euo pipefail
           chmod +x gradlew
-          ./gradlew testDebugUnitTest :agent:test :core:model:test :app:lintDebug :app:assembleRelease -PrequireReleaseSigning=true --console=plain
+          ./gradlew :app:assembleRelease -PrequireReleaseSigning=true --console=plain
+
+      - name: Clean up temporary release keystore
+        if: always()
+        shell: bash
+        run: |
+          rm -f "${RUNNER_TEMP}/smdaf-release.jks"
 
       - name: Verify APK signature and prepare release assets
         shell: bash
@@ -197,18 +290,16 @@ jobs:
           PREV_TAG: ${{ steps.meta.outputs.prev_tag }}
           REPO: ${{ github.repository }}
         run: |
+          set -euo pipefail
           APK_SRC="app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$APK_SRC" ]; then
             echo "未找到已签名的 Release APK：$APK_SRC" >&2
             exit 1
           fi
-          SDK_ROOT="${ANDROID_HOME:-$ANDROID_SDK_ROOT}"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
           APKSIGNER="${SDK_ROOT}/build-tools/36.0.0/apksigner"
-          if [ ! -x "$APKSIGNER" ] && [ -d "${SDK_ROOT}/build-tools" ]; then
-            APKSIGNER="$(find "${SDK_ROOT}/build-tools" -maxdepth 2 -name apksigner -type f | sort -V | tail -n 1)"
-          fi
-          if [ -z "$APKSIGNER" ] || [ ! -x "$APKSIGNER" ]; then
-            echo "未找到 apksigner，无法校验 APK 签名。" >&2
+          if [ ! -x "$APKSIGNER" ]; then
+            echo "未找到固定版本 Build Tools 36.0.0 的 apksigner：$APKSIGNER" >&2
             exit 1
           fi
           "$APKSIGNER" verify --print-certs "$APK_SRC"
@@ -217,9 +308,8 @@ jobs:
           APK_NAME="smdaf-${TAG}.apk"
           cp "$APK_SRC" "${OUT_DIR}/${APK_NAME}"
           (cd "$OUT_DIR" && sha256sum "$APK_NAME" > SHA256SUMS.txt)
-          SHA256="$(awk '{print $1}' "${OUT_DIR}/SHA256SUMS.txt")"
-          SIZE_MB="$(python3 -c "import os; print(f\"{os.path.getsize('${OUT_DIR}/${APK_NAME}') / (1024*1024):.2f}\")")"
-          if [ -n "$PREV_TAG" ]; then
+          SIZE_MB="$(python3 -c 'import os, sys; print(f"{os.path.getsize(sys.argv[1]) / (1024 * 1024):.2f}")' "${OUT_DIR}/${APK_NAME}")"
+          if [ -n "${PREV_TAG:-}" ]; then
             COMPARE_LINE="**完整变更日志**：https://github.com/${REPO}/compare/${PREV_TAG}...${TAG}"
           else
             COMPARE_LINE="**发布标签**：https://github.com/${REPO}/releases/tag/${TAG}"
@@ -230,14 +320,13 @@ jobs:
             echo "## 校验信息"
             echo ""
             echo "- **安装包**：\`${APK_NAME}\`（约 ${SIZE_MB} MB，Android 8.0+）"
-            echo "- **SHA-256**：\`${SHA256}\`"
             echo ""
             echo "$COMPARE_LINE"
           } > "${OUT_DIR}/release-notes.md"
 
       - name: Archive ProGuard mapping for crash triage
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-mapping-${{ steps.meta.outputs.tag }}
           path: app/build/outputs/mapping/release/mapping.txt
@@ -245,12 +334,13 @@ jobs:
           if-no-files-found: ignore
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           tag_name: ${{ steps.meta.outputs.tag }}
           name: ${{ steps.meta.outputs.tag }}
           body_path: build/release-dist/release-notes.md
           prerelease: ${{ steps.meta.outputs.prerelease == 'true' }}
+          fail_on_unmatched_files: true
           files: |
             build/release-dist/smdaf-${{ steps.meta.outputs.tag }}.apk
             build/release-dist/SHA256SUMS.txt

@@ -8,16 +8,12 @@
 
 ## 正式签名配置
 
-Release 构建强制使用正式签名。密钥文件与 `keystore.properties` 均由 `.gitignore` 忽略，严禁提交到仓库。
+Release 构建强制使用正式签名，且本机与 GitHub Actions 必须共用同一份正式密钥，确保日常开发包与官方 GitHub Release 可直接互相覆盖安装。仓库不发布密钥生成脚本；密钥目录（`.signing/`、`*.jks`）与 `keystore.properties` 均由 `.gitignore` 忽略，严禁提交到仓库。
 
-- **本机快速初始化（首次）**：在仓库外 `~/.smdaf/smdaf-release.jks` 生成长期 RSA 4096-bit 正式签名密钥并自动写入 `keystore.properties`：
-  ```powershell
-  .\scripts\release\init-keystore.ps1
-  ```
-- **复用已有密钥**：复制 [keystore.properties.example](../keystore.properties.example) 为 `keystore.properties` 并填写路径与口令。
-- **CI / GitHub Actions**：在仓库 Secrets 配置 `SMDAF_KEYSTORE_BASE64`、`SMDAF_KEYSTORE_PASSWORD`、`SMDAF_KEY_ALIAS`、`SMDAF_KEY_PASSWORD`（PKCS12 密钥库中 `SMDAF_KEYSTORE_PASSWORD` 与 `SMDAF_KEY_PASSWORD` 填写相同值即可）。
+- **本机配置**：将正式签名密钥保存在项目内被忽略的 `.signing/smdaf-release.jks`，复制 [keystore.properties.example](../keystore.properties.example) 为 `keystore.properties` 并填写相对路径 `storeFile=.signing/smdaf-release.jks` 与口令。
+- **CI / GitHub Actions**：在受保护的 `release` Environment Secrets 中配置 `SMDAF_KEYSTORE_BASE64`、`SMDAF_KEYSTORE_PASSWORD`、`SMDAF_KEY_ALIAS`、`SMDAF_KEY_PASSWORD`（PKCS12 密钥库中 `SMDAF_KEYSTORE_PASSWORD` 与 `SMDAF_KEY_PASSWORD` 相同，后者可省略）；普通 Push/PR 的 Debug CI（`.github/workflows/ci.yml`）不访问任何 Release Secrets。
 
-> 密钥生成后请离线备份 `~/.smdaf/smdaf-release.jks` 与 `keystore.properties`；更换密钥将导致已安装版本无法覆盖安装。
+> 请对 `.signing/smdaf-release.jks` 与 `keystore.properties` 做好离线加密备份；更换密钥将导致已安装版本无法覆盖安装。
 
 ## 两阶段构建与发版
 
@@ -65,7 +61,6 @@ git push origin main --follow-tags
 | --- | --- |
 | `scripts/test/scope.ps1` | 单域单测与日常正式签名测试包构建 |
 | `scripts/test/check.ps1` | 全模块单测、Lint、Release 构建与签名校验、Agent Bridge 测试 |
-| `scripts/release/init-keystore.ps1` | 在仓库外生成本机正式签名密钥并写入 `keystore.properties` |
-| `scripts/release/release.ps1` | 校验 `gradle.properties` 版本、归档版本产物、生成中文 Release Notes、打 Tag 与发布 |
+| `scripts/release/release.ps1` | 校验 `gradle.properties` 版本、本地归档与预览 Release Notes、创建本地附注 Tag（不直接发版） |
 | `artifacts/dev/smdaf-dev.apk` | 日常小阶段测试包（覆盖更新，Git 忽略） |
 | `artifacts/releases/v<version>/` | 正式版本归档（APK、`SHA256SUMS.txt`、`release-notes.md`、`mapping.txt`，Git 忽略） |

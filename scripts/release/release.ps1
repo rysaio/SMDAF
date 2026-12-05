@@ -5,7 +5,6 @@ param(
     [string]$OutputRoot,
     [switch]$SkipChecks,
     [switch]$CreateTag,
-    [switch]$Publish,
     [switch]$Force,
     [switch]$Offline
 )
@@ -53,14 +52,11 @@ function Read-ProjectVersion([string]$root) {
     throw '无法从根目录 gradle.properties 解析 version 字段（例如 version=0.1.0-alpha.7）。'
 }
 
-function Format-CommitItem([string]$sha, [string]$subject, [string]$author, [string]$repo) {
+function Format-CommitItem([string]$subject) {
     $text = $subject.Trim()
     $prMatch = [regex]::Match($text, '\s*\(#(\d+)\)\s*$')
     if ($prMatch.Success) {
-        $link = "https://github.com/$repo/pull/$($prMatch.Groups[1].Value)"
         $text = $text.Substring(0, $prMatch.Index).Trim()
-    } else {
-        $link = "https://github.com/$repo/commit/$sha"
     }
 
     $hasEmoji = $text -match '^(:[a-z0-9_+-]+:|[\u2600-\u27BF]|\p{Cs})'
@@ -90,11 +86,10 @@ function Format-CommitItem([string]$sha, [string]$subject, [string]$author, [str
         }
     }
 
-    $authorLabel = if ($author -match '^[A-Za-z0-9-]+$') { "@$author" } else { $author }
-    return "* $text（by $authorLabel，$link）"
+    return "* $text"
 }
 
-function Build-ChangesSection([string]$root, [string]$tag, [string]$prevTag, [string]$customNotesFile, [string]$repo) {
+function Build-ChangesSection([string]$root, [string]$tag, [string]$prevTag, [string]$customNotesFile) {
     if ($customNotesFile) {
         $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($customNotesFile)
         if (-not (Test-Path -LiteralPath $resolved)) {
@@ -117,17 +112,13 @@ function Build-ChangesSection([string]$root, [string]$tag, [string]$prevTag, [st
 
     $targetRef = if ($existingTag) { $tag } else { 'HEAD' }
     $revRange = if ($prevTag) { "$prevTag..$targetRef" } else { $targetRef }
-    $entries = @(& git -C $root log --no-merges '--format=%H%x1f%s%x1f%an' $revRange)
+    $entries = @(& git -C $root log --no-merges '--format=%s' $revRange)
     $items = New-Object System.Collections.Generic.List[string]
     foreach ($entry in $entries) {
-        if (-not $entry) { continue }
-        $parts = $entry.Split([char]0x1F)
-        if ($parts.Count -ne 3) { continue }
-        $sha = $parts[0]
-        $subject = $parts[1].Trim()
-        $author = $parts[2].Trim()
+        $subject = $entry.Trim()
+        if (-not $subject) { continue }
         if ($subject -match '^(🔖\s*Release Version\b|release:\s*v)') { continue }
-        $items.Add((Format-CommitItem -sha $sha -subject $subject -author $author -repo $repo))
+        $items.Add((Format-CommitItem -subject $subject))
     }
     if ($items.Count -gt 0) {
         return "## 更新内容`n`n" + ($items -join "`n")
@@ -141,7 +132,6 @@ if ($Version -and $Version -ne $appVersion) {
     throw "参数 -Version ($Version) 与 gradle.properties 中的 version ($appVersion) 不一致。"
 }
 $tag = "v$appVersion"
-$isPreRelease = $appVersion -match '-(alpha|beta|rc)(\.\d+)?$'
 
 # 2. 执行全量检查与正式签名 Release 构建
 if (-not $SkipChecks) {
@@ -204,7 +194,7 @@ if ($LASTEXITCODE -eq 0 -and $prevDescribe) {
     $prevTag = $prevDescribe.Trim()
 }
 
-$changesSection = Build-ChangesSection -root $projectRoot -tag $tag -prevTag $prevTag -customNotesFile $NotesFile -repo $repoSlug
+$changesSection = Build-ChangesSection -root $projectRoot -tag $tag -prevTag $prevTag -customNotesFile $NotesFile
 $compareLine = if ($prevTag) {
     "**完整变更日志**：https://github.com/$repoSlug/compare/$prevTag...$tag"
 } else {
@@ -217,19 +207,18 @@ $changesSection
 ## 校验信息
 
 - **安装包**：``$apkFilename``（约 ${sizeMb} MB，Android 8.0+）
-- **SHA-256**：``$sha256``
 
 $compareLine
 "@
 $notesFileOut = Join-Path $destDir 'release-notes.md'
 Set-Content -LiteralPath $notesFileOut -Value ($releaseNotes.TrimEnd() + "`n") -Encoding utf8NoBOM
 
-Write-Output "[release.ps1] 发布产物已归档：$destDir"
+Write-Output "[release.ps1] 本地验证与归档完成：$destDir"
 Write-Output "  APK:   $destApk (${sizeMb} MB)"
 Write-Output "  SHA:   $shaFile"
 Write-Output "  Notes: $notesFileOut"
 
-# 5. 可选创建附注 Tag
+# 5. 可选创建本地附注 Tag（正式发布统一由推送 v* Tag 触发 GitHub Actions 完成）
 if ($CreateTag) {
     $dirty = & git -C $projectRoot status --porcelain
     if ($dirty) { throw '工作区存在未提交改动，拒绝创建版本标签。请先提交后再执行 -CreateTag。' }
@@ -242,22 +231,5 @@ if ($CreateTag) {
         & git -C $projectRoot tag -a $tag -m "🔖 Release Version $appVersion"
     }
     if ($LASTEXITCODE -ne 0) { throw "创建标签失败：$tag" }
-    Write-Output "[release.ps1] 已创建本地附注标签：$tag（请执行 git push origin main --follow-tags 推送）"
-}
-
-# 6. 可选通过 gh 发布 GitHub Release
-if ($Publish) {
-    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
-        throw '未检测到 GitHub CLI (gh)，请安装后重试，或推送标签触发 .github/workflows/release.yml 自动发布。'
-    }
-    $ghArgs = @(
-        'release', 'create', $tag,
-        $destApk, $shaFile,
-        '--title', $tag,
-        '--notes-file', $notesFileOut
-    )
-    if ($isPreRelease) { $ghArgs += '--prerelease' }
-    & gh @ghArgs
-    if ($LASTEXITCODE -ne 0) { throw "gh release create 失败：$tag" }
-    Write-Output "[release.ps1] 已发布 GitHub Release：$tag"
+    Write-Output "[release.ps1] 已创建本地附注标签：$tag（请执行 git push origin main --follow-tags 触发 GitHub Actions 正式发布）"
 }

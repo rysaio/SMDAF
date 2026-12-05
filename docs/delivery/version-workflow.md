@@ -40,14 +40,13 @@
 ```markdown
 ## 更新内容
 
-* ✨ [video] 支持长按画面临时 2 倍速播放（by @rysaio，https://github.com/rysaio/SMDAF/commit/...）
-* 🐛 [author] 修复合集与系列正序/倒序展示不一致的问题（by @rysaio，https://github.com/rysaio/SMDAF/commit/...）
-* 📝 更新版本与发布流程（by @rysaio，https://github.com/rysaio/SMDAF/commit/...）
+* ✨ [video] 支持长按画面临时 2 倍速播放
+* 🐛 [author] 修复合集与系列正序/倒序展示不一致的问题
+* 📝 更新版本与发布流程
 
 ## 校验信息
 
 - **安装包**：`smdaf-v0.1.0-alpha.8.apk`（约 3.75 MB，Android 8.0+）
-- **SHA-256**：`<sha256>`
 
 **完整变更日志**：https://github.com/rysaio/SMDAF/compare/v0.1.0-alpha.7...v0.1.0-alpha.8
 ```
@@ -62,9 +61,12 @@
 
 ## 签名与产物约定
 
-- 本机与 CI 均通过 `:app:assembleRelease -PrequireReleaseSigning=true` 产出正式签名 Release APK，未配置正式签名时直接失败。
-- 密钥保存于仓库外（本机默认 `~/.smdaf/smdaf-release.jks`，路径与口令写在 Git 忽略的 `keystore.properties`；CI 通过 GitHub Secrets 注入），配置方法见 [脚本说明](../../scripts/README.md)。
-- PKCS12 密钥库（`init-keystore.ps1` 默认格式）中密钥库口令与别名密钥口令保持一致，因此 GitHub Secrets 中 `SMDAF_KEYSTORE_PASSWORD` 与 `SMDAF_KEY_PASSWORD` 填写相同值完全可行且是推荐做法（若未单独设置 `SMDAF_KEY_PASSWORD`，CI 会自动回退复用 `SMDAF_KEYSTORE_PASSWORD`）。
+- 本机与 CI 均通过 `:app:assembleRelease -PrequireReleaseSigning=true` 产出正式签名 Release APK，未配置正式签名时直接失败；两者必须使用同一份正式签名密钥以保证互相覆盖安装。
+- 仓库不保留密钥生成脚本。本机密钥保存在项目内受 `.gitignore` 忽略的 `.signing/smdaf-release.jks`（路径与口令写在 Git 忽略的 `keystore.properties` 中，使用相对路径 `storeFile=.signing/smdaf-release.jks`），同时需做好离线加密备份。
+- GitHub Actions 采用 CI 与 Release 严格隔离：
+  - 普通 Push / PR / Fork PR 仅运行 [.github/workflows/ci.yml](../../.github/workflows/ci.yml)（只读权限、使用默认 Debug 签名、不接触任何 Release Secrets）。
+  - 正式 Release 仅由维护者推送 `v*` Tag 触发 [.github/workflows/release.yml](../../.github/workflows/release.yml)（先在无密钥 `verify` 阶段执行全量校验，再在受保护的 `release` Environment 中注入签名密钥并发布）。
+  - PKCS12 密钥库中密钥库口令与别名密钥口令保持一致，因此在 `release` Environment Secrets 中 `SMDAF_KEYSTORE_PASSWORD` 与 `SMDAF_KEY_PASSWORD` 可填写相同值（未设置 `SMDAF_KEY_PASSWORD` 时自动复用 `SMDAF_KEYSTORE_PASSWORD`）。
 - 本地产物目录（已加入 `.gitignore`）：
   - `artifacts/dev/smdaf-dev.apk`：日常小阶段测试包（每次构建覆盖更新）。
   - `artifacts/releases/v<version>/`：正式版本本地归档，包含：
@@ -92,11 +94,12 @@
    ```powershell
    git push origin main --follow-tags
    ```
-4. **本地全量验证 / 归档 / 手动发布（可选）**：
+4. **本地全量验证 / 预发归档 / 辅助打 Tag（可选）**：
    ```powershell
-   # 本地执行全量验证并在 artifacts/releases/v<version>/ 生成归档与 release-notes.md
+   # 本地执行全量验证并在 artifacts/releases/v<version>/ 归档与预览 release-notes.md
    .\scripts\release\release.ps1
 
-   # 如需通过本地 gh CLI 直接发布（替代或补发）
-   .\scripts\release\release.ps1 -SkipChecks -Force -Publish
+   # 本地验证并创建附注 Tag（仍由推送 Tag 触发 GitHub Actions 正式发布，不再支持本地直发）
+   .\scripts\release\release.ps1 -SkipChecks -Force -CreateTag
+   git push origin main --follow-tags
    ```
