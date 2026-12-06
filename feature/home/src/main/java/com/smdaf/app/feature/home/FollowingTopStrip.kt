@@ -111,6 +111,7 @@ internal fun FollowingTopStrip(
     loadingMore: Boolean,
     mode: TopStripMode,
     hazeState: HazeState?,
+    topChromeHeight: Dp = 0.dp,
     onSelect: (FollowingAuthorSection) -> Unit,
     onScrollToTop: (FollowingAuthorSection) -> Unit,
     onOpenAllSubscriptions: () -> Unit,
@@ -145,6 +146,7 @@ internal fun FollowingTopStrip(
         hazeState = hazeState,
         compactProgress = compactProgress,
         hiddenProgress = { hiddenState.value },
+        topOffset = topChromeHeight,
         modifier = modifier,
     ) {
         LazyRow(

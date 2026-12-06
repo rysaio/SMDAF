@@ -519,6 +519,7 @@ private fun HomeFeedContent(
                 loadingMore = state.loadingMoreFollowing,
                 mode = topStripMode,
                 hazeState = feedHazeState,
+                topChromeHeight = topChromeHeight,
                 onSelect = { section ->
                     chromeState?.showBottomBar()
                     onSelectAuthor(section.sectionKey)

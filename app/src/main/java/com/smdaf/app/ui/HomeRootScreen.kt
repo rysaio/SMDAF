@@ -92,10 +92,8 @@ fun HomeRootScreen(
         .asPaddingValues()
         .calculateTopPadding()
     val topContentPadding = statusTopInset + HOME_TOP_BAR_HEIGHT
-    // 关注页顶栏常驻在 52dp 原高度；发现页沿用滚动隐藏，避免关注页回滑时顶栏与头像栏叠加过高。
-    val topBarVisible = pagerState.currentPage == FOLLOWING_PAGE ||
-        !chromeState.topBarCollapsed ||
-        chromeState.bottomBarVisible
+    // 顶栏与关注页头像栏共用滚动显隐；隐藏后只保留状态栏安全区，不再额外压一层 52dp。
+    val topBarVisible = !chromeState.topBarCollapsed || chromeState.bottomBarVisible
     val topBarOffset by animateDpAsState(
         targetValue = if (topBarVisible) 0.dp else -topContentPadding,
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
