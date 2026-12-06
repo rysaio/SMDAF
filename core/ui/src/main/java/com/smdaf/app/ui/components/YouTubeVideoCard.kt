@@ -107,6 +107,7 @@ fun lighterVideoCardContainerColor(): Color {
  * - 上部：全宽紧贴两侧的标准 `16:9` 封面（不裁切宽缩略图 + `ContentScale.Fit` + 纯黑底，与播放页默认适应模式 1:1 平移到位）；
  * - 下部：左下 34dp 高清 UP 头像（点击直达作者页）+ 顶部下沉 1/8 对齐的两行标题与无圆点元信息 + 竖向三点菜单；
  * - 容器：底部左右双圆角（14dp）贴合列表画布底色，配合 6dp 列表项间距自然形成层次。
+ * - `showCreatorAvatar = false` 时用于发现/搜索结果：去掉 UP 头像，标题与元信息左对齐，三点菜单垂直居中。
  */
 @Composable
 fun YouTubeVideoCard(
