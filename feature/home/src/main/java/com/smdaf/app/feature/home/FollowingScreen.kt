@@ -318,7 +318,7 @@ private fun HomeFeedContent(
     }
     var scrollToTopKey by remember { mutableStateOf("") }
     var scrollToTopNonce by rememberSaveable { mutableIntStateOf(0) }
-    var lastHandledBottomNonce by remember { mutableIntStateOf(chromeState?.bottomRefreshNonce ?: 0) }
+    var lastHandledBottomNonce by remember { mutableIntStateOf(chromeState?.homeReselectNonce ?: 0) }
 
     val triggerScrollToTopAndRefresh: (FollowingAuthorSection?) -> Unit = { target ->
         if (target != null) {
@@ -336,12 +336,12 @@ private fun HomeFeedContent(
         }
     }
 
-    // 主页键重选时回顶并刷新当前列表。
-    val currentBottomNonce = chromeState?.bottomRefreshNonce ?: 0
-    LaunchedEffect(currentBottomNonce) {
+    // 底栏首页键重选：仅当前关注页可见时回顶并刷新；发现页激活时由发现页自行处理。
+    val currentBottomNonce = chromeState?.homeReselectNonce ?: 0
+    LaunchedEffect(currentBottomNonce, isActive) {
         if (currentBottomNonce > lastHandledBottomNonce) {
             lastHandledBottomNonce = currentBottomNonce
-            triggerScrollToTopAndRefresh(activeAuthor)
+            if (isActive) triggerScrollToTopAndRefresh(activeAuthor)
         }
     }
 

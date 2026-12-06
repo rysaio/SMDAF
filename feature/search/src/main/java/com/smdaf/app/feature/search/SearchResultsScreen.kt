@@ -32,11 +32,11 @@ import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.ui.components.EmptyCanvas
-import com.smdaf.app.ui.components.FEED_CARD_SPACING
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SearchCreatorRow
 import com.smdaf.app.ui.components.SmdafVerticalFeedList
 import com.smdaf.app.ui.components.YouTubeVideoCard
+import com.smdaf.app.ui.components.lighterVideoCardContainerColor
 import com.smdaf.app.ui.components.rememberFeedListState
 import com.smdaf.app.ui.designsystem.SmdafIcons
 
@@ -184,7 +184,7 @@ internal fun SearchResultsScreen(
                             top = 6.dp,
                             bottom = bottomSafeInset + 24.dp,
                         ),
-                        verticalArrangement = Arrangement.spacedBy(FEED_CARD_SPACING),
+                        verticalArrangement = Arrangement.spacedBy(7.dp),
                         blockHorizontalDragClick = true,
                     ) {
                         val topCreators = state.creatorResults.take(3)
@@ -228,6 +228,8 @@ internal fun SearchResultsScreen(
                                 publishedAtEpochSeconds = video.publishedAtEpochSeconds,
                                 viewCount = video.viewCount,
                                 transitionScene = "search-results",
+                                containerColor = lighterVideoCardContainerColor(),
+                                showCreatorAvatar = false,
                                 onClick = { onOpenVideo(video.bvid, video.coverUrl) },
                                 onCreatorClick = if (video.creatorId > 0L) {
                                     { onOpenAuthor(video.creatorId, video.creatorName, video.creatorAvatar) }

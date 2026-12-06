@@ -14,6 +14,7 @@ fun DiscoverEntry(
     topContentPadding: Dp = 0.dp,
     chromeState: FeedChromeState? = null,
     isActive: Boolean = true,
+    scrollToTopNonce: Int = 0,
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
 ) {
@@ -23,6 +24,7 @@ fun DiscoverEntry(
         topContentPadding = topContentPadding,
         chromeState = chromeState,
         isActive = isActive,
+        scrollToTopNonce = scrollToTopNonce,
         onOpenVideo = onOpenVideo,
         onOpenAuthor = onOpenAuthor,
     )

@@ -95,6 +95,13 @@ fun youTubeVideoCardContainerColor(): Color {
     return if (isDark) VideoCardTitleBarDark else VideoCardTitleBarLight
 }
 
+/** 发现页与搜索结果使用的更浅卡片底色，仍保持深色模式中性无偏色。 */
+@Composable
+fun lighterVideoCardContainerColor(): Color {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    return if (isDark) Color(0xFF161616) else Color(0xFFFEFEFE)
+}
+
 /**
  * 统一全宽 YouTube 风格视频卡片：
  * - 上部：全宽紧贴两侧的标准 `16:9` 封面（不裁切宽缩略图 + `ContentScale.Fit` + 纯黑底，与播放页默认适应模式 1:1 平移到位）；
@@ -117,6 +124,7 @@ fun YouTubeVideoCard(
     modifier: Modifier = Modifier,
     onCreatorClick: (() -> Unit)? = null,
     containerColor: Color = youTubeVideoCardContainerColor(),
+    showCreatorAvatar: Boolean = true,
 ) {
     val screenWidth = videoCardCoverWidth()
     val coverHeight = screenWidth / YOUTUBE_CARD_COVER_ASPECT_RATIO
@@ -175,36 +183,46 @@ fun YouTubeVideoCard(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 10.dp, end = 12.dp, top = 7.dp, bottom = 9.dp),
-                verticalAlignment = Alignment.Top,
+                    .padding(
+                        start = if (showCreatorAvatar) 10.dp else 12.dp,
+                        end = 12.dp,
+                        top = if (showCreatorAvatar) 7.dp else 8.dp,
+                        bottom = if (showCreatorAvatar) 9.dp else 10.dp,
+                    ),
+                verticalAlignment = if (showCreatorAvatar) Alignment.Top else Alignment.CenterVertically,
             ) {
-                Box(
-                    modifier = Modifier
-                        .padding(top = YOUTUBE_CARD_AVATAR_TOP_OFFSET)
-                        .then(
-                            if (onCreatorClick != null && creatorId > 0L) {
-                                Modifier
-                                    .clip(CircleShape)
-                                    .clickable(onClick = onCreatorClick)
-                                    .padding(2.dp)
-                            } else {
-                                Modifier.padding(2.dp)
-                            },
-                        ),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    AuthorAvatar(
-                        avatarUrl = creatorAvatar,
-                        size = YOUTUBE_CARD_AVATAR_SIZE,
-                    )
-                }
+                if (showCreatorAvatar) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = YOUTUBE_CARD_AVATAR_TOP_OFFSET)
+                            .then(
+                                if (onCreatorClick != null && creatorId > 0L) {
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .clickable(onClick = onCreatorClick)
+                                        .padding(2.dp)
+                                } else {
+                                    Modifier.padding(2.dp)
+                                },
+                            ),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        AuthorAvatar(
+                            avatarUrl = creatorAvatar,
+                            size = YOUTUBE_CARD_AVATAR_SIZE,
+                        )
+                    }
 
-                Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(8.dp))
+                }
 
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .padding(top = YOUTUBE_CARD_TITLE_TOP_OFFSET, end = 6.dp),
+                        .padding(
+                            top = if (showCreatorAvatar) YOUTUBE_CARD_TITLE_TOP_OFFSET else 0.dp,
+                            end = 6.dp,
+                        ),
                 ) {
                     Text(
                         text = title,
@@ -227,7 +245,7 @@ fun YouTubeVideoCard(
                 IconButton(
                     onClick = { optionsSheetVisible = true },
                     modifier = Modifier
-                        .padding(top = 5.dp)
+                        .padding(top = if (showCreatorAvatar) 5.dp else 0.dp)
                         .size(32.dp),
                 ) {
                     Icon(
@@ -338,6 +356,7 @@ private fun PlayCountTriangleIcon(
 fun YouTubeVideoCardSkeleton(
     modifier: Modifier = Modifier,
     containerColor: Color = youTubeVideoCardContainerColor(),
+    showCreatorAvatar: Boolean = true,
 ) {
     val sharedShimmer = LocalSmdafShimmer.current ?: rememberShimmer(shimmerBounds = ShimmerBounds.Window)
     CompositionLocalProvider(LocalSmdafShimmer provides sharedShimmer) {
@@ -359,17 +378,22 @@ fun YouTubeVideoCardSkeleton(
                         .padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.Top,
                 ) {
-                    SmdafShimmerBox(
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .padding(top = YOUTUBE_CARD_AVATAR_TOP_OFFSET)
-                            .size(YOUTUBE_CARD_AVATAR_SIZE),
-                    )
-                    Spacer(Modifier.width(10.dp))
+                    if (showCreatorAvatar) {
+                        SmdafShimmerBox(
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .padding(top = YOUTUBE_CARD_AVATAR_TOP_OFFSET)
+                                .size(YOUTUBE_CARD_AVATAR_SIZE),
+                        )
+                        Spacer(Modifier.width(10.dp))
+                    }
                     Column(
                         modifier = Modifier
                             .weight(1f)
-                            .padding(top = YOUTUBE_CARD_TITLE_TOP_OFFSET - 2.dp, end = 6.dp),
+                            .padding(
+                                top = if (showCreatorAvatar) YOUTUBE_CARD_TITLE_TOP_OFFSET - 2.dp else 0.dp,
+                                end = 6.dp,
+                            ),
                         verticalArrangement = Arrangement.spacedBy(5.dp),
                     ) {
                         SmdafShimmerBox(

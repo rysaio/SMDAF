@@ -231,11 +231,10 @@ fun BoxScope.RootTabsBar(
                 selected = selected.tab ?: selected,
                 enabled = bottomBarShown,
                 onSelectFollowing = {
-                    if (selected == AppRoute.Following) chromeState.requestCurrentTabRefresh()
-                    else if (selected == AppRoute.AllSubscriptions) navigator.back()
-                    else {
-                        chromeState.requestFollowingPage()
-                        selectRootTab(AppRoute.Following)
+                    when {
+                        selected == AppRoute.Following -> chromeState.requestHomeReselect()
+                        selected == AppRoute.AllSubscriptions -> navigator.back()
+                        else -> selectRootTab(AppRoute.Following)
                     }
                 },
                 onSelectLibrary = { selectRootTab(AppRoute.Library) },
