@@ -41,10 +41,10 @@ SMDAF 不展示热搜、排行榜、直播、分区或。视频使用原生 Medi
 | 各模块 `src/test` | 所属业务的 JVM 测试；应用保留跨模块架构检查 |
 | `core/model/src/testFixtures` | 共享协程测试工具 |
 | `integrations` | 外部适配器及其专属测试 |
-| `scripts` | 单域测试、全量校验与本地预发归档/打 Tag 脚本 |
+| `scripts` | 单域测试、本地可选全量校验与 CI 先行发版打 Tag 脚本 |
 | `.github/workflows` | GitHub Actions 隔离 Debug CI（`ci.yml`）与受保护正式 Release 工作流（`release.yml`） |
 | `docs` | 架构、设计、交付流程、调研与决策 |
-| `artifacts/dev`、`artifacts/releases` | 本机日常测试包与正式版本发布产物（Git 忽略） |
+| `artifacts/dev` | 本机不发布的日常临时测试包（Git 忽略，不存正式发版副本） |
 | `tools`、`.tmp` | 本机工具链与按用途组织的临时文件 |
 
 包职责和依赖方向见 [项目结构](docs/architecture/structure.md)。

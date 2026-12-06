@@ -46,7 +46,7 @@
 | `integrations/agent-bridge` | 休眠外部适配器及其测试 |
 | `scripts`、`gradle`、`.github/workflows` | 验证/发版脚本、共享构建约定、版本目录与 GitHub Release 工作流 |
 | `docs` | 架构、设计、交付流程、调研与决策 |
-| `artifacts/dev`、`artifacts/releases/<tag>` | 本地日常测试包与正式版本归档（Git 忽略） |
+| `artifacts/dev` | 本地日常临时测试包（Git 忽略，不存正式发版副本） |
 | `tools`、`.tmp/<purpose>` | 本机工具与临时文件 |
 
 根目录 Wrapper 是统一构建入口，日常测试与发布默认走 `:app:assembleRelease -PrequireReleaseSigning=true`。
@@ -75,7 +75,7 @@
 共享测试工具使用 Gradle 原生测试夹具，仅进入测试依赖。
 按功能选择单测并构建 APK 的命令见 [脚本说明](../../scripts/README.md)。
 
-APK 由 Gradle 输出至 `app/build/outputs/apk/release/app-release.apk`；日常测试包同步至 `artifacts/dev/smdaf-dev.apk`，正式版本归档至 `artifacts/releases/v<version>/smdaf-v<version>.apk`（配套 `SHA256SUMS.txt`、`release-notes.md` 与 `mapping.txt`）。
+APK 由 Gradle 输出至 `app/build/outputs/apk/release/app-release.apk`；本地仅在不发布的临时测试时同步至 `artifacts/dev/smdaf-dev.apk`（`artifacts/` 不存正式发版副本），正式版本产物（`smdaf-v<version>.apk`、`SHA256SUMS.txt`、`release-notes.md` 与私有留存的 `mapping.txt`）统一由 `.github/workflows/release.yml` 在 GitHub Actions 中构建与托管。
 
 新增功能优先归入现有业务模块；共享能力按实际复用提取。
 Agent 恢复仍需按 [ADR-0007](../adr/0007-suspend-and-isolate-agent.md) 评估宿主接口与权限。

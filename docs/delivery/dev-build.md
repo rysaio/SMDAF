@@ -37,7 +37,7 @@
 .\scripts\test\scope.ps1 video,settings,ui -Lint -Apk
 ```
 
-### 2. 全量本地门禁校验（发版前或大改后）
+### 2. 全量本地门禁校验（可选，大改后本地排查）
 
 ```powershell
 .\scripts\test\check.ps1

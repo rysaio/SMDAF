@@ -2,38 +2,17 @@
 param(
     [string]$Version,
     [string]$NotesFile,
-    [string]$OutputRoot,
-    [switch]$SkipChecks,
-    [switch]$CreateTag,
-    [switch]$Force,
-    [switch]$Offline
+    [string]$Remote = 'origin',
+    [string]$Branch = 'main',
+    [int]$CiTimeoutMinutes = 30,
+    [switch]$DryRun,
+    [switch]$NoPushTag,
+    [switch]$SkipCiWait
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
-if (-not $OutputRoot) { $OutputRoot = Join-Path $projectRoot 'artifacts/releases' }
-$OutputRoot = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputRoot)
 $repoSlug = 'rysaio/SMDAF'
-
-function Resolve-Apksigner([string]$root) {
-    $candidates = New-Object System.Collections.Generic.List[string]
-    $localProps = Join-Path $root 'local.properties'
-    if (Test-Path -LiteralPath $localProps) {
-        $sdkLine = Get-Content -LiteralPath $localProps | Where-Object { $_ -match '^sdk\.dir=' } | Select-Object -First 1
-        if ($sdkLine) {
-            $sdkDir = ($sdkLine -replace '^sdk\.dir=', '').Trim() -replace '\\\\', '\' -replace '\\:', ':'
-            $candidates.Add((Join-Path $sdkDir 'build-tools/36.0.0/apksigner.bat'))
-        }
-    }
-    if ($env:ANDROID_HOME) {
-        $candidates.Add((Join-Path $env:ANDROID_HOME 'build-tools/36.0.0/apksigner.bat'))
-    }
-    $candidates.Add((Join-Path $root 'tools/android-sdk/build-tools/36.0.0/apksigner.bat'))
-    foreach ($path in $candidates) {
-        if (Test-Path -LiteralPath $path) { return $path }
-    }
-    return $null
-}
 
 function Read-ProjectVersion([string]$root) {
     $propsPath = Join-Path $root 'gradle.properties'
@@ -49,7 +28,20 @@ function Read-ProjectVersion([string]$root) {
             if ($val) { return $val }
         }
     }
-    throw '无法从根目录 gradle.properties 解析 version 字段（例如 version=0.1.0-alpha.7）。'
+    throw '无法从根目录 gradle.properties 解析 version 字段（例如 version=0.2.0-alpha.2）。'
+}
+
+function Read-CustomNotes([string]$notesPath) {
+    if (-not $notesPath) { return $null }
+    $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($notesPath)
+    if (-not (Test-Path -LiteralPath $resolved)) {
+        throw "指定的发布说明文件不存在：$resolved"
+    }
+    $raw = (Get-Content -LiteralPath $resolved -Raw -Encoding UTF8).Trim()
+    if (-not $raw) {
+        throw "发布说明文件为空：$resolved"
+    }
+    return $raw
 }
 
 function Format-CommitItem([string]$subject) {
@@ -89,30 +81,17 @@ function Format-CommitItem([string]$subject) {
     return "* $text"
 }
 
-function Build-ChangesSection([string]$root, [string]$tag, [string]$prevTag, [string]$customNotesFile) {
-    if ($customNotesFile) {
-        $resolved = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($customNotesFile)
-        if (-not (Test-Path -LiteralPath $resolved)) {
-            throw "指定的发布说明文件不存在：$resolved"
-        }
-        $raw = (Get-Content -LiteralPath $resolved -Raw -Encoding UTF8).Trim()
-        if (-not $raw) { throw "发布说明文件为空：$resolved" }
-        if ($raw -match '^##\s+') { return $raw }
-        return "## 更新内容`n`n$raw"
+function Build-ChangesSection([string]$root, [string]$tag, [string]$prevTag, [string]$customNotes) {
+    if ($customNotes) {
+        if ($customNotes -match '^##\s+') { return $customNotes }
+        return "## 更新内容`n`n$customNotes"
     }
 
-    $existingTag = (& git -C $root tag -l $tag)
-    if ($existingTag) {
-        $tagBody = ((& git -C $root tag -l --format='%(contents:body)' $tag) -join "`n").Trim()
-        if ($tagBody) {
-            if ($tagBody -match '^##\s+') { return $tagBody }
-            return "## 更新内容`n`n$tagBody"
-        }
-    }
-
-    $targetRef = if ($existingTag) { $tag } else { 'HEAD' }
-    $revRange = if ($prevTag) { "$prevTag..$targetRef" } else { $targetRef }
+    $revRange = if ($prevTag) { "$prevTag..HEAD" } else { 'HEAD' }
     $entries = @(& git -C $root log --no-merges '--format=%s' $revRange)
+    if ($LASTEXITCODE -ne 0) {
+        throw "读取 Git 提交日志失败（范围：$revRange）。"
+    }
     $items = New-Object System.Collections.Generic.List[string]
     foreach ($entry in $entries) {
         $subject = $entry.Trim()
@@ -126,110 +105,175 @@ function Build-ChangesSection([string]$root, [string]$tag, [string]$prevTag, [st
     return "## 更新内容`n`n* 🔖 发布版本 $tag"
 }
 
+function Wait-CiSuccess([string]$slug, [string]$sha, [string]$branchName, [string]$tagName, [int]$timeoutMinutes) {
+    if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
+        throw '未找到 GitHub CLI (gh)，无法等待 .github/workflows/ci.yml 状态。请安装并登录 gh，或手动在 GitHub 确认 CI 通过后再打 Tag 推送。'
+    }
+    & gh auth status *> $null
+    if ($LASTEXITCODE -ne 0) {
+        throw 'GitHub CLI (gh) 尚未登录，请先执行 gh auth login 后重试。'
+    }
+
+    $overallDeadline = (Get-Date).AddMinutes($timeoutMinutes)
+    $appearDeadline = (Get-Date).AddSeconds(90)
+    $endpoint = "repos/$slug/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&per_page=20"
+    $watchedRunIds = New-Object System.Collections.Generic.HashSet[string]
+
+    Write-Output "[release.ps1] 正在检查/等待 $branchName 分支提交 $($sha.Substring(0, 7)) 的 CI（.github/workflows/ci.yml）结果..."
+
+    while ((Get-Date) -lt $overallDeadline) {
+        $rawJson = (& gh api $endpoint) -join "`n"
+        if ($LASTEXITCODE -ne 0) {
+            throw "查询 GitHub Actions CI 状态失败（$endpoint）。"
+        }
+        $payload = $rawJson | ConvertFrom-Json
+        $runs = @($payload.workflow_runs | Where-Object { $_.head_branch -eq $branchName })
+
+        $passedRun = $runs | Where-Object { $_.status -eq 'completed' -and $_.conclusion -eq 'success' } | Select-Object -First 1
+        if ($passedRun) {
+            Write-Output "[release.ps1] CI 已通过：#$($passedRun.id) ($($passedRun.html_url))"
+            return
+        }
+
+        if ($runs.Count -eq 0) {
+            if ((Get-Date) -ge $appearDeadline) {
+                throw "等待 90 秒仍未检测到提交 $sha 在 $branchName 分支触发的 ci.yml 运行记录。请检查 GitHub Actions 页面（https://github.com/$slug/actions/workflows/ci.yml）。"
+            }
+            Start-Sleep -Seconds 5
+            continue
+        }
+
+        $latestRun = $runs | Sort-Object -Property created_at -Descending | Select-Object -First 1
+        if ($latestRun.status -eq 'completed') {
+            throw "CI 未通过（conclusion=$($latestRun.conclusion)），已中止创建标签 $tagName（无需清理远端标签）：$($latestRun.html_url)"
+        }
+
+        $runId = [string]$latestRun.id
+        if (-not $watchedRunIds.Contains($runId)) {
+            $null = $watchedRunIds.Add($runId)
+            Write-Output "[release.ps1] 等待 CI 运行完成：#$runId ($($latestRun.html_url))"
+            & gh run watch $runId --repo $slug --interval 10
+        } else {
+            Start-Sleep -Seconds 5
+        }
+    }
+
+    throw "等待 CI 超时（超过 ${timeoutMinutes} 分钟），已中止创建标签 $tagName。"
+}
+
 # 1. 读取并校验项目版本（单一事实源：gradle.properties）
 $appVersion = Read-ProjectVersion -root $projectRoot
+if ($appVersion -notmatch '^\d+\.\d+\.\d+(?:-(alpha|beta|rc)(?:\.\d+)?)?$') {
+    throw "gradle.properties 中的 version 格式非法（需满足 X.Y.Z 或 -alpha/-beta/-rc 后缀）：$appVersion"
+}
 if ($Version -and $Version -ne $appVersion) {
     throw "参数 -Version ($Version) 与 gradle.properties 中的 version ($appVersion) 不一致。"
 }
 $tag = "v$appVersion"
+$customNotes = Read-CustomNotes -notesPath $NotesFile
 
-# 2. 执行全量检查与正式签名 Release 构建
-if (-not $SkipChecks) {
-    $checkArgs = @{}
-    if ($Offline) { $checkArgs['Offline'] = $true }
-    & (Join-Path $projectRoot 'scripts/test/check.ps1') @checkArgs
-    if ($LASTEXITCODE -ne 0) { throw '发布门禁验证未通过。' }
-} else {
-    $gradle = Join-Path $projectRoot 'gradlew.bat'
-    $argsList = @('-p', $projectRoot, ':app:assembleRelease', '-PrequireReleaseSigning=true', '--console=plain')
-    if ($Offline) { $argsList += '--offline' }
-    & $gradle @argsList
-    if ($LASTEXITCODE -ne 0) { throw 'Release 构建失败。' }
+# 2. 校验本地 Git 状态（不执行任何本地构建，也不在 artifacts/ 写入副本）
+$dirty = & git -C $projectRoot status --porcelain
+if ($LASTEXITCODE -ne 0) { throw '检查 Git 工作区状态失败。' }
+if ($dirty) {
+    throw '工作区存在未提交改动，拒绝发起发布。请先提交版本变更（例如 git commit -m "🔖 Release Version <version>"）后再执行。'
 }
 
-# 3. 校验产物元数据与正式签名
-$releaseDir = Join-Path $projectRoot 'app/build/outputs/apk/release'
-$metadata = Get-Content -LiteralPath (Join-Path $releaseDir 'output-metadata.json') -Raw | ConvertFrom-Json
-if (@($metadata.elements).Count -ne 1) { throw '发布脚本仅支持单 APK 产物。' }
-$element = $metadata.elements[0]
-if ($element.versionName -ne $appVersion) {
-    throw "产物版本 ($($element.versionName)) 与配置版本 ($appVersion) 不一致。"
-}
-if ($element.outputFile.EndsWith('-unsigned.apk')) {
-    throw "拒绝发布未签名 APK：$($element.outputFile)"
-}
-$sourceApk = Join-Path $releaseDir $element.outputFile
-$apksigner = Resolve-Apksigner -root $projectRoot
-if ($apksigner) {
-    & $apksigner verify --print-certs $sourceApk
-    if ($LASTEXITCODE -ne 0) { throw "APK 正式签名校验失败：$sourceApk" }
+$currentBranch = (& git -C $projectRoot rev-parse --abbrev-ref HEAD).Trim()
+if ($LASTEXITCODE -ne 0) { throw '读取当前 Git 分支失败。' }
+if ($currentBranch -ne $Branch) {
+    throw "当前分支为 $currentBranch，正式发布仅允许在 $Branch 分支执行（或显式指定 -Branch）。"
 }
 
-# 4. 归档产物、校验和、Mapping 与中文 Release Notes
-$destDir = Join-Path $OutputRoot $tag
-if ((Test-Path -LiteralPath $destDir) -and -not $Force) {
-    throw "发布目录已存在：$destDir（如需覆盖请传入 -Force）"
-}
-$null = New-Item -ItemType Directory -Path $destDir -Force
-
-$apkFilename = "smdaf-$tag.apk"
-$destApk = Join-Path $destDir $apkFilename
-Copy-Item -LiteralPath $sourceApk -Destination $destApk -Force
-
-$sha256 = (Get-FileHash -LiteralPath $destApk -Algorithm SHA256).Hash.ToLowerInvariant()
-$sizeMb = ('{0:F2}' -f ((Get-Item -LiteralPath $destApk).Length / 1MB))
-$shaFile = Join-Path $destDir 'SHA256SUMS.txt'
-Set-Content -LiteralPath $shaFile -Value "$sha256  $apkFilename`n" -Encoding utf8NoBOM
-
-$mappingSrc = Join-Path $projectRoot 'app/build/outputs/mapping/release/mapping.txt'
-if (Test-Path -LiteralPath $mappingSrc) {
-    Copy-Item -LiteralPath $mappingSrc -Destination (Join-Path $destDir 'mapping.txt') -Force
+$existingLocalTag = (& git -C $projectRoot tag -l $tag)
+if ($LASTEXITCODE -ne 0) { throw "检查本地标签失败：$tag" }
+if ($existingLocalTag) {
+    throw "本地标签已存在：$tag"
 }
 
-$existingTag = (& git -C $projectRoot tag -l $tag)
-$describeBase = if ($existingTag) { "$tag^" } else { 'HEAD' }
+$headSha = (& git -C $projectRoot rev-parse HEAD).Trim()
+if ($LASTEXITCODE -ne 0 -or -not $headSha) { throw '无法获取当前 HEAD 提交哈希。' }
+
+# 3. 控制台预览中文 Release Notes（与 .github/workflows/release.yml 保持一致，不写本地文件）
 $prevTag = ''
-$prevDescribe = & git -C $projectRoot describe --tags --abbrev=0 $describeBase 2>$null
+$prevDescribe = & git -C $projectRoot describe --tags --abbrev=0 HEAD 2>$null
 if ($LASTEXITCODE -eq 0 -and $prevDescribe) {
     $prevTag = $prevDescribe.Trim()
 }
-
-$changesSection = Build-ChangesSection -root $projectRoot -tag $tag -prevTag $prevTag -customNotesFile $NotesFile
+$changesSection = Build-ChangesSection -root $projectRoot -tag $tag -prevTag $prevTag -customNotes $customNotes
 $compareLine = if ($prevTag) {
     "**完整变更日志**：https://github.com/$repoSlug/compare/$prevTag...$tag"
 } else {
     "**发布标签**：https://github.com/$repoSlug/releases/tag/$tag"
 }
 
-$releaseNotes = @"
-$changesSection
+Write-Output "[release.ps1] 准备发布版本：$tag（提交 $($headSha.Substring(0, 7))，分支 $Branch）"
+Write-Output '---------- Release Notes 预览 ----------'
+Write-Output $changesSection
+Write-Output ''
+Write-Output $compareLine
+Write-Output '----------------------------------------'
 
-## 校验信息
-
-- **安装包**：``$apkFilename``（约 ${sizeMb} MB，Android 8.0+）
-
-$compareLine
-"@
-$notesFileOut = Join-Path $destDir 'release-notes.md'
-Set-Content -LiteralPath $notesFileOut -Value ($releaseNotes.TrimEnd() + "`n") -Encoding utf8NoBOM
-
-Write-Output "[release.ps1] 本地验证与归档完成：$destDir"
-Write-Output "  APK:   $destApk (${sizeMb} MB)"
-Write-Output "  SHA:   $shaFile"
-Write-Output "  Notes: $notesFileOut"
-
-# 5. 可选创建本地附注 Tag（正式发布统一由推送 v* Tag 触发 GitHub Actions 完成）
-if ($CreateTag) {
-    $dirty = & git -C $projectRoot status --porcelain
-    if ($dirty) { throw '工作区存在未提交改动，拒绝创建版本标签。请先提交后再执行 -CreateTag。' }
-    if ($existingTag) { throw "本地标签已存在：$tag" }
-    if ($NotesFile) {
-        $resolvedNotes = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($NotesFile)
-        $customBody = (Get-Content -LiteralPath $resolvedNotes -Raw -Encoding UTF8).Trim()
-        & git -C $projectRoot tag -a $tag -m "🔖 Release Version $appVersion" -m $customBody
-    } else {
-        & git -C $projectRoot tag -a $tag -m "🔖 Release Version $appVersion"
-    }
-    if ($LASTEXITCODE -ne 0) { throw "创建标签失败：$tag" }
-    Write-Output "[release.ps1] 已创建本地附注标签：$tag（请执行 git push origin main --follow-tags 触发 GitHub Actions 正式发布）"
+if ($DryRun) {
+    Write-Output "[release.ps1] DryRun 模式：校验通过，未执行推送与打标签。"
+    Write-Output "  后续正式步骤：git push $Remote $Branch -> 等待 ci.yml 变绿 -> git tag -a $tag -> git push $Remote refs/tags/$tag"
+    exit 0
 }
+
+# 4. 校验远端不存在同名标签
+$existingRemoteTag = & git -C $projectRoot ls-remote --tags $Remote "refs/tags/$tag"
+if ($LASTEXITCODE -ne 0) {
+    throw "查询远端标签失败，请检查网络连接与远端配置：$Remote"
+}
+if ($existingRemoteTag) {
+    throw "远端 $Remote 已存在标签：$tag"
+}
+
+# 5. 先推送主分支并等待 .github/workflows/ci.yml 变绿，避免 CI 失败产生脏 Tag
+Write-Output "[release.ps1] 推送 $Branch 分支至 $Remote..."
+& git -C $projectRoot push $Remote $Branch
+if ($LASTEXITCODE -ne 0) {
+    throw "推送 $Branch 分支失败。"
+}
+
+if (-not $SkipCiWait) {
+    Wait-CiSuccess -slug $repoSlug -sha $headSha -branchName $Branch -tagName $tag -timeoutMinutes $CiTimeoutMinutes
+} else {
+    Write-Output "[release.ps1] 已指定 -SkipCiWait：跳过等待 ci.yml，将由 release.yml 的 verify 阶段补跑校验。"
+}
+
+# 6. CI 变绿后创建本地附注 Tag（使用临时 UTF-8 文件避免 Windows 控制台编码影响 Emoji/中文）
+$tagMessage = if ($customNotes) {
+    "🔖 Release Version $appVersion`n`n$customNotes`n"
+} else {
+    "🔖 Release Version $appVersion`n"
+}
+$tempMsgFile = [System.IO.Path]::GetTempFileName()
+try {
+    [System.IO.File]::WriteAllText($tempMsgFile, $tagMessage, (New-Object System.Text.UTF8Encoding($false)))
+    & git -C $projectRoot tag -a $tag -F $tempMsgFile
+    if ($LASTEXITCODE -ne 0) {
+        throw "创建本地附注标签失败：$tag"
+    }
+} finally {
+    if (Test-Path -LiteralPath $tempMsgFile) {
+        Remove-Item -LiteralPath $tempMsgFile -Force -ErrorAction SilentlyContinue
+    }
+}
+Write-Output "[release.ps1] 已创建本地附注标签：$tag"
+
+# 7. 推送 Tag 触发 .github/workflows/release.yml 自动签名构建与发布 GitHub Release
+if ($NoPushTag) {
+    Write-Output "[release.ps1] 已指定 -NoPushTag，未推送标签。手动触发发布请执行：git push $Remote refs/tags/$tag"
+    exit 0
+}
+
+Write-Output "[release.ps1] 推送标签 $tag 至 $Remote，触发 GitHub Actions 正式构建与发布..."
+& git -C $projectRoot push $Remote "refs/tags/$tag"
+if ($LASTEXITCODE -ne 0) {
+    throw "推送标签 $tag 失败（本地标签已创建，可修复网络后执行 git push $Remote refs/tags/$tag）。"
+}
+
+Write-Output "[release.ps1] 发布流程已触发！"
+Write-Output "  Release 工作流：https://github.com/$repoSlug/actions/workflows/release.yml"
+Write-Output "  Release 页面：  https://github.com/$repoSlug/releases/tag/$tag"

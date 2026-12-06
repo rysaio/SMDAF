@@ -2,8 +2,8 @@
 
 项目将日常开发验证与正式版本发布分为两个阶段：
 
-1. **小阶段验证**：执行目标域单测并构建正式签名测试包（`artifacts/dev/smdaf-dev.apk`），不修改版本号、不建 Tag、不发 GitHub Release。
-2. **正式发布**：攒批验证通过后，按 [SemVer 2.0.0](https://semver.org/lang/zh-CN/) 更新项目版本号并提交单一版本变更 commit，推送 `v*` 标签触发 GitHub Actions 自动构建、签名校验并发布 GitHub Release（不再单独维护 `CHANGELOG.md`）。
+1. **小阶段验证（本地临时测试构建）**：执行目标域单测并按需构建正式签名测试包（`artifacts/dev/smdaf-dev.apk`），不修改版本号、不建 Tag、不发 GitHub Release；本地构建仅用于非发布的临时测试。
+2. **正式发布（CI 先行 + 云端自动构建）**：按 [SemVer 2.0.0](https://semver.org/lang/zh-CN/) 更新项目版本号并提交单一版本变更 commit，**先推送 `main` 等待 [.github/workflows/ci.yml](../../.github/workflows/ci.yml) 变绿**，再创建并推送 `v*` 附注标签触发 [.github/workflows/release.yml](../../.github/workflows/release.yml) 自动构建正式签名 APK、校验单 APK 与签名并发布 GitHub Release（不再本地构建发版包、不再在 `artifacts/` 下留存 release 副本、不再单独维护 `CHANGELOG.md`）。
 
 ## 项目版本系统（单一事实源）
 
@@ -64,42 +64,48 @@
 - 本机与 CI 均通过 `:app:assembleRelease -PrequireReleaseSigning=true` 产出正式签名 Release APK，未配置正式签名时直接失败；两者必须使用同一份正式签名密钥以保证互相覆盖安装。
 - 仓库不保留密钥生成脚本。本机密钥保存在项目内受 `.gitignore` 忽略的 `.signing/smdaf-release.jks`（路径与口令写在 Git 忽略的 `keystore.properties` 中，使用相对路径 `storeFile=.signing/smdaf-release.jks`），同时需做好离线加密备份。
 - GitHub Actions 采用 CI 与 Release 严格隔离：
-  - 普通 Push / PR / Fork PR 仅运行 [.github/workflows/ci.yml](../../.github/workflows/ci.yml)（只读权限、使用默认 Debug 签名、不接触任何 Release Secrets）。
-  - 正式 Release 仅由维护者推送 `v*` Tag 触发 [.github/workflows/release.yml](../../.github/workflows/release.yml)（先在无密钥 `verify` 阶段执行全量校验，再在受保护的 `release` Environment 中注入签名密钥并发布）。
+  - 普通 Push / PR / Fork PR 运行 [.github/workflows/ci.yml](../../.github/workflows/ci.yml)（只读权限、使用默认 Debug 签名、不接触任何 Release Secrets），执行全模块单测、Lint、Debug 构建与 Agent Bridge 测试。
+  - 正式 Release 仅由维护者推送 `v*` Tag 触发 [.github/workflows/release.yml](../../.github/workflows/release.yml)：无密钥 `verify` 阶段先校验 Tag 与 `gradle.properties` 一致，并自动复用当前提交在 `main` 分支已通过的 `ci.yml` 结果（若未检测到已通过记录，则自动在 `verify` 阶段补跑完整单测与 Lint）；通过后再进入受保护的 `release` Environment 注入签名密钥，构建并校验单 APK 元数据与正式签名，最终发布 GitHub Release。
   - PKCS12 密钥库中密钥库口令与别名密钥口令保持一致，因此在 `release` Environment Secrets 中 `SMDAF_KEYSTORE_PASSWORD` 与 `SMDAF_KEY_PASSWORD` 可填写相同值（未设置 `SMDAF_KEY_PASSWORD` 时自动复用 `SMDAF_KEYSTORE_PASSWORD`）。
-- 本地产物目录（已加入 `.gitignore`）：
-  - `artifacts/dev/smdaf-dev.apk`：日常小阶段测试包（每次构建覆盖更新）。
-  - `artifacts/releases/v<version>/`：正式版本本地归档，包含：
-    - `smdaf-v<version>.apk`（GitHub Release 附件）
-    - `SHA256SUMS.txt`（GitHub Release 附件）
-    - `release-notes.md`（GitHub Release 正文）
-    - `mapping.txt`（混淆映射，仅本地/CI 私有留存用于崩溃排查，不公开上传）
+- 产物存放边界：
+  - **本机 `artifacts/`（Git 忽略）**：仅保留 `artifacts/dev/smdaf-dev.apk` 用于不发布的日常临时测试构建，**不再在 `artifacts/` 下保存正式 release 副本**。
+  - **正式发版产物（仅由 GitHub Actions 生成与托管）**：
+    - `smdaf-v<version>.apk`、`SHA256SUMS.txt` 与 `release-notes.md`（GitHub Release 附件与正文）
+    - `mapping.txt`（混淆映射，由 GitHub Actions Workflow Artifact 私有留存 90 天用于崩溃排查，不公开上传）
 
 ## 正式发布步骤
 
-1. **更新项目版本号**：
-   修改根目录 [gradle.properties](../../gradle.properties) 首行的 `version=<新版本>`（例如 `version=0.1.0-alpha.8`）。
-2. **提交版本变更并创建附注 Tag**：
+发版无需本地构建或本地归档，统一走「先推 `main` 等 CI 变绿 → 再打 Tag 推送」流程，避免 CI 未通过就产生远端脏 Tag：
+
+1. **更新项目版本号并提交**：
+   修改根目录 [gradle.properties](../../gradle.properties) 首行的 `version=<新版本>`（例如 `version=0.2.0-alpha.2`）并提交：
    ```powershell
    git add gradle.properties
    git commit -m "🔖 Release Version <version>"
+   ```
+2. **使用脚本一键完成「推 `main` → 等 CI 变绿 → 打 Tag 并推送」（推荐，无本地构建）**：
+   ```powershell
+   # 可选：先离线预览 Release Notes 并校验版本号与 Git 状态（不推送、不打 Tag）
+   .\scripts\release\release.ps1 -DryRun
+
+   # 正式执行：推送 main -> 等待 ci.yml 变绿 -> 创建附注 Tag -> 推送 Tag 触发 release.yml
+   .\scripts\release\release.ps1
+
+   # 如需附带手写精炼中文摘要（写入附注 Tag 正文，不落盘到 artifacts/）
+   .\scripts\release\release.ps1 -NotesFile path/to/notes.md
+   ```
+   - 脚本依赖已登录的 GitHub CLI（`gh auth login`）监控 `.github/workflows/ci.yml`；若 CI 失败会立即中止，不会创建或推送 Tag。
+   - 若只想先在本地建好附注 Tag 而不立即推送，可传入 `-NoPushTag`。
+3. **或手动分两步执行（不依赖 `gh`）**：
+   ```powershell
+   # 第一步：推送 main，等待 GitHub Actions 中的 CI（ci.yml）变绿
+   git push origin main
+
+   # 第二步：确认 CI 变绿后，创建附注 Tag 并仅推送该 Tag 触发 release.yml
    git tag -a v<version> -m "🔖 Release Version <version>"
+   git push origin refs/tags/v<version>
    ```
    > 如需在 Release 中展示手写精炼中文摘要，可在打标签时附带第二段 `-m` 正文：
    > ```powershell
    > git tag -a v<version> -m "🔖 Release Version <version>" -m "* ✨ 你的中文摘要条目"
    > ```
-3. **推送并触发自动发布（推荐）**：
-   推送提交与标签后，[.github/workflows/release.yml](../../.github/workflows/release.yml) 会自动校验版本号、校验签名密钥、运行单测与 Lint、构建并验证 Release APK，最终发布 GitHub Release：
-   ```powershell
-   git push origin main --follow-tags
-   ```
-4. **本地全量验证 / 预发归档 / 辅助打 Tag（可选）**：
-   ```powershell
-   # 本地执行全量验证并在 artifacts/releases/v<version>/ 归档与预览 release-notes.md
-   .\scripts\release\release.ps1
-
-   # 本地验证并创建附注 Tag（仍由推送 Tag 触发 GitHub Actions 正式发布，不再支持本地直发）
-   .\scripts\release\release.ps1 -SkipChecks -Force -CreateTag
-   git push origin main --follow-tags
-   ```

@@ -34,4 +34,4 @@ FLOWS (跨模块主链路 + 高中心度锚点符号，rg 直达)
 RULES
 - 依赖单向：app -> feature -> core/{playback,ui,data,navigation,model}；core 禁反向依赖 feature/app。
 - 隔离守卫：生产禁引 com.smdaf.app.agent(AgentBoundaryTest)；播放双内核隔离(PlaybackBoundaryTest)。
-- 构建产物：临时文件 `.tmp/`；测试包 `artifacts/dev/smdaf-dev.apk` 须走正式签名 Release(`-PrequireReleaseSigning=true`)；发布禁 ABI split（`release.ps1` 校验单 APK）。
+- 构建产物：临时文件 `.tmp/`；本地构建仅用于非发布的临时测试（`artifacts/dev/smdaf-dev.apk` 须走正式签名 Release `-PrequireReleaseSigning=true`），`artifacts/` 不存正式发版副本；正式发布由 `.github/workflows/release.yml` 构建并校验单 APK（禁 ABI split）。
