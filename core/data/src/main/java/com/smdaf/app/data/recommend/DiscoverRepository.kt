@@ -33,6 +33,7 @@ class DiscoverRepository internal constructor(
     private val library: LibraryStore,
     private val following: FollowingRepository,
     private val prefs: PreferenceProfileStore,
+    private val seenStore: DiscoverSeenStore,
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
 ) {
     constructor(
@@ -41,7 +42,8 @@ class DiscoverRepository internal constructor(
         library: LibraryStore,
         following: FollowingRepository,
         prefs: PreferenceProfileStore,
-    ) : this(api, authors, library, following, prefs, { System.currentTimeMillis() / 1000L })
+        seenStore: DiscoverSeenStore,
+    ) : this(api, authors, library, following, prefs, seenStore, { System.currentTimeMillis() / 1000L })
 
     private val lock = Any()
     private val pool = mutableListOf<DiscoverFeedItem>()
@@ -63,8 +65,10 @@ class DiscoverRepository internal constructor(
         val raws = fetch(DiscoverSources.all, page = 1)
         if (raws.isEmpty()) throw IllegalStateException("发现页暂时无法连接，请稍后重试")
         val alreadyShown = synchronized(lock) { shownBvids.toSet() }
-        var ranked = rank(raws, context, existing = emptyList(), excluded = alreadyShown)
-        if (ranked.isEmpty() && alreadyShown.isNotEmpty()) {
+        val persistentSeen = seenStore.recentBvids(now, SEEN_WINDOW_SECONDS)
+        val excluded = alreadyShown + persistentSeen + context.recentHistoryBvids
+        var ranked = rank(raws, context, existing = emptyList(), excluded = excluded)
+        if (ranked.isEmpty() && excluded.isNotEmpty()) {
             synchronized(lock) { shownBvids.clear() }
             ranked = rank(raws, context, existing = emptyList())
         }
@@ -81,6 +85,7 @@ class DiscoverRepository internal constructor(
             cachedAtSeconds = now
             exhausted = ranked.isEmpty()
         }
+        seenStore.record(ranked.map { it.candidate.bvid }, now)
         return DiscoverFeedBatch(
             items = ranked.toList(),
             fetchedCount = raws.size,
@@ -115,7 +120,9 @@ class DiscoverRepository internal constructor(
                 async(Dispatchers.IO) { fetchSourceSafe(source, page) }
             }.awaitAll().flatten()
         }
-        val known = synchronized(lock) { shownBvids.toSet() }
+        val known = synchronized(lock) { shownBvids.toSet() } +
+            seenStore.recentBvids(nowSeconds(), SEEN_WINDOW_SECONDS) +
+            context.recentHistoryBvids
         val fresh = raws.filterNot { it.candidate.bvid in known }
         val ranked = rank(fresh, context, existing = synchronized(lock) { pool.toList() })
         val accepted = ranked.filterNot { it.candidate.bvid in known }
@@ -127,6 +134,7 @@ class DiscoverRepository internal constructor(
                 exhausted = true
             }
         }
+        seenStore.record(accepted.map { it.candidate.bvid }, nowSeconds())
         return DiscoverFeedBatch(
             items = accepted,
             fetchedCount = raws.size,
@@ -347,10 +355,18 @@ class DiscoverRepository internal constructor(
         val liked = library.likedVideos.first()
         val followedMids = following.state.value.followedCreators.mapTo(mutableSetOf()) { it.mid }
         followedMids += config.favoriteCreatorMids
+        val nowMs = nowSeconds() * 1000L
         return DiscoveryContext(
             followedMids = followedMids,
             favoriteCreatorMids = config.favoriteCreatorMids.toSet(),
-            recentHistoryBvids = history.asSequence().take(160).map { it.bvid }.toSet() +
+            recentHistoryBvids = history.asSequence()
+                .filter {
+                    it.viewedAtEpochMillis <= 0L ||
+                        nowMs - it.viewedAtEpochMillis <= HISTORY_WINDOW_MS
+                }
+                .take(160)
+                .map { it.bvid }
+                .toSet() +
                 favorites.asSequence().take(80).map { it.bvid } +
                 liked.asSequence().take(80).map { it.bvid },
         )
@@ -372,6 +388,8 @@ class DiscoverRepository internal constructor(
 
     private companion object {
         const val CACHE_TTL_SECONDS = 15L * 60L
+        const val SEEN_WINDOW_SECONDS = 3L * 24L * 60L * 60L
+        const val HISTORY_WINDOW_MS = 7L * 24L * 60L * 60L * 1000L
         const val SOURCE_TIMEOUT_MS = 8_000L
         const val MAX_SOURCE_PAGE = 3
         const val POOL_LIMIT = 120

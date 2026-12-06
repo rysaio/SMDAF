@@ -100,16 +100,21 @@ class FeedChromeState {
     var bottomBarVisible: Boolean by mutableStateOf(true)
         private set
 
-    var bottomRefreshNonce: Int by mutableIntStateOf(0)
+    /** 首页横向二级页：0 = 发现，1 = 关注。 */
+    var homePage: Int by mutableIntStateOf(1)
+        private set
+
+    var homeReselectNonce: Int by mutableIntStateOf(0)
         private set
 
     var bottomBarReturnRevealNonce: Int by mutableIntStateOf(0)
         private set
 
-    var followingPageRequestNonce: Int by mutableIntStateOf(0)
-        private set
-
     private var accumulatedDeltaPx: Float by mutableFloatStateOf(0f)
+
+    fun updateHomePage(page: Int) {
+        if (homePage != page) homePage = page
+    }
 
     fun updateTopBarCollapsed(collapsed: Boolean) {
         if (topBarCollapsed != collapsed) {
@@ -145,17 +150,12 @@ class FeedChromeState {
         bottomBarReturnRevealNonce += 1
     }
 
-    fun requestCurrentTabRefresh() {
+    /** 点击底栏当前首页键：留在当前二级页，由宿主决定回顶或刷新。 */
+    fun requestHomeReselect() {
         topBarCollapsed = false
         bottomBarVisible = true
         accumulatedDeltaPx = 0f
-        followingPageRequestNonce += 1
-        bottomRefreshNonce += 1
-    }
-
-    /** 从其他根 Tab 返回关注页时，把首页横向容器切回关注子页。 */
-    fun requestFollowingPage() {
-        followingPageRequestNonce += 1
+        homeReselectNonce += 1
     }
 }
 

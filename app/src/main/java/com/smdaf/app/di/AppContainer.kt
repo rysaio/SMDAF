@@ -21,6 +21,7 @@ import com.smdaf.app.data.local.RoomLibraryLocalDataSource
 import com.smdaf.app.data.local.SmdafDatabase
 import com.smdaf.app.data.playlist.PlaybackQueueStore
 import com.smdaf.app.data.recommend.DiscoverRepository
+import com.smdaf.app.data.recommend.DiscoverSeenStore
 import com.smdaf.app.data.recommend.PreferenceProfileStore
 import com.smdaf.app.data.recommend.RecommendationRepository
 import com.smdaf.app.domain.PlaylistItem
@@ -140,6 +141,7 @@ class AppContainer(context: Context) {
         shouldAutoPlayAutoTransition = ::shouldAutoPlayAutoTransition,
     )
     val recommendPrefs = PreferenceProfileStore(context, json)
+    val discoverSeen = DiscoverSeenStore(context, json)
     val recommendations = RecommendationRepository(
         api = bilibiliApi,
         library = library,
@@ -153,6 +155,7 @@ class AppContainer(context: Context) {
         library = library,
         following = following,
         prefs = recommendPrefs,
+        seenStore = discoverSeen,
     )
     val commentFilter = CommentQualityFilter()
     val summarizer = AiCommentSummarizer(settings, secrets, httpClient, json)

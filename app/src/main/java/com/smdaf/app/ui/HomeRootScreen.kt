@@ -1,8 +1,5 @@
 package com.smdaf.app.ui
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -19,7 +16,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -35,12 +31,14 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.smdaf.app.feature.home.HomeEntry
@@ -54,6 +52,12 @@ import kotlinx.coroutines.launch
 private const val DISCOVER_PAGE = 0
 private const val FOLLOWING_PAGE = 1
 private val HOME_TOP_BAR_HEIGHT = 52.dp
+
+/**
+ * 顶栏内容高度固定为 [HOME_TOP_BAR_HEIGHT]；上方只插入
+ * `statusBars ∪ displayCutout` 的顶部安全区，因此刘海、挖孔、灵动岛和平板状态栏
+ * 都通过系统 WindowInsets 对齐到摄像头/挖孔下方，不依赖硬编码状态栏高度。
+ */
 
 /**
  * 首页组装层：顶栏药丸切页 + 发现/关注两个独立子页。
@@ -72,20 +76,17 @@ fun HomeRootScreen(
     onOpenAllSubscriptions: () -> Unit,
     onOpenSearch: () -> Unit,
 ) {
-    val pagerState = rememberPagerState(initialPage = FOLLOWING_PAGE) { 2 }
+    val pagerState = rememberPagerState(
+        initialPage = chromeState.homePage.coerceIn(DISCOVER_PAGE, FOLLOWING_PAGE),
+    ) { 2 }
     val scope = rememberCoroutineScope()
+    var discoverScrollToTopNonce by rememberSaveable { mutableIntStateOf(0) }
     val statusTopInset = WindowInsets.statusBars
         .union(WindowInsets.displayCutout)
         .only(WindowInsetsSides.Top)
         .asPaddingValues()
         .calculateTopPadding()
     val topContentPadding = statusTopInset + HOME_TOP_BAR_HEIGHT
-    val chromeVisible = !chromeState.topBarCollapsed || chromeState.bottomBarVisible
-    val topBarOffset by animateDpAsState(
-        targetValue = if (chromeVisible) 0.dp else -topContentPadding,
-        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-        label = "home-top-bar-offset",
-    )
 
     val selectPage: (Int) -> Unit = { page ->
         if (pagerState.currentPage != page) {
@@ -112,6 +113,7 @@ fun HomeRootScreen(
                     topContentPadding = topContentPadding,
                     chromeState = chromeState,
                     isActive = pagerState.currentPage == DISCOVER_PAGE,
+                    scrollToTopNonce = discoverScrollToTopNonce,
                     onOpenVideo = onOpenVideo,
                     onOpenAuthor = onOpenAuthor,
                 )
@@ -132,7 +134,6 @@ fun HomeRootScreen(
 
         HomeTopBar(
             selectedPage = pagerState.currentPage,
-            offsetY = topBarOffset,
             onSelectPage = selectPage,
             onOpenSearch = onOpenSearch,
             modifier = Modifier.align(Alignment.TopCenter),
@@ -140,16 +141,16 @@ fun HomeRootScreen(
     }
 
     LaunchedEffect(pagerState.currentPage) {
-        if (pagerState.currentPage == DISCOVER_PAGE) {
+        val page = pagerState.currentPage
+        chromeState.updateHomePage(page)
+        if (page == DISCOVER_PAGE) {
             chromeState.updateTopBarCollapsed(false)
         }
     }
 
-    LaunchedEffect(chromeState.followingPageRequestNonce) {
-        if (chromeState.followingPageRequestNonce > 0 && pagerState.currentPage != FOLLOWING_PAGE) {
-            chromeState.updateTopBarCollapsed(false)
-            chromeState.showBottomBar()
-            pagerState.animateScrollToPage(FOLLOWING_PAGE)
+    LaunchedEffect(chromeState.homeReselectNonce) {
+        if (chromeState.homeReselectNonce > 0 && pagerState.currentPage == DISCOVER_PAGE) {
+            discoverScrollToTopNonce += 1
         }
     }
 }
@@ -157,7 +158,6 @@ fun HomeRootScreen(
 @Composable
 private fun HomeTopBar(
     selectedPage: Int,
-    offsetY: Dp,
     onSelectPage: (Int) -> Unit,
     onOpenSearch: () -> Unit,
     modifier: Modifier = Modifier,
@@ -166,7 +166,6 @@ private fun HomeTopBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .offset(y = offsetY)
             .background(
                 if (dim) {
                     MaterialTheme.colorScheme.background.copy(alpha = 0.97f)

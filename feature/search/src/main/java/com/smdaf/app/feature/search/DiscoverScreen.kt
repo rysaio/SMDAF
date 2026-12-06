@@ -9,16 +9,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
@@ -30,20 +30,14 @@ import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SmdafVerticalFeedList
 import com.smdaf.app.ui.components.YouTubeVideoCard
 import com.smdaf.app.ui.components.YouTubeVideoCardSkeleton
+import com.smdaf.app.ui.components.lighterVideoCardContainerColor
 import com.smdaf.app.ui.components.rememberFeedChromeNestedScroll
 import com.smdaf.app.ui.components.rememberFeedListState
 import com.smdaf.app.ui.components.shouldCollapseTopBar
 
-/** 发现页卡片底色：始终比发现页画布更浅一档，深色模式保持中性无偏色。 */
-@Composable
-internal fun discoverCardColor(): Color {
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    return if (dark) Color(0xFF141414) else Color(0xFFFCFCFC)
-}
-
 /**
  * 横版发现信息流：只展示 16:9 视频卡片，不插入竖屏推荐或右侧功能列。
- * 卡片复用关注页组件，保留头像、标题、元信息与单个三点菜单。
+ * 卡片复用关注页组件，保留标题、元信息与单个三点菜单。
  */
 @Composable
 fun DiscoverScreen(
@@ -52,12 +46,14 @@ fun DiscoverScreen(
     topContentPadding: Dp,
     chromeState: FeedChromeState?,
     isActive: Boolean,
+    scrollToTopNonce: Int = 0,
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val listState = rememberFeedListState()
-    val cardColor = discoverCardColor()
+    var handledScrollToTopNonce by rememberSaveable { mutableIntStateOf(0) }
+    val cardColor = lighterVideoCardContainerColor()
     val density = LocalDensity.current
     val collapseThresholdPx = remember(density, topContentPadding) {
         with(density) { topContentPadding.toPx() }
@@ -65,6 +61,14 @@ fun DiscoverScreen(
 
     LaunchedEffect(isActive) {
         if (isActive) viewModel.ensureLoaded()
+    }
+    LaunchedEffect(isActive, scrollToTopNonce) {
+        if (isActive && scrollToTopNonce > handledScrollToTopNonce) {
+            handledScrollToTopNonce = scrollToTopNonce
+            if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
+                listState.animateScrollToItem(0)
+            }
+        }
     }
     val isAtTop by remember(listState) {
         derivedStateOf {
@@ -104,13 +108,16 @@ fun DiscoverScreen(
                         top = topContentPadding + 8.dp,
                         bottom = contentPadding.calculateBottomPadding() + 18.dp,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(21.dp),
                     isRefreshing = state.refreshing,
                     onRefresh = { viewModel.refresh(force = true) },
                     refreshIndicatorTopPadding = topContentPadding,
                 ) {
                     items(count = 3, key = { "discover-skeleton-$it" }) {
-                        YouTubeVideoCardSkeleton(containerColor = cardColor)
+                        YouTubeVideoCardSkeleton(
+                            containerColor = cardColor,
+                            showCreatorAvatar = false,
+                        )
                     }
                 }
             }
@@ -160,7 +167,7 @@ fun DiscoverScreen(
                         top = topContentPadding + 8.dp,
                         bottom = contentPadding.calculateBottomPadding() + 18.dp,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(21.dp),
                     isRefreshing = state.refreshing,
                     onRefresh = { viewModel.refresh(force = true) },
                     refreshIndicatorTopPadding = topContentPadding,
@@ -187,6 +194,7 @@ fun DiscoverScreen(
                             publishedAtEpochSeconds = video.publishedAtEpochSeconds,
                             viewCount = video.stat.view,
                             transitionScene = "discover",
+                            showCreatorAvatar = false,
                             onClick = { onOpenVideo(video.bvid, video.coverUrl) },
                             onCreatorClick = if (video.creatorId > 0L) {
                                 {

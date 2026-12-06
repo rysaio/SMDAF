@@ -379,9 +379,10 @@ class UiCoreTest {
         assertFalse(chrome.topBarCollapsed)
         chrome.updateTopBarCollapsed(true)
         assertTrue(chrome.topBarCollapsed)
-        chrome.requestCurrentTabRefresh()
+        chrome.requestHomeReselect()
         assertFalse(chrome.topBarCollapsed)
         assertTrue(chrome.bottomBarVisible)
+        assertEquals(1, chrome.homeReselectNonce)
         chrome.onVerticalScrollDelta(deltaY = -80f, isAtTop = false, thresholdPx = 40f)
         assertFalse(chrome.bottomBarVisible)
         val beforeReveal = chrome.bottomBarReturnRevealNonce
