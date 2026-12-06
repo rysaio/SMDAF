@@ -99,6 +99,7 @@ fun FollowingScreen(
     topChromeHeight: Dp = 0.dp,
     isActive: Boolean = true,
     horizontalPagerEnabled: Boolean = false,
+    compactStripRevealEnabled: Boolean = true,
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
     onLogin: () -> Unit,
@@ -112,6 +113,7 @@ fun FollowingScreen(
         topChromeHeight = topChromeHeight,
         isActive = isActive,
         horizontalPagerEnabled = horizontalPagerEnabled,
+        compactStripRevealEnabled = compactStripRevealEnabled,
         onRefresh = { viewModel.refresh(forceRefresh = true) },
         onRefreshAuthor = viewModel::refreshAuthor,
         onRefreshCurrentSection = viewModel::refreshCurrentSection,
@@ -187,6 +189,7 @@ internal fun FollowingScreenContent(
     topChromeHeight: Dp = 0.dp,
     isActive: Boolean = true,
     horizontalPagerEnabled: Boolean = false,
+    compactStripRevealEnabled: Boolean = true,
     onRefresh: () -> Unit,
     onRefreshAuthor: (Long) -> Unit = { _ -> onRefresh() },
     onRefreshCurrentSection: () -> Unit = onRefresh,
@@ -264,6 +267,7 @@ internal fun FollowingScreenContent(
         topChromeHeight = topChromeHeight,
         isActive = isActive,
         horizontalPagerEnabled = horizontalPagerEnabled,
+        compactStripRevealEnabled = compactStripRevealEnabled,
         onRefresh = {
             lastTriggeredAuthorCount = -1
             onRefresh()
@@ -291,6 +295,7 @@ private fun HomeFeedContent(
     topChromeHeight: Dp,
     isActive: Boolean,
     horizontalPagerEnabled: Boolean,
+    compactStripRevealEnabled: Boolean,
     onRefresh: () -> Unit,
     onRefreshAuthor: (Long) -> Unit,
     onRefreshCurrentSection: () -> Unit,
@@ -356,6 +361,7 @@ private fun HomeFeedContent(
     val topStripMode = resolveTopStripMode(
         pastFirstVideo = topBarCollapsed,
         revealed = chromeState?.bottomBarVisible ?: true,
+        compactRevealEnabled = compactStripRevealEnabled,
     )
 
     Box(
