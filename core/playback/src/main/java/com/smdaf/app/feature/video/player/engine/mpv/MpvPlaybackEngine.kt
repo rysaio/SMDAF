@@ -33,9 +33,15 @@ import com.smdaf.app.feature.video.player.engine.shouldSelfHealRenderedFirstFram
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import com.smdaf.app.feature.video.player.stream.shortVideoCodecLabel
 import dev.jdtech.mpv.MPVLib
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlin.math.roundToLong
 
 /**
@@ -60,6 +66,11 @@ internal class MpvPlaybackEngine(
     private val deviceCapabilities: VideoDeviceCapabilities =
         runtime?.deviceCapabilities ?: VideoDeviceCapabilities.detect(appContext)
     private val audioManager = appContext.getSystemService(AudioManager::class.java)
+    private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val loudnessProbe = MpvLoudnessProbe(runtime?.mediaHttpClient)
+    private var loudnessProbeJob: Job? = null
+    private var activeLoudnessGainDb: Double = 0.0
+    private var loudnessMeasuredForLoadToken: Long = -1L
 
     private val mutableState = MutableStateFlow(EnginePlaybackState(engineType = PlayerEngineType.LIBMPV))
     override val state: StateFlow<EnginePlaybackState> = mutableState.asStateFlow()
@@ -111,7 +122,8 @@ internal class MpvPlaybackEngine(
     private var lastErrorLog: String = ""
     private var lastHttpErrorCode: Int? = null
     private var pendingLoadToken: Long = 0L
-    private var suppressingEndFile: Boolean = false
+    private var hasActiveMpvFile: Boolean = false
+    private var ignoredEndFileCount: Int = 0
     private var audioFallbackAttempts: Int = 0
 
     private var hasAudioFocus = false
@@ -216,10 +228,15 @@ internal class MpvPlaybackEngine(
             qualities = emptyList()
             preferredQuality = null
             hasStartedPlayback = false
+            durationMs = 0L
             videoWidth = 0
             videoHeight = 0
             detectedFps = 0f
             detectedCodecLabel = null
+            loudnessProbeJob?.cancel()
+            loudnessProbeJob = null
+            activeLoudnessGainDb = 0.0
+            loudnessMeasuredForLoadToken = -1L
         }
         val wasStarted = hasStartedPlayback
         this.source = source
@@ -391,7 +408,16 @@ internal class MpvPlaybackEngine(
 
     override fun setVolumeEqualizerEnabled(enabled: Boolean) {
         volumeEqualizerEnabled = enabled
-        mpv?.setPropertyString("replaygain", MpvConfig.replayGainMode(enabled))
+        mpv?.let { engine ->
+            engine.setPropertyString("replaygain", MpvConfig.replayGainMode(enabled))
+            engine.setPropertyDouble("volume-gain", if (enabled) activeLoudnessGainDb else 0.0)
+        }
+        if (enabled) {
+            val plan = activePlan
+            if (plan != null && loudnessMeasuredForLoadToken != pendingLoadToken) {
+                startLoudnessProbe(plan, pendingLoadToken)
+            }
+        }
     }
 
     override fun background() {
@@ -470,9 +496,17 @@ internal class MpvPlaybackEngine(
         lastErrorLog = ""
         lastHttpErrorCode = null
         pendingLoadToken += 1
+        loudnessProbeJob?.cancel()
+        loudnessProbeJob = null
+        activeLoudnessGainDb = 0.0
+        loudnessMeasuredForLoadToken = -1L
         abandonAudioFocus()
         mpv?.let { engine ->
-            suppressingEndFile = true
+            if (hasActiveMpvFile) {
+                ignoredEndFileCount += 1
+                hasActiveMpvFile = false
+            }
+            runCatching { engine.setPropertyDouble("volume-gain", 0.0) }
             runCatching { engine.command(arrayOf("stop")) }
             runCatching { engine.command(arrayOf("change-list", "audio-files", "clr", "")) }
         }
@@ -483,6 +517,9 @@ internal class MpvPlaybackEngine(
         if (released) return
         released = true
         pendingLoadToken += 1
+        loudnessProbeJob?.cancel()
+        loudnessProbeJob = null
+        ioScope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         abandonAudioFocus()
         unregisterNoisyReceiver()
@@ -509,6 +546,7 @@ internal class MpvPlaybackEngine(
             observeMpvProperties(instance)
             instance.setPropertyBoolean("mute", false)
             instance.setPropertyDouble("volume", MpvConfig.volumePercentDouble(playerVolume))
+            instance.setPropertyDouble("volume-gain", if (volumeEqualizerEnabled) activeLoudnessGainDb else 0.0)
             instance.setPropertyString("replaygain", MpvConfig.replayGainMode(volumeEqualizerEnabled))
             instance.setPropertyString("loop-file", if (singleLoop) "inf" else "no")
             instance.setPropertyDouble("speed", preferredPlaybackSpeed.toDouble())
@@ -544,7 +582,7 @@ internal class MpvPlaybackEngine(
     ) {
         activePlan = plan
         qualities = plan.qualities
-        durationMs = plan.durationMs.coerceAtLeast(durationMs)
+        durationMs = plan.durationMs.coerceAtLeast(0L)
         detectedFps = plan.selectedFrameRate
         detectedCodecLabel = plan.selectedVideoCodecLabel
         fileLoadedForCurrentPlan = false
@@ -557,6 +595,13 @@ internal class MpvPlaybackEngine(
         lastHttpErrorCode = null
         audioFallbackAttempts = 0
         pendingLoadToken += 1
+        val loadToken = pendingLoadToken
+        loudnessProbeJob?.cancel()
+        loudnessProbeJob = null
+        val cacheKey = loudnessCacheKey(plan)
+        val cachedDb = loudnessProbe.cachedGainDb(cacheKey)
+        activeLoudnessGainDb = cachedDb ?: 0.0
+        loudnessMeasuredForLoadToken = if (cachedDb != null) loadToken else -1L
 
         val headerProps = MpvConfig.buildHeaderProperties(plan.headers)
         headerProps.userAgent?.let { engine.setPropertyString("user-agent", it) }
@@ -569,16 +614,23 @@ internal class MpvPlaybackEngine(
         engine.setPropertyString("aid", "auto")
         engine.setPropertyBoolean("mute", false)
         engine.setPropertyDouble("volume", MpvConfig.volumePercentDouble(playerVolume))
+        engine.setPropertyDouble("volume-gain", if (volumeEqualizerEnabled) activeLoudnessGainDb else 0.0)
         MpvConfig.buildAudioFilesCommands(plan.audioUrl).forEach { cmd ->
             engine.command(cmd.toTypedArray())
         }
         engine.setPropertyBoolean("pause", !autoPlay)
         if (autoPlay) requestAudioFocus() else abandonAudioFocus()
 
-        suppressingEndFile = true
+        if (hasActiveMpvFile) {
+            ignoredEndFileCount += 1
+        }
+        hasActiveMpvFile = true
         engine.command(arrayOf("loadfile", plan.videoUrl, "replace"))
         plan.extraPartUrls.forEach { extraUrl ->
             engine.command(arrayOf("loadfile", extraUrl, "append"))
+        }
+        if (volumeEqualizerEnabled && cachedDb == null) {
+            startLoudnessProbe(plan, loadToken)
         }
         publishState()
     }
@@ -736,7 +788,6 @@ internal class MpvPlaybackEngine(
             if (released) return@post
             when (eventId) {
                 MPVLib.MpvEvent.MPV_EVENT_START_FILE -> {
-                    suppressingEndFile = false
                     isBuffering = true
                     publishState()
                 }
@@ -761,10 +812,11 @@ internal class MpvPlaybackEngine(
                     publishState()
                 }
                 MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
-                    if (suppressingEndFile) {
-                        suppressingEndFile = false
+                    if (ignoredEndFileCount > 0) {
+                        ignoredEndFileCount -= 1
                         return@post
                     }
+                    hasActiveMpvFile = false
                     if (!fileLoadedForCurrentPlan && activePlan != null) {
                         handleLoadFailure()
                     }
@@ -788,6 +840,31 @@ internal class MpvPlaybackEngine(
                 activeVo = MpvConfig.FALLBACK_VO
                 if (surfaceHost.hasAttachedSurface && !videoOutputDisabledForBackground) {
                     mpv?.setPropertyString("vo", activeVo)
+                }
+            }
+        }
+    }
+
+    private fun loudnessCacheKey(plan: MpvPlaybackPlan): String =
+        activeMediaId.takeIf { it.isNotBlank() } ?: (plan.audioUrl ?: plan.videoUrl)
+
+    private fun startLoudnessProbe(plan: MpvPlaybackPlan, loadToken: Long) {
+        val probeUrl = plan.audioUrl?.takeIf { it.isNotBlank() } ?: plan.videoUrl
+        if (probeUrl.isBlank()) return
+        val cacheKey = loudnessCacheKey(plan)
+        loudnessProbeJob?.cancel()
+        loudnessProbeJob = ioScope.launch {
+            val gainDb = loudnessProbe.measureGainDb(
+                cacheKey = cacheKey,
+                mediaUrl = probeUrl,
+                headers = plan.headers,
+            )
+            mainHandler.post {
+                if (released || loadToken != pendingLoadToken) return@post
+                activeLoudnessGainDb = gainDb
+                loudnessMeasuredForLoadToken = loadToken
+                if (volumeEqualizerEnabled) {
+                    mpv?.setPropertyDouble("volume-gain", gainDb)
                 }
             }
         }

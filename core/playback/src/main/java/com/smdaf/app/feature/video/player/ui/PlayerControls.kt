@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -592,13 +591,6 @@ private fun PlayerControlsContent(
                 buffered = buffered,
                 accent = accent,
                 modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp),
-            )
-        }
-        if (playback.buffering && playback.playWhenReady && !failed) {
-            CircularProgressIndicator(
-                modifier = Modifier.align(Alignment.Center).size(24.dp),
-                color = Color.White,
-                strokeWidth = 2.dp,
             )
         }
     }

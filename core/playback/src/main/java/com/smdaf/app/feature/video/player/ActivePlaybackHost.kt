@@ -377,8 +377,20 @@ class ActivePlaybackHost(
             loadMiniItem(targetItem, refresh = true)
         }
         val activeEngine = engineInstance
-        if (activeEngine != null && !activeEngine.canReuseDeferredItem(nextBvid) && queueItem != null && resolved == null) {
-            loadMiniItem(queueItem, refresh = false)
+        if (activeEngine != null && !activeEngine.canReuseDeferredItem(nextBvid)) {
+            if (resolved != null) {
+                val nextMeta = mutableSnapshot.value.toEngineMetadata()
+                activeEngine.open(
+                    source = resolved.second,
+                    startPositionMs = 0L,
+                    autoPlay = shouldPlay,
+                    metadata = nextMeta,
+                    resetForNewVideo = true,
+                    mediaId = nextBvid,
+                )
+            } else if (queueItem != null) {
+                loadMiniItem(queueItem, refresh = false)
+            }
         }
         syncProgressFromPlayer()
         suppressQueueSync = true

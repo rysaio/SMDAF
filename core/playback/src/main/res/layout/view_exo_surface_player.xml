@@ -4,5 +4,6 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     app:artwork_display_mode="off"
+    app:show_buffering="never"
     app:surface_type="surface_view"
     app:use_controller="false" />

@@ -34,6 +34,8 @@ class MpvEngineLogicTest {
         assertEquals("audiotrack,aaudio", options["ao"])
         assertEquals("auto", options["aid"])
         assertEquals("no", options["audio-file-auto"])
+        assertEquals("yes", options["audio-normalize-downmix"])
+        assertEquals("yes", options["replaygain-clip"])
         assertEquals("no", options["mute"])
 
         val hevcOnly = av1Device.copy(hardwareVideoMimeTypes = setOf(StreamMimeTypes.VIDEO_H264, StreamMimeTypes.VIDEO_H265))

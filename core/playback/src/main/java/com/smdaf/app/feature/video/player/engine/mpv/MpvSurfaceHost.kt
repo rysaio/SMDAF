@@ -2,8 +2,6 @@ package com.smdaf.app.feature.video.player.engine.mpv
 
 import android.graphics.SurfaceTexture
 import android.view.Surface
-import android.view.SurfaceHolder
-import android.view.SurfaceView
 import android.view.TextureView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.movableContentOf
@@ -13,10 +11,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import com.smdaf.app.feature.video.player.host.SurfaceFrameCapture
 
 /**
- * libmpv 专用视频输出表面宿主：
- * - 主播与全屏使用 `SurfaceView` 直连 `ANativeWindow`（低延迟 + libplacebo 高画质渲染）；
- * - 悬浮圆角小窗与收起过渡使用 `TextureView`（安全封装并释放 `Surface(surfaceTexture)`）；
- * - 严格按 `surfaceToken` 守卫离场回调，避免 SurfaceView ↔ TextureView 交接时旧视图误解绑新表面。
+ * libmpv 专用单表面视频输出宿主：
+ * - 统一采用常驻 `TextureView`（配合根舞台 `SharedPlayerSurfaceHost` 贯穿详情页、全屏与悬浮小窗），
+ *   避免 SurfaceView ↔ TextureView 互切触发 `vo=null` / EGL 重建及短时 A/V 重同步回跳；
+ * - 严格按 `activeToken` 守卫离场回调，并对尺寸回调去重，避免动画期间无意义重设 `android-surface-size`。
  */
 internal class MpvSurfaceHost(
     private val onSurfaceAttached: (surface: Surface, width: Int, height: Int) -> Unit,
@@ -24,48 +22,13 @@ internal class MpvSurfaceHost(
     private val onSurfaceDetached: () -> Unit,
 ) {
     private var activeToken: Any? = null
-    private var activeSurfaceView: SurfaceView? = null
     private var activeTextureView: TextureView? = null
     private var activeTextureSurface: Surface? = null
+    private var lastWidth: Int = 0
+    private var lastHeight: Int = 0
 
     val hasAttachedSurface: Boolean
         get() = activeToken != null
-
-    private val movableSurface: @Composable (Modifier) -> Unit = movableContentOf { modifier ->
-        AndroidView(
-            factory = { ctx ->
-                SurfaceView(ctx).apply {
-                    holder.addCallback(
-                        object : SurfaceHolder.Callback {
-                            override fun surfaceCreated(holder: SurfaceHolder) {
-                                attachInternal(
-                                    token = this@apply,
-                                    surface = holder.surface,
-                                    width = width,
-                                    height = height,
-                                    surfaceView = this@apply,
-                                    textureView = null,
-                                    ownedTextureSurface = null,
-                                )
-                            }
-
-                            override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
-                                if (activeToken === this@apply && width > 0 && height > 0) {
-                                    onSurfaceResized(width, height)
-                                }
-                            }
-
-                            override fun surfaceDestroyed(holder: SurfaceHolder) {
-                                detachInternal(this@apply)
-                            }
-                        },
-                    )
-                }
-            },
-            onRelease = { view -> detachInternal(view) },
-            modifier = modifier,
-        )
-    }
 
     private val movableTexture: @Composable (Modifier) -> Unit = movableContentOf { modifier ->
         AndroidView(
@@ -80,14 +43,19 @@ internal class MpvSurfaceHost(
                                 surface = surface,
                                 width = width,
                                 height = height,
-                                surfaceView = null,
                                 textureView = this@apply,
                                 ownedTextureSurface = surface,
                             )
                         }
 
                         override fun onSurfaceTextureSizeChanged(texture: SurfaceTexture, width: Int, height: Int) {
-                            if (activeToken === this@apply && width > 0 && height > 0) {
+                            if (activeToken === this@apply &&
+                                width > 0 &&
+                                height > 0 &&
+                                (width != lastWidth || height != lastHeight)
+                            ) {
+                                lastWidth = width
+                                lastHeight = height
                                 onSurfaceResized(width, height)
                             }
                         }
@@ -107,18 +75,14 @@ internal class MpvSurfaceHost(
     }
 
     @Composable
-    fun Render(modifier: Modifier, useTextureView: Boolean) {
-        if (useTextureView) {
-            movableTexture(modifier)
-        } else {
-            movableSurface(modifier)
-        }
+    fun Render(modifier: Modifier, @Suppress("UNUSED_PARAMETER") useTextureView: Boolean) {
+        movableTexture(modifier)
     }
 
     fun captureCurrentFrame(hasRenderedFirstFrame: Boolean): ImageBitmap? =
         SurfaceFrameCapture.capture(
             hasRenderedFirstFrame = hasRenderedFirstFrame,
-            surfaceView = activeSurfaceView,
+            surfaceView = null,
             textureView = activeTextureView,
         )
 
@@ -132,12 +96,11 @@ internal class MpvSurfaceHost(
         surface: Surface,
         width: Int,
         height: Int,
-        surfaceView: SurfaceView?,
-        textureView: TextureView?,
-        ownedTextureSurface: Surface?,
+        textureView: TextureView,
+        ownedTextureSurface: Surface,
     ) {
         if (!surface.isValid) {
-            ownedTextureSurface?.release()
+            ownedTextureSurface.release()
             return
         }
         val previousToken = activeToken
@@ -145,17 +108,19 @@ internal class MpvSurfaceHost(
             detachInternal(previousToken)
         }
         activeToken = token
-        activeSurfaceView = surfaceView
         activeTextureView = textureView
         activeTextureSurface = ownedTextureSurface
+        lastWidth = width
+        lastHeight = height
         onSurfaceAttached(surface, width, height)
     }
 
     private fun detachInternal(token: Any) {
         if (activeToken !== token) return
         activeToken = null
-        activeSurfaceView = null
         activeTextureView = null
+        lastWidth = 0
+        lastHeight = 0
         val owned = activeTextureSurface
         activeTextureSurface = null
         onSurfaceDetached()

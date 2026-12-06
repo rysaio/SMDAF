@@ -26,7 +26,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -150,12 +152,40 @@ fun FloatingMiniPlayerOverlay(
         val miniWidthDp = with(density) { defaultRect.widthPx.toDp() }
         val miniHeightDp = with(density) { defaultRect.heightPx.toDp() }
         val shape = RoundedCornerShape(12.dp)
-
         val appDimAlpha = computeAppDimOverlayAlpha(LocalAppBrightness.current)
+        val stage = LocalPlayerSurfaceStage.current
+        val hasStartedVideo = activePlayback.hasStartedVideo(snapshot.bvid)
+        val useSharedStage = stage != null && hasStartedVideo
+        val miniSlotToken = remember { Any() }
+        val miniSlot = remember(miniSlotToken) { MiniPlayerStageSlot(miniSlotToken) }
+        SideEffect {
+            miniSlot.dimOverlayAlpha = appDimAlpha
+            miniSlot.readFrame = {
+                PlayerSurfaceViewportFrame(
+                    leftPx = posX,
+                    topPx = posY,
+                    widthPx = defaultRect.widthPx,
+                    heightPx = defaultRect.heightPx,
+                    cornerRadiusDp = 12f,
+                    alpha = 1f,
+                )
+            }
+        }
+        DisposableEffect(stage, useSharedStage) {
+            if (stage != null && useSharedStage) {
+                stage.miniSlot = miniSlot
+            }
+            onDispose {
+                if (stage != null && stage.miniSlot?.token === miniSlotToken) {
+                    stage.miniSlot = null
+                }
+            }
+        }
+
         Surface(
             shape = shape,
-            color = Color.Black,
-            shadowElevation = 10.dp,
+            color = if (useSharedStage) Color.Transparent else Color.Black,
+            shadowElevation = if (useSharedStage) 0.dp else 10.dp,
             border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
             modifier = Modifier
                 .graphicsLayer {
@@ -191,15 +221,21 @@ fun FloatingMiniPlayerOverlay(
                     }
                 },
         ) {
-            Box(modifier = Modifier.fillMaxSize().brightnessDimOverlay(appDimAlpha)) {
-                if (activePlayback.hasStartedVideo(snapshot.bvid)) {
-                    activePlayback.RenderPlayerSurface(
-                        modifier = Modifier.fillMaxSize(),
-                        aspectMode = PlayerAspectMode.FIT,
-                        useTextureView = true,
-                    )
-                } else if (!snapshot.playWhenReady) {
-                    AsyncImage(snapshot.coverUrl, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (useSharedStage) Modifier else Modifier.brightnessDimOverlay(appDimAlpha)),
+            ) {
+                if (!useSharedStage) {
+                    if (hasStartedVideo) {
+                        activePlayback.RenderPlayerSurface(
+                            modifier = Modifier.fillMaxSize(),
+                            aspectMode = PlayerAspectMode.FIT,
+                            useTextureView = true,
+                        )
+                    } else if (!snapshot.playWhenReady) {
+                        AsyncImage(snapshot.coverUrl, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                    }
                 }
                 snapshot.error?.let { message ->
                     Text(

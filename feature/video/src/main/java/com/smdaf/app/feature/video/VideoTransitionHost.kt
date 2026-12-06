@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
@@ -44,6 +45,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import com.smdaf.app.feature.video.player.ui.LocalVideoViewportFrameReader
+import com.smdaf.app.feature.video.player.ui.PlayerSurfaceViewportFrame
 import com.smdaf.app.feature.video.player.ui.computeDefaultMiniPlayerRect
 import com.smdaf.app.navigation.VideoLaunchRect
 import com.smdaf.app.ui.components.ROOT_BOTTOM_BAR_HEIGHT
@@ -545,14 +548,38 @@ internal fun VideoTransitionHost(
                     clip = true
                 }
         }
-        Box(modifier = canvasContainerModifier.brightnessDimOverlay(appDimAlpha)) {
-            videoCanvas(
-                Modifier.fillMaxSize(),
-                !fullscreen && phase == VideoOverlayPhase.CLOSING,
-                fullscreen || revealReady,
-                surfaceRevealReady,
-                useTextureSurface,
-            )
+        val readViewportFrame: () -> PlayerSurfaceViewportFrame = {
+            if (fullscreen) {
+                PlayerSurfaceViewportFrame(
+                    leftPx = 0f,
+                    topPx = 0f,
+                    widthPx = screenWidthPx,
+                    heightPx = screenHeightPx,
+                    cornerRadiusDp = 0f,
+                    alpha = 1f,
+                )
+            } else {
+                val frame = resolveFrame()
+                PlayerSurfaceViewportFrame(
+                    leftPx = frame.videoLeftPx,
+                    topPx = frame.videoTopPx,
+                    widthPx = frame.videoWidthPx,
+                    heightPx = frame.videoHeightPx,
+                    cornerRadiusDp = frame.videoCornerRadiusDp,
+                    alpha = frame.videoAlpha,
+                )
+            }
+        }
+        CompositionLocalProvider(LocalVideoViewportFrameReader provides readViewportFrame) {
+            Box(modifier = canvasContainerModifier.brightnessDimOverlay(appDimAlpha)) {
+                videoCanvas(
+                    Modifier.fillMaxSize(),
+                    !fullscreen && phase == VideoOverlayPhase.CLOSING,
+                    fullscreen || revealReady,
+                    surfaceRevealReady,
+                    useTextureSurface,
+                )
+            }
         }
     }
 }

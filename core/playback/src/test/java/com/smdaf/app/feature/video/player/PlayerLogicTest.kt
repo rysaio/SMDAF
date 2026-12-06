@@ -20,6 +20,7 @@ import com.smdaf.app.feature.video.player.engine.resolveLongPressPlaybackSpeed
 import com.smdaf.app.feature.video.player.engine.shouldSelfHealRenderedFirstFrame
 import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
 import com.smdaf.app.feature.video.player.stream.CdnRoutes
+import com.smdaf.app.feature.video.player.stream.LoudnessEstimator
 import com.smdaf.app.feature.video.player.stream.StreamMimeTypes
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import com.smdaf.app.feature.video.player.stream.encodeTrackFormatId
@@ -328,14 +329,11 @@ class PlayerLogicTest {
     }
 
     @Test
-    fun `volume equalizer normalizes loudness across videos while preserving intra-video dynamics`() {
+    fun `volume equalizer normalizes loudness across videos while preserving intra-video dynamics and toggling live`() {
         val processor = VolumeEqualizerAudioProcessor()
         processor.configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
         processor.flush(StreamMetadata.DEFAULT)
-        // 关闭时直接直通，不拦截音频帧
-        assertFalse(processor.isActive())
-        processor.enabled = true
-        processor.flush(StreamMetadata.DEFAULT)
+        // 始终保持管线就绪（关闭态零改动直通拷贝并后台静默测量），确保播放中途开启时立即对当前视频生效
         assertTrue(processor.isActive())
 
         // 每块 2400 采样 = 50ms（48kHz 单声道）
@@ -365,8 +363,17 @@ class PlayerLogicTest {
             return lastRms
         }
 
-        // 1. 较轻视频整体响度被平滑拉升
+        // 0. 关闭态直通零染色，同时后台已记录当前响度；中途开启无需 flush 立即对当前视频生效
         val quietInputRms = 0.05f / sqrt(2f)
+        val bypassedRms = feedSine(amplitude = 0.05f, blocks = 20)
+        assertEquals(quietInputRms, bypassedRms, 0.002f)
+        assertEquals(1f, processor.currentGain, 0.001f)
+        processor.enabled = true
+        val liveToggledOutRms = feedSine(amplitude = 0.05f, blocks = 20)
+        assertTrue("Enabling mid-video should lift immediately without waiting for next video", liveToggledOutRms > quietInputRms * 1.8f)
+
+        // 1. 较轻视频整体响度被平滑拉升
+        processor.resetForNewVideo()
         val quietOutRms = feedSine(amplitude = 0.05f, blocks = 60)
         assertTrue("Quiet video should be lifted toward target loudness", quietOutRms > quietInputRms * 1.8f)
 
@@ -380,7 +387,7 @@ class PlayerLogicTest {
         processor.resetForNewVideo()
         feedSine(amplitude = 0.30f, blocks = 60) // ~3s 稳态校准
         val calibratedGain = processor.currentGain
-        // 片内轻声段（-10dB 相对门控过滤）与静音段不拉高增益
+        // 片内轻声段（-10 LU 相对门控过滤）与静音段不拉高增益
         feedSine(amplitude = 0.06f, blocks = 12)
         feedSine(amplitude = 0.001f, blocks = 12)
         assertEquals(calibratedGain, processor.currentGain, 0.04f)
@@ -391,16 +398,38 @@ class PlayerLogicTest {
         processor.flush(StreamMetadata.DEFAULT)
         assertEquals(calibratedGain, processor.currentGain, 0.08f)
 
-        // 关闭并 flush 后重置增益并退出活跃态直通音频管线
+        // 中途关闭无需 flush 即平滑退回 1.0 增益直通
         processor.enabled = false
-        processor.flush(StreamMetadata.DEFAULT)
-        assertFalse(processor.isActive())
-        assertEquals(1f, processor.currentGain, 0.001f)
+        feedSine(amplitude = 0.30f, blocks = 12)
+        assertEquals(1f, processor.currentGain, 0.01f)
 
-        assertEquals(0.80f, VolumeEqualizerAudioProcessor.softLimit(0.80f), 0.0001f)
-        assertTrue(VolumeEqualizerAudioProcessor.softLimit(1.05f) in 0.94f..0.999f)
-        assertTrue(VolumeEqualizerAudioProcessor.softLimit(3.5f) <= 1f)
-        assertTrue(VolumeEqualizerAudioProcessor.softLimit(-3.5f) >= -1f)
+        // 0..0.985 区间 100% 纯线性零失真，仅对极端 >0.985 瞬态做防 DAC 溢出保护
+        assertEquals(0.95f, VolumeEqualizerAudioProcessor.safetyGuardClip(0.95f), 0.0001f)
+        assertTrue(VolumeEqualizerAudioProcessor.safetyGuardClip(1.05f) in 0.985f..1.0f)
+        assertTrue(VolumeEqualizerAudioProcessor.safetyGuardClip(3.5f) <= 1f)
+        assertTrue(VolumeEqualizerAudioProcessor.safetyGuardClip(-3.5f) >= -1f)
+    }
+
+    @Test
+    fun `k-weighted loudness estimator computes peak-safe static gain db for libmpv`() {
+        val loudEstimator = LoudnessEstimator()
+        loudEstimator.configure(48_000, 2)
+        repeat(48_000 * 2) { i ->
+            val s = sin(2.0 * Math.PI * 1000.0 * i / 48_000.0) * 0.85
+            loudEstimator.observeInterleavedSample(s)
+            loudEstimator.observeInterleavedSample(s)
+        }
+        assertTrue("Loud track should produce negative gain dB", loudEstimator.safeStaticGainDb() < -6.0)
+
+        val quietEstimator = LoudnessEstimator()
+        quietEstimator.configure(48_000, 2)
+        repeat(48_000 * 2) { i ->
+            val s = sin(2.0 * Math.PI * 1000.0 * i / 48_000.0) * 0.05
+            quietEstimator.observeInterleavedSample(s)
+            quietEstimator.observeInterleavedSample(s)
+        }
+        assertTrue("Quiet track should produce positive gain dB", quietEstimator.safeStaticGainDb() > 4.0)
+        assertTrue("Gain dB stays bounded", quietEstimator.safeStaticGainDb() <= LoudnessEstimator.MAX_GAIN_DB)
     }
 
     @Test
@@ -740,11 +769,11 @@ class PlayerLogicTest {
     @Test
     fun `volume equalizer supports 24-bit and 32-bit pcm output from hi-res flac tracks`() {
         val processor = VolumeEqualizerAudioProcessor()
-        // 24-bit / 96kHz Hi-Res FLAC PCM 解码输出：关闭态直通（NOT_SET）且不抛出 UnhandledAudioFormatException
+        // 24-bit / 96kHz Hi-Res FLAC PCM 解码输出：关闭态保持管线激活并做比特级直通，不抛出 UnhandledAudioFormatException
         val format24 = AudioFormat(96_000, 2, C.ENCODING_PCM_24BIT)
-        assertEquals(AudioFormat.NOT_SET, processor.configure(format24))
+        assertEquals(format24, processor.configure(format24))
         processor.flush(StreamMetadata.DEFAULT)
-        assertFalse(processor.isActive())
+        assertTrue(processor.isActive())
 
         // 开启态正常激活并处理 24-bit PCM
         processor.enabled = true

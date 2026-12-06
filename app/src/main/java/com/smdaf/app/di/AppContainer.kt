@@ -163,10 +163,14 @@ class AppContainer(context: Context) {
                 if (routeConfigChanged) {
                     playbackResolver.clearCache()
                 }
+                activePlayback.setBackgroundPlayback(next.backgroundPlayback)
                 activePlayback.setLoopMode(
                     singleLoop = next.playerSingleLoop,
                     listLoop = next.playerListLoop,
                 )
+                activePlayback.setPlayerVolume(next.playerVolume)
+                activePlayback.setVolumeEqualizerEnabled(next.volumeEqualizerEnabled)
+                activePlayback.setDefaultPlaybackSpeed(next.playerPlaybackSpeed)
                 activePlayback.setVideoCodecPreference(next.videoCodecPreference)
                 activePlayback.setPlayerEngine(next.playerEngine)
             }

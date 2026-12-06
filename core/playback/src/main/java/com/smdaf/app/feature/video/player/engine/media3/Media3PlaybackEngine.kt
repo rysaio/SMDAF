@@ -526,9 +526,6 @@ internal class Media3PlaybackEngine(
     override fun setVolumeEqualizerEnabled(enabled: Boolean) {
         if (volumeEqualizer.enabled == enabled) return
         volumeEqualizer.enabled = enabled
-        if (player.mediaItemCount > 0 && !player.isPlaying) {
-            player.seekTo(player.currentPosition.coerceAtLeast(0L))
-        }
     }
 
     override fun background() {

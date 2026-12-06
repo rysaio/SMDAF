@@ -6,7 +6,7 @@ INVARIANTS
 - 克制抽象: 宿主与双内核仅保留 engine/PlaybackEngine 薄契约，禁冗余代理/碎拆；搬迁旧代码优先复制移动再增量改。
 - Media3 线程: ExoPlayer 变更限 applicationLooper，回调内须经 Handler.post。
 - libmpv 线程与表面: 原生回调须 mainHandler.post；detachSurface 前必先 vo=null + force-window=no 并校验 activeToken；默认 MEDIA3 零加载 libmpv.so。
-- 表面分工: 主播/全屏用 SurfaceView(HWC/10-bit HDR/setFrameRate)，小窗/收起过渡用 TextureView。
+- 表面分工: 经根舞台 SharedPlayerSurfaceHost 单常驻画布统一承接详情页/全屏/小窗（libmpv 全程单 TextureView，Media3 SDR 亦常驻 TextureView 仅 HDR 稳态切 SurfaceView），消除跨容器重建与回跳。
 - 字节码与清单坑: libmpv AAR 为 Java 21 字节码，纯逻辑须留在不实现 MPVLib 接口的类(MpvConfig/MpvTrackPlanner)以兼容 JDK 17 单测；PlaybackService 全限定名绑定 app/AndroidManifest.xml 不可改包。
 
 VERIFY

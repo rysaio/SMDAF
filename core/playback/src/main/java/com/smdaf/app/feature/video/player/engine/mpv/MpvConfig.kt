@@ -58,6 +58,8 @@ internal object MpvConfig {
             "ao" to "audiotrack,aaudio",
             "aid" to "auto",
             "audio-file-auto" to "no",
+            "audio-normalize-downmix" to "yes",
+            "replaygain-clip" to "yes",
             "mute" to "no",
             "audio-pitch-correction" to "yes",
             "video-sync" to "audio",

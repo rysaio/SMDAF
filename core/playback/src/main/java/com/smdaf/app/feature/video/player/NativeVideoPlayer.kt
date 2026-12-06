@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -54,12 +55,17 @@ import com.smdaf.app.feature.video.player.engine.media3.Media3PlaybackEngine
 import com.smdaf.app.feature.video.player.engine.mpv.MpvPlaybackEngine
 import com.smdaf.app.feature.video.player.engine.playOnSourceLoad
 import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
+import com.smdaf.app.feature.video.player.ui.DetailPlayerStageSlot
+import com.smdaf.app.feature.video.player.ui.LocalPlayerSurfaceStage
+import com.smdaf.app.feature.video.player.ui.LocalVideoViewportFrameReader
 import com.smdaf.app.feature.video.player.ui.PlayerControls
 import com.smdaf.app.feature.video.player.ui.PlayerCoverOverlay
 import com.smdaf.app.feature.video.player.ui.PlayerErrorOverlay
 import com.smdaf.app.feature.video.player.ui.PlayerSettingsCallbacks
 import com.smdaf.app.feature.video.player.ui.PlayerSettingsSheet
 import com.smdaf.app.feature.video.player.ui.PlayerSettingsSidebar
+import com.smdaf.app.ui.theme.LocalAppBrightness
+import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
 import com.smdaf.app.ui.applyPlaybackRefreshRate
 import com.smdaf.app.ui.applyPreferredHighRefreshRate
 import com.smdaf.app.ui.biliFitThumbnailUrl
@@ -328,63 +334,45 @@ fun NativeVideoPlayer(
         }
     }
 
-    Box(modifier.background(Color.Black)) {
-        val safeControls = if (fullscreen) Modifier.windowInsetsPadding(
-            WindowInsets.displayCutout.union(WindowInsets.navigationBars),
-        ) else Modifier
+    val stage = LocalPlayerSurfaceStage.current
+    val readViewportFrame = LocalVideoViewportFrameReader.current
+    val useSharedStage = activePlayback != null &&
+        stage != null &&
+        readViewportFrame != null &&
+        displayPlayer &&
+        exitFrame == null
+    // libmpv 全程使用常驻 TextureView；Media3 在 SDR 与过渡/小窗态也保持同一 TextureView，仅在 HDR/杜比视界稳态/全屏切 SurfaceView
+    val effectiveUseTextureSurface = useTextureSurface ||
+        engine.engineType == PlayerEngineType.LIBMPV ||
+        activeDynamicRange == VideoDynamicRange.SDR
+    val appDimAlpha = computeAppDimOverlayAlpha(LocalAppBrightness.current)
 
-        if (exitFrame != null || displayPlayer) {
-            BoxWithConstraints(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.Center,
-            ) {
-                val fixedRatio = when (aspectMode) {
-                    PlayerAspectMode.RATIO_16_9 -> 16f / 9f
-                    PlayerAspectMode.RATIO_4_3 -> 4f / 3f
-                    else -> null
-                }
-                val playerFrameModifier = if (fixedRatio != null && maxWidth > 0.dp && maxHeight > 0.dp) {
-                    val containerRatio = maxWidth.value / maxHeight.value
-                    if (containerRatio > fixedRatio) {
-                        Modifier.size(width = maxHeight * fixedRatio, height = maxHeight)
-                    } else {
-                        Modifier.size(width = maxWidth, height = maxWidth / fixedRatio)
-                    }
-                } else {
-                    Modifier.fillMaxSize()
-                }
+    val showVideoControls = shouldShowPlayerControls(
+        displayPlayer = displayPlayer,
+        hasRenderedFirstFrame = engineState.hasRenderedFirstFrame,
+        hasSource = effectiveSource != null,
+        isTransitioningMediaItem = engineState.isTransitioningMediaItem,
+        playWhenReady = engineState.playWhenReady,
+    )
+    val fallbackQualityLabel = when (effectiveSource) {
+        is PlaybackSource.Dash -> "自动"
+        is PlaybackSource.Progressive -> effectiveSource.qualityLabel
+        null -> "自动"
+    }
+    val useSidebarSettings = fullscreen && !fullscreenPortrait
+    val useBottomSheetSettings = !useSidebarSettings
 
-                if (exitFrame != null) {
-                    val contentScale = when (aspectMode) {
-                        PlayerAspectMode.FILL -> ContentScale.Crop
-                        PlayerAspectMode.RATIO_16_9,
-                        PlayerAspectMode.RATIO_4_3,
-                        PlayerAspectMode.STRETCH -> ContentScale.FillBounds
-                        PlayerAspectMode.FIT -> ContentScale.Fit
-                    }
-                    Image(exitFrame, null, modifier = playerFrameModifier, contentScale = contentScale)
-                } else if (activePlayback != null) {
-                    activePlayback.RenderPlayerSurface(
-                        modifier = playerFrameModifier,
-                        aspectMode = aspectMode,
-                        useTextureView = useTextureSurface,
-                    )
-                } else {
-                    engine.RenderSurface(
-                        modifier = playerFrameModifier,
-                        aspectMode = aspectMode,
-                        useTextureView = useTextureSurface,
-                    )
-                }
-            }
-        }
+    val coverRevealAlpha by animateFloatAsState(
+        targetValue = if (revealReady) 1f else 0f,
+        animationSpec = tween(durationMillis = 160),
+        label = "player-cover-reveal",
+    )
 
-        val coverRevealAlpha by animateFloatAsState(
-            targetValue = if (revealReady) 1f else 0f,
-            animationSpec = tween(durationMillis = 160),
-            label = "player-cover-reveal",
-        )
+    val safeControls = if (fullscreen) Modifier.windowInsetsPadding(
+        WindowInsets.displayCutout.union(WindowInsets.navigationBars),
+    ) else Modifier
 
+    val renderOverlaysContent: @Composable BoxScope.() -> Unit = {
         if (!playRequested && exitFrame == null) {
             val density = LocalDensity.current
             val containerWidthPx = LocalWindowInfo.current.containerSize.width
@@ -422,18 +410,6 @@ fun NativeVideoPlayer(
                     .graphicsLayer { alpha = coverRevealAlpha }
                     .background(Color.Black),
             )
-        }
-        val showVideoControls = shouldShowPlayerControls(
-            displayPlayer = displayPlayer,
-            hasRenderedFirstFrame = engineState.hasRenderedFirstFrame,
-            hasSource = effectiveSource != null,
-            isTransitioningMediaItem = engineState.isTransitioningMediaItem,
-            playWhenReady = engineState.playWhenReady,
-        )
-        val fallbackQualityLabel = when (effectiveSource) {
-            is PlaybackSource.Dash -> "自动"
-            is PlaybackSource.Progressive -> effectiveSource.qualityLabel
-            null -> "自动"
         }
 
         if (interactive && revealReady) {
@@ -496,9 +472,6 @@ fun NativeVideoPlayer(
             }
         }
 
-        val useSidebarSettings = fullscreen && !fullscreenPortrait
-        val useBottomSheetSettings = !useSidebarSettings
-
         // 仅在横屏全屏态挂载侧边栏，避免普通竖屏播放/加载期订阅 qualities/speed 引起播放器重组
         if (useSidebarSettings && interactive) {
             PlayerSettingsSidebar(
@@ -518,6 +491,116 @@ fun NativeVideoPlayer(
             )
             fullscreenSidebarOverlay?.invoke(this)
         }
+    }
+
+    val detailSlotToken = remember { Any() }
+    val detailSlot = remember(detailSlotToken) { DetailPlayerStageSlot(detailSlotToken) }
+    SideEffect {
+        val frameReader = readViewportFrame
+        if (useSharedStage && frameReader != null) {
+            detailSlot.isFullscreen = fullscreen
+            detailSlot.aspectMode = aspectMode
+            detailSlot.useTextureView = effectiveUseTextureSurface
+            detailSlot.dimOverlayAlpha = appDimAlpha
+            detailSlot.readFrame = frameReader
+            detailSlot.overlayContent = {
+                Box(modifier = Modifier.fillMaxSize()) {
+                    renderOverlaysContent()
+                }
+            }
+        }
+    }
+    DisposableEffect(stage, useSharedStage) {
+        if (stage != null && useSharedStage) {
+            stage.detailSlot = detailSlot
+        }
+        onDispose {
+            if (stage != null && stage.detailSlot?.token === detailSlotToken) {
+                stage.detailSlot = null
+            }
+        }
+    }
+
+    if (useSharedStage) {
+        // 渲染表面与播控已由应用根舞台 SharedPlayerSurfaceHost 承接，此处仅挂载底部弹窗（经 LocalSmdafSheetHost 出屏）
+        Box(modifier = modifier) {
+            if (useBottomSheetSettings && playerSettingsVisible && interactive) {
+                val isPortraitFullscreen = fullscreen && fullscreenPortrait
+                PlayerSettingsSheet(
+                    aspectMode = aspectMode,
+                    qualities = engineState.qualities,
+                    preferredQuality = engineState.preferredQuality,
+                    activeQualityLabel = engineState.currentQualityLabel,
+                    activeVideoFrameRate = engineState.activeVideoFrameRate,
+                    fallbackQualityLabel = fallbackQualityLabel,
+                    playbackSpeed = engineState.playbackSpeed,
+                    showAspectMode = fullscreen,
+                    showSpeed = !fullscreen,
+                    darkSurface = isPortraitFullscreen,
+                    floating = true,
+                    singleLoop = singleLoop,
+                    listLoop = listLoop,
+                    backgroundPlayback = backgroundPlayback,
+                    onSelectQuality = engine::selectQuality,
+                    onSelectSpeed = engine::selectPlaybackSpeed,
+                    callbacks = playerSettingsCallbacks,
+                    onDismiss = { onPlayerSettingsVisibleChange(false) },
+                    anchorTopPx = if (isPortraitFullscreen) null else settingsAnchorTopPx,
+                    heightFraction = if (isPortraitFullscreen) 0.5f else null,
+                )
+            }
+        }
+        return
+    }
+
+    Box(modifier.background(Color.Black)) {
+        if (exitFrame != null || displayPlayer) {
+            BoxWithConstraints(
+                modifier = Modifier.fillMaxSize(),
+                contentAlignment = Alignment.Center,
+            ) {
+                val fixedRatio = when (aspectMode) {
+                    PlayerAspectMode.RATIO_16_9 -> 16f / 9f
+                    PlayerAspectMode.RATIO_4_3 -> 4f / 3f
+                    else -> null
+                }
+                val playerFrameModifier = if (fixedRatio != null && maxWidth > 0.dp && maxHeight > 0.dp) {
+                    val containerRatio = maxWidth.value / maxHeight.value
+                    if (containerRatio > fixedRatio) {
+                        Modifier.size(width = maxHeight * fixedRatio, height = maxHeight)
+                    } else {
+                        Modifier.size(width = maxWidth, height = maxWidth / fixedRatio)
+                    }
+                } else {
+                    Modifier.fillMaxSize()
+                }
+
+                if (exitFrame != null) {
+                    val contentScale = when (aspectMode) {
+                        PlayerAspectMode.FILL -> ContentScale.Crop
+                        PlayerAspectMode.RATIO_16_9,
+                        PlayerAspectMode.RATIO_4_3,
+                        PlayerAspectMode.STRETCH -> ContentScale.FillBounds
+                        PlayerAspectMode.FIT -> ContentScale.Fit
+                    }
+                    Image(exitFrame, null, modifier = playerFrameModifier, contentScale = contentScale)
+                } else if (activePlayback != null) {
+                    activePlayback.RenderPlayerSurface(
+                        modifier = playerFrameModifier,
+                        aspectMode = aspectMode,
+                        useTextureView = effectiveUseTextureSurface,
+                    )
+                } else {
+                    engine.RenderSurface(
+                        modifier = playerFrameModifier,
+                        aspectMode = aspectMode,
+                        useTextureView = effectiveUseTextureSurface,
+                    )
+                }
+            }
+        }
+
+        renderOverlaysContent()
 
         if (useBottomSheetSettings && playerSettingsVisible && interactive) {
             val isPortraitFullscreen = fullscreen && fullscreenPortrait

@@ -56,6 +56,9 @@ import com.smdaf.app.feature.settings.SettingsViewModel
 import com.smdaf.app.feature.video.VideoEntry
 import com.smdaf.app.feature.video.VideoExit
 import com.smdaf.app.feature.video.player.ui.FloatingMiniPlayerOverlay
+import com.smdaf.app.feature.video.player.ui.LocalPlayerSurfaceStage
+import com.smdaf.app.feature.video.player.ui.PlayerSurfaceStageState
+import com.smdaf.app.feature.video.player.ui.SharedPlayerSurfaceHost
 import com.smdaf.app.feature.video.popWithVideoFrame
 import com.smdaf.app.feature.video.shouldKeepMiniPlayerOnExit
 import com.smdaf.app.feature.video.shouldReplaceVideoRouteOnQueueTransition
@@ -101,6 +104,7 @@ fun SmdafApp(container: AppContainer) {
     val rootHazeState = rememberHazeState()
     val feedChromeState = remember { FeedChromeState() }
     val sheetHostState = remember { SmdafSheetHostState() }
+    val playerStage = remember { PlayerSurfaceStageState() }
     val sessionTracker = remember { AppSessionTracker(current) }
 
     LaunchedEffect(settingsState.settings.backgroundPlayback) {
@@ -391,6 +395,7 @@ fun SmdafApp(container: AppContainer) {
         LocalEnqueuePlayNext provides enqueuePlayNext,
         LocalFeedHazeState provides rootHazeState,
         LocalSmdafSheetHost provides sheetHostState,
+        LocalPlayerSurfaceStage provides playerStage,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             SmdafNavHost(
@@ -519,6 +524,12 @@ fun SmdafApp(container: AppContainer) {
                     )
                 }
             }
+
+            SharedPlayerSurfaceHost(
+                activePlayback = container.activePlayback,
+                stage = playerStage,
+                stageVisible = current != AppRoute.Login && !current.isSettings,
+            )
 
             FloatingMiniPlayerOverlay(
                 activePlayback = container.activePlayback,
