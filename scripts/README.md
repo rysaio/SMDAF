@@ -23,9 +23,11 @@ Release 构建强制使用正式签名，且本机与 GitHub Actions 必须共�
 
 ```powershell
 .\scripts\test\scope.ps1 -List
-.\scripts\test\scope.ps1 video,settings -Apk
+.\scripts\test\scope.ps1 -Changed               # 根据 git 改动自动识别域并跑局部单测
+.\scripts\test\scope.ps1 video,settings -Apk    # 跑目标域单测并产出临时测试包
 ```
 
+- 默认仅执行命中模块的局部单测/编译/Lint（`-Compile` / `-Lint` 仅作用于所选模块，不再拉起 `:app` 全量构建）；完整 Gradle 日志静默落盘至 `.tmp/test-logs/`，终端仅通过 `com.adarshr.test-logger` + `rg` + AGP 原生 Lint 报告（若本机已装 Microsoft `sarif-tools` 则自动调 `sarif summary`）输出精简的测试结果与 warn/error 摘要；如需查看实时全量日志可追加 `-Raw`。
 - `-Apk` 执行 `:app:assembleRelease -PrequireReleaseSigning=true`（启用 R8 压缩混淆、资源压缩与正式签名），构建完成后自动同步至 `artifacts/dev/smdaf-dev.apk` 并打印体积与 SHA-256，供真机直接覆盖安装；**严禁用 `assembleDebug` 替代 `artifacts/dev/smdaf-dev.apk`**。
 
 ### 2. 本地全量门禁校验（可选，仅限本地排查/大改验证）
@@ -58,7 +60,8 @@ git commit -m "🔖 Release Version <version>"
 
 | 路径 | 职责 |
 | --- | --- |
-| `scripts/test/scope.ps1` | 单域单测与日常不发布的本地正式签名测试包构建 |
+| `scripts/test/scope.ps1` | 单域/按改动自动识别（`-Changed`）非全量验证与日常不发布的本地正式签名测试包构建 |
 | `scripts/test/check.ps1` | 本地可选全模块单测、Lint、Release 构建与签名校验、Agent Bridge 测试 |
+| `scripts/test/gradle-summary.ps1` | Gradle 日志落盘（`.tmp/test-logs/`）并借助 `test-logger` / `rg` / `sarif-tools` 提取 warn 与报错摘要 |
 | `scripts/release/release.ps1` | 校验 `gradle.properties` 版本、预览 Release Notes、推送 `main` 并等待 `ci.yml` 变绿后创建推送附注 Tag（不执行本地构建，不写本地 `artifacts/`） |
 | `artifacts/dev/smdaf-dev.apk` | 日常小阶段临时测试包（覆盖更新，Git 忽略；`artifacts/` 下不再存放正式发版副本） |

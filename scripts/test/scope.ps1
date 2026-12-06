@@ -2,11 +2,13 @@
 param(
     [Parameter(Position = 0)]
     [string[]]$Scope = @(),
+    [switch]$Changed,
     [switch]$Compile,
     [switch]$Lint,
     [switch]$Apk,
     [switch]$SkipTests,
     [switch]$Offline,
+    [switch]$Raw,
     [switch]$List,
     [string]$GradlePath,
     [string[]]$GradleArguments = @()
@@ -14,6 +16,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+. (Join-Path $PSScriptRoot 'gradle-summary.ps1')
 
 $scopeMap = [ordered]@{
     home = @{
@@ -22,14 +25,14 @@ $scopeMap = [ordered]@{
         Summary = '首页关注流、展开折叠与 FollowingRepository'
     }
     author = @{
-        Area    = 'feature/author + data/author'
+        Area    = 'feature/author'
         Tests   = [ordered]@{ 'feature:author' = 'com.smdaf.app.feature.author.*' }
         Summary = 'UP 主主页、投稿视频与动态分页'
     }
     search = @{
-        Area    = 'feature/search'
-        Tests   = [ordered]@{ 'feature:search' = 'com.smdaf.app.feature.search.*' }
-        Summary = '主动搜索、UP 主检索与搜索记录'
+        Area    = 'feature/search + data/recommend'
+        Tests   = [ordered]@{ 'feature:search' = 'com.smdaf.app.feature.search.*'; 'core:data' = 'com.smdaf.app.data.recommend.*' }
+        Summary = '主动搜索、UP 主检索、发现推荐过滤与已读记录'
     }
     library = @{
         Area    = 'feature/library + data/library'
@@ -37,12 +40,12 @@ $scopeMap = [ordered]@{
         Summary = '我的片库：历史浏览记录与收藏夹'
     }
     video = @{
-        Area    = 'feature/video + player/*'
+        Area    = 'feature/video + core/playback'
         Tests   = [ordered]@{ 'feature:video' = 'com.smdaf.app.feature.video.*'; 'core:playback' = 'com.smdaf.app.feature.video.*' }
-        Summary = '视频详情、评论AI入口与播放器手势/控制逻辑'
+        Summary = '视频详情、评论AI入口与播放器手势/双内核控制逻辑'
     }
     settings = @{
-        Area    = 'feature/settings + core/settings'
+        Area    = 'feature/settings + core/data/settings'
         Tests   = [ordered]@{ 'feature:settings' = 'com.smdaf.app.feature.settings.*' }
         Summary = '全局设置（账号、外观、播放设置、AI 与通知）'
     }
@@ -62,12 +65,12 @@ $scopeMap = [ordered]@{
         Summary = '评论质量过滤与 OpenAI 兼容讨论总结'
     }
     ui = @{
-        Area    = 'ui/* + navigation/*'
+        Area    = 'core/ui + core/navigation + core/model'
         Tests   = [ordered]@{ 'core:ui' = 'com.smdaf.app.ui.*'; 'core:navigation' = 'com.smdaf.app.navigation.*' }
         Summary = '主题字号、高刷适配、可折叠头部与导航栈'
     }
     boundary = @{
-        Area    = 'architecture/*'
+        Area    = 'app/architecture'
         Tests   = [ordered]@{ 'app' = 'com.smdaf.app.architecture.*' }
         Summary = '生产代码与休眠 Agent 隔离守卫'
     }
@@ -78,12 +81,73 @@ $scopeMap = [ordered]@{
     }
 }
 
+function Resolve-ChangedScopes([string]$root) {
+    $changedFiles = New-Object System.Collections.Generic.List[string]
+    $sourceDesc = '工作区改动'
+    $porcelain = @(& git -C $root status --porcelain)
+    if ($LASTEXITCODE -ne 0) { throw '读取 git status 失败，无法使用 -Changed。' }
+
+    foreach ($line in $porcelain) {
+        if (-not $line -or $line.Length -lt 4) { continue }
+        $pathPart = $line.Substring(3).Trim()
+        if ($pathPart -like '* -> *') {
+            $pathPart = ($pathPart -split ' -> ')[-1].Trim()
+        }
+        $pathPart = $pathPart.Trim('"') -replace '\\', '/'
+        if ($pathPart) { $changedFiles.Add($pathPart) }
+    }
+
+    if ($changedFiles.Count -eq 0) {
+        $sourceDesc = '最近一次提交 (HEAD~1..HEAD)'
+        $diffFiles = @(& git -C $root diff --name-only HEAD~1..HEAD 2>$null)
+        if ($LASTEXITCODE -eq 0) {
+            foreach ($f in $diffFiles) {
+                $norm = ($f.Trim()) -replace '\\', '/'
+                if ($norm) { $changedFiles.Add($norm) }
+            }
+        }
+    }
+
+    $detected = New-Object System.Collections.Generic.List[string]
+    foreach ($file in $changedFiles) {
+        if ($file -like 'feature/home/*') { $detected.Add('home') }
+        elseif ($file -like 'feature/author/*') { $detected.Add('author') }
+        elseif ($file -like 'feature/search/*') { $detected.Add('search') }
+        elseif ($file -like 'feature/library/*') { $detected.Add('library') }
+        elseif ($file -like 'feature/video/*' -or $file -like 'core/playback/*') { $detected.Add('video') }
+        elseif ($file -like 'feature/settings/*') { $detected.Add('settings') }
+        elseif ($file -like 'feature/login/*') { $detected.Add('login') }
+        elseif ($file -like 'core/data/*/feed/*' -or $file -like 'core/data/*feed*') { $detected.Add('home') }
+        elseif ($file -like 'core/data/*/recommend/*' -or $file -like 'core/data/*recommend*') { $detected.Add('search') }
+        elseif ($file -like 'core/data/*/library/*' -or $file -like 'core/data/*library*') { $detected.Add('library') }
+        elseif ($file -like 'core/data/*/bilibili/*' -or $file -like 'core/data/src/test/resources/fixtures/bilibili/*') { $detected.Add('bilibili') }
+        elseif ($file -like 'core/data/*/comments/*' -or $file -like 'core/data/*/ai/*') { $detected.Add('discussion') }
+        elseif ($file -like 'core/data/*/settings/*' -or $file -like 'core/data/*/security/*') { $detected.Add('settings') }
+        elseif ($file -like 'core/data/*') {
+            $detected.Add('bilibili')
+            $detected.Add('home')
+            $detected.Add('library')
+            $detected.Add('discussion')
+            $detected.Add('settings')
+        }
+        elseif ($file -like 'core/ui/*' -or $file -like 'core/navigation/*' -or $file -like 'core/model/*') { $detected.Add('ui') }
+        elseif ($file -like 'app/*') { $detected.Add('boundary') }
+        elseif ($file -like 'agent/*') { $detected.Add('agent') }
+    }
+
+    return [pscustomobject]@{
+        Source = $sourceDesc
+        Files  = @($changedFiles | Select-Object -Unique)
+        Scopes = @($detected | Select-Object -Unique)
+    }
+}
+
 if ($List) {
     Write-Output '可用单域工作空间（Scope）：'
     foreach ($entry in $scopeMap.GetEnumerator()) {
         $filters = $entry.Value.Tests.Values | ForEach-Object { $_ }
         $filters = $filters -join ', '
-        Write-Output ("  {0,-11} | {1,-30} | {2} ({3})" -f $entry.Key, $entry.Value.Area, $entry.Value.Summary, $filters)
+        Write-Output ("  {0,-11} | {1,-36} | {2} ({3})" -f $entry.Key, $entry.Value.Area, $entry.Value.Summary, $filters)
     }
     exit 0
 }
@@ -93,10 +157,25 @@ $requestedScopes = @(
         ForEach-Object { $_ -split ',' } |
         ForEach-Object { $_.Trim().ToLowerInvariant() } |
         Where-Object { $_ }
-) | Select-Object -Unique
+)
 
-if (-not $SkipTests -and $requestedScopes.Count -eq 0) {
-    Write-Error "请指定至少一个 Scope，或使用 -List 查看可用列表。示例：.\scripts\test\scope.ps1 video -Apk"
+if ($Changed) {
+    $changedInfo = Resolve-ChangedScopes -root $projectRoot
+    Write-Output "[scope.ps1] -Changed 检测来源：$($changedInfo.Source)（涉及 $($changedInfo.Files.Count) 个文件）"
+    if ($changedInfo.Scopes.Count -eq 0) {
+        if (-not $Apk -and -not ($SkipTests -and ($Compile -or $Lint))) {
+            Write-Output '[scope.ps1] 未检测到命中业务模块的源码改动，跳过局部构建与单测。'
+            exit 0
+        }
+    } else {
+        $requestedScopes += $changedInfo.Scopes
+    }
+}
+
+$requestedScopes = @($requestedScopes | Select-Object -Unique)
+
+if (-not $SkipTests -and $requestedScopes.Count -eq 0 -and -not $Apk) {
+    Write-Error "请指定至少一个 Scope、使用 -Changed 自动推断，或用 -List 查看可用列表。示例：.\scripts\test\scope.ps1 -Changed 或 .\scripts\test\scope.ps1 video -Apk"
 }
 
 $unknown = @($requestedScopes | Where-Object { -not $scopeMap.Contains($_) })
@@ -117,22 +196,50 @@ foreach ($item in $requestedScopes) {
     }
 }
 
+$jvmOnlyModules = @('agent', 'core:model')
+$targetModules = @($testsByModule.Keys)
+$lintModules = New-Object System.Collections.Generic.List[string]
+
 $buildArguments = New-Object System.Collections.Generic.List[string]
 $buildArguments.Add('-p')
 $buildArguments.Add($projectRoot)
+
 if ($Compile -and -not $Apk) {
-    $buildArguments.Add(':app:compileDebugKotlin')
+    if ($targetModules.Count -gt 0) {
+        foreach ($mod in $targetModules) {
+            $compileTask = if ($jvmOnlyModules -contains $mod) { ":$($mod):compileKotlin" } else { ":$($mod):compileDebugKotlin" }
+            $buildArguments.Add($compileTask)
+        }
+    } else {
+        $buildArguments.Add(':app:compileDebugKotlin')
+    }
 }
+
 if ($Lint) {
-    $buildArguments.Add(':app:lintDebug')
+    if ($targetModules.Count -gt 0) {
+        foreach ($mod in $targetModules) {
+            if ($jvmOnlyModules -notcontains $mod) {
+                $buildArguments.Add(":$($mod):lintDebug")
+                $lintModules.Add($mod)
+            }
+        }
+        if ($lintModules.Count -eq 0) {
+            Write-Output '[scope.ps1] 所选 Scope 仅包含纯 JVM 模块，跳过 Android Lint。'
+        }
+    } else {
+        $buildArguments.Add(':app:lintDebug')
+        $lintModules.Add('app')
+    }
 }
+
 if ($Apk) {
     $buildArguments.Add(':app:assembleRelease')
     $buildArguments.Add('-PrequireReleaseSigning=true')
 }
-if (-not $SkipTests) {
+
+if (-not $SkipTests -and $testsByModule.Count -gt 0) {
     foreach ($entry in $testsByModule.GetEnumerator()) {
-        $task = if ($entry.Key -eq 'agent') { 'test' } else { 'testDebugUnitTest' }
+        $task = if ($jvmOnlyModules -contains $entry.Key) { 'test' } else { 'testDebugUnitTest' }
         $buildArguments.Add(":$($entry.Key):$task")
         foreach ($pattern in $entry.Value) {
             $buildArguments.Add('--tests')
@@ -142,6 +249,7 @@ if (-not $SkipTests) {
 } elseif (-not $Compile -and -not $Lint -and -not $Apk) {
     Write-Error '使用 -SkipTests 时请至少指定 -Compile、-Lint 或 -Apk 之一。'
 }
+
 $buildArguments.Add('--console=plain')
 if ($Offline) {
     $buildArguments.Add('--offline')
@@ -153,17 +261,29 @@ foreach ($extra in $GradleArguments) {
 if ($requestedScopes.Count -gt 0) {
     Write-Output "[scope.ps1] Scope: $($requestedScopes -join ', ')"
 }
-if ($SkipTests) {
-    Write-Output '[scope.ps1] Filters: (skipped)'
+if ($SkipTests -or $testsByModule.Count -eq 0) {
+    Write-Output '[scope.ps1] Tests: (skipped)'
 } else {
     foreach ($entry in $testsByModule.GetEnumerator()) {
         Write-Output "[scope.ps1] $($entry.Key): $($entry.Value -join ', ')"
     }
 }
 
-& $GradlePath @buildArguments
-if ($LASTEXITCODE -ne 0) {
-    exit $LASTEXITCODE
+$label = if ($requestedScopes.Count -gt 0) { "scope-$($requestedScopes -join '-')" } elseif ($Apk) { 'scope-apk' } else { 'scope' }
+$gradleResult = Invoke-GradleWithSummary `
+    -ProjectRoot $projectRoot `
+    -GradlePath $GradlePath `
+    -GradleArgs @($buildArguments) `
+    -Label $label `
+    -LintModules @($lintModules) `
+    -Raw:$Raw
+
+foreach ($line in $gradleResult.SummaryLines) {
+    Write-Output $line
+}
+
+if ($gradleResult.ExitCode -ne 0) {
+    exit $gradleResult.ExitCode
 }
 
 if ($Apk) {

@@ -3,11 +3,14 @@ param(
     [string]$GradlePath,
     [string]$PythonPath = 'python',
     [switch]$Offline,
+    [switch]$Raw,
     [string[]]$GradleArguments = @()
 )
 
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
+. (Join-Path $PSScriptRoot 'gradle-summary.ps1')
+
 if (!$GradlePath) {
     $GradlePath = Join-Path $projectRoot 'gradlew.bat'
 }
@@ -28,8 +31,19 @@ foreach ($extra in $GradleArguments) {
     $buildArguments.Add($extra)
 }
 
-& $GradlePath @buildArguments
-if ($LASTEXITCODE -ne 0) { throw 'Android 全量验证与 Release 构建失败。' }
+$gradleResult = Invoke-GradleWithSummary `
+    -ProjectRoot $projectRoot `
+    -GradlePath $GradlePath `
+    -GradleArgs @($buildArguments) `
+    -Label 'check' `
+    -LintModules @('app') `
+    -Raw:$Raw
+
+foreach ($line in $gradleResult.SummaryLines) {
+    Write-Output $line
+}
+
+if ($gradleResult.ExitCode -ne 0) { throw 'Android 全量验证与 Release 构建失败。' }
 
 $releaseApk = Join-Path $projectRoot 'app/build/outputs/apk/release/app-release.apk'
 if (-not (Test-Path -LiteralPath $releaseApk)) {

@@ -27,11 +27,14 @@
 # 查看可用 Scope
 .\scripts\test\scope.ps1 -List
 
+# 按当前 git 改动自动识别域并运行局部单测（不触发全量构建，日志落盘 .tmp/test-logs/）
+.\scripts\test\scope.ps1 -Changed
+
 # 运行对应模块单测 + 压缩混淆正式签名构建，并自动归档到 artifacts/dev/smdaf-dev.apk
 .\scripts\test\scope.ps1 video,settings,ui -Apk
 ```
 
-如需顺带执行 Android Lint：
+如需顺带执行所选模块的局部编译或 Android Lint（或附加 `-Raw` 查看完整 Gradle 输出）：
 
 ```powershell
 .\scripts\test\scope.ps1 video,settings,ui -Lint -Apk

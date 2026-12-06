@@ -3,7 +3,7 @@
 USAGE
 - 路由：先读本文件 `ENTRIES / FLOWS` -> 命中 `[map]` 再读 `<dir>/CODEBASE_MAP.md` -> 仅对目标子目录 `ls` 或定向 `rg` 查符号 -> 再读具体代码行；禁止一上来递归列全仓文件名、通读全仓或扫 `build/`、`.gradle/`。
 - 维护：只记目录路由、跨模块锚点链路与隐藏约束，禁罗列 ls 可见文件名。
-- 验证：`.\scripts\test\scope.ps1 <scope> [-Apk]` | 全量：`.\scripts\test\check.ps1`
+- 验证：`.\scripts\test\scope.ps1 <scope>|-Changed [-Compile] [-Lint] [-Apk] [-Raw]`（日志落盘 `.tmp/test-logs/`，终端仅输出 `test-logger`/`rg`/Lint 摘要） | 全量：`.\scripts\test\check.ps1`
 
 ENTRIES (dir | scope | summary)
 app/ | boundary | 进程入口、DI 装配、导航壳、Manifest/ProGuard
