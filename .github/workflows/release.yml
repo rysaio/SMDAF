@@ -13,7 +13,7 @@ concurrency:
 
 jobs:
   verify:
-    name: Verify tag, tests, and Lint
+    name: Verify tag and CI status
     if: github.repository == 'rysaio/SMDAF' && github.actor == 'rysaio' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -54,95 +54,115 @@ jobs:
           if prop_version != version:
               raise SystemExit(f"Tag 版本 ({version}) 与 gradle.properties 中的 version ({prop_version}) 不一致")
 
-      - name: Check existing CI pass on main
-        id: ci_check
+      - name: Verify CI passed for target commit
         shell: python3 {0}
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_SHA: ${{ github.sha }}
         run: |
-          import json, os, urllib.error, urllib.parse, urllib.request
+          import json, os, re, subprocess, urllib.error, urllib.parse, urllib.request
 
           repo = os.environ["GITHUB_REPOSITORY"]
-          sha = os.environ["GITHUB_SHA"]
+          head_sha = os.environ["GITHUB_SHA"]
           token = os.environ["GITHUB_TOKEN"]
-          query = urllib.parse.urlencode({
-              "head_sha": sha,
-              "event": "push",
-              "status": "completed",
-              "per_page": "20",
-          })
-          url = f"https://api.github.com/repos/{repo}/actions/workflows/ci.yml/runs?{query}"
-          req = urllib.request.Request(
-              url,
-              headers={
-                  "Accept": "application/vnd.github+json",
-                  "Authorization": f"Bearer {token}",
-                  "X-GitHub-Api-Version": "2022-11-28",
-                  "User-Agent": "smdaf-release-workflow",
-              },
-          )
-          ci_passed = False
-          try:
-              with urllib.request.urlopen(req, timeout=20) as resp:
-                  payload = json.loads(resp.read().decode("utf-8"))
+
+          def get_parents(sha: str) -> list[str]:
+              out = subprocess.check_output(
+                  ["git", "rev-list", "--parents", "-n", "1", sha],
+                  text=True,
+              ).strip()
+              parts = out.split()
+              return parts[1:]
+
+          def is_version_only_commit(sha: str) -> bool:
+              parents = get_parents(sha)
+              if len(parents) != 1:
+                  return False
+              name_status = [
+                  line.strip()
+                  for line in subprocess.check_output(
+                      ["git", "diff-tree", "--no-commit-id", "--name-status", "-r", sha],
+                      text=True,
+                  ).splitlines()
+                  if line.strip()
+              ]
+              if name_status != ["M\tgradle.properties"]:
+                  return False
+              diff_lines = subprocess.check_output(
+                  ["git", "diff", "--unified=0", parents[0], sha, "--", "gradle.properties"],
+                  text=True,
+              ).splitlines()
+              changed_lines = [
+                  line
+                  for line in diff_lines
+                  if (line.startswith("+") or line.startswith("-"))
+                  and not line.startswith("+++ ")
+                  and not line.startswith("--- ")
+              ]
+              if not changed_lines:
+                  return False
+              return all(re.match(r"^[+-]\s*version\s*=", line) for line in changed_lines)
+
+          def find_passed_ci(sha: str):
+              query = urllib.parse.urlencode({
+                  "head_sha": sha,
+                  "event": "push",
+                  "status": "completed",
+                  "per_page": "20",
+              })
+              url = f"https://api.github.com/repos/{repo}/actions/workflows/ci.yml/runs?{query}"
+              req = urllib.request.Request(
+                  url,
+                  headers={
+                      "Accept": "application/vnd.github+json",
+                      "Authorization": f"Bearer {token}",
+                      "X-GitHub-Api-Version": "2022-11-28",
+                      "User-Agent": "smdaf-release-workflow",
+                  },
+              )
+              try:
+                  with urllib.request.urlopen(req, timeout=20) as resp:
+                      payload = json.loads(resp.read().decode("utf-8"))
+              except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
+                  raise SystemExit(f"查询 ci.yml 状态失败（{exc}），无法确认提交 {sha[:7]} 是否已通过 CI。")
+
               for run in payload.get("workflow_runs", []):
                   if run.get("head_branch") == "main" and run.get("conclusion") == "success":
-                      print(f"复用已通过的 main 分支 CI 结果：#{run.get('id')} ({run.get('html_url')})")
-                      ci_passed = True
-                      break
-              if not ci_passed:
-                  print(f"未检测到提交 {sha} 在 main 分支已通过 ci.yml，将在 verify 阶段执行完整单测与 Lint。")
-          except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-              print(f"查询 ci.yml 状态失败（{exc}），回退为在 verify 阶段执行完整单测与 Lint。")
+                      return run
+              return None
 
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"ci_passed={'true' if ci_passed else 'false'}\n")
+          current = head_sha
+          for _ in range(50):
+              passed_run = find_passed_ci(current)
+              if passed_run is not None:
+                  if current == head_sha:
+                      print(f"目标提交 {current[:7]} 已通过 main 分支 CI：#{passed_run.get('id')} ({passed_run.get('html_url')})")
+                  else:
+                      print(
+                          f"目标提交 {head_sha[:7]} 仅包含 gradle.properties 版本号变更，"
+                          f"已校验最近非纯版本变更提交 {current[:7]} 通过 main 分支 CI："
+                          f"#{passed_run.get('id')} ({passed_run.get('html_url')})"
+                      )
+                  raise SystemExit(0)
 
-      - name: Set up JDK 17
-        if: steps.ci_check.outputs.ci_passed != 'true'
-        uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '17'
+              if is_version_only_commit(current):
+                  parent = get_parents(current)[0]
+                  print(f"提交 {current[:7]} 仅包含 gradle.properties 版本号变更且未直接运行 CI，继续检查父提交 {parent[:7]}...")
+                  current = parent
+                  continue
 
-      - name: Ensure Android SDK 36 and Build Tools 36.0.0
-        if: steps.ci_check.outputs.ci_passed != 'true'
-        shell: bash
-        run: |
-          set -euo pipefail
-          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}"
-          if [ -z "$SDK_ROOT" ] || [ ! -d "$SDK_ROOT" ]; then
-            echo "未找到 Android SDK 目录" >&2
-            exit 1
-          fi
-          if [ ! -d "${SDK_ROOT}/platforms/android-36" ] || [ ! -d "${SDK_ROOT}/build-tools/36.0.0" ]; then
-            SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
-            if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
-              echo "未找到 sdkmanager，无法安装 Android SDK 36 / Build Tools 36.0.0" >&2
-              exit 1
-            fi
-            (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "build-tools;36.0.0"
-          fi
+              if current == head_sha:
+                  raise SystemExit(
+                      f"提交 {current[:7]} 未在 main 分支通过 ci.yml，拒绝发布。"
+                      "请先推送至 main 并等待 CI 通过后再触发 Release。"
+                  )
+              raise SystemExit(
+                  f"目标提交 {head_sha[:7]} 对应的最近非纯版本变更提交 {current[:7]} 未在 main 分支通过 ci.yml，拒绝发布。"
+                  "请先推送代码至 main 并等待 CI 通过后再触发 Release。"
+              )
 
-      - name: Setup Gradle
-        if: steps.ci_check.outputs.ci_passed != 'true'
-        uses: gradle/actions/setup-gradle@v6
-
-      - name: Run unit tests and Lint
-        if: steps.ci_check.outputs.ci_passed != 'true'
-        shell: bash
-        run: |
-          chmod +x gradlew
-          ./gradlew testDebugUnitTest :agent:test :core:model:test :app:lintDebug --console=plain
-
-      - name: Run Agent Bridge unit tests
-        if: steps.ci_check.outputs.ci_passed != 'true'
-        shell: bash
-        run: |
-          python3 -m unittest discover -s integrations/agent-bridge/tests -p 'test_*.py' -v
+          raise SystemExit(f"从 {head_sha[:7]} 连续回溯超过 50 个纯版本变更提交仍未找到已通过 CI 的提交，拒绝发布。")
 
   release:
     name: Sign and publish GitHub Release

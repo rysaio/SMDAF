@@ -105,7 +105,92 @@ function Build-ChangesSection([string]$root, [string]$tag, [string]$prevTag, [st
     return "## 更新内容`n`n* 🔖 发布版本 $tag"
 }
 
-function Wait-CiSuccess([string]$slug, [string]$sha, [string]$branchName, [string]$tagName, [int]$timeoutMinutes) {
+function Get-CommitParents([string]$root, [string]$sha) {
+    $raw = (& git -C $root rev-list --parents -n 1 $sha).Trim()
+    if ($LASTEXITCODE -ne 0 -or -not $raw) {
+        throw "读取提交父节点失败：$sha"
+    }
+    $parts = $raw -split '\s+'
+    if ($parts.Length -le 1) { return @() }
+    return @($parts[1..($parts.Length - 1)])
+}
+
+function Test-VersionOnlyCommit([string]$root, [string]$sha) {
+    $parents = @(Get-CommitParents -root $root -sha $sha)
+    if ($parents.Count -ne 1) { return $false }
+
+    $nameStatus = @(& git -C $root diff-tree --no-commit-id --name-status -r $sha | Where-Object { $_.Trim() -ne '' })
+    if ($LASTEXITCODE -ne 0) {
+        throw "检查提交变更文件失败：$sha"
+    }
+    if ($nameStatus.Count -ne 1 -or $nameStatus[0].Trim() -ne "M`tgradle.properties") {
+        return $false
+    }
+
+    $diffLines = @(& git -C $root diff --unified=0 $parents[0] $sha -- gradle.properties)
+    if ($LASTEXITCODE -ne 0) {
+        throw "检查 gradle.properties 变更内容失败：$sha"
+    }
+    $changedLines = @(
+        $diffLines | Where-Object {
+            ($_ -match '^[+-]') -and (-not $_.StartsWith('+++ ')) -and (-not $_.StartsWith('--- '))
+        }
+    )
+    if ($changedLines.Count -eq 0) { return $false }
+    foreach ($line in $changedLines) {
+        if ($line -notmatch '^[+-]\s*version\s*=') {
+            return $false
+        }
+    }
+    return $true
+}
+
+function Resolve-CiCheckPlan([string]$root, [string]$headSha, [string]$remoteName, [string]$branchName) {
+    $triggeredByPush = $true
+    $remoteRef = "refs/remotes/$remoteName/$branchName"
+    $remoteSha = (& git -C $root rev-parse --verify --quiet $remoteRef 2>$null)
+    if ($LASTEXITCODE -eq 0 -and $remoteSha) {
+        $remoteSha = $remoteSha.Trim()
+        if ($remoteSha -eq $headSha) {
+            $triggeredByPush = $false
+        } else {
+            $pushFiles = @(& git -C $root diff --name-only "$remoteSha..$headSha" | Where-Object { $_.Trim() -ne '' })
+            if ($LASTEXITCODE -eq 0 -and $pushFiles.Count -gt 0) {
+                $nonGradlePropFiles = @($pushFiles | Where-Object { $_.Trim() -ne 'gradle.properties' })
+                if ($nonGradlePropFiles.Count -eq 0) {
+                    $triggeredByPush = $false
+                }
+            }
+        }
+    }
+
+    $fallbackSha = $headSha
+    for ($i = 0; $i -lt 50; $i++) {
+        if (Test-VersionOnlyCommit -root $root -sha $fallbackSha) {
+            $fallbackSha = (Get-CommitParents -root $root -sha $fallbackSha)[0]
+        } else {
+            break
+        }
+    }
+
+    return [pscustomobject]@{
+        HeadSha         = $headSha
+        TriggeredByPush = $triggeredByPush
+        FallbackSha     = $fallbackSha
+    }
+}
+
+function Get-CiRunsForSha([string]$slug, [string]$sha, [string]$branchName) {
+    $endpoint = "repos/$slug/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&per_page=20"
+    $rawJson = (& gh api $endpoint) -join "`n"
+    if ($LASTEXITCODE -ne 0) {
+        throw "查询 GitHub Actions CI 状态失败（$endpoint）。"
+    }
+    $payload = $rawJson | ConvertFrom-Json
+    return @($payload.workflow_runs | Where-Object { $_.head_branch -eq $branchName })
+}
+
+function Wait-CiSuccess([string]$slug, [pscustomobject]$ciPlan, [string]$branchName, [string]$tagName, [int]$timeoutMinutes) {
     if (-not (Get-Command gh -ErrorAction SilentlyContinue)) {
         throw '未找到 GitHub CLI (gh)，无法等待 .github/workflows/ci.yml 状态。请安装并登录 gh，或手动在 GitHub 确认 CI 通过后再打 Tag 推送。'
     }
@@ -114,20 +199,34 @@ function Wait-CiSuccess([string]$slug, [string]$sha, [string]$branchName, [strin
         throw 'GitHub CLI (gh) 尚未登录，请先执行 gh auth login 后重试。'
     }
 
+    $targetSha = $ciPlan.HeadSha
+    $appearSeconds = 90
+
+    if (-not $ciPlan.TriggeredByPush) {
+        $headRuns = @(Get-CiRunsForSha -slug $slug -sha $ciPlan.HeadSha -branchName $branchName)
+        $headPassed = $headRuns | Where-Object { $_.status -eq 'completed' -and $_.conclusion -eq 'success' } | Select-Object -First 1
+        if ($headPassed) {
+            Write-Output "[release.ps1] 提交 $($ciPlan.HeadSha.Substring(0, 7)) 已通过 CI：#$($headPassed.id) ($($headPassed.html_url))"
+            return
+        }
+
+        if ($ciPlan.FallbackSha -ne $ciPlan.HeadSha) {
+            Write-Output "[release.ps1] 本次推送仅变更 gradle.properties 版本号，不会重复触发 ci.yml；改为校验最近非纯版本变更提交 $($ciPlan.FallbackSha.Substring(0, 7)) 的 CI 状态..."
+            $targetSha = $ciPlan.FallbackSha
+            $appearSeconds = 15
+        } else {
+            $appearSeconds = 15
+        }
+    }
+
     $overallDeadline = (Get-Date).AddMinutes($timeoutMinutes)
-    $appearDeadline = (Get-Date).AddSeconds(90)
-    $endpoint = "repos/$slug/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&per_page=20"
+    $appearDeadline = (Get-Date).AddSeconds($appearSeconds)
     $watchedRunIds = New-Object System.Collections.Generic.HashSet[string]
 
-    Write-Output "[release.ps1] 正在检查/等待 $branchName 分支提交 $($sha.Substring(0, 7)) 的 CI（.github/workflows/ci.yml）结果..."
+    Write-Output "[release.ps1] 正在检查/等待 $branchName 分支提交 $($targetSha.Substring(0, 7)) 的 CI（.github/workflows/ci.yml）结果..."
 
     while ((Get-Date) -lt $overallDeadline) {
-        $rawJson = (& gh api $endpoint) -join "`n"
-        if ($LASTEXITCODE -ne 0) {
-            throw "查询 GitHub Actions CI 状态失败（$endpoint）。"
-        }
-        $payload = $rawJson | ConvertFrom-Json
-        $runs = @($payload.workflow_runs | Where-Object { $_.head_branch -eq $branchName })
+        $runs = @(Get-CiRunsForSha -slug $slug -sha $targetSha -branchName $branchName)
 
         $passedRun = $runs | Where-Object { $_.status -eq 'completed' -and $_.conclusion -eq 'success' } | Select-Object -First 1
         if ($passedRun) {
@@ -137,7 +236,7 @@ function Wait-CiSuccess([string]$slug, [string]$sha, [string]$branchName, [strin
 
         if ($runs.Count -eq 0) {
             if ((Get-Date) -ge $appearDeadline) {
-                throw "等待 90 秒仍未检测到提交 $sha 在 $branchName 分支触发的 ci.yml 运行记录。请检查 GitHub Actions 页面（https://github.com/$slug/actions/workflows/ci.yml）。"
+                throw "未检测到提交 $targetSha 在 $branchName 分支触发的 ci.yml 运行记录，已中止创建标签 $tagName。请检查 GitHub Actions 页面（https://github.com/$slug/actions/workflows/ci.yml）。"
             }
             Start-Sleep -Seconds 5
             continue
@@ -193,6 +292,7 @@ if ($existingLocalTag) {
 
 $headSha = (& git -C $projectRoot rev-parse HEAD).Trim()
 if ($LASTEXITCODE -ne 0 -or -not $headSha) { throw '无法获取当前 HEAD 提交哈希。' }
+$ciPlan = Resolve-CiCheckPlan -root $projectRoot -headSha $headSha -remoteName $Remote -branchName $Branch
 
 # 3. 控制台预览中文 Release Notes（与 .github/workflows/release.yml 保持一致，不写本地文件）
 $prevTag = ''
@@ -216,7 +316,14 @@ Write-Output '----------------------------------------'
 
 if ($DryRun) {
     Write-Output "[release.ps1] DryRun 模式：校验通过，未执行推送与打标签。"
-    Write-Output "  后续正式步骤：git push $Remote $Branch -> 等待 ci.yml 变绿 -> git tag -a $tag -> git push $Remote refs/tags/$tag"
+    if ($ciPlan.TriggeredByPush) {
+        Write-Output "  CI 预期：推送 $Branch 将触发 ci.yml，等待提交 $($ciPlan.HeadSha.Substring(0, 7)) 通过后再创建并推送标签 $tag。"
+    } elseif ($ciPlan.FallbackSha -ne $ciPlan.HeadSha) {
+        Write-Output "  CI 预期：本次推送仅变更 gradle.properties 版本号（不触发 ci.yml），将复用最近非纯版本变更提交 $($ciPlan.FallbackSha.Substring(0, 7)) 的 CI 结果。"
+    } else {
+        Write-Output "  CI 预期：将检查提交 $($ciPlan.HeadSha.Substring(0, 7)) 是否已通过 ci.yml。"
+    }
+    Write-Output "  后续正式步骤：git push $Remote $Branch -> 确认 ci.yml 已通过 -> git tag -a $tag -> git push $Remote refs/tags/$tag"
     exit 0
 }
 
@@ -237,9 +344,9 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 if (-not $SkipCiWait) {
-    Wait-CiSuccess -slug $repoSlug -sha $headSha -branchName $Branch -tagName $tag -timeoutMinutes $CiTimeoutMinutes
+    Wait-CiSuccess -slug $repoSlug -ciPlan $ciPlan -branchName $Branch -tagName $tag -timeoutMinutes $CiTimeoutMinutes
 } else {
-    Write-Output "[release.ps1] 已指定 -SkipCiWait：跳过等待 ci.yml，将由 release.yml 的 verify 阶段补跑校验。"
+    Write-Output "[release.ps1] 已指定 -SkipCiWait：跳过本地等待 ci.yml，将由 release.yml 的 verify 阶段校验对应提交是否已通过 ci.yml。"
 }
 
 # 6. CI 变绿后创建本地附注 Tag（使用临时 UTF-8 文件避免 Windows 控制台编码影响 Emoji/中文）

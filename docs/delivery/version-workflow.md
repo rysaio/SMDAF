@@ -64,8 +64,8 @@
 - 本机与 CI 均通过 `:app:assembleRelease -PrequireReleaseSigning=true` 产出正式签名 Release APK，未配置正式签名时直接失败；两者必须使用同一份正式签名密钥以保证互相覆盖安装。
 - 仓库不保留密钥生成脚本。本机密钥保存在项目内受 `.gitignore` 忽略的 `.signing/smdaf-release.jks`（路径与口令写在 Git 忽略的 `keystore.properties` 中，使用相对路径 `storeFile=.signing/smdaf-release.jks`），同时需做好离线加密备份。
 - GitHub Actions 采用 CI 与 Release 严格隔离：
-  - 普通 Push / PR / Fork PR 运行 [.github/workflows/ci.yml](../../.github/workflows/ci.yml)（只读权限、使用默认 Debug 签名、不接触任何 Release Secrets），执行全模块单测、Lint、Debug 构建与 Agent Bridge 测试。
-  - 正式 Release 仅由维护者推送 `v*` Tag 触发 [.github/workflows/release.yml](../../.github/workflows/release.yml)：无密钥 `verify` 阶段先校验 Tag 与 `gradle.properties` 一致，并自动复用当前提交在 `main` 分支已通过的 `ci.yml` 结果（若未检测到已通过记录，则自动在 `verify` 阶段补跑完整单测与 Lint）；通过后再进入受保护的 `release` Environment 注入签名密钥，构建并校验单 APK 元数据与正式签名，最终发布 GitHub Release。
+  - 普通 Push / PR / Fork PR 运行 [.github/workflows/ci.yml](../../.github/workflows/ci.yml)（只读权限、使用默认 Debug 签名、不接触任何 Release Secrets），执行全模块单测、Lint、Debug 构建与 Agent Bridge 测试；其中 `push` 到 `main` 时若本次推送**仅变更根目录 `gradle.properties`**，则通过 `paths-ignore` 跳过触发，避免发版版本号提交重复跑 CI。
+  - 正式 Release 仅由维护者推送 `v*` Tag 触发 [.github/workflows/release.yml](../../.github/workflows/release.yml)：无密钥 `verify` 阶段不再重复执行单测与 Lint，仅校验 Tag 与 `gradle.properties` 一致，并检查目标提交（若目标提交仅为 `gradle.properties` 的 `version=` 变更，则回溯检查最近的非纯版本变更提交）已在 `main` 分支通过 `ci.yml`；未通过则直接失败拦截，通过后再进入受保护的 `release` Environment 注入签名密钥，构建并校验单 APK 元数据与正式签名，最终发布 GitHub Release。
   - PKCS12 密钥库中密钥库口令与别名密钥口令保持一致，因此在 `release` Environment Secrets 中 `SMDAF_KEYSTORE_PASSWORD` 与 `SMDAF_KEY_PASSWORD` 可填写相同值（未设置 `SMDAF_KEY_PASSWORD` 时自动复用 `SMDAF_KEYSTORE_PASSWORD`）。
 - 产物存放边界：
   - **本机 `artifacts/`（Git 忽略）**：仅保留 `artifacts/dev/smdaf-dev.apk` 用于不发布的日常临时测试构建，**不再在 `artifacts/` 下保存正式 release 副本**。
@@ -96,15 +96,21 @@
    ```
    - 脚本依赖已登录的 GitHub CLI（`gh auth login`）监控 `.github/workflows/ci.yml`；若 CI 失败会立即中止，不会创建或推送 Tag。
    - 若只想先在本地建好附注 Tag 而不立即推送，可传入 `-NoPushTag`。
-3. **或手动分两步执行（不依赖 `gh`）**：
-   ```powershell
-   # 第一步：推送 main，等待 GitHub Actions 中的 CI（ci.yml）变绿
-   git push origin main
+3. **或手动执行（不依赖 `gh`）**：
+   - 若此前代码提交已推送到 `main` 且 `ci.yml` 已通过，本地仅新增了 `gradle.properties` 版本号提交，可直接打附注 Tag 并用 `--follow-tags` 一次推送（不会触发 `ci.yml`，直接触发 `release.yml` 并校验上一非纯版本变更提交的 CI 记录）：
+     ```powershell
+     git tag -a v<version> -m "🔖 Release Version <version>"
+     git push origin main --follow-tags
+     ```
+   - 若本次待推送提交中还包含其他代码改动，请先推 `main` 等 `ci.yml` 变绿后再推送 Tag：
+     ```powershell
+     # 第一步：推送 main，等待 GitHub Actions 中的 CI（ci.yml）变绿
+     git push origin main
 
-   # 第二步：确认 CI 变绿后，创建附注 Tag 并仅推送该 Tag 触发 release.yml
-   git tag -a v<version> -m "🔖 Release Version <version>"
-   git push origin refs/tags/v<version>
-   ```
+     # 第二步：确认 CI 变绿后，创建附注 Tag 并仅推送该 Tag 触发 release.yml
+     git tag -a v<version> -m "🔖 Release Version <version>"
+     git push origin refs/tags/v<version>
+     ```
    > 如需在 Release 中展示手写精炼中文摘要，可在打标签时附带第二段 `-m` 正文：
    > ```powershell
    > git tag -a v<version> -m "🔖 Release Version <version>" -m "* ✨ 你的中文摘要条目"

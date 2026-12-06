@@ -54,7 +54,7 @@ git commit -m "🔖 Release Version <version>"
 .\scripts\release\release.ps1
 ```
 
-推送 `v*` 标签后，[.github/workflows/release.yml](../.github/workflows/release.yml) 会复用已通过的 `ci.yml` 结果（或自动补跑单测与 Lint）、校验单 APK 元数据与签名，并自动构建发布 GitHub Release（`-alpha` / `-beta` / `-rc` 自动标记为 Pre-release）。
+推送 `v*` 标签后，[.github/workflows/release.yml](../.github/workflows/release.yml) 不再重复执行单测与 Lint，仅校验 Tag 与 `gradle.properties` 一致，以及目标提交（若仅变更 `gradle.properties` 版本号则回溯至最近非纯版本变更提交）已通过 `main` 分支的 `ci.yml`；校验通过后构建正式签名 APK、校验单 APK 元数据与签名，并自动发布 GitHub Release（`-alpha` / `-beta` / `-rc` 自动标记为 Pre-release）。仅变更 `gradle.properties` 的 `push` 不会触发 `ci.yml`。
 
 ## 脚本与产物目录
 
