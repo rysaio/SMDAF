@@ -114,9 +114,10 @@ class PlaybackResolver(
                     }
                 }
             }
-            if (existing != null) {
+            val inFlightDetail = existing
+            if (inFlightDetail != null) {
                 try {
-                    return@withContext existing!!.await()
+                    return@withContext inFlightDetail.await()
                 } catch (cancelled: CancellationException) {
                     currentCoroutineContext().ensureActive()
                     continue
@@ -174,9 +175,10 @@ class PlaybackResolver(
                     }
                 }
             }
-            if (existing != null) {
+            val inFlightSource = existing
+            if (inFlightSource != null) {
                 try {
-                    val result = existing!!.await()
+                    val result = inFlightSource.await()
                     return@withContext cdnOptimizer?.reorderOnly(result) ?: result
                 } catch (cancelled: CancellationException) {
                     currentCoroutineContext().ensureActive()

@@ -206,7 +206,7 @@ class HomeViewModel(
             val speculativeFeedDeferred = when {
                 cachedMid > 0L -> async { triggerFollowingRefresh(cachedMid, forceRefresh) }
                 forceRefresh && hasSessionCookie() && refreshWithUserProvider != null -> async {
-                    refreshWithUserProvider?.invoke {
+                    refreshWithUserProvider {
                         val nav = navDeferred.await().getOrNull()
                         if (nav?.isLogin == true) nav.mid else 0L
                     }

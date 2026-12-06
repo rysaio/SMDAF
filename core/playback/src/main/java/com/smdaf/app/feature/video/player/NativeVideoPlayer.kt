@@ -496,13 +496,12 @@ fun NativeVideoPlayer(
     val detailSlotToken = remember { Any() }
     val detailSlot = remember(detailSlotToken) { DetailPlayerStageSlot(detailSlotToken) }
     SideEffect {
-        val frameReader = readViewportFrame
-        if (useSharedStage && frameReader != null) {
+        if (useSharedStage) {
             detailSlot.isFullscreen = fullscreen
             detailSlot.aspectMode = aspectMode
             detailSlot.useTextureView = effectiveUseTextureSurface
             detailSlot.dimOverlayAlpha = appDimAlpha
-            detailSlot.readFrame = frameReader
+            detailSlot.readFrame = checkNotNull(readViewportFrame)
             detailSlot.overlayContent = {
                 Box(modifier = Modifier.fillMaxSize()) {
                     renderOverlaysContent()
