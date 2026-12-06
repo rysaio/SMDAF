@@ -21,6 +21,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.smdaf.app.ui.designsystem.smdafFrostedTopBar
 import dev.chrisbanes.haze.HazeState
@@ -41,6 +42,7 @@ internal fun FollowingTopStripFrame(
     hazeState: HazeState?,
     compactProgress: () -> Float,
     hiddenProgress: () -> Float,
+    topOffset: Dp = 0.dp,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -50,7 +52,7 @@ internal fun FollowingTopStripFrame(
                 .matchParentSize()
                 .graphicsLayer {
                     translationY = -((TOP_STRIP_EXPANDED_HEIGHT - TOP_STRIP_COMPACT_HEIGHT).toPx() *
-                        compactProgress() + TOP_STRIP_COMPACT_HEIGHT.toPx() * hiddenProgress())
+                        compactProgress() + (TOP_STRIP_COMPACT_HEIGHT + topOffset).toPx() * hiddenProgress())
                 }
                 .smdafFrostedTopBar(hazeState),
         )
@@ -59,7 +61,7 @@ internal fun FollowingTopStripFrame(
                 .fillMaxWidth()
                 .graphicsLayer {
                     translationY = -((TOP_STRIP_CONTENT_HEIGHT - TOP_STRIP_COMPACT_HEIGHT).toPx() *
-                        compactProgress() + TOP_STRIP_COMPACT_HEIGHT.toPx() * hiddenProgress())
+                        compactProgress() + (TOP_STRIP_COMPACT_HEIGHT + topOffset).toPx() * hiddenProgress())
                 }
                 .padding(bottom = TOP_STRIP_EXPANDED_BOTTOM_SPACE)
                 .windowInsetsPadding(
