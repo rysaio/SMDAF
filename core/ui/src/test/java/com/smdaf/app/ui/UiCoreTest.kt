@@ -22,10 +22,13 @@ import com.smdaf.app.ui.components.buildIndexedNavStack
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
 import com.smdaf.app.ui.components.formatYouTubeVideoMeta
 import com.smdaf.app.ui.components.isHorizontalSlopExceeded
+import com.smdaf.app.ui.components.normalizeBilibiliImageUrl
 import com.smdaf.app.ui.components.pageMotion
 import com.smdaf.app.ui.components.parseIndexedNavDepth
 import com.smdaf.app.ui.components.resolveBottomBarVisibility
 import com.smdaf.app.ui.components.resolvePagerSwitchAction
+import com.smdaf.app.ui.components.resolveSmdafImageSpec
+import com.smdaf.app.ui.components.resolveVideoCoverSpec
 import com.smdaf.app.ui.components.shouldCollapseTopBar
 import com.smdaf.app.ui.components.shouldTriggerFeedLoadMore
 import com.smdaf.app.ui.components.sheetContentColor
@@ -514,5 +517,28 @@ class UiCoreTest {
         assertEquals("video-cover:home:mid:101:BV1SHARED", videoCoverTransitionKey("home:mid:101", "BV1SHARED"))
         assertEquals("", videoCoverTransitionKey("", "BV1SHARED"))
         assertEquals("", videoCoverTransitionKey("home", " "))
+    }
+
+    @Test
+    fun `unified image spec keeps feed card and player cover on the exact same cache key`() {
+        val rawUrl = "https://i0.hdslb.com/bfs/archive/cover.jpg"
+        val playerSpec = resolveVideoCoverSpec(rawUrl, containerWidthPx = 1080)
+        val cardSpec = resolveSmdafImageSpec(
+            url = rawUrl,
+            widthPx = 1080,
+            heightPx = 608,
+            resolutionMultiplier = 1.25f,
+            minEdgePx = 720,
+            preserveAspectRatio = true,
+        )
+        assertEquals(cardSpec, playerSpec)
+        assertEquals("https://i0.hdslb.com/bfs/archive/cover.jpg@1350w.webp", playerSpec.url)
+        assertEquals(
+            playerSpec,
+            resolveVideoCoverSpec("http://i0.hdslb.com/bfs/archive/cover.jpg", containerWidthPx = 1080),
+        )
+        assertEquals("https://i0.hdslb.com/bfs/archive/cover.jpg", normalizeBilibiliImageUrl("http://i0.hdslb.com/bfs/archive/cover.jpg"))
+        assertEquals("http://example.com/a.jpg", normalizeBilibiliImageUrl("http://example.com/a.jpg"))
+        assertEquals("", resolveVideoCoverSpec("   ", containerWidthPx = 1080).url)
     }
 }

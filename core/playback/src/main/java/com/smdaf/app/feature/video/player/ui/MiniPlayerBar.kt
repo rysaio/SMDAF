@@ -44,12 +44,12 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.ActivePlaybackSnapshot
 import com.smdaf.app.navigation.VideoLaunchRect
 import com.smdaf.app.ui.components.ROOT_BOTTOM_BAR_HEIGHT
+import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.theme.LocalAppBrightness
 import com.smdaf.app.ui.theme.brightnessDimOverlay
@@ -234,7 +234,15 @@ fun FloatingMiniPlayerOverlay(
                             useTextureView = true,
                         )
                     } else if (!snapshot.playWhenReady) {
-                        AsyncImage(snapshot.coverUrl, null, Modifier.fillMaxSize(), contentScale = ContentScale.Fit)
+                        SizedAsyncImage(
+                            url = snapshot.coverUrl,
+                            widthDp = 228.dp,
+                            heightDp = 128.dp,
+                            contentScale = ContentScale.Fit,
+                            resolutionMultiplier = 1.25f,
+                            minEdgePx = 480,
+                            modifier = Modifier.fillMaxSize(),
+                        )
                     }
                 }
                 snapshot.error?.let { message ->

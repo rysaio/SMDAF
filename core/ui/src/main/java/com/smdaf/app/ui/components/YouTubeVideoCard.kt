@@ -127,8 +127,12 @@ fun YouTubeVideoCard(
     containerColor: Color = youTubeVideoCardContainerColor(),
     showCreatorAvatar: Boolean = true,
 ) {
+    val containerWidthPx = videoCoverContainerWidthPx()
     val screenWidth = videoCardCoverWidth()
     val coverHeight = screenWidth / YOUTUBE_CARD_COVER_ASPECT_RATIO
+    val coverSpec = remember(coverUrl, containerWidthPx) {
+        resolveVideoCoverSpec(url = coverUrl, containerWidthPx = containerWidthPx)
+    }
     val coverBoundsRef = remember(bvid) { VideoLaunchRectHolder() }
     val handleCardClick = rememberVideoCardClick(
         bvid = bvid,
@@ -145,6 +149,7 @@ fun YouTubeVideoCard(
         resolutionMultiplier = VIDEO_COVER_RESOLUTION_MULTIPLIER,
         minEdgePx = VIDEO_COVER_MIN_EDGE_PX,
         preserveAspectRatio = true,
+        coverCacheKeyOverride = coverSpec.url,
         launchRectProvider = coverBoundsRef::launchRect,
         onClick = onClick,
     )
@@ -176,6 +181,7 @@ fun YouTubeVideoCard(
                 durationText = durationText,
                 compactBadge = false,
                 badgePadding = 8.dp,
+                imageSpecOverride = coverSpec,
                 modifier = Modifier
                     .fillMaxWidth()
                     .onPlaced { coverBoundsRef.coordinates = it },

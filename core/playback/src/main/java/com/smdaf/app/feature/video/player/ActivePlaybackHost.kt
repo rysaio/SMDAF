@@ -148,6 +148,9 @@ class ActivePlaybackHost(
         }
     }
 
+    fun captureCurrentFrame(bvid: String): ImageBitmap? =
+        if (ownsSource(bvid)) engineInstance?.captureCurrentFrame() else null
+
     fun freezeAndStop(bvid: String): ImageBitmap? {
         if (!ownsSource(bvid)) return null
         pauseForCover()

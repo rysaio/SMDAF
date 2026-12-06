@@ -3,6 +3,7 @@ package com.smdaf.app.feature.video
 import com.smdaf.app.feature.video.player.ui.computeDefaultMiniPlayerRect
 import com.smdaf.app.navigation.VideoLaunchRect
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -96,6 +97,29 @@ class VideoTransitionGeometryTest {
         assertEquals(400, VIDEO_EXPAND_DURATION_MS)
         assertEquals(350, VIDEO_EXPAND_REVEAL_DELAY_MS)
         assertEquals(420, VIDEO_CLOSE_DURATION_MS)
+        assertFalse(resolveVideoRevealReady(VideoOverlayPhase.EXPANDING, expandRevealReached = false, isFromMiniPlayer = false))
+        assertTrue(resolveVideoRevealReady(VideoOverlayPhase.EXPANDING, expandRevealReached = true, isFromMiniPlayer = false))
+        assertTrue(resolveVideoRevealReady(VideoOverlayPhase.SETTLED, expandRevealReached = false, isFromMiniPlayer = false))
+        assertTrue(resolveVideoRevealReady(VideoOverlayPhase.CLOSING, expandRevealReached = false, isFromMiniPlayer = false))
+        assertTrue(resolveVideoRevealReady(VideoOverlayPhase.EXPANDING, expandRevealReached = false, isFromMiniPlayer = true))
+        // 展开中途触发返回时，从当前半空位置平滑拐弯收缩而非瞬间跳回顶部
+        val midAirStart = VideoLaunchRect(leftPx = 40f, topPx = 420f, widthPx = 980f, heightPx = 551f)
+        val interruptedCloseStart = computeVideoCloseFrame(
+            progress = 0f,
+            screenWidthPx = 1080f,
+            screenHeightPx = 2400f,
+            statusBarPx = 96f,
+            playerHeightPx = 607.5f,
+            targetMiniRect = miniRect,
+            keepMiniPlayer = false,
+            startRect = midAirStart,
+            startCornerRadiusDp = 6f,
+        )
+        assertEquals(40f, interruptedCloseStart.videoLeftPx, 0.01f)
+        assertEquals(420f, interruptedCloseStart.videoTopPx, 0.01f)
+        assertEquals(980f, interruptedCloseStart.videoWidthPx, 0.01f)
+        assertEquals(551f, interruptedCloseStart.videoHeightPx, 0.01f)
+        assertEquals(6f, interruptedCloseStart.videoCornerRadiusDp, 0.01f)
         val noCard = computeVideoExpandFrame(0f, VideoLaunchRect(), false, 1080f, 2400f, 96f, 607.5f)
         assertEquals(0f, noCard.videoAlpha, 0.001f)
         assertTrue(noCard.videoTopPx > 96f)

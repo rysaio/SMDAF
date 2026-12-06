@@ -25,9 +25,6 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.smdaf.app.navigation.VideoLaunchRect
 import com.smdaf.app.navigation.VideoTransitionSeed
-import com.smdaf.app.ui.biliFitThumbnailUrl
-import com.smdaf.app.ui.biliThumbnailUrl
-import com.smdaf.app.ui.computeHighResThumbnailSizePx
 import kotlin.math.roundToInt
 
 /**
@@ -91,18 +88,15 @@ fun rememberVideoCoverCacheKey(
     val density = LocalDensity.current
     val rawWidthPx = with(density) { widthDp.toPx() }.roundToInt().coerceAtLeast(1)
     val rawHeightPx = with(density) { heightDp.toPx() }.roundToInt().coerceAtLeast(1)
-    val (widthPx, heightPx) = computeHighResThumbnailSizePx(
-        widthPx = rawWidthPx,
-        heightPx = rawHeightPx,
-        resolutionMultiplier = resolutionMultiplier,
-        minEdgePx = minEdgePx,
-    )
-    return remember(url, widthPx, heightPx, preserveAspectRatio) {
-        if (preserveAspectRatio) {
-            biliFitThumbnailUrl(url, widthPx)
-        } else {
-            biliThumbnailUrl(url, widthPx, heightPx)
-        }
+    return remember(url, rawWidthPx, rawHeightPx, resolutionMultiplier, minEdgePx, preserveAspectRatio) {
+        resolveSmdafImageSpec(
+            url = url,
+            widthPx = rawWidthPx,
+            heightPx = rawHeightPx,
+            resolutionMultiplier = resolutionMultiplier,
+            minEdgePx = minEdgePx,
+            preserveAspectRatio = preserveAspectRatio,
+        ).url
     }
 }
 
@@ -148,6 +142,7 @@ fun rememberVideoCardClick(
     resolutionMultiplier: Float = 1.25f,
     minEdgePx: Int = 720,
     preserveAspectRatio: Boolean = true,
+    coverCacheKeyOverride: String = "",
     launchRectProvider: () -> VideoLaunchRect = { VideoLaunchRect() },
     onClick: () -> Unit,
 ): () -> Unit {
@@ -156,14 +151,15 @@ fun rememberVideoCardClick(
     val latestOnClick by rememberUpdatedState(onClick)
     val cardKey = videoCardTransitionKey(transitionScene, bvid)
     val coverKey = videoCoverTransitionKey(transitionScene, bvid)
-    val cacheKey = rememberVideoCoverCacheKey(
-        url = coverUrl,
+    val computedCacheKey = rememberVideoCoverCacheKey(
+        url = if (coverCacheKeyOverride.isBlank()) coverUrl else "",
         widthDp = widthDp,
         heightDp = heightDp,
         resolutionMultiplier = resolutionMultiplier,
         minEdgePx = minEdgePx,
         preserveAspectRatio = preserveAspectRatio,
     )
+    val cacheKey = coverCacheKeyOverride.ifBlank { computedCacheKey }
     return remember(
         bvid,
         title,
@@ -217,6 +213,7 @@ fun SharedVideoCover(
     durationText: String = "",
     compactBadge: Boolean = true,
     badgePadding: Dp = if (compactBadge) 4.dp else 8.dp,
+    imageSpecOverride: SmdafImageSpec? = null,
     overlayContent: (@Composable BoxScope.() -> Unit)? = null,
 ) {
     Box(
@@ -233,6 +230,7 @@ fun SharedVideoCover(
             resolutionMultiplier = resolutionMultiplier,
             minEdgePx = minEdgePx,
             preserveAspectRatio = contentScale == ContentScale.Fit,
+            imageSpecOverride = imageSpecOverride,
             modifier = Modifier.fillMaxSize(),
         )
         if (overlayContent != null) {

@@ -7,6 +7,7 @@ import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.AudioProcessor.StreamMetadata
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
+import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.feature.video.player.engine.media3.MediaHttpOpenResult
 import com.smdaf.app.feature.video.player.engine.media3.MediaHttpRequestSpec
@@ -34,15 +35,19 @@ import com.smdaf.app.feature.video.player.stream.videoMimeType
 import com.smdaf.app.feature.video.player.ui.DragAxis
 import com.smdaf.app.feature.video.player.ui.LONG_PRESS_SPEED_TIMEOUT_MS
 import com.smdaf.app.feature.video.player.ui.PlayerControlsState
+import com.smdaf.app.feature.video.player.ui.PlayerSurfaceViewportFrame
+import com.smdaf.app.feature.video.player.ui.StageHandoverFrameLatch
 import com.smdaf.app.feature.video.player.ui.formatQualityDisplayLabel
 import com.smdaf.app.feature.video.player.ui.SeekPillAnchorSpec
 import com.smdaf.app.feature.video.player.ui.SeekPillVerticalAnchor
 import com.smdaf.app.feature.video.player.ui.computeSeekPillTopOffsetPx
 import com.smdaf.app.feature.video.player.ui.dragAxis
 import com.smdaf.app.feature.video.player.ui.dragPosition
+import com.smdaf.app.feature.video.player.ui.resolveStageUseTextureView
 import com.smdaf.app.feature.video.player.ui.seekBarRelativeDragFraction
 import com.smdaf.app.feature.video.player.ui.seekBarTapPositionMs
 import com.smdaf.app.feature.video.player.ui.seekPillAnchorSpec
+import com.smdaf.app.feature.video.player.ui.shouldMountSharedPlayerSurface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -815,6 +820,62 @@ class PlayerLogicTest {
         assertEquals("1080P", formatQualityDisplayLabel("1080P", frameRate = 30f))
         assertEquals("1080P+", formatQualityDisplayLabel("1080P+", frameRate = 30f))
         assertEquals("自动", formatQualityDisplayLabel("自动", frameRate = 60f))
+    }
+
+    @Test
+    fun `dual engine preload gating shared stage surface policy and handover latch stay glitch free`() {
+        // Media3 展开期间始终允许后台预热流；libmpv 在展开动画期或未点播时推迟初始化，防主线程加载 libmpv.so 掉帧
+        assertTrue(shouldLoadPlaybackSource(PlayerEngineType.MEDIA3, playRequested = false, hasStartedThis = false, surfaceReady = false))
+        assertTrue(shouldLoadPlaybackSource(PlayerEngineType.MEDIA3, playRequested = true, hasStartedThis = false, surfaceReady = false))
+        assertFalse(shouldLoadPlaybackSource(PlayerEngineType.LIBMPV, playRequested = true, hasStartedThis = false, surfaceReady = false))
+        assertFalse(shouldLoadPlaybackSource(PlayerEngineType.LIBMPV, playRequested = false, hasStartedThis = false, surfaceReady = true))
+        assertTrue(shouldLoadPlaybackSource(PlayerEngineType.LIBMPV, playRequested = true, hasStartedThis = false, surfaceReady = true))
+        assertTrue(shouldLoadPlaybackSource(PlayerEngineType.LIBMPV, playRequested = false, hasStartedThis = true, surfaceReady = true))
+
+        // 根舞台隐藏态强制回切 TextureView，杜绝 HDR SurfaceView 打洞穿透 UP 主页/设置页/新视频展开层
+        assertTrue(resolveStageUseTextureView(hasVisibleSurface = false, detailUseTextureView = false))
+        assertFalse(resolveStageUseTextureView(hasVisibleSurface = true, detailUseTextureView = false))
+        assertTrue(resolveStageUseTextureView(hasVisibleSurface = true, detailUseTextureView = true))
+        assertTrue(resolveStageUseTextureView(hasVisibleSurface = true, detailUseTextureView = null))
+
+        // 表面挂载守卫：未起播封面与 libmpv 展开期零挂载，队列切集保活不销毁常驻 TextureView
+        assertFalse(
+            shouldMountSharedPlayerSurface(
+                snapshotActive = true,
+                hasStartedVideo = false,
+                detailAllowsMount = false,
+                hasMiniSlot = false,
+                keepMountedForDetailTransition = false,
+            ),
+        )
+        assertTrue(
+            shouldMountSharedPlayerSurface(
+                snapshotActive = true,
+                hasStartedVideo = false,
+                detailAllowsMount = false,
+                hasMiniSlot = false,
+                keepMountedForDetailTransition = true,
+            ),
+        )
+        assertFalse(
+            shouldMountSharedPlayerSurface(
+                snapshotActive = false,
+                hasStartedVideo = true,
+                detailAllowsMount = true,
+                hasMiniSlot = true,
+                keepMountedForDetailTransition = true,
+            ),
+        )
+
+        // 小窗 <-> 详情 1 帧交接锁存：同视频空档保留上帧几何，跨视频或真隐藏立即作废
+        val latch = StageHandoverFrameLatch()
+        val miniFrame = PlayerSurfaceViewportFrame(leftPx = 420f, topPx = 1500f, widthPx = 560f, heightPx = 315f, cornerRadiusDp = 12f, alpha = 1f)
+        latch.record("BV1HANDOVER", miniFrame)
+        assertEquals(miniFrame, latch.fallbackFor("BV1HANDOVER", handoverEligible = true))
+        assertNull(latch.fallbackFor("BV1OTHER", handoverEligible = true))
+        assertNull(latch.fallbackFor("BV1HANDOVER", handoverEligible = false))
+        latch.clear()
+        assertNull(latch.fallbackFor("BV1HANDOVER", handoverEligible = true))
     }
 
     private fun track(

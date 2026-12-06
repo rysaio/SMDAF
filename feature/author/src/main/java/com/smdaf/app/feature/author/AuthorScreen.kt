@@ -73,7 +73,6 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.smdaf.app.domain.AuthorCollectionSummary
 import com.smdaf.app.domain.AuthorDynamicItem
 import com.smdaf.app.domain.AuthorDynamicType
@@ -1135,9 +1134,12 @@ private fun DynamicVideoAttachment(
 private fun DynamicImageGallery(urls: List<String>) {
     val shown = urls.take(9)
     if (shown.size == 1) {
-        AsyncImage(
-            model = shown.first(),
-            contentDescription = null,
+        SizedAsyncImage(
+            url = shown.first(),
+            widthDp = 360.dp,
+            heightDp = 202.dp,
+            resolutionMultiplier = 1.25f,
+            minEdgePx = 720,
             modifier = Modifier
                 .fillMaxWidth()
                 .aspectRatio(16f / 9f)
@@ -1154,9 +1156,12 @@ private fun DynamicImageGallery(urls: List<String>) {
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
             ) {
                 rowUrls.forEach { url ->
-                    AsyncImage(
-                        model = url,
-                        contentDescription = null,
+                    SizedAsyncImage(
+                        url = url,
+                        widthDp = 120.dp,
+                        heightDp = 120.dp,
+                        resolutionMultiplier = 1.5f,
+                        minEdgePx = 360,
                         modifier = Modifier
                             .weight(1f)
                             .aspectRatio(1f)

@@ -14,8 +14,8 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -26,6 +26,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -43,6 +44,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
 import com.smdaf.app.feature.video.player.ui.LocalVideoViewportFrameReader
@@ -79,6 +81,18 @@ internal enum class VideoOverlayTouchMode {
     INTERACTIVE,
     PASS_THROUGH_UNDERLYING,
 }
+
+/**
+ * 判定播放器封面与控件层显现时机（对齐 v0.1.1 / 2151993 节拍）：
+ * - 小窗展开时第 0 帧即显现；
+ * - 常规展开在落位前 [VIDEO_EXPAND_REVEAL_LEAD_MS]（350ms，位移已完成 98%+）提前柔和浮现并唤醒 Media3 预热流，
+ *   配合根舞台稳定驻留（零双树迁移），既消除停顿黑屏感又杜绝闪烁与层重建。
+ */
+internal fun resolveVideoRevealReady(
+    phase: VideoOverlayPhase,
+    expandRevealReached: Boolean,
+    isFromMiniPlayer: Boolean,
+): Boolean = phase != VideoOverlayPhase.EXPANDING || expandRevealReached || isFromMiniPlayer
 
 /**
  * 判定视频覆层转场各阶段的触控策略：
@@ -193,6 +207,8 @@ internal fun computeVideoCloseFrame(
     playerHeightPx: Float,
     targetMiniRect: VideoLaunchRect,
     keepMiniPlayer: Boolean,
+    startRect: VideoLaunchRect? = null,
+    startCornerRadiusDp: Float = 0f,
 ): VideoOverlayFrame {
     val p = progress.coerceIn(0f, 1f)
     val detailAlpha = (1f - p / 0.36f).coerceIn(0f, 1f)
@@ -217,11 +233,17 @@ internal fun computeVideoCloseFrame(
         )
     }
 
-    val videoLeft = lerp(0f, endRect.leftPx, p)
-    val videoTop = lerp(statusBarPx, endRect.topPx, p)
-    val videoWidth = lerp(screenWidthPx, endRect.widthPx, p)
-    val videoHeight = lerp(playerHeightPx, endRect.heightPx, p)
-    val videoCornerDp = lerp(0f, if (keepMiniPlayer) 12f else 18f, p)
+    val hasCustomStart = startRect != null && startRect.isValid
+    val srcLeft = if (hasCustomStart) startRect.leftPx else 0f
+    val srcTop = if (hasCustomStart) startRect.topPx else statusBarPx
+    val srcWidth = if (hasCustomStart) startRect.widthPx else screenWidthPx
+    val srcHeight = if (hasCustomStart) startRect.heightPx else playerHeightPx
+
+    val videoLeft = lerp(srcLeft, endRect.leftPx, p)
+    val videoTop = lerp(srcTop, endRect.topPx, p)
+    val videoWidth = lerp(srcWidth, endRect.widthPx, p)
+    val videoHeight = lerp(srcHeight, endRect.heightPx, p)
+    val videoCornerDp = lerp(startCornerRadiusDp.coerceAtLeast(0f), if (keepMiniPlayer) 12f else 18f, p)
     val videoAlpha = if (keepMiniPlayer) {
         1f
     } else {
@@ -265,13 +287,15 @@ internal fun VideoTransitionHost(
     onExpandSettled: () -> Unit = {},
     onClosingStart: (keepMiniPlayer: Boolean) -> Unit,
     onCloseComplete: (keepMiniPlayer: Boolean) -> Unit,
-    videoCanvas: @Composable (Modifier, Boolean, Boolean, Boolean, Boolean) -> Unit,
+    videoCanvas: @Composable (Modifier, Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit,
     detailContent: @Composable (Modifier) -> Unit,
     contentController: @Composable (VideoOverlayController) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val latestOnExpandSettled by rememberUpdatedState(onExpandSettled)
+    val latestOnClosingStart by rememberUpdatedState(onClosingStart)
+    val latestOnCloseComplete by rememberUpdatedState(onCloseComplete)
     val statusBarPx = with(density) {
         WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx()
     }
@@ -290,6 +314,13 @@ internal fun VideoTransitionHost(
     }
     var expandRevealReached by remember(bvid) { mutableStateOf(hasExpandedOnce) }
     var closingKeepMiniPlayer by remember(bvid) { mutableStateOf(false) }
+    var closeStartRect by remember(bvid) { mutableStateOf<VideoLaunchRect?>(null) }
+    var closeStartCornerDp by remember(bvid) { mutableFloatStateOf(0f) }
+    val liveFrameReader = remember(bvid) {
+        object {
+            var read: () -> VideoOverlayFrame? = { null }
+        }
+    }
 
     LaunchedEffect(bvid) {
         if (hasExpandedOnce) {
@@ -327,16 +358,31 @@ internal fun VideoTransitionHost(
     val controller = remember(bvid) {
         VideoOverlayController { keepMini ->
             if (phase == VideoOverlayPhase.CLOSING) return@VideoOverlayController
+            if (phase == VideoOverlayPhase.EXPANDING) {
+                val snapshot = liveFrameReader.read()
+                if (snapshot != null && snapshot.videoWidthPx > 0.5f && snapshot.videoHeightPx > 0.5f) {
+                    closeStartRect = VideoLaunchRect(
+                        leftPx = snapshot.videoLeftPx,
+                        topPx = snapshot.videoTopPx,
+                        widthPx = snapshot.videoWidthPx,
+                        heightPx = snapshot.videoHeightPx,
+                    )
+                    closeStartCornerDp = snapshot.videoCornerRadiusDp
+                }
+            } else {
+                closeStartRect = null
+                closeStartCornerDp = 0f
+            }
             closingKeepMiniPlayer = keepMini
             phase = VideoOverlayPhase.CLOSING
-            onClosingStart(keepMini)
+            latestOnClosingStart(keepMini)
             scope.launch {
                 progress.snapTo(0f)
                 progress.animateTo(
                     targetValue = 1f,
                     animationSpec = tween(durationMillis = VIDEO_CLOSE_DURATION_MS, easing = VideoCloseEasing),
                 )
-                onCloseComplete(keepMini)
+                latestOnCloseComplete(keepMini)
             }
         }
     }
@@ -349,7 +395,11 @@ internal fun VideoTransitionHost(
     val veilColor = if (phase == VideoOverlayPhase.EXPANDING) backgroundColor else closeVeilColor
     val appBrightness = LocalAppBrightness.current
     val appDimAlpha = computeAppDimOverlayAlpha(appBrightness)
-    val revealReady = phase != VideoOverlayPhase.EXPANDING || expandRevealReached || isFromMiniPlayer
+    val revealReady = resolveVideoRevealReady(
+        phase = phase,
+        expandRevealReached = expandRevealReached,
+        isFromMiniPlayer = isFromMiniPlayer,
+    )
     val isSettledOrFullscreen = fullscreen || phase == VideoOverlayPhase.SETTLED
     val surfaceRevealReady = isSettledOrFullscreen || isFromMiniPlayer || (phase == VideoOverlayPhase.CLOSING && closingKeepMiniPlayer)
     val useTextureSurface = !isSettledOrFullscreen && (isFromMiniPlayer || closingKeepMiniPlayer)
@@ -452,9 +502,12 @@ internal fun VideoTransitionHost(
                     playerHeightPx = playerHeightPx,
                     targetMiniRect = targetMiniRect,
                     keepMiniPlayer = closingKeepMiniPlayer,
+                    startRect = closeStartRect,
+                    startCornerRadiusDp = closeStartCornerDp,
                 )
             }
         }
+        liveFrameReader.read = resolveFrame
 
         if (fullscreen) {
             Box(
@@ -463,8 +516,15 @@ internal fun VideoTransitionHost(
                     .background(Color.Black),
             )
         } else {
-            // 1. 过渡背景渐消层（展开期随进度柔和渐消底层，落定后卸载零过度绘制）
-            if (phase != VideoOverlayPhase.SETTLED) {
+            // 1. 过渡背景渐消层（展开/关闭期平滑衔接，稳态用实底兜底防止底层上级页面透过播放器/接缝闪出）
+            if (phase == VideoOverlayPhase.SETTLED) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .brightnessDimOverlay(appDimAlpha)
+                        .background(backgroundColor),
+                )
+            } else {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -513,12 +573,11 @@ internal fun VideoTransitionHost(
             }
         }
 
-        // 4. 独立视频画布（全屏与稳态直出 SurfaceView 且零 graphicsLayer 离屏裁切，小窗过渡态无缝移交 TextureView）
-        val statusBarDp = with(density) { statusBarPx.toDp() }
+        // 4. 独立视频画布（全屏与稳态像素对齐，过渡态纯 GPU 平移缩放；与根舞台 SharedPlayerSurfaceHost 严格共享同一几何帧）
         val canvasContainerModifier = when {
             fullscreen -> Modifier.fillMaxSize()
             phase == VideoOverlayPhase.SETTLED -> Modifier
-                .padding(top = statusBarDp)
+                .offset { IntOffset(0, statusBarPx.roundToInt()) }
                 .width(maxWidth)
                 .height(normalPlayerHeightDp)
             else -> Modifier
@@ -570,14 +629,21 @@ internal fun VideoTransitionHost(
                 )
             }
         }
+        val blockStageTouches = !fullscreen && touchMode == VideoOverlayTouchMode.BLOCK_ALL
         CompositionLocalProvider(LocalVideoViewportFrameReader provides readViewportFrame) {
-            Box(modifier = canvasContainerModifier.brightnessDimOverlay(appDimAlpha)) {
+            // 播放器槽位常驻纯黑底色，杜绝 SharedPlayerSurfaceHost 挂载/切换或封面加载间隙透出上级页面
+            Box(
+                modifier = canvasContainerModifier
+                    .background(Color.Black)
+                    .brightnessDimOverlay(appDimAlpha),
+            ) {
                 videoCanvas(
                     Modifier.fillMaxSize(),
                     !fullscreen && phase == VideoOverlayPhase.CLOSING,
                     fullscreen || revealReady,
                     surfaceRevealReady,
                     useTextureSurface,
+                    blockStageTouches,
                 )
             }
         }

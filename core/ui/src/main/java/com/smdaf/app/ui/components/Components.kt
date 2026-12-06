@@ -37,9 +37,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -49,6 +52,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import coil.size.Precision
+import coil.size.Scale
 import com.smdaf.app.domain.SearchCreator
 import com.smdaf.app.domain.SearchVideo
 import com.smdaf.app.ui.biliFitThumbnailUrl
@@ -61,9 +66,100 @@ import com.smdaf.app.ui.relativePublishedTime
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
+/** 统一的缩略图请求规格，保证预取、列表卡片与播放器封面命中同一缓存键。 */
+data class SmdafImageSpec(
+    val url: String,
+    val widthPx: Int,
+    val heightPx: Int,
+)
+
+/** 将 B 站图床明文 `http://` 规范为 `https://`，确保不同接口返回同图命中同一 Coil 内存/磁盘缓存键。 */
+fun normalizeBilibiliImageUrl(url: String): String {
+    val trimmed = url.trim()
+    if (trimmed.startsWith("http://", ignoreCase = true) && ".hdslb.com/" in trimmed) {
+        return "https://${trimmed.substring(7)}"
+    }
+    return trimmed
+}
+
+/** 全宽视频卡片与播放器封面共用的窗口像素宽度基准，杜绝跨 DPI 往返舍入导致的缓存键分叉。 */
+@Composable
+fun videoCoverContainerWidthPx(): Int {
+    val density = LocalDensity.current
+    val minWidthPx = with(density) { 320.dp.roundToPx() }
+    return LocalWindowInfo.current.containerSize.width.coerceAtLeast(minWidthPx)
+}
+
+fun resolveSmdafImageSpec(
+    url: String,
+    widthPx: Int,
+    heightPx: Int,
+    resolutionMultiplier: Float = 1f,
+    minEdgePx: Int = 0,
+    preserveAspectRatio: Boolean = false,
+): SmdafImageSpec {
+    val normalized = normalizeBilibiliImageUrl(url)
+    if (normalized.isBlank()) return SmdafImageSpec("", 1, 1)
+    val (targetW, targetH) = computeHighResThumbnailSizePx(
+        widthPx = widthPx.coerceAtLeast(1),
+        heightPx = heightPx.coerceAtLeast(1),
+        resolutionMultiplier = resolutionMultiplier,
+        minEdgePx = minEdgePx,
+    )
+    val resolvedUrl = if (preserveAspectRatio) {
+        biliFitThumbnailUrl(normalized, targetW)
+    } else {
+        biliThumbnailUrl(normalized, targetW, targetH)
+    }
+    return SmdafImageSpec(resolvedUrl, targetW, targetH)
+}
+
+/** 全宽视频封面与播放器封面共用的高画质规格（同源缓存键，零二次下载）。 */
+fun resolveVideoCoverSpec(
+    url: String,
+    containerWidthPx: Int,
+): SmdafImageSpec {
+    val safeWidth = containerWidthPx.coerceAtLeast(1)
+    val safeHeight = (safeWidth / YOUTUBE_CARD_COVER_ASPECT_RATIO).roundToInt().coerceAtLeast(1)
+    return resolveSmdafImageSpec(
+        url = url,
+        widthPx = safeWidth,
+        heightPx = safeHeight,
+        resolutionMultiplier = VIDEO_COVER_RESOLUTION_MULTIPLIER,
+        minEdgePx = VIDEO_COVER_MIN_EDGE_PX,
+        preserveAspectRatio = true,
+    )
+}
+
+fun smdafImageRequest(
+    context: android.content.Context,
+    spec: SmdafImageSpec,
+    scale: Scale = Scale.FILL,
+    placeholderMemoryCacheKey: String = "",
+): ImageRequest = ImageRequest.Builder(context)
+    .data(spec.url.ifBlank { null })
+    .size(spec.widthPx, spec.heightPx)
+    .scale(scale)
+    .precision(Precision.INEXACT)
+    .allowHardware(true)
+    .allowRgb565(false)
+    .crossfade(false)
+    .apply {
+        if (spec.url.isNotBlank()) {
+            memoryCacheKey(spec.url)
+            diskCacheKey(spec.url)
+        }
+        if (placeholderMemoryCacheKey.isNotBlank()) {
+            placeholderMemoryCacheKey(placeholderMemoryCacheKey)
+        }
+    }
+    .build()
+
 /**
- * 显式传入像素尺寸与 B 站 WebP 缩略图后缀的图片组件：
- * 使用同步尺寸解析，使列表复用时能在首帧直接命中内存缓存，避免等待测量的灰底闪烁。
+ * 统一高画质缩略图组件：
+ * - 同步计算像素尺寸与 B 站 WebP 规格，首帧直接命中内存缓存，零测量闪烁；
+ * - 启用 ARGB_8888 + GPU `FilterQuality.High` 采样，提升清晰度与层次感；
+ * - 空链接与加载错误由容器底色或可选 `fallback` 统一兜底，无需调用侧重复判空。
  */
 @Composable
 fun SizedAsyncImage(
@@ -76,47 +172,47 @@ fun SizedAsyncImage(
     resolutionMultiplier: Float = 1f,
     minEdgePx: Int = 0,
     preserveAspectRatio: Boolean = contentScale == ContentScale.Fit,
+    fallback: Painter? = null,
+    imageSpecOverride: SmdafImageSpec? = null,
 ) {
-    if (url.isBlank()) {
+    val effectiveUrl = imageSpecOverride?.url ?: url
+    if (effectiveUrl.isBlank()) {
         Box(modifier = modifier)
         return
     }
     val context = LocalContext.current
     val density = LocalDensity.current
-    val rawWidthPx = with(density) { widthDp.toPx() }.roundToInt().coerceAtLeast(1)
-    val rawHeightPx = with(density) { heightDp.toPx() }.roundToInt().coerceAtLeast(1)
-    val (widthPx, heightPx) = computeHighResThumbnailSizePx(
-        widthPx = rawWidthPx,
-        heightPx = rawHeightPx,
-        resolutionMultiplier = resolutionMultiplier,
-        minEdgePx = minEdgePx,
-    )
-    val thumbUrl = remember(url, widthPx, heightPx, preserveAspectRatio) {
-        if (preserveAspectRatio) {
-            biliFitThumbnailUrl(url, widthPx)
-        } else {
-            biliThumbnailUrl(url, widthPx, heightPx)
+    val spec = if (imageSpecOverride != null) {
+        imageSpecOverride
+    } else {
+        val rawWidthPx = with(density) { widthDp.toPx() }.roundToInt().coerceAtLeast(1)
+        val rawHeightPx = with(density) { heightDp.toPx() }.roundToInt().coerceAtLeast(1)
+        remember(url, rawWidthPx, rawHeightPx, resolutionMultiplier, minEdgePx, preserveAspectRatio) {
+            resolveSmdafImageSpec(
+                url = url,
+                widthPx = rawWidthPx,
+                heightPx = rawHeightPx,
+                resolutionMultiplier = resolutionMultiplier,
+                minEdgePx = minEdgePx,
+                preserveAspectRatio = preserveAspectRatio,
+            )
         }
     }
-    val request = remember(thumbUrl, widthPx, heightPx, context) {
-        thumbnailRequest(context, thumbUrl, widthPx, heightPx)
-            .crossfade(140)
-            .build()
+    val scale = if (contentScale == ContentScale.Fit) Scale.FIT else Scale.FILL
+    val request = remember(context, spec, scale) {
+        smdafImageRequest(context = context, spec = spec, scale = scale)
     }
     AsyncImage(
         model = request,
         contentDescription = contentDescription,
+        placeholder = fallback,
+        error = fallback,
+        fallback = fallback,
         modifier = modifier,
         contentScale = contentScale,
+        filterQuality = FilterQuality.High,
     )
 }
-
-internal fun thumbnailRequest(context: android.content.Context, url: String, widthPx: Int, heightPx: Int) =
-    ImageRequest.Builder(context)
-        .data(url)
-        .size(widthPx, heightPx)
-        .memoryCacheKey(url)
-        .diskCacheKey(url)
 
 @Composable
 fun AuthorAvatar(

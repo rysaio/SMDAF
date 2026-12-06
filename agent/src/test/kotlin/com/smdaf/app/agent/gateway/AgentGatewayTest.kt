@@ -24,6 +24,7 @@ import org.junit.Before
 import org.junit.Test
 import java.io.IOException
 import java.net.HttpURLConnection
+import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
@@ -280,11 +281,20 @@ class AgentGatewayTest {
         gateway.stop()
 
         assertTrue(!gateway.status.value.running)
-        var rejected = false
-        try {
-            get("/health")
+        // 显式绑定独立本地端口，规避 Linux 临时端口区间的 TCP 自连接与 HttpURLConnection 返回 -1 不抛异常的偶发竞态
+        val rejected = try {
+            Socket().use { client ->
+                client.bind(InetSocketAddress("127.0.0.1", 0))
+                if (client.localPort == port) {
+                    // 客户端成功占用原端口本身即可确定性证明网关已关闭监听
+                    true
+                } else {
+                    client.connect(InetSocketAddress("127.0.0.1", port), 1_000)
+                    false
+                }
+            }
         } catch (_: IOException) {
-            rejected = true
+            true
         }
         assertTrue(rejected)
     }

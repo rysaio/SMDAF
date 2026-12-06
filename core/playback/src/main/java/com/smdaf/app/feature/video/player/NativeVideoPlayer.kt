@@ -32,19 +32,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
-import coil.request.ImageRequest
+import coil.size.Scale
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlayerAspectMode
@@ -68,10 +67,26 @@ import com.smdaf.app.ui.theme.LocalAppBrightness
 import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
 import com.smdaf.app.ui.applyPlaybackRefreshRate
 import com.smdaf.app.ui.applyPreferredHighRefreshRate
-import com.smdaf.app.ui.biliFitThumbnailUrl
 import com.smdaf.app.ui.components.LocalIsTopRoute
-import com.smdaf.app.ui.computeHighResThumbnailSizePx
-import kotlin.math.roundToInt
+import com.smdaf.app.ui.components.resolveVideoCoverSpec
+import com.smdaf.app.ui.components.smdafImageRequest
+import com.smdaf.app.ui.components.videoCoverContainerWidthPx
+
+/**
+ * 决策当前时机是否允许加载/预热播放流：
+ * - Media3：展开动画期间即静默预热媒体源（`autoPlay = false`），待显现节点零延迟起播；
+ * - libmpv：展开动画尚未落定时推迟原生初始化与 `loadfile`，避免主线程加载 `libmpv.so` 造成展开掉帧；
+ *   未点击播放时亦不提前拉流，仅在用户实际起播或已开播续播时按需初始化。
+ */
+internal fun shouldLoadPlaybackSource(
+    engineType: PlayerEngineType,
+    playRequested: Boolean,
+    hasStartedThis: Boolean,
+    surfaceReady: Boolean,
+): Boolean = when (engineType) {
+    PlayerEngineType.MEDIA3 -> true
+    PlayerEngineType.LIBMPV -> surfaceReady && (playRequested || hasStartedThis)
+}
 
 @Composable
 fun NativeVideoPlayer(
@@ -89,6 +104,7 @@ fun NativeVideoPlayer(
     revealReady: Boolean = true,
     surfaceReady: Boolean = revealReady,
     useTextureSurface: Boolean = false,
+    blockStageTouches: Boolean = false,
     deferPlaybackTakeover: Boolean = false,
     autoPlay: Boolean = false,
     ownsDisplay: Boolean = true,
@@ -238,11 +254,20 @@ fun NativeVideoPlayer(
         resetPositionKey,
         canControlSession,
         playRequested,
+        hasStartedThis,
         revealReady,
+        surfaceReady,
         resumePosition,
     ) {
         val positionMs = resumePosition ?: return@LaunchedEffect
-        if (source != null && canControlSession) {
+        val allowLoad = shouldLoadPlaybackSource(
+            engineType = engine.engineType,
+            playRequested = playRequested,
+            hasStartedThis = hasStartedThis,
+            surfaceReady = surfaceReady,
+        )
+        // Media3 展开期间先静默预热媒体源（autoPlay=false），待显现节点零延迟起播；libmpv 待动画落定且实际起播后再初始化防掉帧
+        if (source != null && canControlSession && allowLoad) {
             val effectiveAutoPlay = playRequested && revealReady
             if (activePlayback != null && videoBvid.isNotBlank()) {
                 activePlayback.ensureSourceLoaded(
@@ -336,11 +361,16 @@ fun NativeVideoPlayer(
 
     val stage = LocalPlayerSurfaceStage.current
     val readViewportFrame = LocalVideoViewportFrameReader.current
+    // 详情槽位在未起播封面、加载流、起播与播控全周期内稳定驻留于根舞台，消除本地树 <-> 根舞台迁移导致的 1 帧闪烁
     val useSharedStage = activePlayback != null &&
         stage != null &&
         readViewportFrame != null &&
-        displayPlayer &&
+        ownsDisplay &&
+        !blockedByMiniPlayer &&
         exitFrame == null
+    // Media3 在展开尾段 50ms 提前起播时预先在屏外挂载隐藏 TextureView，待落定瞬间 0ms 亮出首帧；libmpv 仅在实际显示时挂载
+    val allowSurfaceMount = displayPlayer ||
+        (playRequested && engine.engineType == PlayerEngineType.MEDIA3 && revealReady && ownsSource)
     // libmpv 全程使用常驻 TextureView；Media3 在 SDR 与过渡/小窗态也保持同一 TextureView，仅在 HDR/杜比视界稳态/全屏切 SurfaceView
     val effectiveUseTextureSurface = useTextureSurface ||
         engine.engineType == PlayerEngineType.LIBMPV ||
@@ -362,8 +392,22 @@ fun NativeVideoPlayer(
     val useSidebarSettings = fullscreen && !fullscreenPortrait
     val useBottomSheetSettings = !useSidebarSettings
 
-    val coverRevealAlpha by animateFloatAsState(
+    // 保留为 State<Float> 并在 graphicsLayer 内延迟读取，160ms 淡入过程纯 GPU 驱动、零 NativeVideoPlayer 重组
+    val overlayRevealAlphaState = animateFloatAsState(
         targetValue = if (revealReady) 1f else 0f,
+        animationSpec = tween(durationMillis = 160),
+        label = "player-overlay-reveal",
+    )
+
+    // 封面在展开期即在后台命中内存缓存加载，保持透明直至显现时机且图像就绪后再单次平稳淡入，杜绝非直接播放封面闪烁
+    val containerWidthPx = videoCoverContainerWidthPx()
+    val coverSpec = remember(coverUrl, containerWidthPx) {
+        resolveVideoCoverSpec(url = coverUrl, containerWidthPx = containerWidthPx)
+    }
+    var coverImageLoaded by remember(coverSpec.url) { mutableStateOf(false) }
+    val coverImageReady = if (coverSpec.url.isBlank()) !isLoading else coverImageLoaded
+    val coverRevealAlphaState = animateFloatAsState(
+        targetValue = if (revealReady && coverImageReady) 1f else 0f,
         animationSpec = tween(durationMillis = 160),
         label = "player-cover-reveal",
     )
@@ -373,42 +417,34 @@ fun NativeVideoPlayer(
     ) else Modifier
 
     val renderOverlaysContent: @Composable BoxScope.() -> Unit = {
-        if (!playRequested && exitFrame == null) {
-            val density = LocalDensity.current
-            val containerWidthPx = LocalWindowInfo.current.containerSize.width
-                .coerceAtLeast(with(density) { 360.dp.toPx() }.roundToInt())
-            val resolvedCoverUrl = remember(coverUrl, coverPlaceholderKey, containerWidthPx) {
+        if (!playRequested && exitFrame == null && coverSpec.url.isNotBlank()) {
+            // 仅复用同构图（非 _1c 裁切）的占位缓存键，避免裁切缩略图切换到 FIT 高清图产生跳闪
+            val compatiblePlaceholderKey = remember(coverSpec.url, coverPlaceholderKey) {
                 when {
-                    coverUrl.isBlank() -> ""
-                    coverPlaceholderKey.startsWith(coverUrl) && coverPlaceholderKey.endsWith(".webp") ->
-                        coverPlaceholderKey
-                    else -> {
-                        val (w, _) = computeHighResThumbnailSizePx(
-                            widthPx = containerWidthPx,
-                            heightPx = (containerWidthPx * 9f / 16f).roundToInt(),
-                            resolutionMultiplier = 1.15f,
-                            minEdgePx = 720,
-                        )
-                        biliFitThumbnailUrl(coverUrl, w)
-                    }
+                    coverPlaceholderKey.isBlank() -> ""
+                    coverPlaceholderKey == coverSpec.url -> coverPlaceholderKey
+                    "_1c." !in coverPlaceholderKey -> coverPlaceholderKey
+                    else -> ""
                 }
             }
-            val coverRequest = remember(context, resolvedCoverUrl, coverPlaceholderKey) {
-                ImageRequest.Builder(context).data(resolvedCoverUrl)
-                    .apply {
-                        if (coverPlaceholderKey.isNotBlank()) placeholderMemoryCacheKey(coverPlaceholderKey)
-                        crossfade(false)
-                    }.build()
+            val coverRequest = remember(context, coverSpec, compatiblePlaceholderKey) {
+                smdafImageRequest(
+                    context = context,
+                    spec = coverSpec,
+                    scale = Scale.FIT,
+                    placeholderMemoryCacheKey = compatiblePlaceholderKey,
+                )
             }
-            // 展开期间先挂载加载封面但不显示，待画布位置到位后直接自黑底显现
             AsyncImage(
                 model = coverRequest,
                 contentDescription = "视频封面",
                 contentScale = ContentScale.Fit,
+                filterQuality = FilterQuality.High,
+                onSuccess = { coverImageLoaded = true },
+                onError = { coverImageLoaded = true },
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { alpha = coverRevealAlpha }
-                    .background(Color.Black),
+                    .graphicsLayer { alpha = coverRevealAlphaState.value },
             )
         }
 
@@ -466,7 +502,7 @@ fun NativeVideoPlayer(
                     onOpenPlayerSettings = { onPlayerSettingsVisibleChange(true) },
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = coverRevealAlpha }
+                        .graphicsLayer { alpha = overlayRevealAlphaState.value }
                         .then(safeControls),
                 )
             }
@@ -500,13 +536,12 @@ fun NativeVideoPlayer(
             detailSlot.isFullscreen = fullscreen
             detailSlot.aspectMode = aspectMode
             detailSlot.useTextureView = effectiveUseTextureSurface
+            detailSlot.showVideoSurface = displayPlayer
+            detailSlot.allowSurfaceMount = allowSurfaceMount
+            detailSlot.blockTouches = blockStageTouches
             detailSlot.dimOverlayAlpha = appDimAlpha
             detailSlot.readFrame = checkNotNull(readViewportFrame)
-            detailSlot.overlayContent = {
-                Box(modifier = Modifier.fillMaxSize()) {
-                    renderOverlaysContent()
-                }
-            }
+            detailSlot.overlayContent = renderOverlaysContent
         }
     }
     DisposableEffect(stage, useSharedStage) {
@@ -521,8 +556,8 @@ fun NativeVideoPlayer(
     }
 
     if (useSharedStage) {
-        // 渲染表面与播控已由应用根舞台 SharedPlayerSurfaceHost 承接，此处仅挂载底部弹窗（经 LocalSmdafSheetHost 出屏）
-        Box(modifier = modifier) {
+        // 渲染表面与播控已由应用根舞台 SharedPlayerSurfaceHost 承接；保留纯黑底兜底防止挂载首帧透出上级页面
+        Box(modifier = modifier.background(Color.Black)) {
             if (useBottomSheetSettings && playerSettingsVisible && interactive) {
                 val isPortraitFullscreen = fullscreen && fullscreenPortrait
                 PlayerSettingsSheet(

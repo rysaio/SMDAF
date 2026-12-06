@@ -258,7 +258,7 @@ fun VideoScreen(
             }
         },
         fullscreen = fullscreen,
-        videoCanvas = { canvasModifier, folding, revealReady, surfaceReady, useTextureSurface ->
+        videoCanvas = { canvasModifier, folding, revealReady, surfaceReady, useTextureSurface, blockStageTouches ->
             val playerSettingsCallbacks = remember(viewModel, onOpenSettings) {
                 PlayerSettingsCallbacks(
                     onAspectModeChange = viewModel::setAspectMode,
@@ -289,6 +289,7 @@ fun VideoScreen(
                 revealReady = revealReady,
                 surfaceReady = surfaceReady,
                 useTextureSurface = useTextureSurface,
+                blockStageTouches = blockStageTouches,
                 deferPlaybackTakeover = deferPlaybackTakeover,
                 autoPlay = autoPlay,
                 ownsDisplay = ownsDisplay,
@@ -376,7 +377,11 @@ fun VideoScreen(
                         )
                     }
                     state.detail == null && displayTitle.isBlank() -> {
-                        VideoDetailLoadingSkeleton(modifier = Modifier.fillMaxSize())
+                        VideoDetailLoadingSkeleton(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(MaterialTheme.colorScheme.background),
+                        )
                     }
                     else -> {
                         YouTubeVideoDetailFeed(
