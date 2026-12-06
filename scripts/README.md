@@ -40,7 +40,7 @@ Release 构建强制使用正式签名，且本机与 GitHub Actions 必须共�
 
 ### 3. 确认版本并发布（CI 先行 + GitHub Release，无本地构建）
 
-完整规范见 [版本与发布流程](../docs/delivery/version-workflow.md)。发版不在本地构建 APK，也不在 `artifacts/` 下保存 release 副本：
+完整规范见 [版本与发布流程](../docs/delivery/version-workflow.md)。发版不在本地构建 APK或保存 release 副本：
 
 ```powershell
 # 1. 更新根目录 gradle.properties 中的 version=<version> 并提交
