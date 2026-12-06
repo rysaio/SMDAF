@@ -40,6 +40,10 @@ class FollowingStripBehaviorTest {
         assertEquals(TopStripMode.EXPANDED, resolveTopStripMode(pastFirstVideo = false, revealed = false))
         assertEquals(TopStripMode.HIDDEN, resolveTopStripMode(pastFirstVideo = true, revealed = false))
         assertEquals(TopStripMode.COMPACT, resolveTopStripMode(pastFirstVideo = true, revealed = true))
+        assertEquals(
+            TopStripMode.HIDDEN,
+            resolveTopStripMode(pastFirstVideo = true, revealed = true, compactRevealEnabled = false),
+        )
     }
 
     @Test

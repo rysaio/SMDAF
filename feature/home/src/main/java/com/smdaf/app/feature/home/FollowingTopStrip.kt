@@ -83,11 +83,15 @@ internal enum class TopStripMode {
 /**
  * 依据「首个视频顶部是否越过屏幕顶部」与上下栏回滑显隐信号解析头像栏形态：
  * - 未越过时恒为展开态（即便处于紧凑弹出态回到顶部，也复原默认尺寸）；
- * - 越过后随回滑信号在隐藏与紧凑之间切换。
+ * - 越过后随回滑信号在隐藏与紧凑之间切换；首页宿主可关闭紧凑弹出，避免与顶栏叠加过高。
  */
-internal fun resolveTopStripMode(pastFirstVideo: Boolean, revealed: Boolean): TopStripMode = when {
+internal fun resolveTopStripMode(
+    pastFirstVideo: Boolean,
+    revealed: Boolean,
+    compactRevealEnabled: Boolean = true,
+): TopStripMode = when {
     !pastFirstVideo -> TopStripMode.EXPANDED
-    revealed -> TopStripMode.COMPACT
+    revealed && compactRevealEnabled -> TopStripMode.COMPACT
     else -> TopStripMode.HIDDEN
 }
 

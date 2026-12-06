@@ -1,5 +1,8 @@
 package com.smdaf.app.ui
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -16,6 +19,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
@@ -39,6 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.smdaf.app.feature.home.HomeEntry
@@ -87,6 +92,15 @@ fun HomeRootScreen(
         .asPaddingValues()
         .calculateTopPadding()
     val topContentPadding = statusTopInset + HOME_TOP_BAR_HEIGHT
+    // 关注页顶栏常驻在 52dp 原高度；发现页沿用滚动隐藏，避免关注页回滑时顶栏与头像栏叠加过高。
+    val topBarVisible = pagerState.currentPage == FOLLOWING_PAGE ||
+        !chromeState.topBarCollapsed ||
+        chromeState.bottomBarVisible
+    val topBarOffset by animateDpAsState(
+        targetValue = if (topBarVisible) 0.dp else -topContentPadding,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "home-top-bar-offset",
+    )
 
     val selectPage: (Int) -> Unit = { page ->
         if (pagerState.currentPage != page) {
@@ -124,6 +138,7 @@ fun HomeRootScreen(
                     topChromeHeight = HOME_TOP_BAR_HEIGHT,
                     isActive = pagerState.currentPage == FOLLOWING_PAGE,
                     horizontalPagerEnabled = true,
+                    compactStripRevealEnabled = false,
                     onOpenVideo = onOpenVideo,
                     onOpenAuthor = onOpenAuthor,
                     onLogin = onLogin,
@@ -134,6 +149,7 @@ fun HomeRootScreen(
 
         HomeTopBar(
             selectedPage = pagerState.currentPage,
+            offsetY = topBarOffset,
             onSelectPage = selectPage,
             onOpenSearch = onOpenSearch,
             modifier = Modifier.align(Alignment.TopCenter),
@@ -158,6 +174,7 @@ fun HomeRootScreen(
 @Composable
 private fun HomeTopBar(
     selectedPage: Int,
+    offsetY: Dp,
     onSelectPage: (Int) -> Unit,
     onOpenSearch: () -> Unit,
     modifier: Modifier = Modifier,
@@ -166,6 +183,7 @@ private fun HomeTopBar(
     Column(
         modifier = modifier
             .fillMaxWidth()
+            .offset(y = offsetY)
             .background(
                 if (dim) {
                     MaterialTheme.colorScheme.background.copy(alpha = 0.97f)
