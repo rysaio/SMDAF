@@ -167,7 +167,7 @@ function Resolve-CiCheckPlan([string]$root, [string]$headSha, [string]$remoteNam
     $fallbackSha = $headSha
     for ($i = 0; $i -lt 50; $i++) {
         if (Test-VersionOnlyCommit -root $root -sha $fallbackSha) {
-            $fallbackSha = (Get-CommitParents -root $root -sha $fallbackSha)[0]
+            $fallbackSha = @(Get-CommitParents -root $root -sha $fallbackSha)[0]
         } else {
             break
         }
