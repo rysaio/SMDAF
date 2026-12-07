@@ -1,10 +1,12 @@
 package com.smdaf.app.feature.search
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
@@ -20,9 +22,11 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -38,6 +42,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.selected
@@ -65,6 +70,15 @@ import com.smdaf.app.ui.components.switchToPage
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import kotlinx.coroutines.launch
 
+private const val SearchSkeletonCount = 10
+private val SearchGroupInset = 6.dp
+private val SearchGroupCornerRadius = 10.dp
+private val SearchGroupGap = 5.dp
+private val SearchLightBackground = Color(0xFFF2F2F4)
+private val SearchLightCardSurface = Color(0xFFFFFFFF)
+private val SearchDarkBackground = Color(0xFF101010)
+private val SearchDarkCardSurface = Color(0xFF17181A)
+
 @Composable
 internal fun SearchResultsScreen(
     viewModel: SearchResultsViewModel,
@@ -90,7 +104,11 @@ internal fun SearchResultsScreen(
         bottom = WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom)
             .asPaddingValues().calculateBottomPadding() + 76.dp,
     )
+    val colors = MaterialTheme.colorScheme
+    val darkTheme = colors.background.luminance() < 0.5f
     val canvasColor = lighterVideoCardContainerColor()
+    val allBackground = if (darkTheme) SearchDarkBackground else SearchLightBackground
+    val allCardColor = if (darkTheme) SearchDarkCardSurface else SearchLightCardSurface
 
     LaunchedEffect(viewModel, pagerState) {
         viewModel.selectTab(tabs[pagerState.settledPage])
@@ -125,7 +143,7 @@ internal fun SearchResultsScreen(
             }
         }
     }
-    val creatorCard: @Composable (SearchCreator) -> Unit = { creator ->
+    val creatorCard: @Composable (SearchCreator, Boolean) -> Unit = { creator, inlineResult ->
         BiliSearchCreatorCard(
             creator = creator,
             query = state.submittedQuery,
@@ -133,10 +151,11 @@ internal fun SearchResultsScreen(
             isFollowLoading = creator.mid in state.followLoadingMids,
             onClick = { onOpenAuthor(creator.mid, creator.name, creator.avatarUrl) },
             onFollowClick = { viewModel.toggleFollowing(creator.mid) },
+            inlineResult = inlineResult,
         )
     }
 
-    Surface(Modifier.fillMaxSize(), color = canvasColor) {
+    Surface(Modifier.fillMaxSize(), color = colors.surface) {
         Column(
             modifier = Modifier.fillMaxSize().windowInsetsPadding(
                 WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),
@@ -208,7 +227,8 @@ internal fun SearchResultsScreen(
                 ) { index ->
                     val tab = tabs[index]
                     val active = pagerState.settledPage == index && state.selectedTab == tab
-                    Column(Modifier.fillMaxSize()) {
+                    val tabBackground = if (tab == SearchResultTab.ALL) allBackground else canvasColor
+                    Column(Modifier.fillMaxSize().background(tabBackground)) {
                         when (tab) {
                             SearchResultTab.ALL -> {
                                 val all = state.allTab
@@ -229,40 +249,56 @@ internal fun SearchResultsScreen(
                                     onRefresh = { viewModel.refresh(tab) },
                                     onRetry = { viewModel.retry(tab, routeQuery) },
                                     onLoadMore = viewModel::loadMoreAll,
-                                    skeletonCard = { BiliSearchVideoCardSkeleton() },
+                                    skeletonCard = { skeletonIndex ->
+                                        SearchResultGroup(
+                                            color = allCardColor,
+                                            first = skeletonIndex == 0,
+                                            last = skeletonIndex == SearchSkeletonCount - 1,
+                                        ) {
+                                            BiliSearchVideoCardSkeleton()
+                                        }
+                                    },
                                 ) {
-                                    items(creators, key = { "creator-${it.mid}" }, contentType = { "creator" }) {
-                                        creatorCard(it)
-                                    }
-                                    if (creators.isNotEmpty() && all.totalUserCount > creators.size) {
-                                        item(key = "more-users") {
-                                            SearchListAction("查看全部相关用户", showChevron = true) {
-                                                viewModel.selectTab(SearchResultTab.USERS)
-                                                scope.launch { pagerState.switchToPage(SearchResultTab.USERS.ordinal) }
+                                    if (creators.isNotEmpty()) {
+                                        item(key = "inline-creators", contentType = "creator-group") {
+                                            val bottomGap = if (all.videos.isNotEmpty()) SearchGroupGap else 0.dp
+                                            SearchResultGroup(color = allCardColor, modifier = Modifier.padding(bottom = bottomGap)) {
+                                                creators.forEachIndexed { creatorIndex, creator ->
+                                                    if (creatorIndex > 0) SearchResultDivider()
+                                                    key(creator.mid) { creatorCard(creator, true) }
+                                                }
+                                                if (all.totalUserCount > creators.size) {
+                                                    SearchResultDivider()
+                                                    SearchListAction("查看全部相关用户", showChevron = true) {
+                                                        viewModel.selectTab(SearchResultTab.USERS)
+                                                        scope.launch { pagerState.switchToPage(SearchResultTab.USERS.ordinal) }
+                                                    }
+                                                }
                                             }
                                         }
                                     }
-                                    if (creators.isNotEmpty() && all.videos.isNotEmpty()) {
-                                        item(key = "creators-videos-divider", contentType = "divider") {
-                                            HorizontalDivider(
-                                                thickness = 0.5.dp,
-                                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                    itemsIndexed(
+                                        items = all.videos,
+                                        key = { _, video -> "video-${video.bvid}" },
+                                        contentType = { _, _ -> "video" },
+                                    ) { videoIndex, video ->
+                                        SearchResultGroup(
+                                            color = allCardColor,
+                                            first = videoIndex == 0,
+                                            last = videoIndex == all.videos.lastIndex,
+                                        ) {
+                                            BiliSearchVideoCard(
+                                                video = video,
+                                                query = state.submittedQuery,
+                                                transitionScene = "search-results",
+                                                onClick = { onOpenVideo(video.bvid, video.coverUrl) },
+                                                onCreatorClick = if (video.creatorId > 0L) {
+                                                    { onOpenAuthor(video.creatorId, video.creatorName, video.creatorAvatar) }
+                                                } else {
+                                                    null
+                                                },
                                             )
                                         }
-                                    }
-                                    items(all.videos, key = { "video-${it.bvid}" }, contentType = { "video" }) { video ->
-                                        BiliSearchVideoCard(
-                                            video = video,
-                                            query = state.submittedQuery,
-                                            transitionScene = "search-results",
-                                            onClick = { onOpenVideo(video.bvid, video.coverUrl) },
-                                            onCreatorClick = if (video.creatorId > 0L) {
-                                                { onOpenAuthor(video.creatorId, video.creatorName, video.creatorAvatar) }
-                                            } else {
-                                                null
-                                            },
-                                        )
                                     }
                                 }
                             }
@@ -287,7 +323,7 @@ internal fun SearchResultsScreen(
                                     skeletonCard = { BiliSearchCreatorCardSkeleton() },
                                 ) {
                                     items(users.creators, key = { "creator-${it.mid}" }, contentType = { "creator" }) {
-                                        creatorCard(it)
+                                        creatorCard(it, false)
                                     }
                                 }
                             }
@@ -297,6 +333,37 @@ internal fun SearchResultsScreen(
             }
         }
     }
+}
+
+@Composable
+private fun SearchResultGroup(
+    color: Color,
+    modifier: Modifier = Modifier,
+    first: Boolean = true,
+    last: Boolean = true,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val topRadius = if (first) SearchGroupCornerRadius else 0.dp
+    val bottomRadius = if (last) SearchGroupCornerRadius else 0.dp
+    Surface(
+        modifier = modifier.fillMaxWidth().padding(horizontal = SearchGroupInset),
+        shape = RoundedCornerShape(topRadius, topRadius, bottomRadius, bottomRadius),
+        color = color,
+    ) {
+        Column {
+            if (!first) SearchResultDivider()
+            content()
+        }
+    }
+}
+
+@Composable
+private fun SearchResultDivider() {
+    HorizontalDivider(
+        modifier = Modifier.padding(horizontal = 8.dp),
+        thickness = 0.5.dp,
+        color = MaterialTheme.colorScheme.outline,
+    )
 }
 
 @Composable
@@ -344,12 +411,12 @@ private fun SearchResultsFeed(
     onRefresh: () -> Unit,
     onRetry: () -> Unit,
     onLoadMore: () -> Unit,
-    skeletonCard: @Composable () -> Unit,
+    skeletonCard: @Composable (Int) -> Unit,
     content: LazyListScope.() -> Unit,
 ) {
     if (skeleton) {
         Column(Modifier.fillMaxSize().padding(top = contentPadding.calculateTopPadding())) {
-            repeat(10) { skeletonCard() }
+            repeat(SearchSkeletonCount) { skeletonCard(it) }
         }
         return
     }

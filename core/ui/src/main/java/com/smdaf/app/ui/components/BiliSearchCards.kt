@@ -5,7 +5,9 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -33,18 +35,18 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onPlaced
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.composables.icons.lucide.Captions
 import com.composables.icons.lucide.Lucide
-import com.composables.icons.lucide.TvMinimalPlay
 import com.composables.icons.lucide.Zap
 import com.smdaf.app.domain.SearchCreator
 import com.smdaf.app.domain.SearchVideo
@@ -60,17 +62,20 @@ import com.smdaf.app.ui.theme.FollowPillContentLight
 import com.valentinilk.shimmer.ShimmerBounds
 import com.valentinilk.shimmer.rememberShimmer
 
-private val SearchCoverWidth = 152.dp
-private val SearchCoverHeight = 85.5.dp
-private val SearchCoverShape = RoundedCornerShape(8.dp)
+private const val SearchCoverAspectRatio = 16f / 9f
+private val SearchCoverShape = RoundedCornerShape(4.dp)
 private val SearchAvatarSize = 48.dp
 private val SearchFollowWidth = 66.dp
 private val SearchFollowHeight = 30.dp
-private val SearchCardHorizontalPadding = 12.dp
-private val SearchCardVerticalPadding = 8.dp
+private val SearchCardPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)
+private val SearchGroupedCardInset = 8.dp
+private val SearchGroupedCardPadding = PaddingValues(horizontal = SearchGroupedCardInset, vertical = 13.dp)
 private val SearchCardContentGap = 11.dp
+private val SearchVideoCardContentGap = 9.dp
 private val SearchSkeletonLineShape = RoundedCornerShape(4.dp)
 private val SearchWordSeparator = Regex("[\\s\\p{Z}]+")
+
+private fun searchCoverWidth(cardWidth: Dp): Dp = (cardWidth - SearchGroupedCardInset * 2) * 0.47f
 
 fun highlightSearchKeyword(text: String, query: String, highlightColor: Color): AnnotatedString {
     val words = query.split(SearchWordSeparator).filter(String::isNotEmpty).distinct()
@@ -108,8 +113,10 @@ fun BiliSearchVideoCard(
     onClick: () -> Unit,
     onCreatorClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
-) {
+) = BoxWithConstraints(modifier.fillMaxWidth()) {
     val colors = MaterialTheme.colorScheme
+    val coverWidth = searchCoverWidth(maxWidth)
+    val coverHeight = coverWidth / SearchCoverAspectRatio
     val coverBounds = remember(video.bvid) { VideoLaunchRectHolder() }
     val openVideo = rememberVideoCardClick(
         bvid = video.bvid,
@@ -121,8 +128,8 @@ fun BiliSearchVideoCard(
         coverUrl = video.coverUrl,
         publishedAtEpochSeconds = video.publishedAtEpochSeconds,
         viewCount = video.viewCount,
-        widthDp = SearchCoverWidth,
-        heightDp = SearchCoverHeight,
+        widthDp = coverWidth,
+        heightDp = coverHeight,
         resolutionMultiplier = 1f,
         minEdgePx = 0,
         preserveAspectRatio = false,
@@ -137,81 +144,77 @@ fun BiliSearchVideoCard(
             if (video.publishedAtEpochSeconds > 0) relativePublishedTime(video.publishedAtEpochSeconds) else ""
         }
     }
+    val views = formatViewCount(video.viewCount)
+    val stats = if (published.isBlank()) views else "$views · $published"
     var showOptions by remember(video.bvid) { mutableStateOf(false) }
     val typography = MaterialTheme.typography
-    val metaStyle = typography.bodySmall
-    SearchCardFrame(modifier.clickable(onClick = openVideo)) {
+    val metaStyle = typography.bodySmall.copy(fontSize = 11.sp, lineHeight = 14.sp)
+    SearchCardFrame(
+        modifier = Modifier.clickable(onClick = openVideo),
+        contentPadding = SearchGroupedCardPadding,
+        contentGap = SearchVideoCardContentGap,
+    ) {
         SharedVideoCover(
             coverUrl = video.coverUrl,
-            widthDp = SearchCoverWidth,
-            heightDp = SearchCoverHeight,
+            widthDp = coverWidth,
+            heightDp = coverHeight,
             shape = SearchCoverShape,
+            aspectRatio = SearchCoverAspectRatio,
             durationText = video.durationText,
             compactBadge = true,
-            modifier = Modifier.width(SearchCoverWidth).onPlaced { coverBounds.coordinates = it },
+            modifier = Modifier.width(coverWidth).onPlaced { coverBounds.coordinates = it },
         )
         Column(
-            modifier = Modifier.weight(1f).heightIn(min = SearchCoverHeight),
+            modifier = Modifier.weight(1f).heightIn(min = coverHeight),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
-                text = title,
-                style = typography.titleSmall,
-                color = colors.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Column(
-                modifier = Modifier.padding(top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-            ) {
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    video.badges.forEach { badge -> SearchBadge(badge, colors.primary) }
-                    val creatorModifier = if (onCreatorClick == null) {
-                        Modifier
-                    } else {
-                        Modifier.clip(RoundedCornerShape(4.dp)).clickable(onClick = onCreatorClick)
-                    }
-                    Row(
-                        modifier = Modifier.weight(1f, fill = false).then(creatorModifier),
-                        horizontalArrangement = Arrangement.spacedBy(4.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        SearchBadge("UP", colors.onSurfaceVariant)
-                        Text(
-                            text = video.creatorName,
-                            style = metaStyle,
-                            color = colors.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                    if (published.isNotEmpty()) {
-                        Text(
-                            text = "· $published",
-                            style = metaStyle,
-                            color = colors.onSurfaceVariant,
-                            maxLines = 1,
-                            softWrap = false,
-                        )
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    text = title,
+                    style = typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
+                    color = colors.onSurface,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                if (video.badges.isNotEmpty()) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        video.badges.forEach { badge -> SearchBadge(badge, colors.primary) }
                     }
                 }
+            }
+            Column(Modifier.padding(top = 3.dp)) {
+                val creatorModifier = if (onCreatorClick == null) {
+                    Modifier
+                } else {
+                    Modifier.clip(SearchCoverShape).clickable(onClick = onCreatorClick)
+                }
+                Text(
+                    text = video.creatorName,
+                    modifier = creatorModifier,
+                    style = metaStyle,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    SearchVideoCount(Lucide.TvMinimalPlay, "播放", video.viewCount)
-                    SearchVideoCount(Lucide.Captions, "弹幕", video.danmakuCount)
-                    Box(Modifier.weight(1f))
-                    IconButton(onClick = { showOptions = true }, modifier = Modifier.size(28.dp, 20.dp)) {
+                    Text(
+                        text = stats,
+                        modifier = Modifier.weight(1f)
+                            .clearAndSetSemantics { contentDescription = "播放量 $stats" },
+                        style = metaStyle,
+                        color = colors.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    IconButton(onClick = { showOptions = true }, modifier = Modifier.size(22.dp, 20.dp)) {
                         Icon(
-                            imageVector = SmdafIcons.MoreHorizontal,
+                            imageVector = SmdafIcons.MoreVertical,
                             contentDescription = "视频选项",
-                            tint = colors.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
+                            tint = colors.onSurfaceVariant.copy(alpha = 0.8f),
+                            modifier = Modifier.size(16.dp),
                         )
                     }
                 }
@@ -234,24 +237,6 @@ fun BiliSearchVideoCard(
 }
 
 @Composable
-private fun SearchVideoCount(icon: ImageVector, label: String, count: Long) {
-    val color = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        Icon(icon, contentDescription = label, tint = color.copy(alpha = 0.86f), modifier = Modifier.size(13.dp))
-        Text(
-            text = formatViewCount(count),
-            style = MaterialTheme.typography.bodySmall,
-            color = color,
-            maxLines = 1,
-            softWrap = false,
-        )
-    }
-}
-
-@Composable
 fun BiliSearchCreatorCard(
     creator: SearchCreator,
     query: String,
@@ -260,6 +245,7 @@ fun BiliSearchCreatorCard(
     onClick: () -> Unit,
     onFollowClick: () -> Unit,
     modifier: Modifier = Modifier,
+    inlineResult: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val typography = MaterialTheme.typography
@@ -272,7 +258,11 @@ fun BiliSearchCreatorCard(
         1 -> Color(0xFF4C9BFF)
         else -> null
     }
-    SearchCardFrame(modifier.clickable(onClick = onClick), verticalAlignment = Alignment.CenterVertically) {
+    SearchCardFrame(
+        modifier = modifier.clickable(onClick = onClick),
+        verticalAlignment = Alignment.CenterVertically,
+        contentPadding = if (inlineResult) SearchGroupedCardPadding else SearchCardPadding,
+    ) {
         Box(Modifier.size(SearchAvatarSize)) {
             AuthorAvatar(creator.avatarUrl, SearchAvatarSize)
             if (verificationColor != null) {
@@ -390,14 +380,15 @@ private fun SearchBadge(text: String, color: Color, shape: RoundedCornerShape = 
 private fun SearchCardFrame(
     modifier: Modifier,
     verticalAlignment: Alignment.Vertical = Alignment.Top,
+    contentPadding: PaddingValues = SearchCardPadding,
+    contentGap: Dp = SearchCardContentGap,
     content: @Composable RowScope.() -> Unit,
 ) {
-    // 扁平无框列表行：零分割线，以统一留白区分条目（对齐 SmdafFlatCard / 历史 SearchVideoRow 语言）。
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = SearchCardHorizontalPadding, vertical = SearchCardVerticalPadding),
-        horizontalArrangement = Arrangement.spacedBy(SearchCardContentGap),
+            .padding(contentPadding),
+        horizontalArrangement = Arrangement.spacedBy(contentGap),
         verticalAlignment = verticalAlignment,
         content = content,
     )
@@ -410,20 +401,26 @@ fun BiliSearchSkeletons(content: @Composable () -> Unit) {
 }
 
 @Composable
-fun BiliSearchVideoCardSkeleton(modifier: Modifier = Modifier) {
-    SearchCardFrame(modifier) {
-        SmdafShimmerBox(Modifier.size(SearchCoverWidth, SearchCoverHeight), shape = SearchCoverShape)
+fun BiliSearchVideoCardSkeleton(modifier: Modifier = Modifier) = BoxWithConstraints(modifier.fillMaxWidth()) {
+    val coverWidth = searchCoverWidth(maxWidth)
+    val coverHeight = coverWidth / SearchCoverAspectRatio
+    SearchCardFrame(
+        modifier = Modifier,
+        contentPadding = SearchGroupedCardPadding,
+        contentGap = SearchVideoCardContentGap,
+    ) {
+        SmdafShimmerBox(Modifier.size(coverWidth, coverHeight), shape = SearchCoverShape)
         Column(
-            modifier = Modifier.weight(1f).height(SearchCoverHeight).padding(vertical = 2.dp),
+            modifier = Modifier.weight(1f).height(coverHeight).padding(vertical = 2.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                SmdafShimmerBox(Modifier.fillMaxWidth(0.94f).height(14.dp), shape = SearchSkeletonLineShape)
-                SmdafShimmerBox(Modifier.fillMaxWidth(0.62f).height(14.dp), shape = SearchSkeletonLineShape)
+                SmdafShimmerBox(Modifier.fillMaxWidth(0.94f).height(12.dp), shape = SearchSkeletonLineShape)
+                SmdafShimmerBox(Modifier.fillMaxWidth(0.62f).height(12.dp), shape = SearchSkeletonLineShape)
             }
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                SmdafShimmerBox(Modifier.fillMaxWidth(0.58f).height(11.dp), shape = SearchSkeletonLineShape)
-                SmdafShimmerBox(Modifier.fillMaxWidth(0.42f).height(11.dp), shape = SearchSkeletonLineShape)
+                SmdafShimmerBox(Modifier.fillMaxWidth(0.42f).height(10.dp), shape = SearchSkeletonLineShape)
+                SmdafShimmerBox(Modifier.fillMaxWidth(0.58f).height(10.dp), shape = SearchSkeletonLineShape)
             }
         }
     }
