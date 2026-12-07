@@ -28,6 +28,16 @@ val NightHairline = Color(0xFF282828)
 val VideoCardTitleBarLight = Color(0xFFF8F8F8)
 val VideoCardTitleBarDark = Color(0xFF121212)
 
+// 发现页画布与卡片视觉令牌（高对比文字、浅灰/纯白与近黑/炭灰层次）
+val DiscoverFeedBackgroundLight = Color(0xFFF2F2F4)
+val DiscoverFeedBackgroundDark = Color(0xFF0F0F0F)
+val DiscoverCardSurfaceLight = Color(0xFFFFFFFF)
+val DiscoverCardSurfaceDark = Color(0xFF212121)
+val DiscoverCardTitleLight = Color(0xFF0F0F0F)
+val DiscoverCardTitleDark = Color(0xFFF5F5F5)
+val DiscoverCardMetaLight = Color(0xFF606060)
+val DiscoverCardMetaDark = Color(0xFFAAAAAA)
+
 // 视频详情页信息卡片（加深贴近背景）、相关推荐标题栏卡片（深于常规卡片、浅于背景与信息栏）与中性浅色关注胶囊
 val VideoDetailInfoCardLight = Color(0xFFE9E9E9)
 val VideoDetailInfoCardDark = Color(0xFF090909)

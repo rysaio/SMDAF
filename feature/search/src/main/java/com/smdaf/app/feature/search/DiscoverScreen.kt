@@ -1,5 +1,6 @@
 package com.smdaf.app.feature.search
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -24,20 +25,21 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.smdaf.app.ui.components.DiscoverVideoCard
+import com.smdaf.app.ui.components.DiscoverVideoCardSkeleton
 import com.smdaf.app.ui.components.EmptyCanvas
 import com.smdaf.app.ui.components.FeedChromeState
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SmdafVerticalFeedList
-import com.smdaf.app.ui.components.YouTubeVideoCard
-import com.smdaf.app.ui.components.YouTubeVideoCardSkeleton
-import com.smdaf.app.ui.components.lighterVideoCardContainerColor
+import com.smdaf.app.ui.components.discoverFeedBackgroundColor
+import com.smdaf.app.ui.components.discoverVideoCardContainerColor
 import com.smdaf.app.ui.components.rememberFeedChromeNestedScroll
 import com.smdaf.app.ui.components.rememberFeedListState
 import com.smdaf.app.ui.components.shouldCollapseTopBar
 
 /**
- * 横版发现信息流：只展示 16:9 视频卡片，不插入竖屏推荐或右侧功能列。
- * 卡片复用关注页组件，保留标题、元信息与单个三点菜单。
+ * 横版发现信息流：只展示 16:9 视频卡片，不插入竖屏推荐或右侧互动操作列。
+ * 卡片采用全宽封面 + 置顶标题 + 头像/双行元信息 + 右侧三点菜单布局。
  */
 @Composable
 fun DiscoverScreen(
@@ -53,7 +55,8 @@ fun DiscoverScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val listState = rememberFeedListState()
     var handledScrollToTopNonce by rememberSaveable { mutableIntStateOf(0) }
-    val cardColor = lighterVideoCardContainerColor()
+    val feedBackground = discoverFeedBackgroundColor()
+    val cardColor = discoverVideoCardContainerColor()
     val density = LocalDensity.current
     val collapseThresholdPx = remember(density, topContentPadding) {
         with(density) { topContentPadding.toPx() }
@@ -98,25 +101,28 @@ fun DiscoverScreen(
         if (isActive && isAtTop) chromeState?.showBottomBar()
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(feedBackground),
+    ) {
         when {
             state.items.isEmpty() && (state.refreshing || !state.initialized) -> {
                 SmdafVerticalFeedList(
                     state = listState,
                     modifier = Modifier.fillMaxSize(),
                     contentPadding = PaddingValues(
-                        top = topContentPadding + 8.dp,
+                        top = topContentPadding + 6.dp,
                         bottom = contentPadding.calculateBottomPadding() + 18.dp,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(21.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
                     isRefreshing = state.refreshing,
                     onRefresh = { viewModel.refresh(force = true) },
                     refreshIndicatorTopPadding = topContentPadding,
                 ) {
                     items(count = 3, key = { "discover-skeleton-$it" }) {
-                        YouTubeVideoCardSkeleton(
+                        DiscoverVideoCardSkeleton(
                             containerColor = cardColor,
-                            showCreatorAvatar = false,
                         )
                     }
                 }
@@ -164,10 +170,10 @@ fun DiscoverScreen(
                         .fillMaxSize()
                         .nestedScroll(chromeNestedScroll),
                     contentPadding = PaddingValues(
-                        top = topContentPadding + 8.dp,
+                        top = topContentPadding + 6.dp,
                         bottom = contentPadding.calculateBottomPadding() + 18.dp,
                     ),
-                    verticalArrangement = Arrangement.spacedBy(21.dp),
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
                     isRefreshing = state.refreshing,
                     onRefresh = { viewModel.refresh(force = true) },
                     refreshIndicatorTopPadding = topContentPadding,
@@ -182,7 +188,7 @@ fun DiscoverScreen(
                         contentType = { "discover-video-card" },
                     ) { item ->
                         val video = item.candidate
-                        YouTubeVideoCard(
+                        DiscoverVideoCard(
                             containerColor = cardColor,
                             bvid = video.bvid,
                             title = video.title,
@@ -194,7 +200,6 @@ fun DiscoverScreen(
                             publishedAtEpochSeconds = video.publishedAtEpochSeconds,
                             viewCount = video.stat.view,
                             transitionScene = "discover",
-                            showCreatorAvatar = false,
                             onClick = { onOpenVideo(video.bvid, video.coverUrl) },
                             onCreatorClick = if (video.creatorId > 0L) {
                                 {

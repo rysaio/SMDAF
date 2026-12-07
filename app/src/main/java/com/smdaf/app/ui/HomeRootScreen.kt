@@ -1,10 +1,14 @@
 package com.smdaf.app.ui
 
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,12 +40,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -51,6 +62,7 @@ import com.smdaf.app.feature.home.HomeViewModel
 import com.smdaf.app.feature.search.DiscoverEntry
 import com.smdaf.app.feature.search.DiscoverViewModel
 import com.smdaf.app.ui.components.FeedChromeState
+import com.smdaf.app.ui.components.discoverFeedBackgroundColor
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import kotlinx.coroutines.launch
 
@@ -177,18 +189,24 @@ private fun HomeTopBar(
     onOpenSearch: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val dim = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val discoverBg = discoverFeedBackgroundColor()
+    val targetBarBg = if (selectedPage == DISCOVER_PAGE) {
+        discoverBg.copy(alpha = if (isDark) 0.97f else 0.98f)
+    } else {
+        MaterialTheme.colorScheme.background.copy(alpha = if (isDark) 0.97f else 0.98f)
+    }
+    val barBg by animateColorAsState(
+        targetValue = targetBarBg,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "home-top-bar-bg",
+    )
+    val iconTint = if (isDark) Color.White else Color(0xFF0F0F0F)
     Column(
         modifier = modifier
             .fillMaxWidth()
             .offset(y = offsetY)
-            .background(
-                if (dim) {
-                    MaterialTheme.colorScheme.background.copy(alpha = 0.97f)
-                } else {
-                    MaterialTheme.colorScheme.background.copy(alpha = 0.98f)
-                },
-            ),
+            .background(barBg),
     ) {
         Spacer(
             Modifier.windowInsetsTopHeight(
@@ -199,18 +217,20 @@ private fun HomeTopBar(
             modifier = Modifier
                 .fillMaxWidth()
                 .height(HOME_TOP_BAR_HEIGHT)
-                .padding(horizontal = 10.dp),
+                .padding(start = 10.dp, end = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            HomePill(
+            HomeTopTab(
                 label = "发现",
                 selected = selectedPage == DISCOVER_PAGE,
+                isDark = isDark,
                 onClick = { onSelectPage(DISCOVER_PAGE) },
             )
-            Spacer(Modifier.size(6.dp))
-            HomePill(
+            Spacer(Modifier.size(4.dp))
+            HomeTopTab(
                 label = "关注",
                 selected = selectedPage == FOLLOWING_PAGE,
+                isDark = isDark,
                 onClick = { onSelectPage(FOLLOWING_PAGE) },
             )
             Spacer(Modifier.weight(1f))
@@ -221,8 +241,8 @@ private fun HomeTopBar(
                 Icon(
                     imageVector = SmdafIcons.Search,
                     contentDescription = "搜索",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(21.dp),
+                    tint = iconTint,
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
@@ -230,35 +250,78 @@ private fun HomeTopBar(
 }
 
 @Composable
-private fun HomePill(
+private fun HomeTopTab(
     label: String,
     selected: Boolean,
+    isDark: Boolean,
     onClick: () -> Unit,
 ) {
-    val container = if (selected) {
-        MaterialTheme.colorScheme.onSurface
+    val pillShape = RoundedCornerShape(999.dp)
+    val selectedProgress by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
+        label = "home-top-tab-selection",
+    )
+    val textColor = if (isDark) {
+        if (selected) Color.White else Color.White.copy(alpha = 0.90f)
     } else {
-        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+        if (selected) Color(0xFF0F0F0F) else Color(0xFF0F0F0F).copy(alpha = 0.86f)
     }
-    val content = if (selected) {
-        MaterialTheme.colorScheme.surface
+    val pillContainer = if (isDark) {
+        Color.White.copy(alpha = 0.11f * selectedProgress)
     } else {
-        MaterialTheme.colorScheme.onSurfaceVariant
+        Color.Black.copy(alpha = 0.07f * selectedProgress)
     }
+    val pillBorderBrush = if (isDark) {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.White.copy(alpha = 0.24f * selectedProgress),
+                Color.White.copy(alpha = 0.08f * selectedProgress),
+                Color.White.copy(alpha = 0.15f * selectedProgress),
+            ),
+        )
+    } else {
+        Brush.verticalGradient(
+            colors = listOf(
+                Color.Black.copy(alpha = 0.14f * selectedProgress),
+                Color.Black.copy(alpha = 0.06f * selectedProgress),
+                Color.Black.copy(alpha = 0.10f * selectedProgress),
+            ),
+        )
+    }
+    val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
-            .height(31.dp)
-            .background(container, RoundedCornerShape(999.dp))
-            .clickable(onClick = onClick)
+            .height(36.dp)
+            .clip(pillShape)
+            .background(pillContainer, pillShape)
+            .then(
+                if (selectedProgress > 0.01f) {
+                    Modifier.border(width = 0.8.dp, brush = pillBorderBrush, shape = pillShape)
+                } else {
+                    Modifier
+                },
+            )
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 15.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {
         Text(
             text = label,
-            color = content,
-            fontSize = 13.sp,
-            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = textColor,
+            style = TextStyle(
+                fontFamily = FontFamily.SansSerif,
+                fontSize = 16.sp,
+                lineHeight = 20.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                letterSpacing = 0.sp,
+                platformStyle = PlatformTextStyle(includeFontPadding = false),
+            ),
         )
     }
 }
