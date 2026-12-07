@@ -7,6 +7,8 @@ import com.smdaf.app.domain.DiscoverTopic
 import com.smdaf.app.domain.RecommendationCandidate
 import com.smdaf.app.testing.MainDispatcherRule
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
@@ -46,7 +48,7 @@ class DiscoverViewModelTest {
                 refreshCount++
                 DiscoverFeedBatch(items = listOf(item("BV_R$refreshCount")), hasMore = true)
             },
-            loadMoreAction = { loadMoreGate.await() },
+            loadMoreAction = { withContext(NonCancellable) { loadMoreGate.await() } },
         )
 
         vm.ensureLoaded()

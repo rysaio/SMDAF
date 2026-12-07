@@ -45,6 +45,30 @@ import com.smdaf.app.feature.video.player.stream.selectAutoVideoCandidate
 import com.smdaf.app.feature.video.player.stream.toVideoCandidate
 import com.smdaf.app.feature.video.player.stream.videoMimeType
 
+internal fun PlaybackSource.Dash.rankedVideoTracks(
+    deviceCapabilities: VideoDeviceCapabilities,
+    codecPreference: VideoCodecPreference,
+    excludedVideoMimeTypes: Set<String>,
+    excludedDynamicRanges: Set<VideoDynamicRange>,
+): List<PlaybackTrack> {
+    val playableVideos = filterPlayableVideoTracks(
+        tracks = video,
+        capabilities = deviceCapabilities,
+        excludedVideoMimeTypes = excludedVideoMimeTypes,
+        excludedDynamicRanges = excludedDynamicRanges,
+        allowHdrToneMapping = false,
+    ).ifEmpty {
+        video.filter { it.videoMimeType !in excludedVideoMimeTypes }.ifEmpty { video }
+    }
+    return rankVideoCandidates(
+        items = playableVideos,
+        capabilities = deviceCapabilities,
+        codecPreference = codecPreference,
+        allowHdrToneMapping = false,
+        selector = PlaybackTrack::toVideoCandidate,
+    )
+}
+
 @OptIn(UnstableApi::class)
 internal class Media3SourceFactory(
     private val source: PlaybackSource,
@@ -124,22 +148,7 @@ internal class Media3SourceFactory(
                 }.build()
         }
         is PlaybackSource.Dash -> {
-            val playableVideos = filterPlayableVideoTracks(
-                tracks = source.video,
-                capabilities = deviceCapabilities,
-                excludedVideoMimeTypes = excludedVideoMimeTypes,
-                excludedDynamicRanges = excludedDynamicRanges,
-                allowHdrToneMapping = false,
-            ).ifEmpty {
-                source.video.filter { it.videoMimeType !in excludedVideoMimeTypes }.ifEmpty { source.video }
-            }
-            val rankedVideos = rankVideoCandidates(
-                items = playableVideos,
-                capabilities = deviceCapabilities,
-                codecPreference = codecPreference,
-                allowHdrToneMapping = false,
-                selector = PlaybackTrack::toVideoCandidate,
-            )
+            val rankedVideos = source.rankedVideoTracks(deviceCapabilities, codecPreference, excludedVideoMimeTypes, excludedDynamicRanges)
             val playableAudio = rankAudioTracks(source.audio, excludedAudioMimeTypes)
 
             val videoSets = videoAdaptationSets(rankedVideos)

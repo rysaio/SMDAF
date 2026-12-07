@@ -84,7 +84,7 @@ internal object PlaybackSelector {
                 else -> ""
             }
         }
-        val frameRate = parseFrameRate()
+        val frameRate = parsePlaybackFrameRate(string("frameRate").ifBlank { string("frame_rate") })
         val dynamicRange = detectVideoDynamicRange(qualityId = id, codec = codec)
         return PlaybackTrack(
             urls = urls,
@@ -149,15 +149,6 @@ internal object PlaybackSelector {
         val init = segmentBase?.let { it.byteRange("Initialization") ?: it.byteRange("initialization") }
         val index = segmentBase?.let { it.byteRange("indexRange") ?: it.byteRange("index_range") }
         return if (init != null && index != null) SegmentIndex(init, index) else null
-    }
-
-    private fun JsonObject.parseFrameRate(): Float {
-        val rate = string("frameRate").ifBlank { string("frame_rate") }
-        if (rate.isBlank()) return 0f
-        val numerator = rate.substringBefore('/').toFloatOrNull() ?: return 0f
-        val denominator = rate.substringAfter('/', "1").toFloatOrNull() ?: return 0f
-        if (!numerator.isFinite() || !denominator.isFinite() || denominator <= 0f) return 0f
-        return (numerator / denominator).takeIf { it.isFinite() && it > 0f } ?: 0f
     }
 
     private fun audioQualityPriority(track: PlaybackTrack): Int {
@@ -283,6 +274,14 @@ internal object PlaybackSelector {
     private const val AUDIO_ID_192K = 30280
     private const val AUDIO_ID_DOLBY_ATMOS = 30250
     private const val AUDIO_ID_HI_RES_FLAC = 30251
+}
+
+internal fun parsePlaybackFrameRate(rate: String): Float {
+    if (rate.isBlank()) return 0f
+    val numerator = rate.substringBefore('/').toFloatOrNull() ?: return 0f
+    val denominator = rate.substringAfter('/', "1").toFloatOrNull() ?: return 0f
+    if (!numerator.isFinite() || !denominator.isFinite() || denominator <= 0f) return 0f
+    return (numerator / denominator).takeIf { it.isFinite() && it > 0f } ?: 0f
 }
 
 internal fun bilibiliQualityLabel(quality: Int): String? = when (quality) {

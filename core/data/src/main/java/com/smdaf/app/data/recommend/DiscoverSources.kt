@@ -2,6 +2,17 @@ package com.smdaf.app.data.recommend
 
 import com.smdaf.app.domain.DiscoverSourceKind
 import com.smdaf.app.domain.DiscoverTopic
+import com.smdaf.app.domain.DiscoverSourceKind.CLIP
+import com.smdaf.app.domain.DiscoverSourceKind.FAN_ANIMATION
+import com.smdaf.app.domain.DiscoverSourceKind.MMD
+import com.smdaf.app.domain.DiscoverSourceKind.MUSIC
+import com.smdaf.app.domain.DiscoverSourceKind.SHOWCASE
+import com.smdaf.app.domain.DiscoverTopic.ENDFIELD
+import com.smdaf.app.domain.DiscoverTopic.GENSHIN
+import com.smdaf.app.domain.DiscoverTopic.NTE
+import com.smdaf.app.domain.DiscoverTopic.STAR_RAIL
+import com.smdaf.app.domain.DiscoverTopic.WUTHERING_WAVES
+import com.smdaf.app.domain.DiscoverTopic.ZZZ
 import kotlin.math.ln
 import kotlin.math.sqrt
 
@@ -30,362 +41,59 @@ internal data class DiscoverFetchSpec(
 )
 
 internal object DiscoverSources {
-    /** 6 款目标游戏官方号，权重完全平等，不人工偏向任何单款游戏。 */
-    val official: List<DiscoverSource> = listOf(
-        DiscoverSource(
-            id = "official_genshin",
-            topic = DiscoverTopic.GENSHIN,
-            kind = DiscoverSourceKind.OFFICIAL,
-            weight = 1.15f,
-            officialMid = 401742377L,
-            pageSize = 12,
-        ),
-        DiscoverSource(
-            id = "official_star_rail",
-            topic = DiscoverTopic.STAR_RAIL,
-            kind = DiscoverSourceKind.OFFICIAL,
-            weight = 1.15f,
-            officialMid = 1340190821L,
-            pageSize = 12,
-        ),
-        DiscoverSource(
-            id = "official_zzz",
-            topic = DiscoverTopic.ZZZ,
-            kind = DiscoverSourceKind.OFFICIAL,
-            weight = 1.15f,
-            officialMid = 1636034895L,
-            pageSize = 12,
-        ),
-        DiscoverSource(
-            id = "official_wuthering",
-            topic = DiscoverTopic.WUTHERING_WAVES,
-            kind = DiscoverSourceKind.OFFICIAL,
-            weight = 1.15f,
-            officialMid = 1955897084L,
-            pageSize = 12,
-        ),
-        DiscoverSource(
-            id = "official_nte",
-            topic = DiscoverTopic.NTE,
-            kind = DiscoverSourceKind.OFFICIAL,
-            weight = 1.15f,
-            officialMid = 3546636978489848L,
-            pageSize = 12,
-        ),
-        DiscoverSource(
-            id = "official_endfield",
-            topic = DiscoverTopic.ENDFIELD,
-            kind = DiscoverSourceKind.OFFICIAL,
-            weight = 1.15f,
-            officialMid = 1265652806L,
-            pageSize = 12,
-        ),
+    private fun official(id: String, topic: DiscoverTopic, mid: Long) =
+        DiscoverSource(id, topic, DiscoverSourceKind.OFFICIAL, 1.15f, officialMid = mid, pageSize = 12)
+
+    private fun search(
+        id: String, topic: DiscoverTopic, kind: DiscoverSourceKind, weight: Float, query: String, order: String,
+    ) = DiscoverSource(id, topic, kind, weight, query = query, preferredOrder = order)
+
+    val official = listOf(
+        official("official_genshin", DiscoverTopic.GENSHIN, 401742377L),
+        official("official_star_rail", DiscoverTopic.STAR_RAIL, 1340190821L),
+        official("official_zzz", DiscoverTopic.ZZZ, 1636034895L),
+        official("official_wuthering", DiscoverTopic.WUTHERING_WAVES, 1955897084L),
+        official("official_nte", DiscoverTopic.NTE, 3546636978489848L),
+        official("official_endfield", DiscoverTopic.ENDFIELD, 1265652806L),
     )
 
-    /**
-     * 6 款游戏范围内的优质内容召回词池：
-     * 各游戏与各内容形态使用平等基础先验，由端侧神经网络质量分与用户兴趣画像决定自然浮现的内容组合。
-     */
-    val curated: List<DiscoverSource> = listOf(
-        // ==================== 崩坏：星穹铁道 ====================
-        DiscoverSource(
-            id = "star_rail_fan_animation",
-            topic = DiscoverTopic.STAR_RAIL,
-            kind = DiscoverSourceKind.FAN_ANIMATION,
-            weight = 1.10f,
-            query = "崩铁 同人动画",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "star_rail_handbook",
-            topic = DiscoverTopic.STAR_RAIL,
-            kind = DiscoverSourceKind.FAN_ANIMATION,
-            weight = 1.10f,
-            query = "星穹铁道 手书",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "star_rail_music",
-            topic = DiscoverTopic.STAR_RAIL,
-            kind = DiscoverSourceKind.MUSIC,
-            weight = 1.10f,
-            query = "星穹铁道 EP 音乐",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "star_rail_mmd",
-            topic = DiscoverTopic.STAR_RAIL,
-            kind = DiscoverSourceKind.MMD,
-            weight = 1.05f,
-            query = "崩铁 MMD",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "star_rail_cinematic",
-            topic = DiscoverTopic.STAR_RAIL,
-            kind = DiscoverSourceKind.CLIP,
-            weight = 1.05f,
-            query = "星穹铁道 剧情 混剪 AMV",
-            preferredOrder = "totalrank",
-        ),
-        DiscoverSource(
-            id = "star_rail_showcase",
-            topic = DiscoverTopic.STAR_RAIL,
-            kind = DiscoverSourceKind.SHOWCASE,
-            weight = 1.08f,
-            query = "星穹铁道 角色演出 短片",
-            preferredOrder = "totalrank",
-        ),
-
-        // ==================== 原神 ====================
-        DiscoverSource(
-            id = "genshin_fan_animation",
-            topic = DiscoverTopic.GENSHIN,
-            kind = DiscoverSourceKind.FAN_ANIMATION,
-            weight = 1.10f,
-            query = "原神 同人动画",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "genshin_handbook",
-            topic = DiscoverTopic.GENSHIN,
-            kind = DiscoverSourceKind.FAN_ANIMATION,
-            weight = 1.10f,
-            query = "原神 手书",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "genshin_music",
-            topic = DiscoverTopic.GENSHIN,
-            kind = DiscoverSourceKind.MUSIC,
-            weight = 1.10f,
-            query = "原神 交响 演奏 音乐",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "genshin_mmd",
-            topic = DiscoverTopic.GENSHIN,
-            kind = DiscoverSourceKind.MMD,
-            weight = 1.05f,
-            query = "原神 MMD",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "genshin_cinematic",
-            topic = DiscoverTopic.GENSHIN,
-            kind = DiscoverSourceKind.CLIP,
-            weight = 1.05f,
-            query = "原神 剧情 混剪 AMV",
-            preferredOrder = "totalrank",
-        ),
-        DiscoverSource(
-            id = "genshin_showcase",
-            topic = DiscoverTopic.GENSHIN,
-            kind = DiscoverSourceKind.SHOWCASE,
-            weight = 1.08f,
-            query = "原神 尘歌壶 风景 延时",
-            preferredOrder = "stow",
-        ),
-
-        // ==================== 绝区零 ====================
-        DiscoverSource(
-            id = "zzz_fan_animation",
-            topic = DiscoverTopic.ZZZ,
-            kind = DiscoverSourceKind.FAN_ANIMATION,
-            weight = 1.10f,
-            query = "绝区零 同人动画",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "zzz_handbook",
-            topic = DiscoverTopic.ZZZ,
-            kind = DiscoverSourceKind.FAN_ANIMATION,
-            weight = 1.10f,
-            query = "绝区零 手书",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "zzz_music",
-            topic = DiscoverTopic.ZZZ,
-            kind = DiscoverSourceKind.MUSIC,
-            weight = 1.10f,
-            query = "绝区零 EP MV 音乐",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "zzz_mmd",
-            topic = DiscoverTopic.ZZZ,
-            kind = DiscoverSourceKind.MMD,
-            weight = 1.05f,
-            query = "绝区零 MMD",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "zzz_cinematic",
-            topic = DiscoverTopic.ZZZ,
-            kind = DiscoverSourceKind.CLIP,
-            weight = 1.05f,
-            query = "绝区零 混剪 AMV",
-            preferredOrder = "totalrank",
-        ),
-        DiscoverSource(
-            id = "zzz_showcase",
-            topic = DiscoverTopic.ZZZ,
-            kind = DiscoverSourceKind.SHOWCASE,
-            weight = 1.08f,
-            query = "绝区零 无伤 动作 实机 演出",
-            preferredOrder = "stow",
-        ),
-
-        // ==================== 鸣潮 ====================
-        DiscoverSource(
-            id = "wuthering_fan_animation",
-            topic = DiscoverTopic.WUTHERING_WAVES,
-            kind = DiscoverSourceKind.FAN_ANIMATION,
-            weight = 1.10f,
-            query = "鸣潮 同人动画",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "wuthering_handbook",
-            topic = DiscoverTopic.WUTHERING_WAVES,
-            kind = DiscoverSourceKind.FAN_ANIMATION,
-            weight = 1.10f,
-            query = "鸣潮 手书",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "wuthering_music",
-            topic = DiscoverTopic.WUTHERING_WAVES,
-            kind = DiscoverSourceKind.MUSIC,
-            weight = 1.10f,
-            query = "鸣潮 EP MV 音乐",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "wuthering_mmd",
-            topic = DiscoverTopic.WUTHERING_WAVES,
-            kind = DiscoverSourceKind.MMD,
-            weight = 1.05f,
-            query = "鸣潮 MMD",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "wuthering_cinematic",
-            topic = DiscoverTopic.WUTHERING_WAVES,
-            kind = DiscoverSourceKind.CLIP,
-            weight = 1.05f,
-            query = "鸣潮 剧情 混剪 AMV",
-            preferredOrder = "totalrank",
-        ),
-        DiscoverSource(
-            id = "wuthering_showcase",
-            topic = DiscoverTopic.WUTHERING_WAVES,
-            kind = DiscoverSourceKind.SHOWCASE,
-            weight = 1.08f,
-            query = "鸣潮 无伤 战斗 动作美学 实机",
-            preferredOrder = "stow",
-        ),
-
-        // ==================== 异环 ====================
-        DiscoverSource(
-            id = "nte_fan_animation",
-            topic = DiscoverTopic.NTE,
-            kind = DiscoverSourceKind.FAN_ANIMATION,
-            weight = 1.10f,
-            query = "异环 动画 二创",
-            preferredOrder = "totalrank",
-        ),
-        DiscoverSource(
-            id = "nte_handbook",
-            topic = DiscoverTopic.NTE,
-            kind = DiscoverSourceKind.FAN_ANIMATION,
-            weight = 1.10f,
-            query = "异环 手书 同人",
-            preferredOrder = "totalrank",
-        ),
-        DiscoverSource(
-            id = "nte_music",
-            topic = DiscoverTopic.NTE,
-            kind = DiscoverSourceKind.MUSIC,
-            weight = 1.10f,
-            query = "异环 MV 音乐 OST",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "nte_mmd",
-            topic = DiscoverTopic.NTE,
-            kind = DiscoverSourceKind.MMD,
-            weight = 1.05f,
-            query = "异环 MMD 3D",
-            preferredOrder = "totalrank",
-        ),
-        DiscoverSource(
-            id = "nte_cinematic",
-            topic = DiscoverTopic.NTE,
-            kind = DiscoverSourceKind.CLIP,
-            weight = 1.05f,
-            query = "异环 混剪 剪辑",
-            preferredOrder = "totalrank",
-        ),
-        DiscoverSource(
-            id = "nte_showcase",
-            topic = DiscoverTopic.NTE,
-            kind = DiscoverSourceKind.SHOWCASE,
-            weight = 1.08f,
-            query = "异环 实机 演示 都市",
-            preferredOrder = "stow",
-        ),
-
-        // ==================== 明日方舟：终末地 ====================
-        DiscoverSource(
-            id = "endfield_fan_animation",
-            topic = DiscoverTopic.ENDFIELD,
-            kind = DiscoverSourceKind.FAN_ANIMATION,
-            weight = 1.10f,
-            query = "终末地 同人动画 手书",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "endfield_music",
-            topic = DiscoverTopic.ENDFIELD,
-            kind = DiscoverSourceKind.MUSIC,
-            weight = 1.10f,
-            query = "明日方舟终末地 音乐 OST MV",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "endfield_mmd",
-            topic = DiscoverTopic.ENDFIELD,
-            kind = DiscoverSourceKind.MMD,
-            weight = 1.05f,
-            query = "终末地 MMD 3D",
-            preferredOrder = "totalrank",
-        ),
-        DiscoverSource(
-            id = "endfield_cinematic",
-            topic = DiscoverTopic.ENDFIELD,
-            kind = DiscoverSourceKind.CLIP,
-            weight = 1.05f,
-            query = "终末地 混剪 AMV 剪辑",
-            preferredOrder = "totalrank",
-        ),
-        DiscoverSource(
-            id = "endfield_showcase",
-            topic = DiscoverTopic.ENDFIELD,
-            kind = DiscoverSourceKind.SHOWCASE,
-            weight = 1.08f,
-            query = "终末地 实机 演示 场景",
-            preferredOrder = "stow",
-        ),
-        DiscoverSource(
-            id = "endfield_factory_showcase",
-            topic = DiscoverTopic.ENDFIELD,
-            kind = DiscoverSourceKind.SHOWCASE,
-            weight = 1.08f,
-            query = "终末地 基建 工业 美学 演示",
-            preferredOrder = "totalrank",
-        ),
+    val curated = listOf(
+        search("star_rail_fan_animation", STAR_RAIL, FAN_ANIMATION, 1.10f, "崩铁 同人动画", "stow"),
+        search("star_rail_handbook", STAR_RAIL, FAN_ANIMATION, 1.10f, "星穹铁道 手书", "stow"),
+        search("star_rail_music", STAR_RAIL, MUSIC, 1.10f, "星穹铁道 EP 音乐", "stow"),
+        search("star_rail_mmd", STAR_RAIL, MMD, 1.05f, "崩铁 MMD", "stow"),
+        search("star_rail_cinematic", STAR_RAIL, CLIP, 1.05f, "星穹铁道 剧情 混剪 AMV", "totalrank"),
+        search("star_rail_showcase", STAR_RAIL, SHOWCASE, 1.08f, "星穹铁道 角色演出 短片", "totalrank"),
+        search("genshin_fan_animation", GENSHIN, FAN_ANIMATION, 1.10f, "原神 同人动画", "stow"),
+        search("genshin_handbook", GENSHIN, FAN_ANIMATION, 1.10f, "原神 手书", "stow"),
+        search("genshin_music", GENSHIN, MUSIC, 1.10f, "原神 交响 演奏 音乐", "stow"),
+        search("genshin_mmd", GENSHIN, MMD, 1.05f, "原神 MMD", "stow"),
+        search("genshin_cinematic", GENSHIN, CLIP, 1.05f, "原神 剧情 混剪 AMV", "totalrank"),
+        search("genshin_showcase", GENSHIN, SHOWCASE, 1.08f, "原神 尘歌壶 风景 延时", "stow"),
+        search("zzz_fan_animation", ZZZ, FAN_ANIMATION, 1.10f, "绝区零 同人动画", "stow"),
+        search("zzz_handbook", ZZZ, FAN_ANIMATION, 1.10f, "绝区零 手书", "stow"),
+        search("zzz_music", ZZZ, MUSIC, 1.10f, "绝区零 EP MV 音乐", "stow"),
+        search("zzz_mmd", ZZZ, MMD, 1.05f, "绝区零 MMD", "stow"),
+        search("zzz_cinematic", ZZZ, CLIP, 1.05f, "绝区零 混剪 AMV", "totalrank"),
+        search("zzz_showcase", ZZZ, SHOWCASE, 1.08f, "绝区零 无伤 动作 实机 演出", "stow"),
+        search("wuthering_fan_animation", WUTHERING_WAVES, FAN_ANIMATION, 1.10f, "鸣潮 同人动画", "stow"),
+        search("wuthering_handbook", WUTHERING_WAVES, FAN_ANIMATION, 1.10f, "鸣潮 手书", "stow"),
+        search("wuthering_music", WUTHERING_WAVES, MUSIC, 1.10f, "鸣潮 EP MV 音乐", "stow"),
+        search("wuthering_mmd", WUTHERING_WAVES, MMD, 1.05f, "鸣潮 MMD", "stow"),
+        search("wuthering_cinematic", WUTHERING_WAVES, CLIP, 1.05f, "鸣潮 剧情 混剪 AMV", "totalrank"),
+        search("wuthering_showcase", WUTHERING_WAVES, SHOWCASE, 1.08f, "鸣潮 无伤 战斗 动作美学 实机", "stow"),
+        search("nte_fan_animation", NTE, FAN_ANIMATION, 1.10f, "异环 动画 二创", "totalrank"),
+        search("nte_handbook", NTE, FAN_ANIMATION, 1.10f, "异环 手书 同人", "totalrank"),
+        search("nte_music", NTE, MUSIC, 1.10f, "异环 MV 音乐 OST", "stow"),
+        search("nte_mmd", NTE, MMD, 1.05f, "异环 MMD 3D", "totalrank"),
+        search("nte_cinematic", NTE, CLIP, 1.05f, "异环 混剪 剪辑", "totalrank"),
+        search("nte_showcase", NTE, SHOWCASE, 1.08f, "异环 实机 演示 都市", "stow"),
+        search("endfield_fan_animation", ENDFIELD, FAN_ANIMATION, 1.10f, "终末地 同人动画 手书", "stow"),
+        search("endfield_music", ENDFIELD, MUSIC, 1.10f, "明日方舟终末地 音乐 OST MV", "stow"),
+        search("endfield_mmd", ENDFIELD, MMD, 1.05f, "终末地 MMD 3D", "totalrank"),
+        search("endfield_cinematic", ENDFIELD, CLIP, 1.05f, "终末地 混剪 AMV 剪辑", "totalrank"),
+        search("endfield_showcase", ENDFIELD, SHOWCASE, 1.08f, "终末地 实机 演示 场景", "stow"),
+        search("endfield_factory_showcase", ENDFIELD, SHOWCASE, 1.08f, "终末地 基建 工业 美学 演示", "totalrank"),
     )
 
     val all: List<DiscoverSource> = official + curated

@@ -19,6 +19,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -117,299 +119,104 @@ class DiscoverRepository internal constructor(
             }
         }
 
+        return nextBatch(now, append = false)
+    }
+
+    suspend fun loadMore(): DiscoverFeedBatch = nextBatch(nowSeconds(), append = true)
+
+    private suspend fun nextBatch(now: Long, append: Boolean): DiscoverFeedBatch {
+        val limit = if (append) LOAD_MORE_SIZE else BATCH_SIZE
         val context = contextLoader(now)
+        currentCoroutineContext().ensureActive()
         val persistentSeen = seenStore.recentEntries(now, SEEN_WINDOW_SECONDS)
-        val dropCounts = linkedMapOf<DiscoverDropReason, Int>()
-        var totalFetched = 0
+        val drops = linkedMapOf<DiscoverDropReason, Int>()
+        val salt = synchronized(lock) { ++refreshNonce }
+        var fetched = 0
 
-        val currentRefreshNonce = synchronized(lock) {
-            refreshNonce++
-            refreshNonce
+        fun hasEnoughUnseen() = synchronized(lock) {
+            reservePool.values.count { isStrictlyUnseen(it.bvid, persistentSeen, context.recentHistoryBvids) } >= limit
         }
-
-        val canServeWarm = synchronized(lock) {
-            if (reservePool.isEmpty() || now - lastWaveFetchAtSeconds >= RESERVE_FRESH_TTL_SECONDS) {
-                false
-            } else {
-                val unseenCount = reservePool.values.count { cand ->
-                    isStrictlyUnseen(cand.bvid, persistentSeen, context.recentHistoryBvids)
-                }
-                unseenCount >= BATCH_SIZE
-            }
-        }
-
-        if (!canServeWarm) {
-            var wavesFetched = 0
-            while (wavesFetched < 2) {
+        val fresh = synchronized(lock) { now - lastWaveFetchAtSeconds < RESERVE_FRESH_TTL_SECONDS }
+        if ((!append && !fresh) || !hasEnoughUnseen()) {
+            for (wave in 1..2) {
                 val specs = planAndAdvanceWave(context)
-                val raws = fetchWaveFast(specs)
-                totalFetched += raws.size
-                wavesFetched++
-                ingestRawCandidates(specs, raws, now, dropCounts)
-                synchronized(lock) {
-                    if (raws.isNotEmpty()) lastWaveFetchAtSeconds = now
-                }
-                val unseenCount = synchronized(lock) {
-                    reservePool.values.count { cand ->
-                        isStrictlyUnseen(cand.bvid, persistentSeen, context.recentHistoryBvids)
-                    }
-                }
-                if (unseenCount >= BATCH_SIZE || raws.isEmpty()) break
+                val raw = fetchWaveFast(specs)
+                fetched += raw.size
+                ingestRawCandidates(specs, raw, now, drops)
+                if (raw.isEmpty()) break
+                synchronized(lock) { lastWaveFetchAtSeconds = now }
+                if (hasEnoughUnseen()) break
             }
         }
 
         val snapshot = synchronized(lock) {
             StateSnapshot(
-                reserve = reservePool.values.toList(),
-                archive = archivePool.values.toList(),
-                shownAt = sessionShownAt.toMap(),
-                shownSignatures = sessionShownSignatures.toList(),
-                previousBatchBvids = lastBatchBvids.toSet(),
+                reservePool.values.toList(), archivePool.values.toList(), sessionShownAt.toMap(),
+                sessionShownSignatures.toList(),
+                if (append) displayedPool.mapTo(mutableSetOf()) { it.candidate.bvid } else lastBatchBvids.toSet(),
+                if (append) displayedPool.takeLast(8) else emptyList(),
             )
         }
-
-        if (snapshot.reserve.isEmpty() && snapshot.archive.isEmpty()) {
+        if (!append && snapshot.reserve.isEmpty() && snapshot.archive.isEmpty()) {
             throw IllegalStateException("发现页暂时无法连接，请稍后重试")
         }
-
-        // 第一阶段：严格从未曝光候选中按神经分 + X-Algorithm 指数多样性挑选
-        val unseenCandidates = snapshot.reserve.filter { cand ->
-            val excluded = cand.bvid in snapshot.shownAt ||
-                cand.bvid in persistentSeen ||
-                cand.bvid in context.recentHistoryBvids ||
-                cand.bvid in snapshot.previousBatchBvids
-            if (excluded) {
-                dropCounts[DiscoverDropReason.SEEN] = (dropCounts[DiscoverDropReason.SEEN] ?: 0) + 1
-                false
-            } else {
-                true
-            }
+        val unseen = snapshot.reserve.filter { candidate ->
+            val id = candidate.bvid
+            id !in snapshot.shownAt && id !in persistentSeen && id !in context.recentHistoryBvids && id !in snapshot.excluded
+        }
+        if (!append && unseen.size < snapshot.reserve.size) {
+            drops[DiscoverDropReason.SEEN] = (drops[DiscoverDropReason.SEEN] ?: 0) + snapshot.reserve.size - unseen.size
         }
 
-        val scoredUnseen = scorePrepared(
-            prepared = unseenCandidates,
-            context = context,
-            nowSeconds = now,
-            refreshSalt = currentRefreshNonce,
-            seenAgePenaltyByBvid = emptyMap(),
-        )
-        var picked = selectWithExponentialDiversity(
-            scored = scoredUnseen,
-            context = context,
-            existingTail = emptyList(),
-            blockedSignatures = snapshot.shownSignatures,
-            limit = BATCH_SIZE,
-            dropCounts = dropCounts,
+        fun pick(
+            pool: List<PreparedCandidate>, tail: List<DiscoverFeedItem>, count: Int, offset: Int,
+            signatures: List<DiscoverDeduplicator.TitleSignature> = emptyList(), penalties: Map<String, Float> = emptyMap(),
+        ) = selectWithExponentialDiversity(
+            scorePrepared(pool, context, now, salt + offset, penalties), context, tail, signatures, count, drops,
         )
 
-        // 第二阶段：极端耗尽时，按“最久未看优先”软衰减回填，严格排除上一屏
-        if (picked.size < MIN_FALLBACK_BATCH) {
-            val pickedBvids = picked.mapTo(mutableSetOf()) { it.candidate.bvid }
-            val fallbackPool = (snapshot.reserve + snapshot.archive)
-                .distinctBy { it.bvid }
-                .filter { it.bvid !in pickedBvids && it.bvid !in snapshot.previousBatchBvids }
-            val effectivePool = if (fallbackPool.isNotEmpty()) {
-                fallbackPool
-            } else {
-                snapshot.archive.filter { it.bvid !in pickedBvids }
-            }
-            if (effectivePool.isNotEmpty()) {
-                val seenPenalty = buildSeenDecayPenalties(
-                    candidates = effectivePool,
-                    sessionShownAt = snapshot.shownAt,
-                    persistentSeen = persistentSeen,
-                    nowSeconds = now,
-                )
-                val scoredFallback = scorePrepared(
-                    prepared = effectivePool,
-                    context = context,
-                    nowSeconds = now,
-                    refreshSalt = currentRefreshNonce + 31,
-                    seenAgePenaltyByBvid = seenPenalty,
-                )
-                val extra = selectWithExponentialDiversity(
-                    scored = scoredFallback,
-                    context = context,
-                    existingTail = picked,
-                    blockedSignatures = emptyList(),
-                    limit = BATCH_SIZE - picked.size,
-                    dropCounts = dropCounts,
-                )
-                picked = picked + extra
-            }
-        }
-
-        val shouldPrefetch: Boolean
-        synchronized(lock) {
-            displayedPool.clear()
-            displayedPool.addAll(picked)
-            lastBatchBvids.clear()
-            picked.forEach { item ->
-                val bvid = item.candidate.bvid
-                reservePool.remove(bvid)
-                lastBatchBvids += bvid
-                sessionShownAt[bvid] = now
-                appendShownSignatureLocked(
-                    DiscoverDeduplicator.signature(item.candidate.title, item.candidate.creatorId),
-                )
-            }
-            trimSessionShownLocked()
-            cachedAtSeconds = now
-            shouldPrefetch = enableBackgroundPrefetch && reservePool.size < PREFETCH_THRESHOLD
-        }
-
-        seenStore.record(picked.map { it.candidate.bvid }, now)
-        if (shouldPrefetch) {
-            triggerBackgroundPrefetch(context)
-        }
-
-        return DiscoverFeedBatch(
-            items = picked,
-            fetchedCount = totalFetched,
-            filteredCount = (totalFetched - picked.size).coerceAtLeast(0),
-            dropCounts = dropCounts,
-            hasMore = picked.isNotEmpty() || synchronized(lock) { reservePool.isNotEmpty() || archivePool.isNotEmpty() },
-        )
-    }
-
-    /**
-     * 触底自动续载：
-     * - 优先直接从内存热缓冲池秒出下一批（零网络等待）；
-     * - 余量不足时快速拉取下一波次（最多 2 波）；
-     * - 极端深滑耗尽未看池时自动按“最久未看优先”软衰减回填（排除当前列表已有项），保证可持续下滑不断流。
-     */
-    suspend fun loadMore(): DiscoverFeedBatch {
-        val now = nowSeconds()
-        val context = contextLoader(now)
-        val persistentSeen = seenStore.recentEntries(now, SEEN_WINDOW_SECONDS)
-        val dropCounts = linkedMapOf<DiscoverDropReason, Int>()
-        var totalFetched = 0
-
-        val currentSalt = synchronized(lock) {
-            refreshNonce++
-            refreshNonce
-        }
-
-        val reserveUnseenNow = synchronized(lock) {
-            reservePool.values.count { cand ->
-                isStrictlyUnseen(cand.bvid, persistentSeen, context.recentHistoryBvids)
-            }
-        }
-
-        if (reserveUnseenNow < LOAD_MORE_SIZE) {
-            var wavesFetched = 0
-            while (wavesFetched < 2) {
-                val specs = planAndAdvanceWave(context)
-                val raws = fetchWaveFast(specs)
-                totalFetched += raws.size
-                wavesFetched++
-                ingestRawCandidates(specs, raws, now, dropCounts)
-                synchronized(lock) {
-                    if (raws.isNotEmpty()) lastWaveFetchAtSeconds = now
-                }
-                val unseenNow = synchronized(lock) {
-                    reservePool.values.count { cand ->
-                        isStrictlyUnseen(cand.bvid, persistentSeen, context.recentHistoryBvids)
-                    }
-                }
-                if (unseenNow >= LOAD_MORE_SIZE || raws.isEmpty()) break
-            }
-        }
-
-        val snapshot = synchronized(lock) {
-            LoadMoreSnapshot(
-                reserve = reservePool.values.toList(),
-                archive = archivePool.values.toList(),
-                displayedBvids = displayedPool.mapTo(mutableSetOf()) { it.candidate.bvid },
-                tail = displayedPool.takeLast(8),
-                shownAt = sessionShownAt.toMap(),
-                shownSignatures = sessionShownSignatures.toList(),
+        val picked = pick(unseen, snapshot.tail, limit, if (append) 7 else 0, snapshot.shownSignatures).toMutableList()
+        if (picked.size < (if (append) MIN_LOAD_MORE_BATCH else MIN_FALLBACK_BATCH)) {
+            val pickedIds = picked.mapTo(mutableSetOf()) { it.candidate.bvid }
+            val eligible = (snapshot.reserve + snapshot.archive).distinctBy { it.bvid }
+                .filter { it.bvid !in pickedIds && it.bvid !in snapshot.excluded }
+            val recycle = if (!append && eligible.isEmpty()) snapshot.archive.filter { it.bvid !in pickedIds } else eligible
+            val tail = if (append) (snapshot.tail + picked).takeLast(8) else picked
+            picked += pick(
+                recycle, tail, limit - picked.size, if (append) 43 else 31,
+                penalties = buildSeenDecayPenalties(recycle, snapshot.shownAt, persistentSeen, now),
             )
         }
 
-        val unseen = snapshot.reserve.filter { cand ->
-            cand.bvid !in snapshot.displayedBvids &&
-                cand.bvid !in snapshot.shownAt &&
-                cand.bvid !in persistentSeen &&
-                cand.bvid !in context.recentHistoryBvids
-        }
-
-        val scored = scorePrepared(
-            prepared = unseen,
-            context = context,
-            nowSeconds = now,
-            refreshSalt = currentSalt + 7,
-            seenAgePenaltyByBvid = emptyMap(),
-        )
-        var accepted = selectWithExponentialDiversity(
-            scored = scored,
-            context = context,
-            existingTail = snapshot.tail,
-            blockedSignatures = snapshot.shownSignatures,
-            limit = LOAD_MORE_SIZE,
-            dropCounts = dropCounts,
-        )
-
-        // 持续深滑兜底：若当前波次新内容仍不足，按最久未看优先补齐（严禁与当前已展示列表重复）
-        if (accepted.size < MIN_LOAD_MORE_BATCH) {
-            val alreadyPicked = snapshot.displayedBvids + accepted.map { it.candidate.bvid }
-            val recyclePool = (snapshot.reserve + snapshot.archive)
-                .distinctBy { it.bvid }
-                .filter { it.bvid !in alreadyPicked }
-            if (recyclePool.isNotEmpty()) {
-                val seenPenalty = buildSeenDecayPenalties(
-                    candidates = recyclePool,
-                    sessionShownAt = snapshot.shownAt,
-                    persistentSeen = persistentSeen,
-                    nowSeconds = now,
-                )
-                val scoredRecycle = scorePrepared(
-                    prepared = recyclePool,
-                    context = context,
-                    nowSeconds = now,
-                    refreshSalt = currentSalt + 43,
-                    seenAgePenaltyByBvid = seenPenalty,
-                )
-                val extra = selectWithExponentialDiversity(
-                    scored = scoredRecycle,
-                    context = context,
-                    existingTail = (snapshot.tail + accepted).takeLast(8),
-                    blockedSignatures = emptyList(),
-                    limit = LOAD_MORE_SIZE - accepted.size,
-                    dropCounts = dropCounts,
-                )
-                accepted = accepted + extra
-            }
-        }
-
-        val shouldPrefetch: Boolean
+        val ids = picked.map { it.candidate.bvid }
+        val jobContext = currentCoroutineContext()
         val canContinue: Boolean
+        val prefetch: Boolean
         synchronized(lock) {
-            displayedPool.addAll(accepted)
-            accepted.forEach { item ->
-                val bvid = item.candidate.bvid
-                reservePool.remove(bvid)
-                sessionShownAt[bvid] = now
-                appendShownSignatureLocked(
-                    DiscoverDeduplicator.signature(item.candidate.title, item.candidate.creatorId),
-                )
+            jobContext.ensureActive()
+            if (!append) {
+                displayedPool.clear()
+                lastBatchBvids.clear()
+                lastBatchBvids.addAll(ids)
+                cachedAtSeconds = now
+            }
+            displayedPool.addAll(picked)
+            for (item in picked) {
+                val candidate = item.candidate
+                reservePool.remove(candidate.bvid)
+                sessionShownAt[candidate.bvid] = now
+                appendShownSignatureLocked(DiscoverDeduplicator.signature(candidate.title, candidate.creatorId))
             }
             trimSessionShownLocked()
-            shouldPrefetch = enableBackgroundPrefetch && reservePool.size < PREFETCH_THRESHOLD
-            canContinue = accepted.isNotEmpty() || reservePool.isNotEmpty() || totalFetched > 0
+            val hasFallback = if (append) fetched > 0 else archivePool.isNotEmpty()
+            canContinue = picked.isNotEmpty() || reservePool.isNotEmpty() || hasFallback
+            prefetch = enableBackgroundPrefetch && reservePool.size < PREFETCH_THRESHOLD
         }
-
-        seenStore.record(accepted.map { it.candidate.bvid }, now)
-        if (shouldPrefetch) {
-            triggerBackgroundPrefetch(context)
-        }
-
+        seenStore.record(ids, now)
+        if (prefetch) triggerBackgroundPrefetch(context)
         return DiscoverFeedBatch(
-            items = accepted,
-            fetchedCount = totalFetched,
-            filteredCount = (totalFetched - accepted.size).coerceAtLeast(0),
-            dropCounts = dropCounts,
-            hasMore = canContinue,
+            items = picked, fetchedCount = fetched, filteredCount = (fetched - picked.size).coerceAtLeast(0),
+            dropCounts = drops, hasMore = canContinue,
         )
     }
 
@@ -452,17 +259,7 @@ class DiscoverRepository internal constructor(
     private fun triggerBackgroundPrefetch(context: DiscoveryContext) {
         synchronized(lock) {
             if (prefetchJob?.isActive == true) return
-            val specs = DiscoverSources.planBanditWave(
-                waveIndex = waveCursor,
-                pullCounts = sourcePullCounts.toMap(),
-                sourceRewards = sourceRewards.toMap(),
-                topicAffinity = context.topicAffinityMap(),
-                kindAffinity = context.kindAffinities,
-            )
-            waveCursor++
-            specs.forEach { spec ->
-                sourcePullCounts[spec.source.id] = (sourcePullCounts[spec.source.id] ?: 0) + 1
-            }
+            val specs = planAndAdvanceWave(context)
             prefetchJob = prefetchScope.launch {
                 runCatching {
                     val raws = fetchWaveFast(specs)
@@ -635,20 +432,14 @@ class DiscoverRepository internal constructor(
             }
 
             for (item in accepted) {
-                val existingReserve = reservePool[item.bvid]
-                if (existingReserve == null ||
-                    (item.kind == DiscoverSourceKind.OFFICIAL &&
-                        existingReserve.kind != DiscoverSourceKind.OFFICIAL)
-                ) {
-                    reservePool[item.bvid] = item
+                fun MutableMap<String, PreparedCandidate>.keepPreferred() {
+                    val current = this[item.bvid]
+                    if (current == null || (item.kind == DiscoverSourceKind.OFFICIAL && current.kind != item.kind)) {
+                        this[item.bvid] = item
+                    }
                 }
-                val existingArchive = archivePool[item.bvid]
-                if (existingArchive == null ||
-                    (item.kind == DiscoverSourceKind.OFFICIAL &&
-                        existingArchive.kind != DiscoverSourceKind.OFFICIAL)
-                ) {
-                    archivePool[item.bvid] = item
-                }
+                reservePool.keepPreferred()
+                archivePool.keepPreferred()
             }
             while (reservePool.size > MAX_RESERVE_POOL) {
                 val oldestKey = reservePool.keys.firstOrNull() ?: break
@@ -738,22 +529,19 @@ class DiscoverRepository internal constructor(
 
         // 先做一轮严格近似标题去重（官方优先，其次按神经网络分）
         val dedupedPool = mutableListOf<ScoredCandidate>()
-        val localSigs = mutableListOf<DiscoverDeduplicator.TitleSignature>()
+        val signatures = (blockedSignatures + windowSigs).toMutableList()
         val preOrdered = scored.sortedWith(
             compareByDescending<ScoredCandidate> { it.prepared.kind == DiscoverSourceKind.OFFICIAL }
                 .thenByDescending { it.feedItem.score },
         )
         for (cand in preOrdered) {
             val sig = cand.prepared.signature
-            val dupHistorical = blockedSignatures.any { DiscoverDeduplicator.isNearDuplicate(sig, it) } ||
-                windowSigs.any { DiscoverDeduplicator.isNearDuplicate(sig, it) }
-            val dupLocal = localSigs.any { DiscoverDeduplicator.isNearDuplicate(sig, it) }
-            if (dupHistorical || dupLocal) {
+            if (signatures.any { DiscoverDeduplicator.isNearDuplicate(sig, it) }) {
                 dropCounts[DiscoverDropReason.DUPLICATE] = (dropCounts[DiscoverDropReason.DUPLICATE] ?: 0) + 1
                 continue
             }
             dedupedPool += cand
-            localSigs += sig
+            signatures += sig
         }
 
         val pool = dedupedPool.sortedByDescending { it.feedItem.score }.toMutableList()
@@ -765,22 +553,21 @@ class DiscoverRepository internal constructor(
             var bestIdx = -1
             var bestScore = Float.NEGATIVE_INFINITY
 
+            val recentCreators = windowItems.takeLast(CREATOR_MIN_GAP).map { it.candidate.creatorId }
+            val recent = windowItems.takeLast(3).asReversed()
+            val last = recent.firstOrNull()
+            val topicPenalty = diversityMultiplier(0.86f, 0.62f, recent.takeWhile { it.topic == last?.topic }.size)
+            val kindPenalty = diversityMultiplier(0.88f, 0.65f, recent.takeWhile { it.sourceKind == last?.sourceKind }.size)
+            val recentSignatures = windowSigs.takeLast(6)
+
             for (i in pool.indices) {
                 val cand = pool[i]
                 val item = cand.feedItem
                 val mid = item.candidate.creatorId
 
-                if (mid > 0L) {
-                    val creatorCount = creatorCounts[mid] ?: 0
-                    val maxPerBatch = if (relaxed) 3 else 2
-                    if (creatorCount >= maxPerBatch) continue
-                    val recentlyShown = windowItems.takeLast(CREATOR_MIN_GAP)
-                        .any { it.candidate.creatorId == mid }
-                    if (!relaxed && recentlyShown) continue
-                }
+                val authorCount = creatorCounts[mid] ?: 0
+                if (mid > 0 && (authorCount >= (if (relaxed) 3 else 2) || (!relaxed && mid in recentCreators))) continue
 
-                // 1. X-Algorithm AuthorDiversityScorer 指数衰减乘子
-                val authorCount = if (mid > 0L) creatorCounts[mid] ?: 0 else 0
                 val isWhitelistedCreator = mid in context.followedMids || mid in context.favoriteCreatorMids
                 val authorMultiplier = if (isWhitelistedCreator) {
                     diversityMultiplier(decayFactor = 0.68f, floor = 0.30f, occurrences = authorCount)
@@ -788,29 +575,9 @@ class DiscoverRepository internal constructor(
                     diversityMultiplier(decayFactor = 0.52f, floor = 0.15f, occurrences = authorCount)
                 }
 
-                // 2. 温和的连续同形态 / 同游戏衰减（仅防连续扎堆，不做任何全局占比配额）
-                val recentWindow = windowItems.takeLast(3)
-                var topicStreak = 0
-                var kindStreak = 0
-                for (w in recentWindow.asReversed()) {
-                    if (w.topic == item.topic) topicStreak++ else break
-                }
-                for (w in recentWindow.asReversed()) {
-                    if (w.sourceKind == item.sourceKind) kindStreak++ else break
-                }
-                val topicStreakMultiplier = diversityMultiplier(
-                    decayFactor = 0.86f,
-                    floor = 0.62f,
-                    occurrences = topicStreak,
-                )
-                val kindStreakMultiplier = diversityMultiplier(
-                    decayFactor = 0.88f,
-                    floor = 0.65f,
-                    occurrences = kindStreak,
-                )
-
-                // 3. 邻近标题语义相似轻度排斥（MMR）
-                val maxTitleSim = windowSigs.takeLast(6)
+                val topicStreakMultiplier = if (item.topic == last?.topic) topicPenalty else 1f
+                val kindStreakMultiplier = if (item.sourceKind == last?.sourceKind) kindPenalty else 1f
+                val maxTitleSim = recentSignatures
                     .maxOfOrNull { DiscoverDeduplicator.similarity(cand.prepared.signature, it) }
                     ?: 0f
 
@@ -915,16 +682,8 @@ class DiscoverRepository internal constructor(
         val archive: List<PreparedCandidate>,
         val shownAt: Map<String, Long>,
         val shownSignatures: List<DiscoverDeduplicator.TitleSignature>,
-        val previousBatchBvids: Set<String>,
-    )
-
-    private data class LoadMoreSnapshot(
-        val reserve: List<PreparedCandidate>,
-        val archive: List<PreparedCandidate>,
-        val displayedBvids: Set<String>,
+        val excluded: Set<String>,
         val tail: List<DiscoverFeedItem>,
-        val shownAt: Map<String, Long>,
-        val shownSignatures: List<DiscoverDeduplicator.TitleSignature>,
     )
 
     internal data class DiscoveryContext(

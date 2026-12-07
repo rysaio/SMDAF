@@ -33,7 +33,6 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.PlayerView
 import com.smdaf.app.core.playback.R
 import com.smdaf.app.data.bilibili.PlaybackSource
-import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
@@ -53,12 +52,10 @@ import com.smdaf.app.feature.video.player.stream.PREFERRED_AUDIO_MIME_TYPES
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import com.smdaf.app.feature.video.player.stream.VideoTrackCandidate
 import com.smdaf.app.feature.video.player.stream.audioMimeType
-import com.smdaf.app.feature.video.player.stream.filterPlayableVideoTracks
 import com.smdaf.app.feature.video.player.stream.preferredVideoMimeTypes
 import com.smdaf.app.feature.video.player.stream.rankVideoCandidates
 import com.smdaf.app.feature.video.player.stream.selectAutoVideoCandidate
 import com.smdaf.app.feature.video.player.stream.shortVideoCodecLabel
-import com.smdaf.app.feature.video.player.stream.toVideoCandidate
 import com.smdaf.app.feature.video.player.stream.videoMimeType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -466,9 +463,7 @@ internal class Media3PlaybackEngine(
     override fun selectQuality(label: String?) {
         preferredQuality = label
         if (isDirectDashMergeSource()) {
-            sourceFactory?.let { built ->
-                replaceCurrentSourceForCodecFallback(built, player.currentPosition.coerceAtLeast(0L))
-            }
+            sourceFactory?.let(::reloadCurrentSource)
             publishState()
             return
         }
@@ -485,9 +480,7 @@ internal class Media3PlaybackEngine(
         if (isDirectDashMergeSource()) {
             qualities = directDashQualityLabels()
             if (preferredQuality !in qualities) preferredQuality = null
-            sourceFactory?.let { built ->
-                replaceCurrentSourceForCodecFallback(built, player.currentPosition.coerceAtLeast(0L))
-            }
+            sourceFactory?.let(::reloadCurrentSource)
             publishState()
             return
         }
@@ -742,13 +735,13 @@ internal class Media3PlaybackEngine(
                     excludedDynamicRanges.add(failingDr) &&
                     dash.video.any { it.videoMimeType !in excludedVideoCodecs && it.dynamicRange !in excludedDynamicRanges }
                 ) {
-                    replaceCurrentSourceForCodecFallback(builtMedia, player.currentPosition.coerceAtLeast(0L))
+                    reloadCurrentSource(builtMedia)
                     return
                 }
                 if (excludedVideoCodecs.add(mime) &&
                     dash.video.any { it.videoMimeType !in excludedVideoCodecs }
                 ) {
-                    replaceCurrentSourceForCodecFallback(builtMedia, player.currentPosition.coerceAtLeast(0L))
+                    reloadCurrentSource(builtMedia)
                     return
                 }
             }
@@ -756,7 +749,7 @@ internal class Media3PlaybackEngine(
                 excludedAudioCodecs.add(mime) &&
                 dash.audio.any { it.audioMimeType !in excludedAudioCodecs }
             ) {
-                replaceCurrentSourceForCodecFallback(builtMedia, player.currentPosition.coerceAtLeast(0L))
+                reloadCurrentSource(builtMedia)
                 return
             }
         }
@@ -798,23 +791,9 @@ internal class Media3PlaybackEngine(
         return dash.video.isNotEmpty() && dash.video.all { it.index == null }
     }
 
-    private fun directDashQualityLabels(): List<String> {
-        val dash = source as? PlaybackSource.Dash ?: return emptyList()
-        val playable = filterPlayableVideoTracks(
-            tracks = dash.video,
-            capabilities = deviceCapabilities,
-            excludedVideoMimeTypes = excludedVideoCodecs,
-            excludedDynamicRanges = excludedDynamicRanges,
-            allowHdrToneMapping = false,
-        ).ifEmpty { dash.video }
-        return rankVideoCandidates(
-            items = playable,
-            capabilities = deviceCapabilities,
-            codecPreference = codecPreference,
-            allowHdrToneMapping = false,
-            selector = PlaybackTrack::toVideoCandidate,
-        ).map { it.qualityLabel }.distinct()
-    }
+    private fun directDashQualityLabels() = (source as? PlaybackSource.Dash)
+        ?.rankedVideoTracks(deviceCapabilities, codecPreference, excludedVideoCodecs, excludedDynamicRanges)
+        .orEmpty().map { it.qualityLabel }.distinct()
 
     private fun buildCurrentMediaSource(builtMedia: Media3SourceFactory): MediaSource =
         builtMedia.create(
@@ -838,7 +817,8 @@ internal class Media3PlaybackEngine(
         }
     }
 
-    private fun replaceCurrentSourceForCodecFallback(builtMedia: Media3SourceFactory, position: Long) {
+    private fun reloadCurrentSource(builtMedia: Media3SourceFactory) {
+        val position = player.currentPosition.coerceAtLeast(0L)
         val idx = player.currentMediaItemIndex
         isInternalPlaylistMutation = true
         try {

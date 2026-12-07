@@ -25,5 +25,6 @@ dependencies {
     implementation(libs.compose.runtime)
     implementation(libs.okhttp)
     implementation(libs.kotlinx.coroutines.android)
+    implementation(libs.kotlinx.serialization.protobuf)
     implementation(libs.kotlinx.serialization.json)
 }

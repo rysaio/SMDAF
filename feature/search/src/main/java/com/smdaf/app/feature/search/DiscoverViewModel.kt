@@ -6,6 +6,7 @@ import com.smdaf.app.domain.DiscoverFeedBatch
 import com.smdaf.app.domain.DiscoverFeedItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -55,6 +56,7 @@ class DiscoverViewModel(
             }
             try {
                 val batch = refreshAction(force)
+                ensureActive()
                 mutableState.update {
                     it.copy(
                         items = if (force) batch.items else merge(it.items, batch.items),
@@ -70,6 +72,7 @@ class DiscoverViewModel(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
+                ensureActive()
                 mutableState.update {
                     it.copy(
                         refreshing = false,
@@ -92,6 +95,7 @@ class DiscoverViewModel(
             mutableState.update { it.copy(loadingMore = true, loadMoreError = null) }
             try {
                 val batch = loadMoreAction()
+                ensureActive()
                 mutableState.update { stateNow ->
                     val merged = merge(stateNow.items, batch.items)
                     val appendedCount = merged.size - stateNow.items.size
@@ -110,6 +114,7 @@ class DiscoverViewModel(
             } catch (error: CancellationException) {
                 throw error
             } catch (error: Exception) {
+                ensureActive()
                 // 临时网络抖动不永久关闭触底续载，保留错误提示并支持继续下滑或轻点重试
                 mutableState.update {
                     it.copy(

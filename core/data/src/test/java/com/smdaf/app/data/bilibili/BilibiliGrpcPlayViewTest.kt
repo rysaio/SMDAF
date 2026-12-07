@@ -7,6 +7,7 @@ import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.ByteArrayOutputStream
+import java.util.Base64
 import java.util.zip.GZIPOutputStream
 
 class BilibiliGrpcPlayViewTest {
@@ -51,120 +52,13 @@ class BilibiliGrpcPlayViewTest {
         assertTrue(b64.isNotBlank())
         assertFalse("gRPC -bin header should not contain padding '='", b64.contains('='))
 
-        val reader = ProtoReader(metaBytes)
-        var accessKey = ""
-        var mobiApp = ""
-        var build = 0L
-        while (reader.hasNext()) {
-            val tag = reader.readTag()
-            val field = tag ushr 3
-            val wire = tag and 0x07
-            when (field) {
-                1 -> accessKey = reader.readString()
-                2 -> mobiApp = reader.readString()
-                4 -> build = reader.readVarint()
-                else -> reader.skipField(wire)
-            }
-        }
-        assertEquals("test_access_token_123", accessKey)
-        assertEquals("android", mobiApp)
-        assertTrue(build > 7_000_000L)
+        assertEquals("ChV0ZXN0X2FjY2Vzc190b2tlbl8xMjMSB2FuZHJvaWQaB2FuZHJvaWQgqLbYAyoGbWFzdGVyMgtYWVRFU1RCVVZJRDoHYW5kcm9pZA", b64)
     }
 
     @Test
     fun `decodePlayViewReplyToDash parses multi-codec video tracks and orders audio priority`() {
-        fun encodeStream(
-            qn: Int,
-            desc: String,
-            url: String,
-            backup: String,
-            bw: Int,
-            codecId: Int,
-            fps: String,
-            w: Int,
-            h: Int,
-        ): ByteArray {
-            val info = ProtoWriter().apply {
-                writeVarintField(1, qn.toLong())
-                writeStringField(3, desc)
-                writeStringField(12, desc)
-            }.toByteArray()
-            val dashVideo = ProtoWriter().apply {
-                writeStringField(1, url)
-                writeStringField(2, backup)
-                writeVarintField(3, bw.toLong())
-                writeVarintField(4, codecId.toLong())
-                writeStringField(9, fps)
-                writeVarintField(10, w.toLong())
-                writeVarintField(11, h.toLong())
-            }.toByteArray()
-            return ProtoWriter().apply {
-                writeBytesField(1, info)
-                writeBytesField(2, dashVideo)
-            }.toByteArray()
-        }
-
-        fun encodeDashItem(id: Int, url: String, bw: Int): ByteArray = ProtoWriter().apply {
-            writeVarintField(1, id.toLong())
-            writeStringField(2, url)
-            writeVarintField(4, bw.toLong())
-        }.toByteArray()
-
-        val videoInfo = ProtoWriter().apply {
-            writeVarintField(1, 116L)
-            writeVarintField(3, 245_000L)
-            writeBytesField(
-                5,
-                encodeStream(
-                    qn = 116,
-                    desc = "1080P60",
-                    url = "http://upos-sz-mirrorcos.bilivideo.com/v116.m4s",
-                    backup = "https://upos-sz-mirrorhw.bilivideo.com/v116_b.m4s",
-                    bw = 5_200_000,
-                    codecId = 12,
-                    fps = "60",
-                    w = 1920,
-                    h = 1080,
-                ),
-            )
-            writeBytesField(
-                5,
-                encodeStream(
-                    qn = 80,
-                    desc = "1080P",
-                    url = "https://upos-sz-mirrorcos.bilivideo.com/v80.m4s",
-                    backup = "",
-                    bw = 2_600_000,
-                    codecId = 12,
-                    fps = "30",
-                    w = 1920,
-                    h = 1080,
-                ),
-            )
-            // 普通 AAC 音轨
-            writeBytesField(6, encodeDashItem(30280, "https://upos.bilivideo.com/a192.m4s", 192_000))
-            // 杜比音轨
-            writeBytesField(
-                7,
-                ProtoWriter().apply {
-                    writeVarintField(1, 2L)
-                    writeBytesField(2, encodeDashItem(30250, "https://upos.bilivideo.com/dolby.m4s", 384_000))
-                }.toByteArray(),
-            )
-            // Hi-Res 无损音轨
-            writeBytesField(
-                9,
-                ProtoWriter().apply {
-                    writeBoolField(1, true)
-                    writeBytesField(2, encodeDashItem(30251, "https://upos.bilivideo.com/flac.m4s", 1_400_000))
-                }.toByteArray(),
-            )
-        }.toByteArray()
-
-        val reply = ProtoWriter().apply {
-            writeBytesField(1, videoInfo)
-        }.toByteArray()
-
+        val fixture = javaClass.getResource("/fixtures/bilibili/playview-multitrack.b64")!!.readText()
+        val reply = Base64.getMimeDecoder().decode(fixture)
         val dash = BilibiliGrpcPlayViewClient.decodePlayViewReplyToDash(reply)
         assertEquals(245_000L, dash.durationMs)
         assertEquals(2, dash.video.size)

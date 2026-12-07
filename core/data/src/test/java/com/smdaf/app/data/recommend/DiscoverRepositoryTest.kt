@@ -3,6 +3,10 @@ package com.smdaf.app.data.recommend
 import com.smdaf.app.domain.DiscoverTopic
 import com.smdaf.app.domain.RecommendationCandidate
 import com.smdaf.app.domain.VideoStat
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -50,6 +54,7 @@ class DiscoverRepositoryTest {
 
     private fun buildRichRepository(
         seen: FakeSeenTracker = FakeSeenTracker(),
+        beforeContext: suspend () -> Unit = {},
         nowSec: () -> Long = { baseTime },
         searchCalls: AtomicInteger = AtomicInteger(0),
         officialCalls: AtomicInteger = AtomicInteger(0),
@@ -116,7 +121,10 @@ class DiscoverRepositoryTest {
                     )
                 }
             },
-            contextLoader = { context },
+            contextLoader = {
+                beforeContext()
+                context
+            },
             seenStore = seen,
             nowSeconds = nowSec,
             sourceTimeoutMs = sourceTimeoutMs,
@@ -124,6 +132,32 @@ class DiscoverRepositoryTest {
             hardWaveDeadlineMs = softDeadlineMs + 800L,
             enableBackgroundPrefetch = false,
         )
+    }
+
+
+    @Test
+    fun `cancelled append cannot record exposures after a refresh`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val seen = FakeSeenTracker()
+        var hold = false
+        val repo = buildRichRepository(seen = seen, beforeContext = {
+            if (hold) {
+                hold = false
+                entered.complete(Unit)
+                withContext(NonCancellable) { resume.await() }
+            }
+        })
+        repo.refresh(true)
+        hold = true
+        val old = launch { repo.loadMore() }
+        entered.await()
+        old.cancel()
+        repo.refresh(true)
+        val afterRefresh = seen.recentEntries(baseTime, Long.MAX_VALUE)
+        resume.complete(Unit)
+        old.join()
+        assertEquals(afterRefresh, seen.recentEntries(baseTime, Long.MAX_VALUE))
     }
 
     @Test
