@@ -3,6 +3,7 @@
 package com.smdaf.app.data.bilibili
 
 import com.smdaf.app.core.security.BilibiliAppSessionStorage
+import com.smdaf.app.domain.BilibiliIdCodec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
@@ -117,35 +118,8 @@ class BilibiliGrpcPlayViewClient(
             "Referer" to "https://www.bilibili.com/",
         )
 
-        private const val BV_XOR_CODE = 23442827791579L
-        private const val BV_MASK_CODE = 2251799813685247L
-        private const val BV_BASE = 58L
-        private const val BV_ALPHABET = "FcwAPNKTMug3GV5Lj7EJnHpWsx4tb8haYeviqBz6rkCy12mUSDQX9RdoZf"
-        private val BV_INDEX = IntArray(128) { -1 }.apply {
-            BV_ALPHABET.forEachIndexed { idx, ch -> this[ch.code] = idx }
-        }
-
         /** B 站标准 BV1 -> AV (aid) 解码算法，避免额外发一次 view 请求。 */
-        internal fun bvidToAid(bvid: String): Long {
-            val clean = bvid.trim()
-            if (clean.length != 12 || !clean.startsWith("BV1")) return 0L
-            val chars = clean.toCharArray()
-            val t1 = chars[3]
-            chars[3] = chars[9]
-            chars[9] = t1
-            val t2 = chars[4]
-            chars[4] = chars[7]
-            chars[7] = t2
-
-            var acc = 0L
-            for (i in 3 until 12) {
-                val ch = chars[i].code
-                val digit = if (ch in BV_INDEX.indices) BV_INDEX[ch] else -1
-                if (digit < 0) return 0L
-                acc = acc * BV_BASE + digit
-            }
-            return (acc and BV_MASK_CODE) xor BV_XOR_CODE
-        }
+        internal fun bvidToAid(bvid: String): Long = BilibiliIdCodec.bvidToAid(bvid)
 
         internal fun encodeMetadataHeader(accessKey: String, buvid: String): ByteArray =
             ProtoBuf.encodeToByteArray(Metadata(accessKey, "android", "android", APP_BUILD, "master", buvid, "android"))

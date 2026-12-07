@@ -9,7 +9,8 @@ OWNERSHIP
 
 GOTCHAS
 - BilibiliMappers 主动剥离推广/广告/相关推荐字段，禁止回流。
-- DiscoverRepository 仅走官方号空间投稿与限定主题词搜索，不读首页推荐流；质量过滤规则与离线蒸馏模型同在 data/recommend/。
+- BilibiliSearchRepository 提供综合与用户搜索，优先 App gRPC，回退至 App REST、Web WBI。分页沿用服务端游标或页码，关注提示汇入 AuthorRepository。
+- DiscoverRepository 走官方号空间投稿与限定主题词搜索，搜索召回复用 BilibiliSearchRepository。质量过滤规则与离线蒸馏模型在 data/recommend/。
 - 本地存储经 LibraryLocalDataSource 接口解耦以支持纯 JVM 单测；脱敏 API fixture 在 core/data/src/test/resources/。
 
 VERIFY

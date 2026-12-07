@@ -86,22 +86,34 @@ class BilibiliApi(
         }
     }
 
-    suspend fun searchVideos(query: String, page: Int = 1): SearchData =
+    suspend fun searchVideos(
+        query: String,
+        page: Int = 1,
+        order: String = "totalrank",
+    ): SearchData =
         withContext(Dispatchers.IO) {
             val data = getSignedDataObject(
-                path = "x/web-interface/search/type",
-                query = mapOf(
-                    "search_type" to "video",
-                    "keyword" to query.trim(),
-                    "page" to page.toString(),
-                ),
+                path = "x/web-interface/wbi/search/type",
+                query = buildMap {
+                    put("search_type", "video")
+                    put("keyword", query.trim())
+                    put("page", page.coerceAtLeast(1).toString())
+                    if (order.isNotBlank() && order != "totalrank") {
+                        put("order", order)
+                    }
+                },
                 referer = "https://search.bilibili.com/",
             )
+            ensureNotSearchVoucherBlocked(data)
             mapSearch(data, page)
         }
 
-    suspend fun search(query: String, page: Int = 1): List<SearchVideo> =
-        searchVideos(query, page).result.map { dto ->
+    suspend fun search(
+        query: String,
+        page: Int = 1,
+        order: String = "totalrank",
+    ): List<SearchVideo> =
+        searchVideos(query, page, order).result.map { dto ->
             SearchVideo(
                 bvid = dto.bvid,
                 title = dto.title,
@@ -112,20 +124,31 @@ class BilibiliApi(
                 publishedAtEpochSeconds = dto.pubdate,
                 viewCount = dto.play,
                 creatorAvatar = dto.upic,
+                danmakuCount = dto.danmaku,
             )
         }
 
-    suspend fun searchCreators(query: String, page: Int = 1): List<SearchCreator> =
+    suspend fun searchCreators(
+        query: String,
+        page: Int = 1,
+        order: String = "0",
+        orderSort: Int = 0,
+    ): List<SearchCreator> =
         withContext(Dispatchers.IO) {
             val data = getSignedDataObject(
-                path = "x/web-interface/search/type",
-                query = mapOf(
-                    "search_type" to "bili_user",
-                    "keyword" to query.trim(),
-                    "page" to page.toString(),
-                ),
+                path = "x/web-interface/wbi/search/type",
+                query = buildMap {
+                    put("search_type", "bili_user")
+                    put("keyword", query.trim())
+                    put("page", page.coerceAtLeast(1).toString())
+                    if (order.isNotBlank() && order != "0") {
+                        put("order", order)
+                        put("order_sort", orderSort.toString())
+                    }
+                },
                 referer = "https://search.bilibili.com/",
             )
+            ensureNotSearchVoucherBlocked(data)
             mapSearchCreators(data)
         }
 
@@ -294,7 +317,7 @@ class BilibiliApi(
         recallSource: RecallSource = RecallSource.TAG_SEARCH,
     ): List<RecommendationCandidate> = withContext(Dispatchers.IO) {
         val data = getSignedDataObject(
-            path = "x/web-interface/search/type",
+            path = "x/web-interface/wbi/search/type",
             query = mapOf(
                 "search_type" to "video",
                 "keyword" to query.trim(),
@@ -303,6 +326,7 @@ class BilibiliApi(
             ),
             referer = "https://search.bilibili.com/",
         )
+        ensureNotSearchVoucherBlocked(data)
         mapSearchRecommendationCandidates(data, recallSource = recallSource)
     }
 
@@ -337,7 +361,8 @@ class BilibiliApi(
         val body = try {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw BilibiliApiException("哔哩哔哩接口返回 HTTP ${response.code}")
+                    val mappedCode = if (response.code == 412) -412 else response.code
+                    throw BilibiliApiException("哔哩哔哩接口返回 HTTP ${response.code}", mappedCode)
                 }
                 response.body?.string().orEmpty()
             }
@@ -550,8 +575,10 @@ class BilibiliApi(
             val root = execute(path, firstParams, referer = referer, requireSuccess = true)
             root["data"] as? JsonObject ?: throw BilibiliApiException("接口没有返回数据")
         } catch (error: BilibiliApiException) {
-            if (error.code != -352 && error.code != -403) throw error
+            if (error.code != -352 && error.code != -403 && error.code != -412) throw error
             wbiSigner.invalidateKeys()
+            buvidChecked = false
+            ensureBuvid3()
             val refreshedKeys = fetchWbiKeysQuietly() ?: throw error
             val retriedParams = wbiSigner.sign(query, refreshedKeys)
             val root = execute(path, retriedParams, referer = referer, requireSuccess = true)
@@ -597,11 +624,18 @@ class BilibiliApi(
         }.getOrNull()
     }
 
+    private fun ensureNotSearchVoucherBlocked(data: JsonObject) {
+        val voucher = data["v_voucher"]?.jsonPrimitive?.contentOrNull.orEmpty().trim()
+        val hasResult = (data["result"] as? JsonArray)?.isNotEmpty() == true
+        if (voucher.isNotEmpty() && !hasResult) {
+            throw BilibiliApiException("网页端搜索触发风控校验（v_voucher）", code = -412)
+        }
+    }
+
     private fun ensureBuvid3() {
-        if (buvidChecked || wbiSigner.buvid3.isNotBlank()) return
+        if (buvidChecked && wbiSigner.buvid3.isNotBlank()) return
         synchronized(buvidLock) {
-            if (buvidChecked || wbiSigner.buvid3.isNotBlank()) return
-            buvidChecked = true
+            if (buvidChecked && wbiSigner.buvid3.isNotBlank()) return
             val existing = runCatching {
                 client.cookieJar.loadForRequest(BILIBILI_API_BASE)
                     .firstOrNull { it.name == "buvid3" && it.value.isNotBlank() }
@@ -609,20 +643,38 @@ class BilibiliApi(
             }.getOrNull()
             if (!existing.isNullOrBlank()) {
                 wbiSigner.updateBuvid3(existing)
+                buvidChecked = true
                 return
             }
             runCatching {
                 val payload = execute("x/frontend/finger/spi")
-                val b3 = payload["data"]?.jsonObject?.get("b_3")?.jsonPrimitive?.contentOrNull.orEmpty()
+                val dataObj = payload["data"]?.jsonObject
+                val b3 = dataObj?.get("b_3")?.jsonPrimitive?.contentOrNull.orEmpty()
+                val b4 = dataObj?.get("b_4")?.jsonPrimitive?.contentOrNull.orEmpty()
                 if (b3.isNotBlank()) {
                     wbiSigner.updateBuvid3(b3)
-                    val cookie = Cookie.Builder()
-                        .name("buvid3")
-                        .value(b3)
-                        .domain("bilibili.com")
-                        .path("/")
-                        .build()
-                    client.cookieJar.saveFromResponse(BILIBILI_API_BASE, listOf(cookie))
+                    val cookies = buildList {
+                        add(
+                            Cookie.Builder()
+                                .name("buvid3")
+                                .value(b3)
+                                .domain("bilibili.com")
+                                .path("/")
+                                .build(),
+                        )
+                        if (b4.isNotBlank()) {
+                            add(
+                                Cookie.Builder()
+                                    .name("buvid4")
+                                    .value(b4)
+                                    .domain("bilibili.com")
+                                    .path("/")
+                                    .build(),
+                            )
+                        }
+                    }
+                    client.cookieJar.saveFromResponse(BILIBILI_API_BASE, cookies)
+                    buvidChecked = true
                 }
             }
         }
@@ -650,7 +702,8 @@ class BilibiliApi(
         val body = try {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    throw BilibiliApiException("哔哩哔哩接口返回 HTTP ${response.code}")
+                    val mappedCode = if (response.code == 412) -412 else response.code
+                    throw BilibiliApiException("哔哩哔哩接口返回 HTTP ${response.code}", mappedCode)
                 }
                 response.body?.string().orEmpty()
             }

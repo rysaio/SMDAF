@@ -9,8 +9,10 @@ import com.smdaf.app.data.ai.AiCommentSummarizer
 import com.smdaf.app.data.author.AuthorRepository
 import com.smdaf.app.data.bilibili.BilibiliApi
 import com.smdaf.app.data.bilibili.BilibiliAppAuth
+import com.smdaf.app.data.bilibili.BilibiliAppSearchClient
 import com.smdaf.app.data.bilibili.BilibiliCookieJar
 import com.smdaf.app.data.bilibili.BilibiliGrpcPlayViewClient
+import com.smdaf.app.data.bilibili.BilibiliSearchRepository
 import com.smdaf.app.data.bilibili.PlaybackResolver
 import com.smdaf.app.data.comments.CommentQualityFilter
 import com.smdaf.app.data.comments.DiscussionService
@@ -101,20 +103,27 @@ class AppContainer(context: Context) {
         .writeTimeout(30, TimeUnit.SECONDS)
         .callTimeout(45, TimeUnit.SECONDS)
         .build()
+    private fun readWebBuvid3(): String =
+        cookieManager.getCookie("https://www.bilibili.com")
+            .orEmpty()
+            .split(';')
+            .firstOrNull { it.trim().startsWith("buvid3=") }
+            ?.substringAfter("buvid3=")
+            ?.trim()
+            .orEmpty()
+
     val bilibiliApi = BilibiliApi(httpClient, json)
     val bilibiliAppAuth = BilibiliAppAuth(httpClient, json, appSessionStore)
+    val appSearch = BilibiliAppSearchClient(
+        client = httpClient,
+        json = json,
+        sessionStore = appSessionStore,
+        buvidProvider = ::readWebBuvid3,
+    )
     val grpcPlayView = BilibiliGrpcPlayViewClient(
         client = httpClient,
         sessionStore = appSessionStore,
-        buvidProvider = {
-            cookieManager.getCookie("https://www.bilibili.com")
-                .orEmpty()
-                .split(';')
-                .firstOrNull { it.trim().startsWith("buvid3=") }
-                ?.substringAfter("buvid3=")
-                ?.trim()
-                .orEmpty()
-        },
+        buvidProvider = ::readWebBuvid3,
     )
     val playbackRuntime = PlaybackRuntime(context)
     val playbackResolver = PlaybackResolver(
@@ -129,6 +138,11 @@ class AppContainer(context: Context) {
     )
     val creatorGroups: CreatorGroupStore = RoomCreatorGroupStore(database)
     val authors = AuthorRepository(bilibiliApi)
+    val searchRepository = BilibiliSearchRepository(
+        appSearch = appSearch,
+        webApi = bilibiliApi,
+        onCreatorFollowHint = authors::seedFollowHint,
+    )
     val playbackQueue = PlaybackQueueStore()
     private val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var latestSettings: SmdafSettings = SmdafSettings()
@@ -175,6 +189,7 @@ class AppContainer(context: Context) {
         following = following,
         prefs = recommendPrefs,
         seenStore = discoverSeen,
+        searchRepository = searchRepository,
     )
     val commentFilter = CommentQualityFilter()
     val summarizer = AiCommentSummarizer(settings, secrets, httpClient, json)

@@ -2,6 +2,7 @@ package com.smdaf.app.data.recommend
 
 import com.smdaf.app.data.author.AuthorRepository
 import com.smdaf.app.data.bilibili.BilibiliApi
+import com.smdaf.app.data.bilibili.BilibiliSearchRepository
 import com.smdaf.app.data.bilibili.parseDurationSeconds
 import com.smdaf.app.data.feed.FollowingRepository
 import com.smdaf.app.data.library.LibraryStore
@@ -61,6 +62,7 @@ class DiscoverRepository internal constructor(
         following: FollowingRepository,
         prefs: PreferenceProfileStore,
         seenStore: DiscoverSeenStore,
+        searchRepository: BilibiliSearchRepository? = null,
     ) : this(
         fetchOfficial = { mid, page, pageSize ->
             val result = authors.videosPage(mid = mid, page = page, pageSize = pageSize)
@@ -82,12 +84,21 @@ class DiscoverRepository internal constructor(
             }
         },
         fetchSearch = { query, order, page, recallSource ->
-            api.searchRecommendationCandidates(
-                query = query,
-                order = order,
-                page = page,
-                recallSource = recallSource,
-            )
+            if (searchRepository != null) {
+                searchRepository.searchRecommendationCandidates(
+                    query = query,
+                    order = order,
+                    page = page,
+                    recallSource = recallSource,
+                )
+            } else {
+                api.searchRecommendationCandidates(
+                    query = query,
+                    order = order,
+                    page = page,
+                    recallSource = recallSource,
+                )
+            }
         },
         contextLoader = { nowSec -> loadUserContext(library, following, prefs, nowSec) },
         seenStore = seenStore,

@@ -1,16 +1,19 @@
 package com.smdaf.app.feature.search
 
-import androidx.arch.core.executor.testing.InstantTaskExecutorRule
-import androidx.lifecycle.Observer
 import androidx.lifecycle.SavedStateHandle
+import com.smdaf.app.data.bilibili.LoginRequiredException
 import com.smdaf.app.data.recommend.RecommendationEngine
 import com.smdaf.app.domain.LibraryVideo
 import com.smdaf.app.domain.RecallSource
 import com.smdaf.app.domain.RecommendationBucket
 import com.smdaf.app.domain.RecommendationCandidate
 import com.smdaf.app.domain.RecommendationDropReason
+import com.smdaf.app.domain.SearchAllPage
 import com.smdaf.app.domain.SearchCreator
+import com.smdaf.app.domain.SearchUserSort
+import com.smdaf.app.domain.SearchUsersPage
 import com.smdaf.app.domain.SearchVideo
+import com.smdaf.app.domain.SearchVideoSort
 import com.smdaf.app.domain.TopicBoostRule
 import com.smdaf.app.domain.UserPreferenceConfig
 import com.smdaf.app.domain.VideoDetail
@@ -21,13 +24,14 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.emptyFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -38,176 +42,19 @@ class SearchViewModelTest {
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
 
-    @get:Rule
-    val instantTaskExecutorRule = InstantTaskExecutorRule()
-
     @Test
-    fun `direct input recognizes BV numbers and video links only`() {
-        val bvid = "BV1GJ411x7h7"
+    fun `recognizes BV and AV numbers and video links`() {
+        val bvid = "BV17x411w7KC"
         assertEquals(bvid, videoBvid("  $bvid  "))
         assertEquals(bvid, videoBvid("https://www.bilibili.com/video/$bvid/?from=search"))
+        assertEquals(bvid, videoBvid("av170001"))
+        assertEquals(bvid, videoBvid("AV170001"))
+        assertEquals(bvid, videoBvid("bilibili.com/video/av170001"))
+        assertEquals(bvid, videoBvid("https://www.bilibili.com/video/AV170001?from=search"))
         assertNull(videoBvid("Kotlin $bvid"))
-        assertNull(videoBvid("https://other.invalid/video/$bvid"))
-    }
-
-    @Test
-    fun `typing does not request search`() = runTest {
-        var calls = 0
-        val viewModel = createViewModel {
-            calls += 1
-            emptyList()
-        }
-
-        viewModel.onQueryChange("Compose")
-        advanceUntilIdle()
-
-        assertEquals(0, calls)
-        assertFalse(viewModel.state.value.hasSearched)
-    }
-
-    @Test
-    fun `blank query remains unsubmitted`() = runTest {
-        var calls = 0
-        val viewModel = createViewModel {
-            calls += 1
-            emptyList()
-        }
-
-        viewModel.onQueryChange("   ")
-        viewModel.search()
-        advanceUntilIdle()
-
-        assertEquals(0, calls)
-        assertEquals("请输入搜索关键词", viewModel.state.value.error)
-        assertFalse(viewModel.state.value.hasSearched)
-    }
-
-    @Test
-    fun `submits trimmed query and exposes loading`() = runTest {
-        val request = CompletableDeferred<List<SearchVideo>>()
-        var receivedQuery = ""
-        val viewModel = createViewModel { query ->
-            receivedQuery = query
-            request.await()
-        }
-
-        viewModel.onQueryChange("  Compose  ")
-        viewModel.search()
-        runCurrent()
-
-        assertEquals("Compose", receivedQuery)
-        assertTrue(viewModel.state.value.loading)
-        assertTrue(viewModel.state.value.hasSearched)
-
-        request.complete(listOf(video("result")))
-        advanceUntilIdle()
-
-        assertEquals("result", viewModel.state.value.results.single().bvid)
-        assertFalse(viewModel.state.value.loading)
-        assertNull(viewModel.state.value.error)
-    }
-
-    @Test
-    fun `new search replaces result from older request`() = runTest {
-        val oldStarted = CompletableDeferred<Unit>()
-        val oldResult = CompletableDeferred<List<SearchVideo>>()
-        val viewModel = createViewModel { query ->
-            when (query) {
-                "old" -> {
-                    oldStarted.complete(Unit)
-                    withContext(NonCancellable) { oldResult.await() }
-                }
-                else -> listOf(video("new"))
-            }
-        }
-
-        viewModel.onQueryChange("old")
-        viewModel.search()
-        runCurrent()
-        oldStarted.await()
-
-        viewModel.onQueryChange("new")
-        viewModel.search()
-        runCurrent()
-        oldResult.complete(listOf(video("old")))
-        advanceUntilIdle()
-
-        assertEquals("new", viewModel.state.value.submittedQuery)
-        assertEquals("new", viewModel.state.value.results.single().bvid)
-        assertFalse(viewModel.state.value.loading)
-        assertNull(viewModel.state.value.error)
-    }
-
-    @Test
-    fun `cancelling a running search does not write an error`() = runTest {
-        val request = CompletableDeferred<List<SearchVideo>>()
-        val viewModel = createViewModel { request.await() }
-
-        viewModel.onQueryChange("first")
-        viewModel.search()
-        runCurrent()
-        viewModel.onQueryChange("second")
-        viewModel.search()
-        runCurrent()
-
-        assertEquals("second", viewModel.state.value.submittedQuery)
-        assertTrue(viewModel.state.value.loading)
-        assertNull(viewModel.state.value.error)
-    }
-
-    @Test
-    fun `empty result remains a completed search`() = runTest {
-        val viewModel = createViewModel { emptyList() }
-
-        viewModel.onQueryChange("没有结果")
-        viewModel.search()
-        advanceUntilIdle()
-
-        assertEquals("没有结果", viewModel.state.value.submittedQuery)
-        assertTrue(viewModel.state.value.hasSearched)
-        assertTrue(viewModel.state.value.results.isEmpty())
-        assertFalse(viewModel.state.value.loading)
-        assertNull(viewModel.state.value.error)
-    }
-
-    @Test
-    fun `failed search keeps query and exposes error`() = runTest {
-        val viewModel = createViewModel {
-            error("搜索服务暂不可用")
-        }
-
-        viewModel.onQueryChange("Compose")
-        viewModel.search()
-        advanceUntilIdle()
-
-        assertEquals("Compose", viewModel.state.value.submittedQuery)
-        assertTrue(viewModel.state.value.hasSearched)
-        assertTrue(viewModel.state.value.results.isEmpty())
-        assertFalse(viewModel.state.value.loading)
-        assertEquals("搜索服务暂不可用", viewModel.state.value.error)
-    }
-
-    @Test
-    fun `failed search can be submitted again`() = runTest {
-        var calls = 0
-        val viewModel = createViewModel {
-            calls += 1
-            if (calls == 1) throw IOException("搜索服务暂不可用")
-            listOf(video("retry-result"))
-        }
-
-        viewModel.onQueryChange("Compose")
-        viewModel.search()
-        advanceUntilIdle()
-        assertEquals("搜索服务暂不可用", viewModel.state.value.error)
-
-        viewModel.search()
-        advanceUntilIdle()
-
-        assertEquals(2, calls)
-        assertEquals("retry-result", viewModel.state.value.results.single().bvid)
-        assertNull(viewModel.state.value.error)
-        assertFalse(viewModel.state.value.loading)
+        assertNull(videoBvid("Kotlin av170001"))
+        assertNull(videoBvid("https://other.invalid/video/av170001"))
+        assertNull(videoBvid("av2251799813685248"))
     }
 
     @Test
@@ -220,99 +67,288 @@ class SearchViewModelTest {
     }
 
     @Test
-    fun `unified search loads creators and videos in parallel and tolerates creator error`() = runTest {
-        var creatorCalls = 0
-        val viewModel = createViewModel(
-            searchVideos = { listOf(video("BV1VID")) },
-            searchCreators = { query ->
-                creatorCalls += 1
-                if (query == "failCreator") throw IOException("UP主接口波动")
-                listOf(
-                    SearchCreator(
-                        mid = 10001L,
-                        name = "$query UP",
-                        avatarUrl = "",
-                        sign = "",
-                        followerCount = 500L,
-                        videoCount = 10,
-                    ),
-                )
-            },
-        )
+    fun `shows skeleton until empty first page completes`() = runTest {
+        val response = CompletableDeferred<SearchAllPage>()
+        val model = resultsModel(searchAll = { _, _, _, _ -> response.await() })
+        assertFalse(model.state.value.allTab.page.hasLoaded)
+        assertTrue(model.state.value.allTab.page.showSkeleton("", "Kotlin"))
 
-        viewModel.onQueryChange("影视")
-        viewModel.search()
+        model.showResults("  Kotlin  ")
+        runCurrent()
+        assertTrue(model.state.value.allTab.page.showSkeleton("Kotlin", "Kotlin"))
+        assertEquals("Kotlin", model.state.value.query)
+
+        response.complete(SearchAllPage(emptyList()))
         advanceUntilIdle()
-        assertEquals(1, creatorCalls)
-        assertEquals(10001L, viewModel.state.value.creatorResults.single().mid)
-        assertEquals("BV1VID", viewModel.state.value.results.single().bvid)
-
-        viewModel.onQueryChange("failCreator")
-        viewModel.search()
-        advanceUntilIdle()
-        assertTrue(viewModel.state.value.creatorResults.isEmpty())
-        assertEquals("BV1VID", viewModel.state.value.results.single().bvid)
-        assertNull(viewModel.state.value.error)
-
-        val beforeTrigger = viewModel.state.value.focusTrigger
-        viewModel.requestInputFocus()
-        assertEquals(beforeTrigger + 1, viewModel.state.value.focusTrigger)
+        val page = model.state.value.allTab.page
+        assertTrue(page.hasLoaded)
+        assertFalse(page.showSkeleton("Kotlin", "Kotlin"))
+        assertTrue(page.showSkeleton("Kotlin", "Compose"))
+        assertTrue(model.state.value.allTab.videos.isEmpty())
+        assertNull(page.error)
     }
 
     @Test
-    fun `records searches supports history search removal and clearing`() = runTest {
-        val history = MutableStateFlow(listOf("旧词"))
-        val searched = mutableListOf<String>()
-        val viewModel = SearchViewModel(
-            searchVideos = { query ->
-                searched += query
-                listOf(video("BV1"))
+    fun `loads users only on first selection and keeps each tab cached`() = runTest {
+        val calls = mutableListOf<String>()
+        val model = resultsModel(
+            searchAll = { query, _, _, _ ->
+                calls += "all:$query"
+                SearchAllPage(listOf(video("video")), inlineCreators = listOf(creator(1)))
             },
-            searchCreators = { emptyList() },
+            searchUsers = { query, _, _, _ ->
+                calls += "users:$query"
+                SearchUsersPage(listOf(creator(2)))
+            },
+        )
+
+        model.showResults("Kotlin")
+        advanceUntilIdle()
+        assertEquals(listOf("all:Kotlin"), calls)
+        assertEquals(listOf(1L), model.state.value.allTab.inlineCreators.map(SearchCreator::mid))
+        model.selectTab(SearchResultTab.USERS)
+        model.selectTab(SearchResultTab.USERS)
+        advanceUntilIdle()
+        model.selectTab(SearchResultTab.ALL)
+        model.selectTab(SearchResultTab.USERS)
+        advanceUntilIdle()
+        assertEquals(listOf("all:Kotlin", "users:Kotlin"), calls)
+        assertEquals(listOf(2L), model.state.value.usersTab.creators.map(SearchCreator::mid))
+
+        model.showResults("Compose")
+        advanceUntilIdle()
+        assertEquals("users:Compose", calls.last())
+        assertFalse(model.state.value.allTab.page.hasLoaded)
+        assertTrue(model.state.value.allTab.videos.isEmpty())
+    }
+
+    @Test
+    fun `error retry uses submitted word even after draft has changed`() = runTest {
+        val queries = mutableListOf<String>()
+        val model = resultsModel(searchAll = { query, _, _, _ ->
+            queries += query
+            if (queries.size == 1) throw IOException("暂时不可用")
+            SearchAllPage(listOf(video("recovered")))
+        })
+        model.showResults("Compose")
+        advanceUntilIdle()
+        assertEquals("暂时不可用", model.state.value.allTab.page.error)
+        assertFalse(model.state.value.allTab.page.showSkeleton("Compose", "Compose"))
+
+        model.onQueryChange("Kot")
+        model.retry(SearchResultTab.ALL, "Compose")
+        advanceUntilIdle()
+        assertEquals(listOf("Compose", "Compose"), queries)
+        assertEquals("Kot", model.state.value.query)
+        assertEquals("recovered", model.state.value.allTab.videos.single().bvid)
+    }
+
+    @Test
+    fun `failed video append preserves visible results and retries the same cursor`() = runTest {
+        val pages = mutableListOf<Pair<Int, String>>()
+        val model = resultsModel(searchAll = { _, page, cursor, _ ->
+            pages += page to cursor
+            when (pages.size) {
+                1 -> SearchAllPage(listOf(video("first"), video("first")), nextCursor = "all:2", hasMore = true)
+                2 -> throw IOException("超时")
+                else -> SearchAllPage(listOf(video("first"), video("second"), video("second")))
+            }
+        })
+        model.showResults("Compose")
+        advanceUntilIdle()
+        model.loadMoreAll()
+        advanceUntilIdle()
+        assertEquals(listOf("first"), model.state.value.allTab.videos.map(SearchVideo::bvid))
+        assertNotNull(model.state.value.allTab.page.appendError)
+        assertNull(model.state.value.allTab.page.error)
+
+        model.loadMoreAll()
+        advanceUntilIdle()
+        assertEquals(listOf(1 to "", 2 to "all:2", 2 to "all:2"), pages)
+        assertEquals(listOf("first", "second"), model.state.value.allTab.videos.map(SearchVideo::bvid))
+        assertNull(model.state.value.allTab.page.appendError)
+    }
+
+    @Test
+    fun `failed user append preserves creators and retry deduplicates by mid`() = runTest {
+        val requests = mutableListOf<Pair<Int, String>>()
+        val model = resultsModel(searchUsers = { _, page, cursor, _ ->
+            requests += page to cursor
+            when (requests.size) {
+                1 -> SearchUsersPage(listOf(creator(1)), nextCursor = "users:2", hasMore = true)
+                2 -> throw IOException("超时")
+                else -> SearchUsersPage(listOf(creator(1), creator(2), creator(2)))
+            }
+        })
+        model.selectTab(SearchResultTab.USERS)
+        model.showResults("Compose")
+        advanceUntilIdle()
+        model.loadMoreUsers()
+        advanceUntilIdle()
+        assertEquals(listOf(1L), model.state.value.usersTab.creators.map(SearchCreator::mid))
+        assertNotNull(model.state.value.usersTab.page.appendError)
+
+        model.loadMoreUsers()
+        advanceUntilIdle()
+        assertEquals(listOf(1 to "", 2 to "users:2", 2 to "users:2"), requests)
+        assertEquals(listOf(1L, 2L), model.state.value.usersTab.creators.map(SearchCreator::mid))
+        assertNull(model.state.value.usersTab.page.appendError)
+    }
+
+    @Test
+    fun `refresh replaces the first page and ignores a superseded append`() = runTest {
+        val append = CompletableDeferred<SearchUsersPage>()
+        val refreshed = CompletableDeferred<SearchUsersPage>()
+        val requests = mutableListOf<Pair<Int, String>>()
+        val model = resultsModel(searchUsers = { _, page, cursor, _ ->
+            requests += page to cursor
+            when (requests.size) {
+                1 -> SearchUsersPage(listOf(creator(1)), nextCursor = "old", hasMore = true)
+                2 -> withContext(NonCancellable) { append.await() }
+                else -> refreshed.await()
+            }
+        })
+        model.selectTab(SearchResultTab.USERS)
+        model.showResults("Compose")
+        advanceUntilIdle()
+        model.loadMoreUsers()
+        runCurrent()
+        model.refresh(SearchResultTab.USERS)
+        runCurrent()
+        assertTrue(model.state.value.usersTab.page.refreshing)
+        assertEquals(listOf(1L), model.state.value.usersTab.creators.map(SearchCreator::mid))
+
+        refreshed.complete(SearchUsersPage(listOf(creator(3)), nextCursor = "new", hasMore = true))
+        append.complete(SearchUsersPage(listOf(creator(2))))
+        advanceUntilIdle()
+        assertEquals(listOf(1 to "", 2 to "old", 1 to ""), requests)
+        assertEquals(listOf(3L), model.state.value.usersTab.creators.map(SearchCreator::mid))
+        assertEquals("new", model.state.value.usersTab.page.nextCursor)
+        assertFalse(model.state.value.usersTab.page.refreshing)
+    }
+
+    @Test
+    fun `late results cannot overwrite a new keyword`() = runTest {
+        val old = CompletableDeferred<SearchAllPage>()
+        val model = resultsModel(searchAll = { query, _, _, _ ->
+            if (query == "old") withContext(NonCancellable) { old.await() }
+            else SearchAllPage(listOf(video(query)))
+        })
+        model.showResults("old")
+        runCurrent()
+        model.showResults("new")
+        runCurrent()
+        old.complete(SearchAllPage(listOf(video("old"))))
+        advanceUntilIdle()
+        assertEquals("new", model.state.value.submittedQuery)
+        assertEquals("new", model.state.value.allTab.videos.single().bvid)
+        assertNull(model.state.value.allTab.page.error)
+    }
+
+    @Test
+    fun `late results cannot overwrite a new sort or change other tab`() = runTest {
+        val previousSort = CompletableDeferred<SearchAllPage>()
+        val model = resultsModel(
+            searchAll = { _, _, _, sort ->
+                when (sort) {
+                    SearchVideoSort.PUBDATE -> withContext(NonCancellable) { previousSort.await() }
+                    else -> SearchAllPage(listOf(video(sort.name)), inlineCreators = listOf(creator(1)))
+                }
+            },
+            searchUsers = { _, _, _, _ -> SearchUsersPage(listOf(creator(2))) },
+        )
+        model.showResults("Compose")
+        advanceUntilIdle()
+        model.selectTab(SearchResultTab.USERS)
+        advanceUntilIdle()
+        val users = model.state.value.usersTab
+        model.selectTab(SearchResultTab.ALL)
+
+        model.selectVideoSort(SearchVideoSort.PUBDATE)
+        runCurrent()
+        model.selectVideoSort(SearchVideoSort.VIEW)
+        runCurrent()
+        previousSort.complete(SearchAllPage(listOf(video("old"))))
+        advanceUntilIdle()
+        assertEquals(SearchVideoSort.VIEW, model.state.value.allTab.sort)
+        assertEquals("VIEW", model.state.value.allTab.videos.single().bvid)
+        assertTrue(model.state.value.allTab.inlineCreators.isEmpty())
+        assertEquals(users, model.state.value.usersTab)
+    }
+
+    @Test
+    fun `restoring a blank draft uses the route word without recording it again`() = runTest {
+        val recorded = mutableListOf<String>()
+        val model = resultsModel(
+            savedState = SavedStateHandle(mapOf("submittedSearchQuery" to "Compose", "searchDraft" to "")),
+            recordSearchQuery = { recorded += it },
+        )
+        model.showResults(" Compose ")
+        advanceUntilIdle()
+        assertEquals("Compose", model.state.value.query)
+        assertTrue(recorded.isEmpty())
+        model.onQueryChange("unsent")
+        model.showResults("Kotlin")
+        advanceUntilIdle()
+        assertEquals("Kotlin", model.state.value.query)
+        assertEquals(listOf("Kotlin"), recorded)
+    }
+
+    @Test
+    fun `follow exposes login requirement and uses shared follow state for toggles`() = runTest {
+        val following = MutableStateFlow(mapOf(1L to true))
+        val finish = CompletableDeferred<Unit>()
+        val requested = mutableListOf<Boolean>()
+        val model = resultsModel(
+            followStates = following,
+            setFollowing = { _, follow ->
+                requested += follow
+                finish.await()
+                throw LoginRequiredException()
+            },
+        )
+        model.toggleFollowing(1)
+        model.toggleFollowing(1)
+        runCurrent()
+        assertEquals(listOf(false), requested)
+        assertEquals(setOf(1L), model.state.value.followLoadingMids)
+        finish.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(model.state.value.followRequiresLogin)
+        assertTrue(model.state.value.followLoadingMids.isEmpty())
+        model.dismissFollowMessage()
+        assertFalse(model.state.value.followRequiresLogin)
+    }
+
+    @Test
+    fun `input history records direct visits and supports removal and clearing`() = runTest {
+        val history = MutableStateFlow(listOf("旧词"))
+        val model = SearchInputViewModel(
             searchHistoryFlow = history,
-            recordSearchQuery = { q -> history.value = listOf(q) + history.value.filterNot { it == q } },
-            removeSearchQuery = { q -> history.value = history.value.filterNot { it == q } },
+            recordSearchQuery = { history.value = listOf(it) + history.value },
+            removeSearchQuery = { history.value = history.value - it },
             clearSearchQueries = { history.value = emptyList() },
             savedState = SavedStateHandle(),
         )
-        val observer = Observer<List<String>> {}
-        viewModel.searchHistory.observeForever(observer)
-        try {
-            advanceUntilIdle()
-            assertEquals(listOf("旧词"), viewModel.searchHistory.value)
-
-            viewModel.searchFromHistory("Compose")
-            advanceUntilIdle()
-            assertEquals("Compose", viewModel.state.value.query)
-            assertEquals(listOf("Compose"), searched)
-            assertEquals(listOf("Compose", "旧词"), viewModel.searchHistory.value)
-
-            viewModel.clearQuery()
-            assertEquals("", viewModel.state.value.query)
-            assertFalse(viewModel.state.value.hasSearched)
-            assertEquals(listOf("Compose", "旧词"), viewModel.searchHistory.value)
-
-            viewModel.removeSearchHistory("旧词")
-            advanceUntilIdle()
-            assertEquals(listOf("Compose"), viewModel.searchHistory.value)
-
-            viewModel.clearSearchHistory()
-            advanceUntilIdle()
-            assertEquals(emptyList<String>(), viewModel.searchHistory.value)
-        } finally {
-            viewModel.searchHistory.removeObserver(observer)
-        }
+        assertEquals(listOf("旧词"), model.searchHistory.first { it.isNotEmpty() })
+        model.onQueryChange("草稿")
+        assertEquals("草稿", model.query.value)
+        model.recordDirectSearch("  av170001  ")
+        advanceUntilIdle()
+        assertEquals(listOf("av170001", "旧词"), model.searchHistory.value)
+        model.removeSearchHistory("旧词")
+        advanceUntilIdle()
+        assertEquals(listOf("av170001"), model.searchHistory.value)
+        model.clearSearchHistory()
+        advanceUntilIdle()
+        assertTrue(model.searchHistory.value.isEmpty())
     }
 
     @Test
     fun `visibleHistory caps default preview count and expands on demand`() {
         val terms = (1..10).map { "关键词$it" }
-        val collapsed = SearchViewModel.visibleHistory(terms, expanded = false)
-        assertEquals(SearchViewModel.DEFAULT_VISIBLE_HISTORY_COUNT, collapsed.size)
-        assertEquals(terms.take(SearchViewModel.DEFAULT_VISIBLE_HISTORY_COUNT), collapsed)
-
-        val expanded = SearchViewModel.visibleHistory(terms, expanded = true)
-        assertEquals(terms, expanded)
+        assertEquals(terms.take(6), SearchInputViewModel.visibleHistory(terms, expanded = false))
+        assertEquals(terms, SearchInputViewModel.visibleHistory(terms, expanded = true))
     }
 
     @Test
@@ -398,17 +434,33 @@ class SearchViewModelTest {
         assertEquals(listOf("BV1GJ411x7h7", "BV1AB411c7mD"), extracted)
     }
 
-    private fun createViewModel(
-        searchCreators: suspend (String) -> List<SearchCreator> = { emptyList() },
-        searchVideos: suspend (String) -> List<SearchVideo>,
-    ) = SearchViewModel(
-        searchVideos = searchVideos,
-        searchCreators = searchCreators,
-        searchHistoryFlow = emptyFlow(),
-        recordSearchQuery = {},
-        removeSearchQuery = {},
-        clearSearchQueries = {},
-        savedState = SavedStateHandle(),
+    private fun resultsModel(
+        searchAll: suspend (String, Int, String, SearchVideoSort) -> SearchAllPage = { _, _, _, _ ->
+            SearchAllPage(emptyList())
+        },
+        searchUsers: suspend (String, Int, String, SearchUserSort) -> SearchUsersPage = { _, _, _, _ ->
+            SearchUsersPage(emptyList())
+        },
+        savedState: SavedStateHandle = SavedStateHandle(),
+        recordSearchQuery: suspend (String) -> Unit = {},
+        followStates: MutableStateFlow<Map<Long, Boolean>> = MutableStateFlow(emptyMap()),
+        setFollowing: (suspend (Long, Boolean) -> Boolean)? = null,
+    ) = SearchResultsViewModel(
+        searchAll = searchAll,
+        searchUsers = searchUsers,
+        recordSearchQuery = recordSearchQuery,
+        savedState = savedState,
+        followStates = followStates,
+        setCreatorFollowing = setFollowing,
+    )
+
+    private fun creator(mid: Long) = SearchCreator(
+        mid = mid,
+        name = "UP 主 $mid",
+        avatarUrl = "",
+        sign = "",
+        followerCount = 0,
+        videoCount = 0,
     )
 
     private fun video(bvid: String) = SearchVideo(

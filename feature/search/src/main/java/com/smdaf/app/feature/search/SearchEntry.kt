@@ -7,7 +7,7 @@ import com.smdaf.app.domain.PlaybackPlaylist
 /** 主动搜索页功能模块统一入口。 */
 @Composable
 fun SearchEntry(
-    viewModel: SearchViewModel,
+    viewModel: SearchInputViewModel,
     contentPadding: PaddingValues,
     onOpenSearchResults: (String) -> Unit = {},
     onOpenVideo: (String, String) -> Unit,
@@ -27,11 +27,12 @@ fun SearchEntry(
 /** 独立搜索结果页功能模块统一入口。 */
 @Composable
 fun SearchResultsEntry(
-    viewModel: SearchViewModel,
+    viewModel: SearchResultsViewModel,
     query: String,
     onBack: () -> Unit,
     onUpdateQueryRoute: (String) -> Unit,
     onOpenVideo: (String, String) -> Unit,
+    onLogin: () -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
 ) {
     SearchResultsScreen(
@@ -41,6 +42,7 @@ fun SearchResultsEntry(
         onUpdateQueryRoute = onUpdateQueryRoute,
         onOpenVideo = onOpenVideo,
         onOpenAuthor = onOpenAuthor,
+        onLogin = onLogin,
     )
 }
 

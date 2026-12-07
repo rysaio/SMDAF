@@ -75,6 +75,13 @@ class AuthorRepository(
         return followed
     }
 
+    fun seedFollowHint(mid: Long, followed: Boolean) {
+        if (mid <= 0L) return
+        mutableFollowStates.update { current ->
+            if (mid in current) current else current + (mid to followed)
+        }
+    }
+
     suspend fun setFollowing(mid: Long, follow: Boolean): Boolean {
         api.modifyRelation(mid = mid, follow = follow)
         mutableFollowStates.update { it + (mid to follow) }

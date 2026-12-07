@@ -74,6 +74,11 @@ data class SearchCreator(
     val followerCount: Long,
     val videoCount: Int,
     val officialVerify: String = "",
+    val officialType: Int = -1,
+    val level: Int = 0,
+    val isVip: Boolean = false,
+    val isFollowed: Boolean = false,
+    val roomId: Long = 0L,
 )
 
 /** 已关注的 UP 主基础信息（用于补全近期未更新的长尾作者）。 */

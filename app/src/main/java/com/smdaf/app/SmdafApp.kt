@@ -564,11 +564,12 @@ fun SmdafApp(container: AppContainer) {
                         onLogin = navigator::openLogin,
                     )
                     is AppRoute.SearchResults -> SearchResultsEntry(
-                        viewModel = viewModel { pages.search(createSavedStateHandle()) },
+                        viewModel = viewModel { pages.searchResults(createSavedStateHandle()) },
                         query = route.query,
                         onBack = { navigator.back() },
                         onUpdateQueryRoute = navigator::openSearchResults,
                         onOpenVideo = openVideoTracked,
+                        onLogin = navigator::openLogin,
                         onOpenAuthor = { mid, name, avatar ->
                             navigator.openAuthor(mid, name, avatar)
                         },
@@ -725,7 +726,7 @@ private fun RootContent(
             ) {
                 SearchEntry(
                     onBack = { navigator.back() },
-                    viewModel = viewModel { pages.search(createSavedStateHandle()) },
+                    viewModel = viewModel { pages.searchInput(createSavedStateHandle()) },
                     contentPadding = PaddingValues(bottom = navBottomInset),
                     onOpenSearchResults = navigator::openSearchResults,
                     onOpenVideo = onOpenVideo,

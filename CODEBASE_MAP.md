@@ -6,16 +6,16 @@ USAGE
 - 验证：`.\scripts\test\scope.ps1 <scope>|-Changed [-Compile] [-Lint] [-Apk] [-Raw]`（日志落盘 `.tmp/test-logs/`，终端仅输出 `test-logger`/`rg`/Lint 摘要） | 全量：`.\scripts\test\check.ps1`
 
 ENTRIES (dir | scope | summary)
-app/ | boundary | 进程入口、DI 装配、导航壳、Manifest/ProGuard
-core/model/ | ui | 纯 Kotlin 领域模型、协程 testFixtures
-core/navigation/ | ui | 路由定义与返回栈
-core/data/ | bilibili,home,library,discussion,settings | 协议、仓库、Room、DataStore、Keystore [map]
+app/ | boundary | 进程入口、仓库与页面装配、路由渲染、Manifest/ProGuard
+core/model/ | ui | Kotlin 领域模型、搜索分页与排序契约、协程 testFixtures
+core/navigation/ | ui | 路由定义、返回栈、搜索路由替换与播放转场状态
+core/data/ | bilibili,home,library,discussion,settings | 移动端与 Web 协议、业务仓库、Room、DataStore、Keystore [map]
 core/playback/ | video | 硬解选流、双内核播放、播控 UI、媒体服务 [map]
-core/ui/ | ui | 共享 Compose 组件、设计令牌与主题
+core/ui/ | ui | Compose 导航容器、标签与列表、卡片与封面转场、主题
 feature/ | - | 业务页面层（非直观落点与生命周期见 map） [map]
 feature/home/ | home | 关注流、订阅与 UP 分类
 feature/author/ | author | UP 主主页、投稿与动态
-feature/search/ | search | 主动搜索与推荐实验
+feature/search/ | search | 搜索输入与历史、综合与用户结果、发现页与推荐实验
 feature/library/ | library | 历史、收藏与点赞
 feature/video/ | video | 视频详情、队列与评论/AI 总结
 feature/settings/ | settings | 全局、播放、账号与 AI 设置
@@ -27,6 +27,7 @@ docs/ | - | 架构、ADR、设计、交付与调研文档
 
 FLOWS (跨模块主链路 + 高中心度锚点符号，rg 直达)
 - 路由装配: AppRoute(core/navigation) -> *Entry(feature/*) -> SmdafApp / PageViewModels(app)
+- 主动搜索: SearchInputViewModel / SearchResultsViewModel(feature/search) -> PageViewModels(app) -> BilibiliSearchRepository(core/data)；关注状态共用 AuthorRepository
 - 设置下发: SmdafSettings(core/model) -> SettingsStore(core/data) -> AppContainer(app) -> ActivePlaybackHost(core/playback) / SettingsViewModel
 - 播流链路: BilibiliApi/PlaybackResolver(core/data) -> VideoDeviceCapabilities/StreamSelection -> PlaybackEngine/{media3,mpv}(core/playback) -> VideoViewModel(feature/video)
 - 硬解上报: VideoDeviceCapabilities(core/playback) -> DeviceCodecReport(core/model) -> AppContainer(app) -> SettingsViewModel(feature/settings)

@@ -6,7 +6,8 @@ import com.smdaf.app.feature.home.HomeViewModel
 import com.smdaf.app.feature.library.LibraryViewModel
 import com.smdaf.app.feature.search.DiscoverViewModel
 import com.smdaf.app.feature.search.RecommendLabViewModel
-import com.smdaf.app.feature.search.SearchViewModel
+import com.smdaf.app.feature.search.SearchInputViewModel
+import com.smdaf.app.feature.search.SearchResultsViewModel
 import com.smdaf.app.feature.settings.SettingsViewModel
 import com.smdaf.app.feature.video.VideoViewModel
 import com.smdaf.app.navigation.AppRoute
@@ -97,14 +98,21 @@ internal class PageViewModels(private val container: AppContainer) {
         },
     )
 
-    fun search(savedState: SavedStateHandle) = SearchViewModel(
-        searchVideos = { query -> container.bilibiliApi.search(query) },
-        searchCreators = { query -> container.bilibiliApi.searchCreators(query) },
+    fun searchInput(savedState: SavedStateHandle) = SearchInputViewModel(
         searchHistoryFlow = container.library.searchHistory,
         recordSearchQuery = container.library::recordSearch,
         removeSearchQuery = container.library::removeSearch,
         clearSearchQueries = container.library::clearSearchHistory,
         savedState = savedState,
+    )
+
+    fun searchResults(savedState: SavedStateHandle) = SearchResultsViewModel(
+        searchAll = container.searchRepository::searchAll,
+        searchUsers = container.searchRepository::searchUsers,
+        recordSearchQuery = container.library::recordSearch,
+        savedState = savedState,
+        followStates = container.authors.followStates,
+        setCreatorFollowing = container.authors::setFollowing,
     )
 
     fun discover() = DiscoverViewModel(

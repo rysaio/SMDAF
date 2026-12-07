@@ -59,6 +59,7 @@ internal fun mapSearch(data: JsonObject, requestedPage: Int): SearchData {
                 duration = item.durationText,
                 pubdate = item.publishedAtEpochSeconds,
                 play = item.viewCount,
+                danmaku = item.danmakuCount,
             )
         },
         page = data.int("page").takeIf { it > 0 } ?: requestedPage,
@@ -472,6 +473,7 @@ private fun mapSearchItem(element: JsonElement): SearchVideo? {
         publishedAtEpochSeconds = item.long("pubdate"),
         viewCount = item.long("play"),
         creatorAvatar = normalizeUrl(item.string("upic")),
+        danmakuCount = item.long("danmaku").takeIf { it > 0L } ?: item.long("video_review"),
     )
 }
 
@@ -481,6 +483,7 @@ private fun mapSearchCreatorItem(element: JsonElement): SearchCreator? {
     val name = cleanHtml(item.string("uname")).trim()
     if (mid <= 0 || name.isBlank()) return null
     val official = item.obj("official_verify")
+    val rawOfficialType = official?.int("type") ?: -1
     return SearchCreator(
         mid = mid,
         name = name,
@@ -489,6 +492,8 @@ private fun mapSearchCreatorItem(element: JsonElement): SearchCreator? {
         followerCount = item.long("fans"),
         videoCount = item.int("videos"),
         officialVerify = official?.string("desc").orEmpty().trim(),
+        officialType = if (rawOfficialType == 0 || rawOfficialType == 1) rawOfficialType else -1,
+        level = item.int("level").coerceIn(0, 6),
     )
 }
 
@@ -716,7 +721,7 @@ private fun JsonObject.int(key: String): Int =
 
 private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
 
-private fun cleanHtml(input: String): String =
+internal fun cleanHtml(input: String): String =
     input
         .replace(Regex("<[^>]+>"), "")
         .replace("&amp;", "&")
@@ -725,7 +730,7 @@ private fun cleanHtml(input: String): String =
         .replace("&lt;", "<")
         .replace("&gt;", ">")
 
-private fun normalizeUrl(value: String): String = when {
+internal fun normalizeUrl(value: String): String = when {
     value.startsWith("//") -> "https:$value"
     value.startsWith("http://") -> value.replaceFirst("http://", "https://")
     else -> value

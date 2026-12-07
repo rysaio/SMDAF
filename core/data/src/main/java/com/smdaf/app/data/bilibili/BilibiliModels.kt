@@ -42,6 +42,7 @@ data class SearchItemDto(
     val duration: String = "",
     val pubdate: Long = 0,
     val play: Long = 0,
+    val danmaku: Long = 0,
     @SerialName("is_union_video") val isUnionVideo: Int = 0,
 )
 

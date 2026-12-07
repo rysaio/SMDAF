@@ -44,9 +44,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -54,8 +52,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -66,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.smdaf.app.domain.BilibiliIdCodec
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafFlatCard
 import com.smdaf.app.ui.designsystem.SmdafIcons
@@ -74,33 +71,23 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 @Composable
 fun SearchScreen(
     onBack: () -> Unit,
-    viewModel: SearchViewModel,
+    viewModel: SearchInputViewModel,
     contentPadding: PaddingValues,
     onOpenSearchResults: (String) -> Unit = {},
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    val searchHistory by viewModel.searchHistory.observeAsState(emptyList())
+    val query by viewModel.query.collectAsStateWithLifecycle()
+    val searchHistory by viewModel.searchHistory.collectAsStateWithLifecycle()
     val focusManager = LocalFocusManager.current
-    val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     var historyExpanded by rememberSaveable { mutableStateOf(false) }
     var blankInputHint by remember { mutableStateOf(false) }
-
-    // 仅响应显式聚焦触发，进入搜索页默认不弹输入法
-    LaunchedEffect(state.focusTrigger) {
-        if (state.focusTrigger > 0) {
-            focusRequester.requestFocus()
-            keyboardController?.show()
-        }
-    }
 
     val navigateWithQuery = { rawQuery: String ->
         val trimmed = rawQuery.trim()
         if (trimmed.isBlank()) {
             blankInputHint = true
-            viewModel.search()
         } else {
             blankInputHint = false
             focusManager.clearFocus()
@@ -177,45 +164,24 @@ fun SearchScreen(
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             CompactSearchBar(
-                value = state.query,
+                value = query,
                 onValueChange = {
                     blankInputHint = false
                     viewModel.onQueryChange(it)
                 },
-                placeholder = "搜索视频、UP 主或 BV 号",
+                placeholder = "搜索视频、UP 主或 BV、AV 号",
                 onClear = {
                     blankInputHint = false
-                    viewModel.clearQuery()
+                    viewModel.onQueryChange("")
                 },
-                onSubmit = { navigateWithQuery(state.query) },
-                modifier = Modifier
-                    .weight(1f)
-                    .focusRequester(focusRequester),
+                onSubmit = { navigateWithQuery(query) },
+                modifier = Modifier.weight(1f),
             )
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .height(38.dp)
-                    .clip(CircleShape)
-                    .clickable { navigateWithQuery(state.query) },
-            ) {
-                Box(
-                    modifier = Modifier.padding(horizontal = 15.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Text(
-                        text = "搜索",
-                        color = MaterialTheme.colorScheme.onPrimary,
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.Medium,
-                    )
-                }
-            }
+            SearchSubmitButton { navigateWithQuery(query) }
         }
 
         AnimatedVisibility(
-            visible = blankInputHint && state.query.isBlank(),
+            visible = blankInputHint && query.isBlank(),
             enter = fadeIn(tween(tokens.motion.quickFadeMillis)) + expandVertically(),
             exit = fadeOut(tween(tokens.motion.quickFadeMillis)) + shrinkVertically(),
         ) {
@@ -237,6 +203,30 @@ fun SearchScreen(
                 onSelectHistory = navigateWithQuery,
                 onRemoveHistory = viewModel::removeSearchHistory,
                 onClearHistory = viewModel::clearSearchHistory,
+            )
+        }
+    }
+}
+
+@Composable
+internal fun SearchSubmitButton(enabled: Boolean = true, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Surface(
+        onClick = onClick,
+        enabled = enabled,
+        shape = CircleShape,
+        color = if (enabled) colors.primary else colors.surfaceVariant,
+        contentColor = if (enabled) colors.onPrimary else colors.onSurfaceVariant,
+        modifier = Modifier.height(38.dp),
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = 15.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "搜索",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.Medium,
             )
         }
     }
@@ -330,8 +320,8 @@ private fun SearchHistoryDrawerCard(
     onClearHistory: () -> Unit,
 ) {
     val motion = LocalSmdafDesignTokens.current.motion
-    val shownHistory = SearchViewModel.visibleHistory(history, expanded)
-    val hasHiddenHistory = history.size > SearchViewModel.DEFAULT_VISIBLE_HISTORY_COUNT
+    val shownHistory = SearchInputViewModel.visibleHistory(history, expanded)
+    val hasHiddenHistory = history.size > SearchInputViewModel.DEFAULT_VISIBLE_HISTORY_COUNT
 
     SmdafFlatCard(
         modifier = Modifier.animateContentSize(
@@ -425,7 +415,7 @@ private fun SearchHistoryDrawerCard(
                             .align(Alignment.CenterHorizontally)
                             .height(28.dp),
                     ) {
-                        val hiddenCount = history.size - SearchViewModel.DEFAULT_VISIBLE_HISTORY_COUNT
+                        val hiddenCount = history.size - SearchInputViewModel.DEFAULT_VISIBLE_HISTORY_COUNT
                         Text(
                             text = if (expanded) "收起部分历史" else "展开更多 ($hiddenCount)",
                             fontSize = 12.sp,
@@ -439,15 +429,22 @@ private fun SearchHistoryDrawerCard(
 }
 
 private val bvidPattern = Regex("BV[0-9A-Za-z]{10}")
+private val avidPattern = Regex("av([0-9]+)", RegexOption.IGNORE_CASE)
 private val uidInputPattern = Regex("^(?:uid|mid):\\s*(\\d+)$", RegexOption.IGNORE_CASE)
 
 internal fun videoBvid(input: String): String? {
     val query = input.trim()
-    if (bvidPattern.matches(query)) return query
-    val url = query.toHttpUrlOrNull() ?: return null
+    videoIdToBvid(query)?.let { return it }
+    val url = query.toHttpUrlOrNull() ?: "https://$query".toHttpUrlOrNull() ?: return null
     if (url.host !in setOf("www.bilibili.com", "m.bilibili.com", "bilibili.com")) return null
     if (url.pathSegments.firstOrNull() != "video") return null
-    return url.pathSegments.getOrNull(1)?.takeIf(bvidPattern::matches)
+    return url.pathSegments.getOrNull(1)?.let(::videoIdToBvid)
+}
+
+private fun videoIdToBvid(id: String): String? {
+    if (bvidPattern.matches(id)) return id
+    val aid = avidPattern.matchEntire(id)?.groupValues?.get(1)?.toLongOrNull() ?: return null
+    return BilibiliIdCodec.aidToBvid(aid).takeIf(String::isNotEmpty)
 }
 
 internal fun authorMid(input: String): Long? {
