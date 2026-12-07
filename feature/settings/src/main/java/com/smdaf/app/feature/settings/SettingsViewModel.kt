@@ -49,7 +49,6 @@ internal interface SettingsGateway {
     suspend fun setPlayerEngine(engine: PlayerEngineType)
     suspend fun setPreferOfficialUposCdn(enabled: Boolean)
     suspend fun setEnableWebPlayinfoFallback(enabled: Boolean)
-    suspend fun setPreferAppGrpcStream(enabled: Boolean) {}
     fun putAiKey(apiKey: String?)
 }
 
@@ -131,10 +130,6 @@ private class StoreSettingsGateway(
 
     override suspend fun setEnableWebPlayinfoFallback(enabled: Boolean) {
         store.setEnableWebPlayinfoFallback(enabled)
-    }
-
-    override suspend fun setPreferAppGrpcStream(enabled: Boolean) {
-        store.setPreferAppGrpcStream(enabled)
     }
 
     override fun putAiKey(apiKey: String?) {
@@ -280,20 +275,14 @@ class SettingsViewModel internal constructor(
     }
 
     fun setPreferOfficialUposCdn(enabled: Boolean) {
-        updateSetting("官方 UPOS 线路设置保存失败") {
+        updateSetting("官方 CDN 节点设置保存失败") {
             gateway.setPreferOfficialUposCdn(enabled)
         }
     }
 
     fun setEnableWebPlayinfoFallback(enabled: Boolean) {
-        updateSetting("网页播放通道兜底设置保存失败") {
+        updateSetting("高画质网页补取设置保存失败") {
             gateway.setEnableWebPlayinfoFallback(enabled)
-        }
-    }
-
-    fun setPreferAppGrpcStream(enabled: Boolean) {
-        updateSetting("App 端原生取流设置保存失败") {
-            gateway.setPreferAppGrpcStream(enabled)
         }
     }
 

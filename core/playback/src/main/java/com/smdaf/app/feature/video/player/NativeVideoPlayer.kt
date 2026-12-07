@@ -88,6 +88,15 @@ internal fun shouldLoadPlaybackSource(
     PlayerEngineType.LIBMPV -> surfaceReady && (playRequested || hasStartedThis)
 }
 
+/**
+ * 决策详情槽位底层渲染表面类型：
+ * - 稳态详情页与全屏统一走 `SurfaceView`（HWC 硬件合成直出，保留原始色彩、10-bit/HDR 链路与系统画质增强）；
+ * - 仅在小窗往返过渡动画期间（`useTextureSurface == true`）使用 `TextureView` 承接缩放与圆角动画。
+ */
+internal fun resolveDetailUseTextureView(
+    useTextureSurface: Boolean,
+): Boolean = useTextureSurface
+
 @Composable
 fun NativeVideoPlayer(
     source: PlaybackSource?,
@@ -303,13 +312,16 @@ fun NativeVideoPlayer(
     val ownsSource = activePlayback?.ownsSource(videoBvid) ?: (loadedLocalVideo == resetPositionKey)
     val displayPlayer = playRequested && ownsSource && ownsDisplay && !blockedByMiniPlayer && surfaceReady
 
+    // 稳态详情页与全屏统一使用 SurfaceView 硬件直出；仅过渡动画期间按调用方请求使用 TextureView
+    val effectiveUseTextureSurface = resolveDetailUseTextureView(useTextureSurface)
+
     // 仅在 SurfaceView 实际播放 HDR / 杜比视界流时动态开启窗口 HDR 色彩模式，SDR 内容保持默认避免压暗界面
     val activity = LocalActivity.current
     val activeDynamicRange = engineState.activeVideoDynamicRange
     val activeFrameRate = engineState.activeVideoFrameRate
-    DisposableEffect(activity, displayPlayer, useTextureSurface, activeDynamicRange) {
+    DisposableEffect(activity, displayPlayer, effectiveUseTextureSurface, activeDynamicRange) {
         val window = activity?.window
-        if (window != null && displayPlayer && !useTextureSurface && activeDynamicRange != VideoDynamicRange.SDR) {
+        if (window != null && displayPlayer && !effectiveUseTextureSurface && activeDynamicRange != VideoDynamicRange.SDR) {
             val config = activity.resources.configuration
             val desiredMode = when {
                 config.isScreenHdr -> ActivityInfo.COLOR_MODE_HDR
@@ -371,10 +383,6 @@ fun NativeVideoPlayer(
     // Media3 在展开尾段 50ms 提前起播时预先在屏外挂载隐藏 TextureView，待落定瞬间 0ms 亮出首帧；libmpv 仅在实际显示时挂载
     val allowSurfaceMount = displayPlayer ||
         (playRequested && engine.engineType == PlayerEngineType.MEDIA3 && revealReady && ownsSource)
-    // libmpv 全程使用常驻 TextureView；Media3 在 SDR 与过渡/小窗态也保持同一 TextureView，仅在 HDR/杜比视界稳态/全屏切 SurfaceView
-    val effectiveUseTextureSurface = useTextureSurface ||
-        engine.engineType == PlayerEngineType.LIBMPV ||
-        activeDynamicRange == VideoDynamicRange.SDR
     val appDimAlpha = computeAppDimOverlayAlpha(LocalAppBrightness.current)
 
     val showVideoControls = shouldShowPlayerControls(

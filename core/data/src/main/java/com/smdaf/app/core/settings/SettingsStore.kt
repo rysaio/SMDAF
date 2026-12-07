@@ -45,7 +45,6 @@ class SettingsStore(private val context: Context) {
             playerEngine = parsePlayerEngine(values[PLAYER_ENGINE]),
             preferOfficialUposCdn = values[PREFER_OFFICIAL_UPOS_CDN] ?: false,
             enableWebPlayinfoFallback = values[ENABLE_WEB_PLAYINFO_FALLBACK] ?: false,
-            preferAppGrpcStream = values[PREFER_APP_GRPC_STREAM] ?: true,
         )
     }
 
@@ -168,12 +167,6 @@ class SettingsStore(private val context: Context) {
         }
     }
 
-    suspend fun setPreferAppGrpcStream(enabled: Boolean) {
-        context.settingsDataStore.edit {
-            it[PREFER_APP_GRPC_STREAM] = enabled
-        }
-    }
-
     private fun parseAspectMode(raw: String?): PlayerAspectMode =
         PlayerAspectMode.entries.firstOrNull { it.name == raw } ?: PlayerAspectMode.FIT
 
@@ -212,7 +205,6 @@ class SettingsStore(private val context: Context) {
         private val PLAYER_ENGINE = stringPreferencesKey("player_engine")
         private val PREFER_OFFICIAL_UPOS_CDN = booleanPreferencesKey("prefer_official_upos_cdn")
         private val ENABLE_WEB_PLAYINFO_FALLBACK = booleanPreferencesKey("enable_web_playinfo_fallback")
-        private val PREFER_APP_GRPC_STREAM = booleanPreferencesKey("prefer_app_grpc_stream")
     }
 }
 

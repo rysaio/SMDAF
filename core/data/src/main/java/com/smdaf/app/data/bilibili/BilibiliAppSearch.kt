@@ -208,16 +208,16 @@ class BilibiliAppSearchClient(
         val session = sessionStore.read()?.takeIf { it.isUsable(nowSeconds()) }
         val accessKey = session?.accessKey.orEmpty()
         val buvid = buvidProvider().ifBlank { DEFAULT_BUVID }
-        val metadataBin = BilibiliGrpcPlayViewClient.encodeBase64NoPad(
-            BilibiliGrpcPlayViewClient.encodeMetadataHeader(
+        val metadataBin = BilibiliGrpcWire.encodeBase64NoPad(
+            BilibiliGrpcWire.encodeMetadataHeader(
                 accessKey = accessKey,
                 buvid = buvid,
             ),
         )
-        val deviceBin = BilibiliGrpcPlayViewClient.encodeBase64NoPad(
+        val deviceBin = BilibiliGrpcWire.encodeBase64NoPad(
             encodeDeviceHeader(buvid = buvid),
         )
-        val framed = BilibiliGrpcPlayViewClient.wrapGrpcFrame(requestBytes)
+        val framed = BilibiliGrpcWire.wrapGrpcFrame(requestBytes)
         val requestBuilder = Request.Builder()
             .url(url)
             .post(framed.toRequestBody(GRPC_MEDIA_TYPE))
@@ -258,7 +258,7 @@ class BilibiliAppSearchClient(
         } catch (error: IOException) {
             throw BilibiliApiException("App 搜索 gRPC 网络连接失败", cause = error)
         }
-        return BilibiliGrpcPlayViewClient.unwrapGrpcFrame(responseBytes)
+        return BilibiliGrpcWire.unwrapGrpcFrame(responseBytes)
     }
 
     private fun executeSignedRest(path: String, params: Map<String, String>): JsonObject {

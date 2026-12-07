@@ -327,6 +327,7 @@ internal class MpvPlaybackEngine(
     override fun pause() {
         playWhenReady = false
         mpv?.setPropertyBoolean("pause", true)
+        syncLivePositionFromMpv()
         abandonAudioFocus()
         publishState()
         callbacks.onSavePositionRequested?.invoke()
@@ -340,22 +341,25 @@ internal class MpvPlaybackEngine(
             endedNotified = false
         }
         val seconds = clamped / 1_000.0
-        mpv?.command(arrayOf("seek", seconds.toString(), "absolute"))
+        mpv?.command(arrayOf("seek", seconds.toString(), "absolute+exact"))
         publishState()
         callbacks.onSavePositionRequested?.invoke()
     }
 
     override fun refreshPositionSnapshot(): EnginePlaybackState {
-        val engine = mpv
-        if (engine != null && fileLoadedForCurrentPlan) {
-            engine.getPropertyDouble("time-pos")?.takeIf { it.isFinite() && it >= 0.0 }?.let { sec ->
-                positionMs = (sec * 1_000.0).roundToLong()
-            }
-            engine.getPropertyDouble("demuxer-cache-time")?.takeIf { it.isFinite() && it >= 0.0 }?.let { sec ->
-                bufferedMs = maxOf(positionMs, (sec * 1_000.0).roundToLong())
-            }
-        }
+        syncLivePositionFromMpv()
         return publishState()
+    }
+
+    private fun syncLivePositionFromMpv() {
+        val engine = mpv ?: return
+        if (!fileLoadedForCurrentPlan) return
+        engine.getPropertyDouble("time-pos")?.takeIf { it.isFinite() && it >= 0.0 }?.let { sec ->
+            positionMs = (sec * 1_000.0).roundToLong()
+        }
+        engine.getPropertyDouble("demuxer-cache-time")?.takeIf { it.isFinite() && it >= 0.0 }?.let { sec ->
+            bufferedMs = maxOf(positionMs, (sec * 1_000.0).roundToLong())
+        }
     }
 
     override fun selectQuality(label: String?) {
@@ -805,6 +809,7 @@ internal class MpvPlaybackEngine(
                 MPVLib.MpvEvent.MPV_EVENT_VIDEO_RECONFIG,
                 -> {
                     if (fileLoadedForCurrentPlan) {
+                        syncLivePositionFromMpv()
                         isBuffering = false
                         hasRenderedFirstFrame = true
                         expiredRefreshAttempted = false

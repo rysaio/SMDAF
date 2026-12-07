@@ -11,7 +11,6 @@ import com.smdaf.app.data.bilibili.BilibiliApi
 import com.smdaf.app.data.bilibili.BilibiliAppAuth
 import com.smdaf.app.data.bilibili.BilibiliAppSearchClient
 import com.smdaf.app.data.bilibili.BilibiliCookieJar
-import com.smdaf.app.data.bilibili.BilibiliGrpcPlayViewClient
 import com.smdaf.app.data.bilibili.BilibiliSearchRepository
 import com.smdaf.app.data.bilibili.PlaybackResolver
 import com.smdaf.app.data.comments.CommentQualityFilter
@@ -120,17 +119,11 @@ class AppContainer(context: Context) {
         sessionStore = appSessionStore,
         buvidProvider = ::readWebBuvid3,
     )
-    val grpcPlayView = BilibiliGrpcPlayViewClient(
-        client = httpClient,
-        sessionStore = appSessionStore,
-        buvidProvider = ::readWebBuvid3,
-    )
     val playbackRuntime = PlaybackRuntime(context)
     val playbackResolver = PlaybackResolver(
         api = bilibiliApi,
         cdnOptimizer = playbackRuntime.cdnOptimizer,
         onPrepareCache = playbackRuntime.mediaCache::ensureReady,
-        appGrpcPlayView = grpcPlayView,
     )
     val following = FollowingRepository(
         api = bilibiliApi,
@@ -201,12 +194,10 @@ class AppContainer(context: Context) {
             settings.settings.collect { next ->
                 val routeConfigChanged =
                     latestSettings.preferOfficialUposCdn != next.preferOfficialUposCdn ||
-                        latestSettings.enableWebPlayinfoFallback != next.enableWebPlayinfoFallback ||
-                        latestSettings.preferAppGrpcStream != next.preferAppGrpcStream
+                        latestSettings.enableWebPlayinfoFallback != next.enableWebPlayinfoFallback
                 latestSettings = next
                 playbackRuntime.cdnOptimizer.preferOfficialUposMirrors = next.preferOfficialUposCdn
                 playbackResolver.enableWebPlayinfoFallback = next.enableWebPlayinfoFallback
-                playbackResolver.preferAppGrpcStream = next.preferAppGrpcStream
                 if (routeConfigChanged) {
                     playbackResolver.clearCache()
                 }

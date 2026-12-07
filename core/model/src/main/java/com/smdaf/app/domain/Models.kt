@@ -175,12 +175,9 @@ data class DeviceCodecReport(
     }
 
     fun autoRecommendationSummary(): String = when (recommendedAutoCodec) {
-        VideoCodecPreference.AV1 ->
-            "检测到设备支持 AV1 硬解，智能模式将优先自动选用 AV1 高画质流"
-        VideoCodecPreference.HEVC ->
-            "检测到设备支持 HEVC 硬解（AV1 仅软解），智能模式将优先自动选用 HEVC 高画质流"
-        else ->
-            "检测到设备优先支持 AVC 硬解，智能模式将优先选用 AVC 以保证流畅省电"
+        VideoCodecPreference.AV1 -> "当前设备支持 AV1 硬解，自动模式优先选用 AV1"
+        VideoCodecPreference.HEVC -> "当前设备支持 HEVC 硬解，自动模式优先选用 HEVC"
+        else -> "当前设备优先支持 AVC 硬解，自动模式优先选用 AVC"
     }
 
     companion object {
@@ -212,7 +209,6 @@ data class SmdafSettings(
     val playerEngine: PlayerEngineType = PlayerEngineType.MEDIA3,
     val preferOfficialUposCdn: Boolean = false,
     val enableWebPlayinfoFallback: Boolean = false,
-    val preferAppGrpcStream: Boolean = true,
 )
 
 data class FeedPage(

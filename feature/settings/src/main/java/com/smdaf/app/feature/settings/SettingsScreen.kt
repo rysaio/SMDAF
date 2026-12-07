@@ -393,16 +393,16 @@ private fun AccountSettingsSection(
                     .padding(end = 12.dp),
             ) {
                 Text(
-                    text = "App 端原生取流授权",
+                    text = "App 端登录授权",
                     fontSize = 16.sp,
                     color = colors.onSurface,
                     fontWeight = FontWeight.Medium,
                 )
                 Text(
                     text = if (state.hasAppSession) {
-                        "已启用原生 gRPC PlayView 音视频通道"
+                        "已授权，用于移动端搜索与登录态同步"
                     } else {
-                        "完成内嵌 App 端授权后可直连官方 gRPC 获取高码率音视频流"
+                        "授权后可增强搜索稳定性并同步登录状态"
                     },
                     fontSize = 13.sp,
                     color = colors.onSurfaceVariant,
@@ -623,20 +623,20 @@ private fun PlaybackSettingsSection(
         SettingsSectionLabel("常规")
         YouTubeSettingsSwitchRow(
             title = "进入视频直接播放",
-            subtitle = "点开视频详情页后自动起播，关闭则停留在封面等待手动播放",
+            subtitle = "打开视频页后自动起播",
             checked = settings.autoPlayOnOpen,
             onCheckedChange = viewModel::setAutoPlayOnOpen,
         )
         YouTubeSettingsSwitchRow(
             title = "应用内小窗播放",
-            subtitle = null,
+            subtitle = "返回时收起到小窗继续播放",
             checked = settings.miniPlayerOnExit,
             onCheckedChange = viewModel::setMiniPlayerOnExit,
         )
         AnimatedVisibility(visible = settings.miniPlayerOnExit) {
             YouTubeSettingsSwitchRow(
                 title = "持久小窗",
-                subtitle = "开启后可维持小窗直至手动播放其他视频",
+                subtitle = "打开新视频时保持小窗，直到手动起播",
                 checked = settings.keepMiniPlayerOnNewVideo,
                 onCheckedChange = viewModel::setKeepMiniPlayerOnNewVideo,
                 indented = true,
@@ -644,25 +644,48 @@ private fun PlaybackSettingsSection(
         }
         YouTubeSettingsSwitchRow(
             title = "后台播放",
-            subtitle = null,
+            subtitle = "切出应用或熄屏时继续播放音频",
             checked = settings.backgroundPlayback,
             onCheckedChange = viewModel::setBackgroundPlayback,
         )
 
         SettingsSectionDivider()
         SettingsSectionLabel("循环与画面")
-        YouTubeSettingsSwitchRow(
-            title = "单集循环",
-            subtitle = null,
-            checked = settings.playerSingleLoop,
-            onCheckedChange = viewModel::setPlayerSingleLoop,
-        )
-        YouTubeSettingsSwitchRow(
-            title = "列表循环",
-            subtitle = "循环播放当前播放队列；仅含当前视频时以队列循环实现单集循环",
-            checked = settings.playerListLoop,
-            onCheckedChange = viewModel::setPlayerListLoop,
-        )
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+        ) {
+            Text(
+                text = "循环模式",
+                fontSize = 16.sp,
+                color = colors.onSurface,
+                modifier = Modifier.padding(bottom = 10.dp),
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                SmdafChoiceChip(
+                    label = "关闭",
+                    selected = !settings.playerSingleLoop && !settings.playerListLoop,
+                    onClick = {
+                        if (settings.playerSingleLoop) viewModel.setPlayerSingleLoop(false)
+                        if (settings.playerListLoop) viewModel.setPlayerListLoop(false)
+                    },
+                )
+                SmdafChoiceChip(
+                    label = "单集循环",
+                    selected = settings.playerSingleLoop,
+                    onClick = { viewModel.setPlayerSingleLoop(true) },
+                )
+                SmdafChoiceChip(
+                    label = "列表循环",
+                    selected = settings.playerListLoop,
+                    onClick = { viewModel.setPlayerListLoop(true) },
+                )
+            }
+        }
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -759,13 +782,13 @@ private fun PlaybackSettingsSection(
         }
         YouTubeSettingsSwitchRow(
             title = "音量均衡",
-            subtitle = "按视频整体响度自动校准音量，保留原声动态，减小切换视频时的音量落差",
+            subtitle = "自动平衡不同视频的音量大小",
             checked = settings.volumeEqualizerEnabled,
             onCheckedChange = viewModel::setVolumeEqualizerEnabled,
         )
 
         SettingsSectionDivider()
-        SettingsSectionLabel("解码与编码偏好")
+        SettingsSectionLabel("解码与渲染")
         DeviceHardwareDecodeCard(
             report = state.deviceCodecReport,
             modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp),
@@ -805,9 +828,9 @@ private fun PlaybackSettingsSection(
                 else -> {
                     val support = state.deviceCodecReport.supportFor(settings.videoCodecPreference)
                     if (support?.hardwareSupported == true) {
-                        "同画质档位优先选用 ${settings.videoCodecPreference.shortLabel}（当前设备支持硬件解码，视频无该编码时自动回退）"
+                        "同画质优先使用 ${settings.videoCodecPreference.shortLabel} 硬解，无该编码时自动切换"
                     } else {
-                        "同画质档位优先选用 ${settings.videoCodecPreference.shortLabel}（当前设备仅支持软解，4K 或高帧率可能增加耗电与发热）"
+                        "同画质优先使用 ${settings.videoCodecPreference.shortLabel}（仅软解，高帧率更耗电）"
                     }
                 }
             }
@@ -819,9 +842,6 @@ private fun PlaybackSettingsSection(
                 modifier = Modifier.padding(top = 8.dp),
             )
         }
-
-        SettingsSectionDivider()
-        SettingsSectionLabel("进阶设置")
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -847,9 +867,9 @@ private fun PlaybackSettingsSection(
             }
             val engineHint = when (settings.playerEngine) {
                 PlayerEngineType.MEDIA3 ->
-                    "默认内核：系统原生硬解直出、低功耗流畅，支持后台队列零中断预缓冲与原生媒体控制"
+                    "默认，系统硬解直出更省电，支持后台无缝切集"
                 PlayerEngineType.LIBMPV ->
-                    "高画质内核：独立 mpv-android (libmpv + libplacebo) 管线，支持高质量 GPU 缩放、去色带与 HDR 色调映射"
+                    "独立渲染管线，支持高质量缩放、去色带与 HDR 色调映射"
             }
             Text(
                 text = engineHint,
@@ -859,25 +879,18 @@ private fun PlaybackSettingsSection(
                 modifier = Modifier.padding(top = 8.dp),
             )
         }
+
+        SettingsSectionDivider()
+        SettingsSectionLabel("网络与画质线路")
         YouTubeSettingsSwitchRow(
-            title = "App 端原生 gRPC 取流",
-            subtitle = if (state.hasAppSession) {
-                "已授权：优先直连官方 gRPC PlayView 获取 App 端音视频流，异常自动回退网页通道"
-            } else {
-                "需先在「账号」中完成 App 端授权；未授权时自动使用网页 WBI 取流通道"
-            },
-            checked = settings.preferAppGrpcStream,
-            onCheckedChange = viewModel::setPreferAppGrpcStream,
-        )
-        YouTubeSettingsSwitchRow(
-            title = "优选官方 UPOS 镜像",
-            subtitle = "并发探测同厂商官方 UPOS 边缘节点以减少 PCDN 限速和高码率卡顿，异常自动回退原地址",
+            title = "优先官方 CDN 节点",
+            subtitle = "避开限速 PCDN，减少高码率缓冲卡顿",
             checked = settings.preferOfficialUposCdn,
             onCheckedChange = viewModel::setPreferOfficialUposCdn,
         )
         YouTubeSettingsSwitchRow(
-            title = "网页播放通道兜底",
-            subtitle = "标准接口遇风控或清晰度被压低至 1080P 以下时，自动从播放页元数据补充高画质流",
+            title = "高画质网页补取",
+            subtitle = "接口受限或画质低于 1080P 时，尝试从播放页获取更高画质",
             checked = settings.enableWebPlayinfoFallback,
             onCheckedChange = viewModel::setEnableWebPlayinfoFallback,
         )

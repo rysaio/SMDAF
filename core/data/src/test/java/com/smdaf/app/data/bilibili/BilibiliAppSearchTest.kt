@@ -207,7 +207,7 @@ class BilibiliAppSearchTest {
                             .code(200)
                             .message("OK")
                             .header("grpc-status", if (failGrpc) "14" else "0")
-                            .body(BilibiliGrpcPlayViewClient.wrapGrpcFrame(wireAll).toResponseBody())
+                            .body(BilibiliGrpcWire.wrapGrpcFrame(wireAll).toResponseBody())
                             .build()
                     }
                     host == "grpc.biliapi.net" && path.endsWith("/SearchByType") -> {
@@ -218,7 +218,7 @@ class BilibiliAppSearchTest {
                             .code(200)
                             .message("OK")
                             .header("grpc-status", if (failGrpc) "14" else "0")
-                            .body(BilibiliGrpcPlayViewClient.wrapGrpcFrame(wireUsers).toResponseBody())
+                            .body(BilibiliGrpcWire.wrapGrpcFrame(wireUsers).toResponseBody())
                             .build()
                     }
                     host == "app.bilibili.com" && path.endsWith("/x/v2/search") -> {

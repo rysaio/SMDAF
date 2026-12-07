@@ -832,7 +832,11 @@ class PlayerLogicTest {
         assertTrue(shouldLoadPlaybackSource(PlayerEngineType.LIBMPV, playRequested = true, hasStartedThis = false, surfaceReady = true))
         assertTrue(shouldLoadPlaybackSource(PlayerEngineType.LIBMPV, playRequested = false, hasStartedThis = true, surfaceReady = true))
 
-        // 根舞台隐藏态强制回切 TextureView，杜绝 HDR SurfaceView 打洞穿透 UP 主页/设置页/新视频展开层
+        // 详情稳态/全屏统一使用 SurfaceView（useTextureSurface=false），过渡动画期切 TextureView
+        assertFalse(resolveDetailUseTextureView(useTextureSurface = false))
+        assertTrue(resolveDetailUseTextureView(useTextureSurface = true))
+
+        // 根舞台隐藏态强制回切 TextureView，杜绝 SurfaceView 打洞穿透 UP 主页/设置页/新视频展开层
         assertTrue(resolveStageUseTextureView(hasVisibleSurface = false, detailUseTextureView = false))
         assertFalse(resolveStageUseTextureView(hasVisibleSurface = true, detailUseTextureView = false))
         assertTrue(resolveStageUseTextureView(hasVisibleSurface = true, detailUseTextureView = true))

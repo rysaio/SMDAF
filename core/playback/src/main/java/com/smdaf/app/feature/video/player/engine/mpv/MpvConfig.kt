@@ -71,6 +71,7 @@ internal object MpvConfig {
             "network-timeout" to "15",
             "tls-verify" to "no",
             "force-seekable" to "yes",
+            "hr-seek" to "yes",
             "keep-open" to "yes",
             "idle" to "yes",
             "osc" to "no",

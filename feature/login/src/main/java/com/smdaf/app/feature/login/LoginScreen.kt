@@ -70,7 +70,7 @@ fun LoginScreen(
     var challenge by remember { mutableStateOf<AppAuthChallenge?>(null) }
     var loadingChallenge by remember { mutableStateOf(false) }
     var statusText by remember {
-        mutableStateOf("在下方登录并点击「确认登录」，一次授权即可启用 App 端原生 gRPC 音视频流")
+        mutableStateOf("在下方登录并点击「确认登录」，同步 B 站账号会话")
     }
 
     val completeLogin = {
@@ -91,12 +91,12 @@ fun LoginScreen(
         if (mode != LoginMode.APP_OAUTH || requestAppAuth == null) return@LaunchedEffect
         loadingChallenge = true
         challenge = null
-        statusText = "正在申请 B 站 App 端授权通道..."
+        statusText = "正在获取 B 站授权链接..."
         runCatching { requestAppAuth() }
             .onSuccess { issued ->
                 challenge = issued
                 loadingChallenge = false
-                statusText = "在下方登录并点击「确认登录」即可启用 App 端原生 gRPC 高码率流"
+                statusText = "在下方登录并点击「确认登录」即可完成账号授权"
                 if (isBilibiliLoginFlowUrl(issued.confirmUrl)) {
                     webView.value?.loadUrl(issued.confirmUrl)
                 }
@@ -118,7 +118,7 @@ fun LoginScreen(
             when (poll) {
                 AppAuthPollStatus.PENDING -> Unit
                 AppAuthPollStatus.SUCCESS -> {
-                    statusText = "App 端授权成功，正在同步账号与音视频通道..."
+                    statusText = "授权成功，正在同步账号..."
                     completeLogin()
                     break
                 }

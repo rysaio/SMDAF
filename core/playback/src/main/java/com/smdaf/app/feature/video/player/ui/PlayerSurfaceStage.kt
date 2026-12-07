@@ -110,7 +110,7 @@ internal fun shouldMountSharedPlayerSurface(
  * 决策根舞台底层渲染表面类型：
  * - 当表面处于隐藏态（设置/登录/UP主页覆盖、展开动画前未显现、或视频跳视频 handoff 期间）强制走 `TextureView`，
  *   杜绝 `SurfaceView` 在独立 SurfaceFlinger 图层上无视 `graphicsLayer { alpha = 0f }` 而打洞穿帮；
- * - 详情可见态遵循详情槽位设置（libmpv 与 Media3 SDR 走常驻 `TextureView`，Media3 HDR 稳态/全屏直出 `SurfaceView`）；
+ * - 详情可见态遵循详情槽位设置（稳态详情页与全屏直出 `SurfaceView`，过渡动画走 `TextureView`）；
  * - 悬浮小窗态固定使用 `TextureView`。
  */
 internal fun resolveStageUseTextureView(
@@ -251,7 +251,7 @@ fun SharedPlayerSurfaceHost(
         // Layer 1: 全应用唯一常驻视频画布容器
         if (shouldMountSurface) {
             val surfaceContainerModifier = if (!resolvedUseTextureView && surfaceVisibleForDetail) {
-                // Media3 HDR / 杜比视界在稳态/全屏使用 SurfaceView：避免非恒等 graphicsLayer 裁切干扰 HWC 10-bit 直出
+                // 稳态详情页与全屏使用 SurfaceView 硬件直出：避免非恒等 graphicsLayer 裁切干扰 HWC 色彩与 10-bit/HDR 管线
                 val frame = detail.readFrame()
                 handoverLatch.record(snapshot.bvid, frame)
                 if (isFullscreen) {

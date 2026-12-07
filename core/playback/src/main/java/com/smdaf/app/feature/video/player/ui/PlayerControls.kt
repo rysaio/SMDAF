@@ -108,7 +108,7 @@ internal fun PlayerControls(
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
                 onRefreshPosition()
-                delay(250)
+                delay(POSITION_POLL_INTERVAL_MS)
             }
         }
     }
@@ -126,6 +126,7 @@ internal fun PlayerControls(
             onOpenPlayerSettings = onOpenPlayerSettings,
             onTogglePlayback = onTogglePlayback,
             onSeek = onSeek,
+            onRefreshPosition = onRefreshPosition,
             onSetSpeed = onSetSpeed,
             onSpeedBoostChange = onSpeedBoostChange,
             modifier = modifier,
@@ -142,6 +143,7 @@ private fun PlayerControlsContent(
     onSeek: (Long) -> Unit,
     onSetSpeed: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    onRefreshPosition: () -> Unit = {},
     fullscreen: Boolean = false,
     fullscreenPortrait: Boolean = false,
     onToggleFullscreen: () -> Unit = {},
@@ -170,6 +172,9 @@ private fun PlayerControlsContent(
             speedMenuExpanded = false
             controls = controls.copy(visible = false)
         }
+    }
+    LaunchedEffect(controls.visible) {
+        if (controls.visible) onRefreshPosition()
     }
     LaunchedEffect(playback.playWhenReady, playback.ended) {
         if (!playback.playWhenReady || playback.ended) controls = controls.show()
@@ -640,6 +645,8 @@ private fun EnginePlaybackState.toControlSnapshot() = PlaybackSnapshot(
     seekable = isSeekable,
     speed = playbackSpeed,
 )
+
+private const val POSITION_POLL_INTERVAL_MS = 100L
 
 fun playerTime(positionMs: Long): String {
     val seconds = positionMs / 1_000
