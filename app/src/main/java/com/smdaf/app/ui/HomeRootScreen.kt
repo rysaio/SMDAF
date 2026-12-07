@@ -98,6 +98,8 @@ fun HomeRootScreen(
     ) { 2 }
     val scope = rememberCoroutineScope()
     var discoverScrollToTopNonce by rememberSaveable { mutableIntStateOf(0) }
+    var discoverBottomReselectNonce by rememberSaveable { mutableIntStateOf(0) }
+    var lastHandledHomeReselectNonce by remember { mutableIntStateOf(chromeState.homeReselectNonce) }
     val statusTopInset = WindowInsets.statusBars
         .union(WindowInsets.displayCutout)
         .only(WindowInsetsSides.Top)
@@ -113,10 +115,12 @@ fun HomeRootScreen(
     )
 
     val selectPage: (Int) -> Unit = { page ->
+        chromeState.updateTopBarCollapsed(false)
+        chromeState.showBottomBar()
         if (pagerState.currentPage != page) {
-            chromeState.updateTopBarCollapsed(false)
-            chromeState.showBottomBar()
             scope.launch { pagerState.animateScrollToPage(page) }
+        } else if (page == DISCOVER_PAGE) {
+            discoverScrollToTopNonce += 1
         }
     }
 
@@ -138,6 +142,7 @@ fun HomeRootScreen(
                     chromeState = chromeState,
                     isActive = pagerState.currentPage == DISCOVER_PAGE,
                     scrollToTopNonce = discoverScrollToTopNonce,
+                    bottomReselectNonce = discoverBottomReselectNonce,
                     onOpenVideo = onOpenVideo,
                     onOpenAuthor = onOpenAuthor,
                 )
@@ -175,8 +180,12 @@ fun HomeRootScreen(
     }
 
     LaunchedEffect(chromeState.homeReselectNonce) {
-        if (chromeState.homeReselectNonce > 0 && pagerState.currentPage == DISCOVER_PAGE) {
-            discoverScrollToTopNonce += 1
+        val current = chromeState.homeReselectNonce
+        if (current > lastHandledHomeReselectNonce) {
+            lastHandledHomeReselectNonce = current
+            if (pagerState.currentPage == DISCOVER_PAGE) {
+                discoverBottomReselectNonce += 1
+            }
         }
     }
 }

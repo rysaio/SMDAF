@@ -36,6 +36,7 @@ import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.smdaf.app.data.bilibili.BilibiliAppAuthPollResult
 import com.smdaf.app.di.AppContainer
 import com.smdaf.app.di.NavigationViewModel
 import com.smdaf.app.di.PageViewModels
@@ -46,6 +47,8 @@ import com.smdaf.app.feature.home.AllSubscriptionsEntry
 import com.smdaf.app.feature.home.HomeViewModel
 import com.smdaf.app.feature.library.LibraryEntry
 import com.smdaf.app.feature.library.LibraryViewModel
+import com.smdaf.app.feature.login.AppAuthChallenge
+import com.smdaf.app.feature.login.AppAuthPollStatus
 import com.smdaf.app.feature.login.LoginEntry
 import com.smdaf.app.feature.search.DiscoverViewModel
 import com.smdaf.app.feature.search.RecommendLabEntry
@@ -532,7 +535,20 @@ fun SmdafApp(container: AppContainer) {
                                 container.finishLogin()
                                 homeViewModel.onLoginCompleted()
                                 libraryViewModel.refreshAccount()
+                                settingsViewModel.refreshAccount()
                                 navigator.back()
+                            },
+                            requestAppAuth = {
+                                val qr = container.bilibiliAppAuth.requestQrAuth()
+                                AppAuthChallenge(authCode = qr.authCode, confirmUrl = qr.confirmUrl)
+                            },
+                            pollAppAuth = { authCode ->
+                                when (container.bilibiliAppAuth.pollQrAuth(authCode)) {
+                                    BilibiliAppAuthPollResult.Pending -> AppAuthPollStatus.PENDING
+                                    BilibiliAppAuthPollResult.Expired -> AppAuthPollStatus.EXPIRED
+                                    is BilibiliAppAuthPollResult.Success -> AppAuthPollStatus.SUCCESS
+                                    is BilibiliAppAuthPollResult.Failed -> AppAuthPollStatus.FAILED
+                                }
                             },
                         )
                     }

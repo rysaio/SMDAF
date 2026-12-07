@@ -7,6 +7,7 @@ enum class DiscoverTopic {
     ZZZ,
     WUTHERING_WAVES,
     NTE,
+    ENDFIELD,
 }
 
 /** 发现页召回内容形态，仅用于本地混合与排序，不向界面展示。 */
@@ -16,6 +17,7 @@ enum class DiscoverSourceKind {
     MMD,
     MUSIC,
     CLIP,
+    SHOWCASE,
 }
 
 /** 发现页单条推送。 */

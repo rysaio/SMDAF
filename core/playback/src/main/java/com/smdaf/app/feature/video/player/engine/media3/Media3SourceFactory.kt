@@ -111,6 +111,7 @@ internal class Media3SourceFactory(
         deviceCapabilities: VideoDeviceCapabilities = runtime?.deviceCapabilities
             ?: VideoDeviceCapabilities.conservativeFallback(),
         codecPreference: VideoCodecPreference = VideoCodecPreference.AUTO,
+        preferredQualityLabel: String? = null,
         mediaMetadata: MediaMetadata = MediaMetadata.EMPTY,
         mediaId: String = "",
     ): MediaSource = when (source) {
@@ -154,7 +155,9 @@ internal class Media3SourceFactory(
                     .setLoadErrorHandlingPolicy(policy)
                     .createMediaSource(manifest, canonicalMediaItem(mediaId, mediaMetadata))
             } else {
-                val chosenVideo = selectAutoVideoCandidate(
+                val chosenVideo = preferredQualityLabel?.let { wanted ->
+                    rankedVideos.firstOrNull { it.qualityLabel == wanted }
+                } ?: selectAutoVideoCandidate(
                     rankedItems = rankedVideos,
                     capabilities = deviceCapabilities,
                     codecPreference = codecPreference,

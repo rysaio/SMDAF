@@ -70,10 +70,15 @@ class PlaybackResolver(
     private val cdnOptimizer: CdnRouteOptimizer? = null,
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val onPrepareCache: (() -> Unit)? = null,
+    private val appGrpcPlayView: BilibiliGrpcPlayViewClient? = null,
 ) : PlaybackSourceProvider {
     /** 可选开启：当标准 playurl 接口被风控或画质降级至低于 1080P 时，尝试从播放页 `__playinfo__` 补充获取高画质流。 */
     @Volatile
     var enableWebPlayinfoFallback: Boolean = false
+
+    /** 已完成 App 端 OAuth 授权时，优先走原生 gRPC `PlayView` 通道获取 App 端高码率音视频流，异常自动回退 Web 接口。 */
+    @Volatile
+    var preferAppGrpcStream: Boolean = true
     private val detailCache = TtlLruCache<String, VideoDetail>(
         maxEntries = MAX_CACHED_DETAILS,
         nowMs = nowMs,
@@ -208,6 +213,28 @@ class PlaybackResolver(
     }
 
     private suspend fun resolveSelectedSource(bvid: String, cid: Long): PlaybackSource {
+        // 1. 若用户已完成 App 端 OAuth 授权且开启 App 端原生 gRPC 取流，优先走官方 PlayView 协议
+        val grpcClient = appGrpcPlayView
+        if (preferAppGrpcStream && grpcClient != null && grpcClient.hasUsableSession()) {
+            val aidHint = detailCache.get(bvid.trim())?.aid ?: 0L
+            val grpcSource = try {
+                coroutineScope {
+                    if (onPrepareCache != null) {
+                        launch(Dispatchers.IO) { runCatching { onPrepareCache.invoke() } }
+                    }
+                    grpcClient.resolvePlayView(bvid = bvid, cid = cid, aidHint = aidHint)
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Throwable) {
+                null
+            }
+            if (grpcSource != null && grpcSource.video.isNotEmpty()) {
+                return grpcSource
+            }
+        }
+
+        // 2. 标准 Web WBI playurl 主通道（同时作为 App gRPC 异常时的无缝兜底）
         var primaryError: Throwable? = null
         val primarySource = try {
             val rawData = coroutineScope {

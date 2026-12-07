@@ -17,11 +17,13 @@ data class DiscoverUiState(
     val refreshing: Boolean = false,
     val loadingMore: Boolean = false,
     val error: String? = null,
+    val loadMoreError: String? = null,
     val hasMore: Boolean = true,
     val initialized: Boolean = false,
+    val refreshGeneration: Int = 0,
 )
 
-/** 发现页推送状态：首轮刷新与触底续载共用同一份本地召回池。 */
+/** 发现页推送状态：首轮刷新、连续下拉换一批与触底无缝持续下滑共用同一份召回缓冲池。 */
 class DiscoverViewModel(
     private val refreshAction: suspend (Boolean) -> DiscoverFeedBatch,
     private val loadMoreAction: suspend () -> DiscoverFeedBatch,
@@ -30,6 +32,7 @@ class DiscoverViewModel(
     val state: StateFlow<DiscoverUiState> = mutableState.asStateFlow()
     private var refreshJob: Job? = null
     private var loadMoreJob: Job? = null
+    private var consecutiveEmptyLoads: Int = 0
 
     fun ensureLoaded() {
         val current = mutableState.value
@@ -37,12 +40,17 @@ class DiscoverViewModel(
     }
 
     fun refresh(force: Boolean = true) {
+        loadMoreJob?.cancel()
+        loadMoreJob = null
         refreshJob?.cancel()
+        consecutiveEmptyLoads = 0
         refreshJob = viewModelScope.launch {
             mutableState.update {
                 it.copy(
                     refreshing = it.items.isEmpty() || force,
+                    loadingMore = false,
                     error = null,
+                    loadMoreError = null,
                 )
             }
             try {
@@ -51,9 +59,12 @@ class DiscoverViewModel(
                     it.copy(
                         items = if (force) batch.items else merge(it.items, batch.items),
                         refreshing = false,
+                        loadingMore = false,
                         initialized = true,
                         hasMore = batch.hasMore,
                         error = null,
+                        loadMoreError = null,
+                        refreshGeneration = if (force) it.refreshGeneration + 1 else it.refreshGeneration,
                     )
                 }
             } catch (error: CancellationException) {
@@ -62,6 +73,7 @@ class DiscoverViewModel(
                 mutableState.update {
                     it.copy(
                         refreshing = false,
+                        loadingMore = false,
                         initialized = true,
                         error = error.message ?: "发现页加载失败",
                     )
@@ -70,24 +82,41 @@ class DiscoverViewModel(
         }
     }
 
-    fun loadMore() {
+    fun loadMore(forceRetry: Boolean = false) {
         val current = mutableState.value
-        if (current.loadingMore || !current.hasMore) return
+        if (current.loadingMore || current.refreshing) return
+        if (!current.hasMore && !forceRetry) return
+        if (current.loadMoreError != null && !forceRetry) return
+
         loadMoreJob = viewModelScope.launch {
-            mutableState.update { it.copy(loadingMore = true) }
+            mutableState.update { it.copy(loadingMore = true, loadMoreError = null) }
             try {
                 val batch = loadMoreAction()
-                mutableState.update {
-                    it.copy(
-                        items = merge(it.items, batch.items),
+                mutableState.update { stateNow ->
+                    val merged = merge(stateNow.items, batch.items)
+                    val appendedCount = merged.size - stateNow.items.size
+                    if (appendedCount > 0) {
+                        consecutiveEmptyLoads = 0
+                    } else {
+                        consecutiveEmptyLoads++
+                    }
+                    stateNow.copy(
+                        items = merged,
                         loadingMore = false,
-                        hasMore = batch.hasMore,
+                        loadMoreError = null,
+                        hasMore = batch.hasMore && consecutiveEmptyLoads < MAX_EMPTY_LOAD_RETRIES,
                     )
                 }
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: Exception) {
-                mutableState.update { it.copy(loadingMore = false, hasMore = false) }
+            } catch (error: Exception) {
+                // 临时网络抖动不永久关闭触底续载，保留错误提示并支持继续下滑或轻点重试
+                mutableState.update {
+                    it.copy(
+                        loadingMore = false,
+                        loadMoreError = error.message ?: "加载新内容失败",
+                    )
+                }
             }
         }
     }
@@ -99,5 +128,9 @@ class DiscoverViewModel(
         if (incoming.isEmpty()) return current
         val seen = current.mapTo(HashSet()) { it.candidate.bvid }
         return current + incoming.filter { it.candidate.bvid !in seen }
+    }
+
+    private companion object {
+        const val MAX_EMPTY_LOAD_RETRIES = 2
     }
 }

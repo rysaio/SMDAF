@@ -111,8 +111,9 @@ internal fun PlaybackTrack.toVideoCandidate(): VideoTrackCandidate = VideoTrackC
 
 /**
  * 编解码器压缩效率权重（相对 AVC 1.00）：
- * - AV1 (1.65) 在常见 B 站 1080P+/1080P60/4K 同档位（码率约为 HEVC 75%~95%）中自动胜出，
- *   同时在 AV1 被极端压码（如 1.2M vs 4.5M HEVC）时仍能保护画质切回高码率轨。
+ * - AV1 (1.65) 在常见 B 站高码率 1080P+/1080P60/4K（码率约为 HEVC 75%~95%）中自动胜出；
+ * - 针对 B 站普通 1080P (qn=80) 部分视频将 AV1 激进压码到低码率（< 1.8 Mbps）导致涂抹发糊的情况，
+ *   通过 `effectiveVideoBitrate` 在低码率区间平滑收敛 AV1 系数至 1.18，自动保护画质选用更高码率的 HEVC / AVC。
  */
 internal fun codecEfficiencyFactor(mimeType: String?): Double = when (mimeType) {
     StreamMimeTypes.VIDEO_AV1 -> 1.65
@@ -132,8 +133,17 @@ internal fun codecTieBreakPriority(mimeType: String?): Int = when (mimeType) {
     else -> 0
 }
 
-internal fun effectiveVideoBitrate(bitrate: Int, mimeType: String?): Double =
-    bitrate.coerceAtLeast(0).toDouble() * codecEfficiencyFactor(mimeType)
+internal fun effectiveVideoBitrate(bitrate: Int, mimeType: String?): Double {
+    val safeBitrate = bitrate.coerceAtLeast(0).toDouble()
+    val factor = if (mimeType == StreamMimeTypes.VIDEO_AV1 && safeBitrate in 1.0..2_400_000.0) {
+        // 低于 1.8Mbps 区间收敛至 1.18；1.8Mbps..2.4Mbps 平滑过渡至 1.65
+        val t = ((safeBitrate - 1_600_000.0) / 800_000.0).coerceIn(0.0, 1.0)
+        1.18 + (1.65 - 1.18) * t
+    } else {
+        codecEfficiencyFactor(mimeType)
+    }
+    return safeBitrate * factor
+}
 
 /**
  * 统一画质档位权重：

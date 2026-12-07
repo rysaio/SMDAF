@@ -140,5 +140,45 @@ class DiscoverQualityFilterTest {
                 DiscoverTopic.ZZZ,
             ),
         )
+        assertTrue(
+            DiscoverQualityFilter.matchesTopic(
+                candidate("《明日方舟：终末地》塔卫二实机巡礼", tags = listOf("佩丽卡")),
+                DiscoverTopic.ENDFIELD,
+            ),
+        )
+    }
+
+    @Test
+    fun `showcase aesthetics pass quality gate across six games`() {
+        assertFalse(verdict("【绝区零】星见雅无伤动作美学实机演出", DiscoverSourceKind.SHOWCASE).dropped)
+        assertFalse(verdict("【鸣潮】今汐无伤战斗演出 4K60帧", DiscoverSourceKind.SHOWCASE).dropped)
+        assertFalse(verdict("【终末地】塔卫二工业美学实机场景巡礼", DiscoverSourceKind.SHOWCASE).dropped)
+        assertFalse(verdict("【异环】海特洛市雨夜实机漫游", DiscoverSourceKind.SHOWCASE).dropped)
+        assertFalse(verdict("【原神】尘歌壶中式园林延时建筑美学", DiscoverSourceKind.SHOWCASE).dropped)
+    }
+
+    @Test
+    fun `dual head title model scores clean craft low risk and clickbait high risk`() {
+        val officialRisk = DiscoverTitleModel.risk("《原神》角色演示-「芙宁娜」")
+        val endfieldRisk = DiscoverTitleModel.risk("《明日方舟：终末地》实机演示：塔卫二开拓")
+        val baitRisk = DiscoverTitleModel.risk("震惊！！官方竟然偷偷改概率，删前速看！！")
+
+        assertTrue("Expected low official risk, was $officialRisk", officialRisk < 0.15f)
+        assertTrue("Expected low endfield risk, was $endfieldRisk", endfieldRisk < 0.15f)
+        assertTrue("Expected high clickbait risk, was $baitRisk", baitRisk > 0.70f)
+
+        val highCraft = DiscoverTitleModel.craftScore("【崩铁/同人动画】交响演奏 4K60帧 原创短片", listOf("手书", "原创动画"))
+        val lowCraft = DiscoverTitleModel.craftScore("随便剪的录屏切片水视频", emptyList())
+        assertTrue("Expected high craft > low craft ($highCraft vs $lowCraft)", highCraft > lowCraft + 0.45f)
+    }
+
+    @Test
+    fun `deduplicator detects 4k reupload and near duplicate variants`() {
+        val original = DiscoverDeduplicator.signature("《原神》角色演示-「芙宁娜：世界皆舞台」", creatorId = 401742377L)
+        val reupload = DiscoverDeduplicator.signature("【4K60帧 HDR】原神 角色演示 芙宁娜 世界皆舞台 纯享版", creatorId = 999L)
+        val unrelated = DiscoverDeduplicator.signature("【鸣潮/手书】守岸人的星空回响", creatorId = 888L)
+
+        assertTrue(DiscoverDeduplicator.isNearDuplicate(reupload, original))
+        assertFalse(DiscoverDeduplicator.isNearDuplicate(unrelated, original))
     }
 }

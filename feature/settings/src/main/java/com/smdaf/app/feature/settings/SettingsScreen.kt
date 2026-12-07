@@ -379,6 +379,55 @@ private fun AccountSettingsSection(
                 }
             }
         }
+        SettingsSectionDivider()
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val isDark = colors.background.luminance() < 0.5f
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 12.dp),
+            ) {
+                Text(
+                    text = "App 端原生取流授权",
+                    fontSize = 16.sp,
+                    color = colors.onSurface,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    text = if (state.hasAppSession) {
+                        "已启用原生 gRPC PlayView 音视频通道"
+                    } else {
+                        "完成内嵌 App 端授权后可直连官方 gRPC 获取高码率音视频流"
+                    },
+                    fontSize = 13.sp,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 2.dp),
+                )
+            }
+            if (state.hasAppSession) {
+                OutlinedButton(
+                    onClick = onLogin,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onSurface),
+                    border = BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.24f) else colors.outline),
+                ) {
+                    Text("重新授权")
+                }
+            } else {
+                Button(
+                    onClick = onLogin,
+                    shape = CircleShape,
+                    colors = smdafNeutralButtonColors(),
+                ) {
+                    Text("立即授权")
+                }
+            }
+        }
     }
 }
 
@@ -810,6 +859,16 @@ private fun PlaybackSettingsSection(
                 modifier = Modifier.padding(top = 8.dp),
             )
         }
+        YouTubeSettingsSwitchRow(
+            title = "App 端原生 gRPC 取流",
+            subtitle = if (state.hasAppSession) {
+                "已授权：优先直连官方 gRPC PlayView 获取 App 端音视频流，异常自动回退网页通道"
+            } else {
+                "需先在「账号」中完成 App 端授权；未授权时自动使用网页 WBI 取流通道"
+            },
+            checked = settings.preferAppGrpcStream,
+            onCheckedChange = viewModel::setPreferAppGrpcStream,
+        )
         YouTubeSettingsSwitchRow(
             title = "优选官方 UPOS 镜像",
             subtitle = "并发探测同厂商官方 UPOS 边缘节点以减少 PCDN 限速和高码率卡顿，异常自动回退原地址",

@@ -22,6 +22,7 @@ data class SettingsUiState(
     val deviceCodecReport: DeviceCodecReport = DeviceCodecReport.Fallback,
     val hasAiKey: Boolean = false,
     val loggedIn: Boolean = false,
+    val hasAppSession: Boolean = false,
     val accountName: String = "",
     val message: String? = null,
 )
@@ -48,6 +49,7 @@ internal interface SettingsGateway {
     suspend fun setPlayerEngine(engine: PlayerEngineType)
     suspend fun setPreferOfficialUposCdn(enabled: Boolean)
     suspend fun setEnableWebPlayinfoFallback(enabled: Boolean)
+    suspend fun setPreferAppGrpcStream(enabled: Boolean) {}
     fun putAiKey(apiKey: String?)
 }
 
@@ -131,6 +133,10 @@ private class StoreSettingsGateway(
         store.setEnableWebPlayinfoFallback(enabled)
     }
 
+    override suspend fun setPreferAppGrpcStream(enabled: Boolean) {
+        store.setPreferAppGrpcStream(enabled)
+    }
+
     override fun putAiKey(apiKey: String?) {
         secrets.put(SecretVault.AI_API_KEY, apiKey)
     }
@@ -141,6 +147,7 @@ class SettingsViewModel internal constructor(
     private val readAccount: suspend () -> NavData,
     private val clearSession: () -> Unit,
     deviceCodecReport: DeviceCodecReport = DeviceCodecReport.Fallback,
+    private val readHasAppSession: () -> Boolean = { false },
 ) : ViewModel() {
     constructor(
         settings: SettingsStore,
@@ -148,12 +155,20 @@ class SettingsViewModel internal constructor(
         readAccount: suspend () -> NavData,
         clearSession: () -> Unit,
         deviceCodecReport: DeviceCodecReport = DeviceCodecReport.Fallback,
-    ) : this(StoreSettingsGateway(settings, secrets), readAccount, clearSession, deviceCodecReport)
+        readHasAppSession: () -> Boolean = { false },
+    ) : this(
+        StoreSettingsGateway(settings, secrets),
+        readAccount,
+        clearSession,
+        deviceCodecReport,
+        readHasAppSession,
+    )
 
     private val mutableState = MutableStateFlow(
         SettingsUiState(
             deviceCodecReport = deviceCodecReport,
             hasAiKey = gateway.hasAiKey,
+            hasAppSession = readHasAppSession(),
         ),
     )
     val state: StateFlow<SettingsUiState> = mutableState.asStateFlow()
@@ -276,6 +291,12 @@ class SettingsViewModel internal constructor(
         }
     }
 
+    fun setPreferAppGrpcStream(enabled: Boolean) {
+        updateSetting("App 端原生取流设置保存失败") {
+            gateway.setPreferAppGrpcStream(enabled)
+        }
+    }
+
     fun showMessage(text: String) {
         mutableState.update { it.copy(message = text) }
     }
@@ -328,11 +349,16 @@ class SettingsViewModel internal constructor(
     }
 
     fun refreshAccount() {
+        mutableState.update { it.copy(hasAppSession = readHasAppSession()) }
         viewModelScope.launch {
             runCatching { readAccount() }
                 .onSuccess { nav ->
                     mutableState.update {
-                        it.copy(loggedIn = nav.isLogin, accountName = nav.uname)
+                        it.copy(
+                            loggedIn = nav.isLogin,
+                            hasAppSession = readHasAppSession(),
+                            accountName = nav.uname,
+                        )
                     }
                 }
         }
@@ -341,7 +367,12 @@ class SettingsViewModel internal constructor(
     fun logout() {
         clearSession()
         mutableState.update {
-            it.copy(loggedIn = false, accountName = "", message = "已在浏览器存储中退出 B 站")
+            it.copy(
+                loggedIn = false,
+                hasAppSession = false,
+                accountName = "",
+                message = "已退出 B 站网页与 App 端授权会话",
+            )
         }
     }
 }

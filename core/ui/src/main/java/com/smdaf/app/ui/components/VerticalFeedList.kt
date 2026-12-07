@@ -109,17 +109,18 @@ fun SmdafVerticalFeedList(
             snapshotFlow {
                 val info = state.layoutInfo
                 val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+                val atBottom = info.totalItemsCount > 0 && !state.canScrollForward
                 val shouldTrigger = shouldTriggerFeedLoadMore(
                     lastVisibleIndex = lastVisible,
                     totalItemsCount = info.totalItemsCount,
                     buffer = loadMoreBuffer,
                     enabled = latestLoadMoreEnabled,
                     minLastVisibleIndex = loadMoreMinVisibleIndex,
-                )
-                shouldTrigger to info.totalItemsCount
+                ) || (latestLoadMoreEnabled && atBottom)
+                Triple(shouldTrigger, info.totalItemsCount, atBottom)
             }
                 .distinctUntilChanged()
-                .filter { (shouldTrigger, _) -> shouldTrigger }
+                .filter { (shouldTrigger, _, _) -> shouldTrigger }
                 .collect { latestOnLoadMore() }
         }
     }

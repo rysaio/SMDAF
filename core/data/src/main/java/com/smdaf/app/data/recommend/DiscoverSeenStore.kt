@@ -17,14 +17,14 @@ private val Context.discoverSeenDataStore by preferencesDataStore(
 )
 
 private val SEEN_KEY = stringPreferencesKey("seen_v1")
-private const val SEEN_TTL_SECONDS = 3L * 24L * 60L * 60L
-private const val MAX_SEEN_ENTRIES = 600
+internal const val DEFAULT_SEEN_TTL_SECONDS = 3L * 24L * 60L * 60L
+private const val MAX_SEEN_ENTRIES = 1200
 
 /** 清理过期推送记录，保留时间窗口内最近看过的视频。 */
 internal fun pruneSeenEntries(
     entries: Map<String, Long>,
     nowSeconds: Long,
-    ttlSeconds: Long = SEEN_TTL_SECONDS,
+    ttlSeconds: Long = DEFAULT_SEEN_TTL_SECONDS,
 ): Map<String, Long> {
     val cutoff = nowSeconds - ttlSeconds.coerceAtLeast(0L)
     return entries.filterValues { seenAt ->
@@ -32,27 +32,46 @@ internal fun pruneSeenEntries(
     }
 }
 
-/** 发现页跨进程推送去重记录：三天内不再重复推送同一 BV。 */
+/** 发现页跨进程去重持久化抽象，便于纯 JVM 单元测试注入内存替身。 */
+interface DiscoverSeenTracker {
+    suspend fun recentEntries(
+        nowSeconds: Long,
+        ttlSeconds: Long = DEFAULT_SEEN_TTL_SECONDS,
+    ): Map<String, Long>
+
+    suspend fun recentBvids(
+        nowSeconds: Long,
+        ttlSeconds: Long = DEFAULT_SEEN_TTL_SECONDS,
+    ): Set<String> = recentEntries(nowSeconds, ttlSeconds).keys
+
+    suspend fun record(bvids: List<String>, nowSeconds: Long)
+
+    suspend fun clear()
+}
+
+/** 发现页跨进程推送去重记录：三天内抑制重复推送同一 BV，并记录曝光时间供兜底软衰减。 */
 class DiscoverSeenStore(
     private val context: Context,
     private val json: Json = Json {
         ignoreUnknownKeys = true
         encodeDefaults = true
     },
-) {
-    suspend fun recentBvids(
+) : DiscoverSeenTracker {
+    override suspend fun recentEntries(
         nowSeconds: Long,
-        ttlSeconds: Long = SEEN_TTL_SECONDS,
-    ): Set<String> {
+        ttlSeconds: Long,
+    ): Map<String, Long> {
         val entries = readEntries()
-        return pruneSeenEntries(entries, nowSeconds, ttlSeconds).keys
+        return pruneSeenEntries(entries, nowSeconds, ttlSeconds)
     }
 
-    suspend fun record(bvids: List<String>, nowSeconds: Long) {
+    override suspend fun record(bvids: List<String>, nowSeconds: Long) {
         if (bvids.isEmpty()) return
         context.discoverSeenDataStore.edit { prefs ->
             val merged = readEntries(prefs[SEEN_KEY]).toMutableMap()
-            bvids.forEach { bvid -> merged[bvid] = nowSeconds }
+            bvids.forEach { bvid ->
+                if (bvid.isNotBlank()) merged[bvid] = nowSeconds
+            }
             val pruned = pruneSeenEntries(merged, nowSeconds).toMutableMap()
             while (pruned.size > MAX_SEEN_ENTRIES) {
                 val oldest = pruned.minByOrNull { it.value }?.key ?: break
@@ -62,7 +81,7 @@ class DiscoverSeenStore(
         }
     }
 
-    suspend fun clear() {
+    override suspend fun clear() {
         context.discoverSeenDataStore.edit { it.remove(SEEN_KEY) }
     }
 

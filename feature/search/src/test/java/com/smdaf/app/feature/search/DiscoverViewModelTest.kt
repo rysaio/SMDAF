@@ -1,0 +1,107 @@
+package com.smdaf.app.feature.search
+
+import com.smdaf.app.domain.DiscoverFeedBatch
+import com.smdaf.app.domain.DiscoverFeedItem
+import com.smdaf.app.domain.DiscoverSourceKind
+import com.smdaf.app.domain.DiscoverTopic
+import com.smdaf.app.domain.RecommendationCandidate
+import com.smdaf.app.testing.MainDispatcherRule
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class DiscoverViewModelTest {
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule()
+
+    private fun item(bvid: String) = DiscoverFeedItem(
+        candidate = RecommendationCandidate(
+            bvid = bvid,
+            title = "标题 $bvid",
+            creatorName = "UP",
+            creatorId = 1001L,
+        ),
+        topic = DiscoverTopic.ENDFIELD,
+        sourceKind = DiscoverSourceKind.SHOWCASE,
+        score = 85f,
+    )
+
+    @Test
+    fun `manual refresh cancels in-flight loadMore and advances refreshGeneration`() = runTest {
+        var refreshCount = 0
+        val loadMoreGate = CompletableDeferred<DiscoverFeedBatch>()
+
+        val vm = DiscoverViewModel(
+            refreshAction = {
+                refreshCount++
+                DiscoverFeedBatch(items = listOf(item("BV_R$refreshCount")), hasMore = true)
+            },
+            loadMoreAction = { loadMoreGate.await() },
+        )
+
+        vm.ensureLoaded()
+        advanceUntilIdle()
+        assertEquals(listOf("BV_R1"), vm.state.value.items.map { it.candidate.bvid })
+        assertEquals(0, vm.state.value.refreshGeneration)
+
+        vm.loadMore()
+        runCurrent()
+        assertTrue(vm.state.value.loadingMore)
+
+        vm.refresh(force = true)
+        advanceUntilIdle()
+
+        loadMoreGate.complete(DiscoverFeedBatch(items = listOf(item("BV_STALE")), hasMore = true))
+        advanceUntilIdle()
+
+        assertFalse(vm.state.value.loadingMore)
+        assertEquals(1, vm.state.value.refreshGeneration)
+        assertEquals(listOf("BV_R2"), vm.state.value.items.map { it.candidate.bvid })
+    }
+
+    @Test
+    fun `transient loadMore error pauses auto spin and recovers on retry`() = runTest {
+        var attempts = 0
+        val vm = DiscoverViewModel(
+            refreshAction = {
+                DiscoverFeedBatch(items = listOf(item("BV_INIT")), hasMore = true)
+            },
+            loadMoreAction = {
+                attempts++
+                if (attempts == 1) throw RuntimeException("临时超时")
+                DiscoverFeedBatch(items = listOf(item("BV_MORE")), hasMore = true)
+            },
+        )
+
+        vm.ensureLoaded()
+        advanceUntilIdle()
+
+        vm.loadMore()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.loadingMore)
+        assertTrue("Transient error should not permanently disable hasMore", vm.state.value.hasMore)
+        assertNotNull(vm.state.value.loadMoreError)
+
+        // 无 forceRetry 时不会陷入底部死循环重试
+        vm.loadMore()
+        advanceUntilIdle()
+        assertEquals(1, attempts)
+
+        // 用户继续下滑或轻点重试（forceRetry=true）后立刻恢复续载
+        vm.loadMore(forceRetry = true)
+        advanceUntilIdle()
+        assertEquals(2, attempts)
+        assertNull(vm.state.value.loadMoreError)
+        assertEquals(listOf("BV_INIT", "BV_MORE"), vm.state.value.items.map { it.candidate.bvid })
+    }
+}

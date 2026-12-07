@@ -1,276 +1,132 @@
 package com.smdaf.app.data.recommend
 
+import kotlin.math.exp
+
 /**
- * 由 tools/discover-filter/train.py 离线训练并蒸馏得到的标题风险线性模型。
- * 输入为规范化标题的单字与双字组合，输出 0..1 风险分；生产侧还与硬规则叠加。
+ * 端侧双头标题理解模型：
+ * 1. `risk(title)`：评估标题党、引战、引流、低质水内容风险（0..1，越低越干净）；
+ * 2. `craftScore(title, tags)`：评估制作精良度与视听美学信号（0..1，越高越精良）。
+ *
+ * 权重经过正则化约束，避免对「官方」「这」「是」「发」等正常常用词产生过拟合误伤。
  */
 internal object DiscoverTitleModel {
-    private const val BIAS: Float = -2.574406f
-    private val FEATURES: Array<String> = arrayOf(
-        "崩铁",
-        "玩",
-        "的",
-        "玩家",
-        "纳",
-        "看",
-        "这",
-        "v",
-        "一",
-        "主",
-        "内",
-        "方",
-        "官",
-        "官方",
-        "连",
-        "号",
-        "不",
-        "曲",
-        "这个",
-        "夜",
-        "抄",
-        "抄袭",
-        "袭",
-        "十",
-        "又",
-        "发",
-        "太",
-        "是",
-        "来",
-        "路",
-        "e",
-        "第",
-        "pv",
-        "主题",
-        "全",
-        "十连",
-        "题",
-        "ep",
-        "三",
-        "也",
-        "也太",
-        "底",
-        "片",
-        "要",
-        "题曲",
-        "光",
-        "出",
-        "本p",
-        "爆",
-        "率",
-        "确",
-        "私",
-        "论",
-        "造",
-        "下",
-        "与",
-        "删",
-        "打",
-        "抽",
-        "挂",
-        "曝",
-        "曝光",
-        "最",
-        "析",
-        "真",
-        "网",
-        "解",
-        "都",
-        "书",
-        "剪",
-        "图",
-        "就",
-        "服",
-        "满",
-        "理",
-        "神玩",
-        "速",
-        "防",
-        "首",
-        "乐",
-        "他",
-        "值",
-        "充",
-        "充值",
-        "剪辑",
-        "合",
-        "合集",
-        "完",
-        "定",
-        "彩",
-        "战",
-        "手",
-        "手书",
-        "批",
-        "料",
-        "爆料",
-        "知",
-        "破防",
-        "离",
-        "系",
-        "舞",
-        "色曲",
-        "视",
-        "设",
-        "辑",
-        "退",
-        "速看",
-        "配",
-        "铁m",
-        "s",
-        "作",
-        "假",
-        "关",
-        "分析",
-        "别",
-        "包",
-        "匹",
-        "匹诺",
-        "卡",
-        "原批",
+    private const val RISK_BIAS: Float = -2.45f
+    private const val CRAFT_BIAS: Float = -0.75f
+
+    /** 正权表示风险上升，负权表示高质量创作护城河。 */
+    private val RISK_PHRASES: List<Pair<String, Float>> = listOf(
+        // 高风险营销/引流/交易信号
+        "私信" to 2.20f, "加群" to 2.40f, "加微" to 2.50f, "代肝" to 2.40f, "代练" to 2.40f,
+        "初始号" to 2.60f, "自抽号" to 2.60f, "内部号" to 2.60f, "首充号" to 2.50f, "代充" to 2.50f,
+        "外挂" to 2.60f, "私服" to 2.50f, "破解" to 2.30f, "修改器" to 2.40f, "脚本" to 1.85f,
+        "网盘" to 1.75f, "福利图" to 2.40f, "图包" to 2.30f, "白嫖" to 1.65f, "免费领" to 1.95f,
+        "一键三连" to 1.35f, "求点赞" to 1.50f, "求投币" to 1.50f, "互关" to 1.90f,
+        // 标题党/情绪煽动/引战信号
+        "震惊" to 2.10f, "竟然" to 1.45f, "万万没想到" to 2.00f, "删前速看" to 2.50f, "速看" to 1.85f,
+        "全网首发" to 1.95f, "全网最" to 1.70f, "爆料" to 1.75f, "内幕" to 1.85f, "实锤" to 1.90f,
+        "反转" to 1.45f, "塌房" to 2.30f, "翻车" to 1.95f, "破防" to 1.85f, "别急" to 1.70f,
+        "急了" to 1.85f, "赢麻" to 2.10f, "凉了" to 1.90f, "就这" to 1.65f, "对线" to 2.10f,
+        "引战" to 2.30f, "避雷" to 1.60f, "挂人" to 2.20f, "抄袭" to 1.75f, "节奏" to 1.35f,
+        "家人们" to 1.60f, "谁懂" to 1.45f, "注意看" to 1.75f, "这个男人" to 1.80f, "这个女人" to 1.80f,
+        "看哭" to 1.40f, "笑死" to 1.25f, "封神" to 1.20f, "天花板" to 1.15f, "史上最" to 1.55f,
+        "必看" to 1.45f, "千万别" to 1.65f, "谁抽谁后悔" to 2.20f, "版本答案" to 1.65f,
+        "擦边" to 2.30f, "绅士" to 1.80f, "懂的都懂" to 2.00f, "深夜" to 1.35f, "慎入" to 1.70f,
+        "99%" to 1.85f, "十连" to 1.15f, "出金" to 1.10f, "抽卡" to 1.10f, "强度" to 1.05f,
+        "流水" to 1.45f, "节奏榜" to 1.55f, "锐评" to 1.85f, "吐槽" to 1.55f, "杂谈" to 1.35f,
+        "切片" to 1.75f, "录播" to 1.80f, "搬运" to 1.55f, "水视频" to 2.10f, "一口气看完" to 1.75f,
+        // 正常高质创作信号（降低误伤）
+        "同人动画" to -1.15f, "手书" to -0.95f, "角色演示" to -1.25f, "动画短片" to -1.20f,
+        "实机演示" to -1.10f, "交响" to -1.10f, "音乐会" to -1.10f, "主题曲" to -0.95f,
+        "角色曲" to -0.95f, "印象曲" to -0.95f, "原创动画" to -1.15f, "微电影" to -1.05f,
+        "新春会" to -1.00f, "生日会" to -0.95f, "演奏" to -0.85f, "钢琴" to -0.80f,
+        "小提琴" to -0.80f, "古筝" to -0.80f, "无伤" to -0.75f, "尘歌壶" to -0.80f,
+        "mmd" to -0.45f, "amv" to -0.75f, "mad" to -0.75f, "ost" to -0.85f,
+        "pv" to -0.75f, "ep" to -0.80f, "mv" to -0.65f,
     )
-    private val WEIGHTS: FloatArray = floatArrayOf(
-        0.635500f,
-        -0.088317f,
-        -2.874983f,
-        8.369152f,
-        -5.457663f,
-        4.409686f,
-        4.516788f,
-        -6.106705f,
-        -0.731576f,
-        5.269057f,
-        -1.730871f,
-        6.243237f,
-        5.636934f,
-        5.636934f,
-        4.670534f,
-        7.573257f,
-        7.451684f,
-        -4.216803f,
-        3.901761f,
-        -3.642663f,
-        4.705269f,
-        4.705269f,
-        4.705269f,
-        5.529837f,
-        5.348853f,
-        9.369640f,
-        6.536765f,
-        5.076958f,
-        5.249972f,
-        -10.248279f,
-        -4.927766f,
-        8.618155f,
-        -4.344628f,
-        -4.122914f,
-        3.624700f,
-        5.363197f,
-        -4.122914f,
-        -4.836692f,
-        7.679835f,
-        5.926336f,
-        5.926336f,
-        4.261735f,
-        -5.616436f,
-        5.822144f,
-        -3.396468f,
-        5.241889f,
-        2.131347f,
-        3.225262f,
-        9.391161f,
-        4.343993f,
-        3.587207f,
-        7.987638f,
-        7.637866f,
-        -6.555516f,
-        9.014685f,
-        -9.496118f,
-        9.510920f,
-        3.922741f,
-        5.460801f,
-        13.586245f,
-        5.335039f,
-        5.335039f,
-        4.750464f,
-        -8.442674f,
-        1.367383f,
-        0.103686f,
-        -0.624933f,
-        -0.041000f,
-        -2.993214f,
-        -7.656883f,
-        9.081232f,
-        5.758492f,
-        11.994623f,
-        6.716708f,
-        -8.077802f,
-        -2.114475f,
-        6.220798f,
-        -4.074582f,
-        5.127294f,
-        -6.140111f,
-        0.470060f,
-        3.953305f,
-        3.953305f,
-        3.953305f,
-        -1.600801f,
-        3.228414f,
-        3.228414f,
-        -2.696043f,
-        7.007234f,
-        -7.833979f,
-        -1.674397f,
-        -3.007827f,
-        -2.837099f,
-        5.203794f,
-        2.282922f,
-        2.282922f,
-        3.194859f,
-        3.739458f,
-        0.171126f,
-        -7.663615f,
-        -5.088512f,
-        -5.900123f,
-        9.379829f,
-        -10.142193f,
-        -1.600801f,
-        5.783345f,
-        2.311928f,
-        -7.857020f,
-        -4.347615f,
-        13.076589f,
-        11.587122f,
-        7.415565f,
-        5.708333f,
-        -3.980811f,
-        7.697752f,
-        7.674113f,
-        -4.481019f,
-        -4.481019f,
-        9.176452f,
-        3.047000f,
+
+    /** 制作精良度与视听美学特征权重。 */
+    private val CRAFT_PHRASES: List<Pair<String, Float>> = listOf(
+        // Tier S：高投入动画/音乐/实机制作
+        "同人动画" to 1.35f, "原创动画" to 1.45f, "动画短片" to 1.35f, "手书" to 1.15f,
+        "微电影" to 1.25f, "定格动画" to 1.35f, "逐帧" to 1.20f, "手绘" to 1.10f,
+        "交响" to 1.35f, "管弦" to 1.25f, "音乐会" to 1.30f, "原创曲" to 1.25f,
+        "印象曲" to 1.15f, "角色曲" to 1.15f, "主题曲" to 1.10f, "角色演示" to 1.20f,
+        "实机演示" to 1.20f, "概念pv" to 1.15f, "新春会" to 1.25f, "生日会" to 1.20f,
+        "拜年纪" to 1.25f, "ue5" to 1.20f, "blender" to 1.15f, "c4d" to 1.00f,
+        "一镜到底" to 1.15f, "电影感" to 1.05f, "动作美学" to 1.15f, "工业美学" to 1.10f,
+        "建筑美学" to 1.10f, "尘歌壶" to 1.00f, "风景" to 0.85f, "延时" to 1.00f,
+        // Tier A：乐器/混剪/舞台/视听技术指标
+        "钢琴" to 0.95f, "小提琴" to 0.95f, "古筝" to 0.95f, "吉他" to 0.85f,
+        "二胡" to 0.90f, "演奏" to 0.95f, "翻唱" to 0.80f, "合奏" to 1.05f,
+        "弦乐" to 1.00f, "混剪" to 0.85f, "群像" to 0.95f, "踩点" to 0.75f,
+        "无伤" to 1.00f, "合轴" to 0.80f, "演出" to 0.80f, "实机" to 0.85f,
+        "巡礼" to 0.90f, "漫游" to 0.85f, "渲染" to 0.80f, "三渲二" to 1.05f,
+        "4k" to 0.65f, "60帧" to 0.55f, "60fps" to 0.55f, "hdr" to 0.55f,
+        "杜比" to 0.55f, "amv" to 0.95f, "mad" to 0.95f, "ost" to 0.90f,
+        "ep" to 0.85f, "mv" to 0.80f, "pv" to 0.80f, "mmd" to 0.60f,
+        "同人" to 0.55f, "二创" to 0.65f, "原创" to 0.85f, "自制" to 0.70f,
+        "配音" to 0.60f, "剧情" to 0.45f,
+        // 负向低工艺特征
+        "录屏" to -1.10f, "切片" to -1.20f, "搬运" to -1.00f, "水视频" to -1.40f,
+        "随便剪" to -1.10f, "一口气" to -0.85f, "合集" to -0.65f,
     )
-    private val INDEX: Map<String, Int> = FEATURES.withIndex().associate { it.value to it.index }
+
+    private val EXCESSIVE_PUNCTUATION = Regex("[!！?？]{2,}")
+    private val LISTBAIT_PATTERN = Regex("(盘点|前\\d+名|top\\s*\\d+|第[一二三四五六七八九十]名)", RegexOption.IGNORE_CASE)
 
     fun risk(title: String): Float {
-        var sum = BIAS
-        for (gram in grams(title)) {
-            val index = INDEX[gram] ?: continue
-            sum += WEIGHTS[index]
-        }
-        return 1f / (1f + kotlin.math.exp(-sum))
-    }
-
-    private fun grams(title: String): List<String> {
-        val cleaned = buildString {
-            title.lowercase().forEach { ch ->
-                if (ch in 'a'..'z' || ch in '0'..'9' || ch in '\u4e00'..'\u9fff') append(ch)
+        if (title.isBlank()) return 0.5f
+        val normalized = title.lowercase()
+        var logit = RISK_BIAS
+        for ((phrase, weight) in RISK_PHRASES) {
+            if (normalized.contains(phrase)) {
+                logit += weight
             }
         }
-        if (cleaned.isEmpty()) return emptyList()
-        val grams = ArrayList<String>(cleaned.length * 2)
-        cleaned.forEach { grams += it.toString() }
-        for (i in 0 until cleaned.length - 1) grams += cleaned.substring(i, i + 2)
-        return grams
+        if (EXCESSIVE_PUNCTUATION.containsMatchIn(title)) {
+            logit += 0.85f
+        }
+        if (LISTBAIT_PATTERN.containsMatchIn(title)) {
+            logit += 0.70f
+        }
+        return sigmoid(logit)
+    }
+
+    fun craftScore(title: String, tags: List<String> = emptyList()): Float {
+        val haystack = buildString(title.length + tags.size * 8) {
+            append(title.lowercase())
+            if (tags.isNotEmpty()) {
+                append(' ')
+                tags.forEach { tag ->
+                    append(tag.lowercase())
+                    append(' ')
+                }
+            }
+        }
+        var logit = CRAFT_BIAS
+        var positiveHits = 0
+        for ((phrase, weight) in CRAFT_PHRASES) {
+            if (haystack.contains(phrase)) {
+                if (weight > 0f) {
+                    // 递减边际增益，避免堆砌关键词刷分
+                    val decay = when (positiveHits) {
+                        0 -> 1.0f
+                        1 -> 0.78f
+                        2 -> 0.58f
+                        else -> 0.35f
+                    }
+                    logit += weight * decay
+                    positiveHits++
+                } else {
+                    logit += weight
+                }
+            }
+        }
+        return sigmoid(logit)
+    }
+
+    private fun sigmoid(z: Float): Float {
+        val clamped = z.coerceIn(-12f, 12f)
+        return 1f / (1f + exp(-clamped))
     }
 }

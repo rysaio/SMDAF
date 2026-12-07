@@ -2,12 +2,15 @@ package com.smdaf.app.di
 
 import android.content.Context
 import android.webkit.CookieManager
+import com.smdaf.app.core.security.BilibiliAppSessionStore
 import com.smdaf.app.core.security.SecretVault
 import com.smdaf.app.core.settings.SettingsStore
 import com.smdaf.app.data.ai.AiCommentSummarizer
 import com.smdaf.app.data.author.AuthorRepository
 import com.smdaf.app.data.bilibili.BilibiliApi
+import com.smdaf.app.data.bilibili.BilibiliAppAuth
 import com.smdaf.app.data.bilibili.BilibiliCookieJar
+import com.smdaf.app.data.bilibili.BilibiliGrpcPlayViewClient
 import com.smdaf.app.data.bilibili.PlaybackResolver
 import com.smdaf.app.data.comments.CommentQualityFilter
 import com.smdaf.app.data.comments.DiscussionService
@@ -65,6 +68,7 @@ class AppContainer(context: Context) {
         legacyMigrator = LegacyLibraryMigrator(context, json),
     )
     val secrets = SecretVault(context)
+    val appSessionStore = BilibiliAppSessionStore(context, json)
     internal data class PlaybackAdvance(
         val item: PlaylistItem,
         val autoPlay: Boolean,
@@ -98,11 +102,26 @@ class AppContainer(context: Context) {
         .callTimeout(45, TimeUnit.SECONDS)
         .build()
     val bilibiliApi = BilibiliApi(httpClient, json)
+    val bilibiliAppAuth = BilibiliAppAuth(httpClient, json, appSessionStore)
+    val grpcPlayView = BilibiliGrpcPlayViewClient(
+        client = httpClient,
+        sessionStore = appSessionStore,
+        buvidProvider = {
+            cookieManager.getCookie("https://www.bilibili.com")
+                .orEmpty()
+                .split(';')
+                .firstOrNull { it.trim().startsWith("buvid3=") }
+                ?.substringAfter("buvid3=")
+                ?.trim()
+                .orEmpty()
+        },
+    )
     val playbackRuntime = PlaybackRuntime(context)
     val playbackResolver = PlaybackResolver(
         api = bilibiliApi,
         cdnOptimizer = playbackRuntime.cdnOptimizer,
         onPrepareCache = playbackRuntime.mediaCache::ensureReady,
+        appGrpcPlayView = grpcPlayView,
     )
     val following = FollowingRepository(
         api = bilibiliApi,
@@ -167,10 +186,12 @@ class AppContainer(context: Context) {
             settings.settings.collect { next ->
                 val routeConfigChanged =
                     latestSettings.preferOfficialUposCdn != next.preferOfficialUposCdn ||
-                        latestSettings.enableWebPlayinfoFallback != next.enableWebPlayinfoFallback
+                        latestSettings.enableWebPlayinfoFallback != next.enableWebPlayinfoFallback ||
+                        latestSettings.preferAppGrpcStream != next.preferAppGrpcStream
                 latestSettings = next
                 playbackRuntime.cdnOptimizer.preferOfficialUposMirrors = next.preferOfficialUposCdn
                 playbackResolver.enableWebPlayinfoFallback = next.enableWebPlayinfoFallback
+                playbackResolver.preferAppGrpcStream = next.preferAppGrpcStream
                 if (routeConfigChanged) {
                     playbackResolver.clearCache()
                 }
@@ -200,6 +221,7 @@ class AppContainer(context: Context) {
     fun clearBilibiliSession() {
         cookieManager.removeAllCookies(null)
         cookieManager.flush()
+        bilibiliAppAuth.clearAppSession()
         bilibiliApi.clearSessionHints()
         playbackResolver.clearCache()
         following.clear()

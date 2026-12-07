@@ -15,6 +15,7 @@ fun DiscoverEntry(
     chromeState: FeedChromeState? = null,
     isActive: Boolean = true,
     scrollToTopNonce: Int = 0,
+    bottomReselectNonce: Int = 0,
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
 ) {
@@ -25,6 +26,7 @@ fun DiscoverEntry(
         chromeState = chromeState,
         isActive = isActive,
         scrollToTopNonce = scrollToTopNonce,
+        bottomReselectNonce = bottomReselectNonce,
         onOpenVideo = onOpenVideo,
         onOpenAuthor = onOpenAuthor,
     )

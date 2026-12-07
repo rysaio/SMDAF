@@ -33,6 +33,7 @@ import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import androidx.media3.ui.PlayerView
 import com.smdaf.app.core.playback.R
 import com.smdaf.app.data.bilibili.PlaybackSource
+import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
@@ -52,10 +53,12 @@ import com.smdaf.app.feature.video.player.stream.PREFERRED_AUDIO_MIME_TYPES
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import com.smdaf.app.feature.video.player.stream.VideoTrackCandidate
 import com.smdaf.app.feature.video.player.stream.audioMimeType
+import com.smdaf.app.feature.video.player.stream.filterPlayableVideoTracks
 import com.smdaf.app.feature.video.player.stream.preferredVideoMimeTypes
 import com.smdaf.app.feature.video.player.stream.rankVideoCandidates
 import com.smdaf.app.feature.video.player.stream.selectAutoVideoCandidate
 import com.smdaf.app.feature.video.player.stream.shortVideoCodecLabel
+import com.smdaf.app.feature.video.player.stream.toVideoCandidate
 import com.smdaf.app.feature.video.player.stream.videoMimeType
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -462,6 +465,13 @@ internal class Media3PlaybackEngine(
 
     override fun selectQuality(label: String?) {
         preferredQuality = label
+        if (isDirectDashMergeSource()) {
+            sourceFactory?.let { built ->
+                replaceCurrentSourceForCodecFallback(built, player.currentPosition.coerceAtLeast(0L))
+            }
+            publishState()
+            return
+        }
         applyQuality(player.currentTracks.videoOptions())
         publishState()
     }
@@ -472,6 +482,15 @@ internal class Media3PlaybackEngine(
         trackSelector.parameters = trackSelector.buildUponParameters()
             .setPreferredVideoMimeTypes(*preferredVideoMimeTypes(deviceCapabilities, preference))
             .build()
+        if (isDirectDashMergeSource()) {
+            qualities = directDashQualityLabels()
+            if (preferredQuality !in qualities) preferredQuality = null
+            sourceFactory?.let { built ->
+                replaceCurrentSourceForCodecFallback(built, player.currentPosition.coerceAtLeast(0L))
+            }
+            publishState()
+            return
+        }
         val options = player.currentTracks.videoOptions()
         if (options.isNotEmpty()) {
             qualities = options.map { it.label }.distinct()
@@ -759,6 +778,12 @@ internal class Media3PlaybackEngine(
             publishState()
             return
         }
+        if (isDirectDashMergeSource()) {
+            qualities = directDashQualityLabels()
+            if (preferredQuality !in qualities) preferredQuality = null
+            publishState()
+            return
+        }
         val options = tracks.videoOptions()
         qualities = options.map { it.label }.distinct()
         if (qualities.isNotEmpty()) {
@@ -768,6 +793,29 @@ internal class Media3PlaybackEngine(
         publishState()
     }
 
+    private fun isDirectDashMergeSource(): Boolean {
+        val dash = source as? PlaybackSource.Dash ?: return false
+        return dash.video.isNotEmpty() && dash.video.all { it.index == null }
+    }
+
+    private fun directDashQualityLabels(): List<String> {
+        val dash = source as? PlaybackSource.Dash ?: return emptyList()
+        val playable = filterPlayableVideoTracks(
+            tracks = dash.video,
+            capabilities = deviceCapabilities,
+            excludedVideoMimeTypes = excludedVideoCodecs,
+            excludedDynamicRanges = excludedDynamicRanges,
+            allowHdrToneMapping = false,
+        ).ifEmpty { dash.video }
+        return rankVideoCandidates(
+            items = playable,
+            capabilities = deviceCapabilities,
+            codecPreference = codecPreference,
+            allowHdrToneMapping = false,
+            selector = PlaybackTrack::toVideoCandidate,
+        ).map { it.qualityLabel }.distinct()
+    }
+
     private fun buildCurrentMediaSource(builtMedia: Media3SourceFactory): MediaSource =
         builtMedia.create(
             excludedVideoMimeTypes = excludedVideoCodecs,
@@ -775,6 +823,7 @@ internal class Media3PlaybackEngine(
             excludedDynamicRanges = excludedDynamicRanges,
             deviceCapabilities = deviceCapabilities,
             codecPreference = codecPreference,
+            preferredQualityLabel = preferredQuality,
             mediaMetadata = currentMetadata,
             mediaId = activeMediaId,
         )
