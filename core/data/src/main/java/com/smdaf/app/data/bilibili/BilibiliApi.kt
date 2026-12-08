@@ -330,6 +330,28 @@ class BilibiliApi(
         mapSearchRecommendationCandidates(data, recallSource = recallSource)
     }
 
+    /** Web WBI 首页推荐流（作为 App 端 `x/v2/feed/index` 不可达时的自动兜底，严格过滤广告/非视频卡片）。 */
+    suspend fun webRecommendFeed(
+        freshIdx: Int = 1,
+        pageSize: Int = 14,
+    ): List<RecommendationCandidate> = withContext(Dispatchers.IO) {
+        val idx = freshIdx.coerceAtLeast(1).toString()
+        val data = getSignedDataObject(
+            path = "x/web-interface/wbi/index/top/feed/rcmd",
+            query = mapOf(
+                "web_location" to "1430650",
+                "y_num" to "4",
+                "fresh_type" to "3",
+                "feed_version" to "V8",
+                "fresh_idx_1h" to idx,
+                "fresh_idx" to idx,
+                "ps" to pageSize.coerceIn(6, 30).toString(),
+            ),
+            referer = DEFAULT_REFERER,
+        )
+        mapWebRecommendFeed(data)
+    }
+
     suspend fun relationFollowed(mid: Long): Boolean = withContext(Dispatchers.IO) {
         val data = getDataObject(
             path = "x/relation",

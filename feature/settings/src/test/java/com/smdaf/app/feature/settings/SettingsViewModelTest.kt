@@ -165,6 +165,7 @@ class SettingsViewModelTest {
         assertFalse(saved.playerListLoop)
         assertFalse(saved.preferOfficialUposCdn)
         assertFalse(saved.enableWebPlayinfoFallback)
+        assertFalse(saved.enableAppDiscoverPush)
         assertEquals(VideoCodecPreference.AUTO, saved.videoCodecPreference)
         assertEquals(PlayerEngineType.MEDIA3, saved.playerEngine)
 
@@ -187,6 +188,7 @@ class SettingsViewModelTest {
         viewModel.setPlayerEngine(PlayerEngineType.LIBMPV)
         viewModel.setPreferOfficialUposCdn(true)
         viewModel.setEnableWebPlayinfoFallback(true)
+        viewModel.setEnableAppDiscoverPush(true)
         advanceUntilIdle()
 
         val updated = viewModel.state.value.settings
@@ -209,6 +211,7 @@ class SettingsViewModelTest {
         assertEquals(PlayerEngineType.LIBMPV, updated.playerEngine)
         assertTrue(updated.preferOfficialUposCdn)
         assertTrue(updated.enableWebPlayinfoFallback)
+        assertTrue(updated.enableAppDiscoverPush)
 
         viewModel.setPlayerSingleLoop(true)
         viewModel.updateAppBrightness(0.05f)
@@ -369,6 +372,10 @@ class SettingsViewModelTest {
 
         override suspend fun setEnableWebPlayinfoFallback(enabled: Boolean) {
             this.settings.value = this.settings.value.copy(enableWebPlayinfoFallback = enabled)
+        }
+
+        override suspend fun setEnableAppDiscoverPush(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(enableAppDiscoverPush = enabled)
         }
 
         override fun putAiKey(apiKey: String?) {

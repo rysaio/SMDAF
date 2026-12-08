@@ -52,6 +52,7 @@ internal interface SettingsGateway {
     suspend fun setPlayerEngine(engine: PlayerEngineType)
     suspend fun setPreferOfficialUposCdn(enabled: Boolean)
     suspend fun setEnableWebPlayinfoFallback(enabled: Boolean)
+    suspend fun setEnableAppDiscoverPush(enabled: Boolean)
     fun putAiKey(apiKey: String?)
 }
 
@@ -141,6 +142,10 @@ private class StoreSettingsGateway(
 
     override suspend fun setEnableWebPlayinfoFallback(enabled: Boolean) {
         store.setEnableWebPlayinfoFallback(enabled)
+    }
+
+    override suspend fun setEnableAppDiscoverPush(enabled: Boolean) {
+        store.setEnableAppDiscoverPush(enabled)
     }
 
     override fun putAiKey(apiKey: String?) {
@@ -373,6 +378,15 @@ class SettingsViewModel internal constructor(
             optimistic = { it.copy(enableWebPlayinfoFallback = enabled) },
         ) {
             gateway.setEnableWebPlayinfoFallback(enabled)
+        }
+    }
+
+    fun setEnableAppDiscoverPush(enabled: Boolean) {
+        updateSetting(
+            fallbackError = "发现页推送方式设置保存失败",
+            optimistic = { it.copy(enableAppDiscoverPush = enabled) },
+        ) {
+            gateway.setEnableAppDiscoverPush(enabled)
         }
     }
 

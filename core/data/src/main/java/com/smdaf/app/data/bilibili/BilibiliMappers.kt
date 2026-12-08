@@ -721,9 +721,47 @@ private fun JsonObject.int(key: String): Int =
 
 private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
 
+private val HTML_TAG_REGEX = Regex("<[^>]+>")
+
+internal fun mapWebRecommendFeed(data: JsonObject): List<RecommendationCandidate> {
+    val items = (data["item"] as? JsonArray).orEmpty()
+    val out = ArrayList<RecommendationCandidate>(items.size)
+    for (el in items) {
+        val obj = el as? JsonObject ?: continue
+        val goto = obj.string("goto")
+        if (goto.isNotEmpty() && goto != "av") continue
+        if (obj["is_ad"]?.jsonPrimitive?.booleanOrNull == true) continue
+        if ((obj["business_info"] as? JsonObject)?.isNotEmpty() == true) continue
+        val bvid = obj.string("bvid").trim()
+        val title = cleanHtml(obj.string("title")).trim()
+        if (bvid.isBlank() || title.isBlank()) continue
+        val owner = obj.obj("owner")
+        val stat = obj.obj("stat")
+        val durationSec = obj.long("duration").coerceAtLeast(0L)
+        out += RecommendationCandidate(
+            bvid = bvid,
+            aid = obj.long("id"),
+            title = title,
+            creatorName = owner?.string("name").orEmpty().trim(),
+            creatorId = owner?.long("mid") ?: 0L,
+            creatorAvatar = normalizeUrl(owner?.string("face").orEmpty()),
+            coverUrl = normalizeUrl(obj.string("pic")),
+            durationSeconds = durationSec,
+            durationText = if (durationSec > 0L) "%d:%02d".format(durationSec / 60, durationSec % 60) else "",
+            publishedAtEpochSeconds = obj.long("pubdate"),
+            stat = VideoStat(
+                view = stat?.long("view") ?: 0L,
+                like = stat?.long("like") ?: 0L,
+                danmaku = stat?.long("danmaku") ?: 0L,
+            ),
+        )
+    }
+    return out.distinctBy { it.bvid }
+}
+
 internal fun cleanHtml(input: String): String =
     input
-        .replace(Regex("<[^>]+>"), "")
+        .replace(HTML_TAG_REGEX, "")
         .replace("&amp;", "&")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")

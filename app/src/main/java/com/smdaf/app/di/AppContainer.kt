@@ -185,6 +185,8 @@ class AppContainer(context: Context) {
         prefs = recommendPrefs,
         seenStore = discoverSeen,
         searchRepository = searchRepository,
+        appSearch = appSearch,
+        initialUseAppPush = false,
     )
     val commentFilter = CommentQualityFilter()
     val summarizer = AiCommentSummarizer(settings, secrets, httpClient, json)
@@ -200,6 +202,7 @@ class AppContainer(context: Context) {
                 latestSettings = next
                 playbackRuntime.cdnOptimizer.preferOfficialUposMirrors = next.preferOfficialUposCdn
                 playbackResolver.enableWebPlayinfoFallback = next.enableWebPlayinfoFallback
+                discover.setUseAppPush(next.enableAppDiscoverPush)
                 if (routeConfigChanged) {
                     playbackResolver.clearCache()
                 }
@@ -239,6 +242,7 @@ class AppContainer(context: Context) {
         activePlayback.stopAndClear()
         recommendations.clearSession()
         discover.clearSession()
+        searchRepository.clearCache()
         mutableSessionCleared.tryEmit(Unit)
     }
 
@@ -246,6 +250,8 @@ class AppContainer(context: Context) {
         cookieManager.flush()
         bilibiliApi.clearSessionHints()
         playbackResolver.clearCache()
+        searchRepository.clearCache()
+        discover.clearSession()
     }
 
     private fun shouldAutoPlayAutoTransition(@Suppress("UNUSED_PARAMETER") nextBvid: String): Boolean {

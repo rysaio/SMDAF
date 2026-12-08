@@ -8,6 +8,7 @@ enum class DiscoverTopic {
     WUTHERING_WAVES,
     NTE,
     ENDFIELD,
+    GENERAL,
 }
 
 /** 发现页召回内容形态，仅用于本地混合与排序，不向界面展示。 */
@@ -18,13 +19,14 @@ enum class DiscoverSourceKind {
     MUSIC,
     CLIP,
     SHOWCASE,
+    BILIBILI_APP,
 }
 
 /** 发现页单条推送。 */
 data class DiscoverFeedItem(
     val candidate: RecommendationCandidate,
-    val topic: DiscoverTopic,
-    val sourceKind: DiscoverSourceKind,
+    val topic: DiscoverTopic = DiscoverTopic.GENERAL,
+    val sourceKind: DiscoverSourceKind = DiscoverSourceKind.BILIBILI_APP,
     val score: Float = 0f,
     val qualityScore: Float = 0f,
 )

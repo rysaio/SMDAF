@@ -344,6 +344,7 @@ class BilibiliAppSearchTest {
 
         // 2. gRPC 不可用时无缝切至 Tier 2 App REST，且翻到第 2 页（无 gRPC cursor）不会回跳 gRPC 重拉第 1 页
         callTrace.clear()
+        repo.clearCache()
         failGrpc = true
         val restP1 = repo.searchAll("星穹铁道", page = 1)
         assertEquals(SearchChannel.APP_REST, restP1.channel)
@@ -358,6 +359,7 @@ class BilibiliAppSearchTest {
 
         // 3. App 双通道均不可用时降级至加固版 Tier 3 Web WBI (/wbi/search/type)
         callTrace.clear()
+        repo.clearCache()
         failRest = true
         val webAll = repo.searchAll("星穹铁道", page = 1)
         assertEquals(SearchChannel.WEB_WBI, webAll.channel)
@@ -371,5 +373,119 @@ class BilibiliAppSearchTest {
         assertTrue(blockedError is BilibiliApiException)
         assertEquals(-412, (blockedError as BilibiliApiException).code)
         assertNull(runCatching { repo.searchUsers("星穹铁道") }.getOrNull())
+    }
+
+    @Test
+    fun `parseAppFeed maps PiliPlus x-v2-feed-index videos strips ads vertical and live and tracks idx`() {
+        val data = json.parseToJsonElement(
+            """
+            {
+              "items": [
+                {"card_goto": "ad_web_s", "card_type": "cm_v2", "idx": 1001, "title": "广告卡片"},
+                {"card_goto": "vertical_av", "card_type": "small_cover_v2", "idx": 1002, "param": "170001", "title": "竖屏短视频"},
+                {"card_goto": "live", "card_type": "small_cover_v9", "idx": 1003, "title": "直播间"},
+                {
+                  "card_goto": "av",
+                  "card_type": "small_cover_v2",
+                  "idx": 1004,
+                  "param": "170001",
+                  "title": "普通视频标题",
+                  "cover": "http://fixture.invalid/cover.jpg",
+                  "cover_left_text_1": "12.5万",
+                  "cover_left_text_2": "680",
+                  "cover_right_text": "04:12",
+                  "args": {"up_id": 42, "up_name": "测试UP", "tname": "动画"},
+                  "player_args": {"aid": 170001, "cid": 9988, "duration": 252},
+                  "mask": {"avatar": {"cover": "//fixture.invalid/avatar.jpg"}}
+                }
+              ]
+            }
+            """.trimIndent(),
+        ) as kotlinx.serialization.json.JsonObject
+
+        val page = BilibiliAppSearchClient.parseAppFeed(data)
+        assertEquals(1004L, page.nextIdx)
+        assertEquals(1, page.items.size)
+        val item = page.items.single()
+        assertEquals("BV17x411w7KC", item.bvid)
+        assertEquals("普通视频标题", item.title)
+        assertEquals(42L, item.creatorId)
+        assertEquals("测试UP", item.creatorName)
+        assertEquals("https://fixture.invalid/avatar.jpg", item.creatorAvatar)
+        assertEquals("https://fixture.invalid/cover.jpg", item.coverUrl)
+        assertEquals(252L, item.durationSeconds)
+        assertEquals(125_000L, item.stat.view)
+        assertEquals(680L, item.stat.danmaku)
+    }
+
+    @Test
+    fun `searchRepository caches repeated queries and trips gRPC circuit breaker after consecutive failures`() = runTest {
+        var now = 10_000L
+        var grpcCalls = 0
+        var restCalls = 0
+        var failGrpc = true
+
+        val sessionStore = object : BilibiliAppSessionStorage {
+            override fun read(): BilibiliAppSession? = null
+            override fun save(session: BilibiliAppSession?) = Unit
+        }
+        val wireAll = Base64.getMimeDecoder().decode(
+            javaClass.getResource("/fixtures/bilibili/search-all-wire.b64")!!.readText(),
+        )
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                when {
+                    req.url.host == "grpc.biliapi.net" -> {
+                        grpcCalls++
+                        Response.Builder()
+                            .request(req).protocol(Protocol.HTTP_2).code(200).message("OK")
+                            .header("grpc-status", if (failGrpc) "14" else "0")
+                            .body(BilibiliGrpcWire.wrapGrpcFrame(wireAll).toResponseBody())
+                            .build()
+                    }
+                    req.url.host == "app.bilibili.com" -> {
+                        restCalls++
+                        val body = """{"code":0,"data":{"page":1,"item":[{"goto":"av","param":"170001","title":"REST命中","author":"UP","mid":1,"play":100,"duration":"01:00"}]}}"""
+                        Response.Builder()
+                            .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body(body.toResponseBody("application/json".toMediaType()))
+                            .build()
+                    }
+                    else -> error("Unexpected ${req.url}")
+                }
+            }
+            .build()
+
+        val repo = BilibiliSearchRepository(
+            appSearch = BilibiliAppSearchClient(client, json, sessionStore),
+            webApi = BilibiliApi(client, json),
+            nowMs = { now },
+            cacheTtlMs = 45_000L,
+            circuitFailureThreshold = 2,
+            circuitCooldownMs = 60_000L,
+        )
+
+        // 第 1 次 & 第 2 次不同词触发 gRPC 连续失败 2 次 -> 熔断开启
+        assertEquals(SearchChannel.APP_REST, repo.searchAll("词A").channel)
+        assertEquals(SearchChannel.APP_REST, repo.searchAll("词B").channel)
+        assertEquals(2, grpcCalls)
+        assertEquals(2, restCalls)
+
+        // 第 3 次新词直接跳过已熔断的 gRPC（grpcCalls 不增）
+        assertEquals(SearchChannel.APP_REST, repo.searchAll("词C").channel)
+        assertEquals(2, grpcCalls)
+        assertEquals(3, restCalls)
+
+        // 重复查 词A 命中 LRU 缓存（零新增网络请求）
+        assertEquals(SearchChannel.APP_REST, repo.searchAll("词A").channel)
+        assertEquals(2, grpcCalls)
+        assertEquals(3, restCalls)
+
+        // 冷却期结束后自动探活恢复 Tier 1 gRPC
+        failGrpc = false
+        now += 61_000L
+        assertEquals(SearchChannel.APP_GRPC, repo.searchAll("词D").channel)
+        assertEquals(3, grpcCalls)
     }
 }

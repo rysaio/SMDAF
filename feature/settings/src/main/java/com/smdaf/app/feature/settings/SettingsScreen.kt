@@ -174,6 +174,7 @@ fun SettingsScreen(
                     SettingsCategoryIndex(
                         state = state,
                         onOpenCategory = onOpenCategory,
+                        onToggleAppDiscoverPush = viewModel::setEnableAppDiscoverPush,
                     )
                 }
             } else {
@@ -225,6 +226,7 @@ private fun SettingsCategory.label(): String = when (this) {
 private fun SettingsCategoryIndex(
     state: SettingsUiState,
     onOpenCategory: (SettingsCategory) -> Unit,
+    onToggleAppDiscoverPush: (Boolean) -> Unit,
 ) {
     val settings = state.settings
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -264,6 +266,14 @@ private fun SettingsCategoryIndex(
             title = "通知",
             summary = if (settings.notificationsEnabled) "已开启" else "已关闭",
             onClick = { onOpenCategory(SettingsCategory.NOTIFICATIONS) },
+        )
+        SettingsSectionDivider()
+        SettingsSectionLabel("发现与推送")
+        YouTubeSettingsSwitchRow(
+            title = "应用推送",
+            subtitle = "关闭时默认使用哔哩哔哩 App 端推荐；开启后切换为应用内置精选推送",
+            checked = settings.enableAppDiscoverPush,
+            onCheckedChange = onToggleAppDiscoverPush,
         )
     }
 }

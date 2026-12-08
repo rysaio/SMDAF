@@ -47,6 +47,7 @@ class SettingsStore(private val context: Context) {
             playerEngine = parsePlayerEngine(values[PLAYER_ENGINE]),
             preferOfficialUposCdn = values[PREFER_OFFICIAL_UPOS_CDN] ?: false,
             enableWebPlayinfoFallback = values[ENABLE_WEB_PLAYINFO_FALLBACK] ?: false,
+            enableAppDiscoverPush = values[ENABLE_APP_DISCOVER_PUSH] ?: false,
         )
     }
 
@@ -181,6 +182,12 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setEnableAppDiscoverPush(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[ENABLE_APP_DISCOVER_PUSH] = enabled
+        }
+    }
+
     private fun parseAspectMode(raw: String?): PlayerAspectMode =
         PlayerAspectMode.entries.firstOrNull { it.name == raw } ?: PlayerAspectMode.FIT
 
@@ -221,6 +228,7 @@ class SettingsStore(private val context: Context) {
         private val PLAYER_ENGINE = stringPreferencesKey("player_engine")
         private val PREFER_OFFICIAL_UPOS_CDN = booleanPreferencesKey("prefer_official_upos_cdn")
         private val ENABLE_WEB_PLAYINFO_FALLBACK = booleanPreferencesKey("enable_web_playinfo_fallback")
+        private val ENABLE_APP_DISCOVER_PUSH = booleanPreferencesKey("enable_app_discover_push")
     }
 }
 

@@ -211,6 +211,7 @@ data class SmdafSettings(
     val playerEngine: PlayerEngineType = PlayerEngineType.MEDIA3,
     val preferOfficialUposCdn: Boolean = false,
     val enableWebPlayinfoFallback: Boolean = false,
+    val enableAppDiscoverPush: Boolean = false,
 )
 
 data class FeedPage(

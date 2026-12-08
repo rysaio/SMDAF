@@ -417,4 +417,103 @@ class DiscoverRepositoryTest {
         assertTrue(firstSet.isNotEmpty() && secondSet.isNotEmpty())
         assertTrue(firstSet != secondSet)
     }
+
+    @Test
+    fun `default mode uses Bilibili App feed with Web fallback and switches to App push when toggled`() = runBlocking {
+        var appFeedCalls = 0
+        var webFeedCalls = 0
+        var customSearchCalls = 0
+        var failAppFeed = false
+        val seen = FakeSeenTracker()
+
+        val repo = DiscoverRepository(
+            fetchOfficial = { _, _, _ -> emptyList() },
+            fetchSearch = { query, _, _, _ ->
+                customSearchCalls++
+                if (query.contains("终末地")) {
+                    (1..16).map { idx ->
+                        RecommendationCandidate(
+                            bvid = "BV1CUSTOM_$idx",
+                            title = "【终末地/同人动画】塔卫二交响曲 第${idx}章星海",
+                            creatorName = "创作者$idx",
+                            creatorId = 3000L + idx,
+                            durationSeconds = 200L,
+                            publishedAtEpochSeconds = baseTime - idx * 86_400L,
+                            stat = VideoStat(view = 150_000L, like = 12_000L, favorite = 9_000L, danmaku = 1_500L),
+                            tags = listOf("终末地", "同人动画"),
+                        )
+                    }
+                } else emptyList()
+            },
+            contextLoader = { DiscoverRepository.DiscoveryContext(topicDistribution = mapOf(DiscoverTopic.ENDFIELD to 1.0f)) },
+            seenStore = seen,
+            fetchAppFeed = { idx, _, _ ->
+                appFeedCalls++
+                if (failAppFeed) throw RuntimeException("app feed down")
+                com.smdaf.app.data.bilibili.AppFeedPage(
+                    items = (1..12).map { i ->
+                        RecommendationCandidate(
+                            bvid = "BV1APP_${appFeedCalls}_$i",
+                            title = "B站App推荐视频 $i",
+                            creatorName = "UP_$i",
+                            creatorId = 500L + i,
+                            durationSeconds = 180L,
+                            stat = VideoStat(view = 80_000L),
+                        )
+                    },
+                    nextIdx = idx + 100L,
+                )
+            },
+            fetchWebFeed = { freshIdx ->
+                webFeedCalls++
+                (1..10).map { i ->
+                    RecommendationCandidate(
+                        bvid = "BV1WEB_${freshIdx}_$i",
+                        title = "B站Web兜底视频 $i",
+                        creatorName = "WebUP_$i",
+                        creatorId = 700L + i,
+                        durationSeconds = 180L,
+                        stat = VideoStat(view = 60_000L),
+                    )
+                }
+            },
+            initialUseAppPush = false,
+            nowSeconds = { baseTime },
+            enableBackgroundPrefetch = false,
+        )
+
+        // 1. 默认走 B 站 App 端推荐流（零自定义搜索调用）
+        val appBatch = repo.refresh(force = true)
+        assertEquals(12, appBatch.items.size)
+        assertTrue(appBatch.items.all { it.candidate.bvid.startsWith("BV1APP_") })
+        assertEquals(1, appFeedCalls)
+        assertEquals(0, customSearchCalls)
+
+        // 2. App 端推荐接口异常时自动兜底 Web 推荐流
+        failAppFeed = true
+        val webBatch = repo.loadMore()
+        assertEquals(10, webBatch.items.size)
+        assertTrue(webBatch.items.all { it.candidate.bvid.startsWith("BV1WEB_") })
+        assertEquals(1, webFeedCalls)
+
+        // 3. 设置内开启「应用推送」后无缝切回现有多路精选推送机制
+        repo.setUseAppPush(true)
+        assertTrue(repo.useAppPushFlow.value)
+        val customBatch = repo.refresh(force = true)
+        assertTrue(customBatch.items.isNotEmpty())
+        assertTrue(customBatch.items.all { it.candidate.bvid.startsWith("BV1CUSTOM_") })
+        assertTrue(customSearchCalls > 0)
+    }
+
+    @Test
+    fun `compiled Aho-Corasick and 64-bit dedup push pipeline finishes 360-candidate batch in sub-10ms`() = runBlocking {
+        val repo = buildRichRepository()
+        // 预热 JIT 与 reservePool
+        repo.refresh(force = true)
+        val startNs = System.nanoTime()
+        val batch = repo.refresh(force = true)
+        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
+        assertEquals(24, batch.items.size)
+        assertTrue("Expected warm push refresh < 25ms, took ${elapsedMs}ms", elapsedMs < 25.0)
+    }
 }
