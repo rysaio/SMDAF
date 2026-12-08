@@ -1,6 +1,9 @@
 package com.smdaf.app.feature.video.player.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -12,22 +15,28 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -36,6 +45,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.ui.theme.brightnessDimOverlay
+import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -59,6 +69,7 @@ internal class DetailPlayerStageSlot(
 ) {
     var isFullscreen by mutableStateOf(false)
     var aspectMode by mutableStateOf(PlayerAspectMode.FIT)
+    var zoomState by mutableStateOf(PlayerZoomState.Identity)
     var useTextureView by mutableStateOf(true)
     var showVideoSurface by mutableStateOf(false)
     var allowSurfaceMount by mutableStateOf(false)
@@ -79,9 +90,26 @@ internal class MiniPlayerStageSlot(
 /** 应用级单一视频渲染舞台协调器：由 `SmdafApp` 创建并通过 [LocalPlayerSurfaceStage] 下发。 */
 @Stable
 class PlayerSurfaceStageState {
+    /** 独立全屏播放层槽位（优先级高于详情槽位，全屏切集期间常驻不销毁，与详情 UI 解耦）。 */
+    internal var fullscreenSlot: DetailPlayerStageSlot? by mutableStateOf(null)
     internal var detailSlot: DetailPlayerStageSlot? by mutableStateOf(null)
     internal var miniSlot: MiniPlayerStageSlot? by mutableStateOf(null)
 }
+
+internal const val SURFACE_BRIDGE_MAX_HOLD_MS = 260L
+
+/** 判定同视频可见态下发生 TextureView <-> SurfaceView 切换时，是否应抓取冻结桥接帧消除黑闪。 */
+internal fun shouldCaptureSurfaceSwitchBridge(
+    visible: Boolean,
+    previousUseTextureView: Boolean?,
+    nextUseTextureView: Boolean,
+    previousBvid: String,
+    currentBvid: String,
+): Boolean = visible &&
+    previousUseTextureView != null &&
+    previousUseTextureView != nextUseTextureView &&
+    previousBvid.isNotBlank() &&
+    previousBvid == currentBvid
 
 val LocalPlayerSurfaceStage = staticCompositionLocalOf<PlayerSurfaceStageState?> { null }
 
@@ -116,24 +144,30 @@ internal fun shouldMountSharedPlayerSurface(
 internal fun resolveStageUseTextureView(
     hasVisibleSurface: Boolean,
     detailUseTextureView: Boolean?,
+    handoverUseTextureView: Boolean? = null,
+    zoomActive: Boolean = false,
 ): Boolean = when {
     !hasVisibleSurface -> true
+    zoomActive -> true
     detailUseTextureView != null -> detailUseTextureView
+    handoverUseTextureView != null -> handoverUseTextureView
     else -> true
 }
 
 /**
- * 在详情槽位与悬浮小窗槽位交接的 1 帧空档（新槽位 `DisposableEffect` 尚未提交）期间保留上一可见几何帧，
- * 消除「点击小窗展开」与「收起到小窗落位」瞬间的 1 帧闪黑；真隐藏或切换视频时立即作废。
+ * 在详情槽位与悬浮小窗槽位交接的 1 帧空档（新槽位 `DisposableEffect` 尚未提交）期间保留上一可见几何帧与表面类型，
+ * 消除「点击小窗展开」「收起到小窗落位」以及「全屏退回详情」瞬间的 1 帧闪黑或表面反转；真隐藏或切换视频时立即作废。
  */
 internal class StageHandoverFrameLatch {
     private var latchedBvid: String = ""
     private var latchedFrame: PlayerSurfaceViewportFrame? = null
+    private var latchedUseTextureView: Boolean = true
 
-    fun record(bvid: String, frame: PlayerSurfaceViewportFrame) {
+    fun record(bvid: String, frame: PlayerSurfaceViewportFrame, useTextureView: Boolean = true) {
         if (bvid.isNotBlank() && frame.widthPx > 0.5f && frame.heightPx > 0.5f && frame.alpha > 0.002f) {
             latchedBvid = bvid
             latchedFrame = frame
+            latchedUseTextureView = useTextureView
         }
     }
 
@@ -142,11 +176,22 @@ internal class StageHandoverFrameLatch {
         return latchedFrame
     }
 
+    fun fallbackUseTextureViewFor(bvid: String, handoverEligible: Boolean): Boolean? {
+        if (!handoverEligible || bvid.isBlank() || latchedBvid != bvid || latchedFrame == null) return null
+        return latchedUseTextureView
+    }
+
     fun clear() {
         latchedBvid = ""
         latchedFrame = null
+        latchedUseTextureView = true
     }
 }
+
+private class SurfaceBridgeTracker(
+    var lastUseTextureView: Boolean? = null,
+    var lastBvid: String = "",
+)
 
 /**
  * 应用唯一常驻视频渲染舞台（Media3 与 libmpv 共用）：
@@ -168,7 +213,8 @@ fun SharedPlayerSurfaceHost(
     val snapshot by activePlayback.snapshot.collectAsStateWithLifecycle()
     val effectiveDetailVisible = stageVisible && detailStageVisible
     val effectiveMiniVisible = stageVisible && miniStageVisible
-    val detail = if (effectiveDetailVisible) stage.detailSlot else null
+    val activeDetailSlot = stage.fullscreenSlot ?: stage.detailSlot
+    val detail = if (effectiveDetailVisible) activeDetailSlot else null
     val mini = if (effectiveMiniVisible && detail == null) stage.miniSlot else null
     val hasStartedCurrent = snapshot.active && activePlayback.hasStartedVideo(snapshot.bvid)
 
@@ -176,9 +222,9 @@ fun SharedPlayerSurfaceHost(
     val shouldMountSurface = shouldMountSharedPlayerSurface(
         snapshotActive = snapshot.active,
         hasStartedVideo = hasStartedCurrent,
-        detailAllowsMount = stage.detailSlot?.allowSurfaceMount == true,
+        detailAllowsMount = activeDetailSlot?.allowSurfaceMount == true,
         hasMiniSlot = stage.miniSlot != null,
-        keepMountedForDetailTransition = mountedOnce && stage.detailSlot != null && snapshot.playWhenReady,
+        keepMountedForDetailTransition = mountedOnce && activeDetailSlot != null && snapshot.playWhenReady,
     )
     if (shouldMountSurface) {
         mountedOnce = true
@@ -199,15 +245,69 @@ fun SharedPlayerSurfaceHost(
         mini == null &&
         (effectiveDetailVisible || effectiveMiniVisible)
 
-    if (!shouldMountSurface && detail == null) return
+    val bridgeTracker = remember { SurfaceBridgeTracker() }
+    var bridgeFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    var bridgeStartEpoch by remember { mutableIntStateOf(0) }
+    val currentSurfaceEpoch = activePlayback.surfaceRenderEpoch
 
+    if (!shouldMountSurface && detail == null) {
+        bridgeTracker.lastUseTextureView = null
+        bridgeTracker.lastBvid = ""
+        if (bridgeFrame != null) bridgeFrame = null
+        return
+    }
+
+    val handoverFallbackFrame = handoverLatch.fallbackFor(snapshot.bvid, handoverEligible)
+    val handoverFallbackUseTexture = handoverLatch.fallbackUseTextureViewFor(snapshot.bvid, handoverEligible)
     val hasVisibleSurface = surfaceVisibleForDetail ||
         mini != null ||
-        handoverLatch.fallbackFor(snapshot.bvid, handoverEligible) != null
+        handoverFallbackFrame != null
+    val zoomState = if (surfaceVisibleForDetail) detail.zoomState else PlayerZoomState.Identity
     val resolvedUseTextureView = resolveStageUseTextureView(
         hasVisibleSurface = hasVisibleSurface,
         detailUseTextureView = if (surfaceVisibleForDetail) detail.useTextureView else null,
+        handoverUseTextureView = if (mini == null) handoverFallbackUseTexture else null,
+        zoomActive = zoomState.isZoomed,
     )
+    if (shouldCaptureSurfaceSwitchBridge(
+            visible = shouldMountSurface && hasVisibleSurface,
+            previousUseTextureView = bridgeTracker.lastUseTextureView,
+            nextUseTextureView = resolvedUseTextureView,
+            previousBvid = bridgeTracker.lastBvid,
+            currentBvid = snapshot.bvid,
+        )
+    ) {
+        val captured = activePlayback.captureCurrentFrame(snapshot.bvid)
+        if (captured != null) {
+            bridgeFrame = captured
+            bridgeStartEpoch = currentSurfaceEpoch
+        }
+    } else if (!shouldMountSurface || !hasVisibleSurface || (bridgeTracker.lastBvid.isNotEmpty() && bridgeTracker.lastBvid != snapshot.bvid)) {
+        if (bridgeFrame != null) bridgeFrame = null
+    }
+    if (shouldMountSurface && hasVisibleSurface) {
+        bridgeTracker.lastUseTextureView = resolvedUseTextureView
+        bridgeTracker.lastBvid = snapshot.bvid
+    } else {
+        bridgeTracker.lastUseTextureView = null
+        bridgeTracker.lastBvid = ""
+    }
+
+    LaunchedEffect(bridgeFrame, bridgeStartEpoch, currentSurfaceEpoch) {
+        if (bridgeFrame != null && currentSurfaceEpoch > bridgeStartEpoch) {
+            // 等待 2 个 vsync 确保新 SurfaceView 帧已由 SurfaceFlinger 合成上屏再撤掉桥接冻结帧
+            withFrameNanos { }
+            withFrameNanos { }
+            bridgeFrame = null
+        }
+    }
+    LaunchedEffect(bridgeFrame) {
+        if (bridgeFrame != null) {
+            delay(SURFACE_BRIDGE_MAX_HOLD_MS)
+            bridgeFrame = null
+        }
+    }
+
     val isFullscreen = detail?.isFullscreen == true
     val aspectMode = detail?.aspectMode ?: PlayerAspectMode.FIT
     val dimAlpha = detail?.dimOverlayAlpha ?: mini?.dimOverlayAlpha ?: 0f
@@ -217,7 +317,19 @@ fun SharedPlayerSurfaceHost(
     val density = LocalDensity.current
     val cornerShapeCache = remember { HashMap<Int, RoundedCornerShape>() }
 
-    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+    val stageRootModifier = if (isFullscreen) {
+        modifier
+            .fillMaxSize()
+            .background(Color.Black)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = {},
+            )
+    } else {
+        modifier.fillMaxSize()
+    }
+    BoxWithConstraints(modifier = stageRootModifier) {
         val screenWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val screenHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val normalPlayerHeightDp = minOf(maxWidth * 9f / 16f, maxHeight * 0.40f)
@@ -250,23 +362,31 @@ fun SharedPlayerSurfaceHost(
 
         // Layer 1: 全应用唯一常驻视频画布容器
         if (shouldMountSurface) {
-            val surfaceContainerModifier = if (!resolvedUseTextureView && surfaceVisibleForDetail) {
+            val surfaceContainerModifier = if (surfaceVisibleForDetail && isFullscreen) {
+                val fullscreenFrame = PlayerSurfaceViewportFrame(
+                    leftPx = 0f,
+                    topPx = 0f,
+                    widthPx = screenWidthPx,
+                    heightPx = screenHeightPx,
+                    cornerRadiusDp = 0f,
+                    alpha = 1f,
+                )
+                handoverLatch.record(snapshot.bvid, fullscreenFrame, useTextureView = resolvedUseTextureView)
+                Modifier
+                    .fillMaxSize()
+                    .then(if (zoomState.isZoomed) Modifier.clipToBounds() else Modifier)
+                    .background(Color.Black)
+                    .brightnessDimOverlay(surfaceDimAlpha)
+            } else if (!resolvedUseTextureView && surfaceVisibleForDetail) {
                 // 稳态详情页与全屏使用 SurfaceView 硬件直出：避免非恒等 graphicsLayer 裁切干扰 HWC 色彩与 10-bit/HDR 管线
                 val frame = detail.readFrame()
-                handoverLatch.record(snapshot.bvid, frame)
-                if (isFullscreen) {
-                    Modifier
-                        .fillMaxSize()
-                        .background(Color.Black)
-                        .brightnessDimOverlay(surfaceDimAlpha)
-                } else {
-                    Modifier
-                        .offset { IntOffset(frame.leftPx.roundToInt(), frame.topPx.roundToInt()) }
-                        .width(baseWidthDp)
-                        .height(baseHeightDp)
-                        .background(Color.Black)
-                        .brightnessDimOverlay(surfaceDimAlpha)
-                }
+                handoverLatch.record(snapshot.bvid, frame, useTextureView = false)
+                Modifier
+                    .offset { IntOffset(frame.leftPx.roundToInt(), frame.topPx.roundToInt()) }
+                    .width(baseWidthDp)
+                    .height(baseHeightDp)
+                    .background(Color.Black)
+                    .brightnessDimOverlay(surfaceDimAlpha)
             } else {
                 Modifier
                     .width(baseWidthDp)
@@ -282,10 +402,10 @@ fun SharedPlayerSurfaceHost(
                             rawFrame.heightPx > 0.5f &&
                             rawFrame.alpha > 0.002f
                         ) {
-                            handoverLatch.record(snapshot.bvid, rawFrame)
+                            handoverLatch.record(snapshot.bvid, rawFrame, useTextureView = true)
                             rawFrame
                         } else {
-                            handoverLatch.fallbackFor(snapshot.bvid, handoverEligible)
+                            handoverFallbackFrame
                         }
                         if (activeFrame == null ||
                             activeFrame.widthPx <= 0.5f ||
@@ -314,7 +434,8 @@ fun SharedPlayerSurfaceHost(
                             scaleX = sx
                             scaleY = sy
                             alpha = activeFrame.alpha
-                            val needsClip = compensatedCornerDp > 0.25f ||
+                            val needsClip = zoomState.isZoomed ||
+                                compensatedCornerDp > 0.25f ||
                                 abs(sx - 1f) > 0.001f ||
                                 abs(sy - 1f) > 0.001f
                             shape = if (compensatedCornerDp > 0.25f) {
@@ -349,11 +470,43 @@ fun SharedPlayerSurfaceHost(
                 } else {
                     Modifier.fillMaxSize()
                 }
-                activePlayback.RenderPlayerSurface(
-                    modifier = playerFrameModifier,
-                    aspectMode = aspectMode,
-                    useTextureView = resolvedUseTextureView,
-                )
+                val zoomLayerModifier = if (zoomState.isZoomed) {
+                    Modifier.graphicsLayer {
+                        scaleX = zoomState.scale
+                        scaleY = zoomState.scale
+                        translationX = zoomState.offsetX
+                        translationY = zoomState.offsetY
+                    }
+                } else {
+                    Modifier
+                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(zoomLayerModifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    activePlayback.RenderPlayerSurface(
+                        modifier = playerFrameModifier,
+                        aspectMode = aspectMode,
+                        useTextureView = resolvedUseTextureView,
+                    )
+                    bridgeFrame?.let { frame ->
+                        val bridgeScale = when (aspectMode) {
+                            PlayerAspectMode.FILL -> ContentScale.Crop
+                            PlayerAspectMode.RATIO_16_9,
+                            PlayerAspectMode.RATIO_4_3,
+                            PlayerAspectMode.STRETCH -> ContentScale.FillBounds
+                            PlayerAspectMode.FIT -> ContentScale.Fit
+                        }
+                        Image(
+                            bitmap = frame,
+                            contentDescription = null,
+                            contentScale = bridgeScale,
+                            modifier = playerFrameModifier,
+                        )
+                    }
+                }
             }
         }
 

@@ -10,6 +10,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -18,12 +19,12 @@ import com.smdaf.app.ui.components.YouTubeVideoCard
 import com.smdaf.app.ui.components.YouTubeVideoCardSkeleton
 import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
-import com.smdaf.app.ui.theme.VideoRelatedCardTitleBarDark
-import com.smdaf.app.ui.theme.VideoRelatedCardTitleBarLight
+import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
+import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
 
 /**
  * 播放页下方竖向相关推荐视频列表：
- * 统一复用全宽 [YouTubeVideoCard] 与 [YouTubeVideoCardSkeleton]，与关注页、搜索结果页视觉一致。
+ * 与视频详情页统一底色、平铺无圆角卡片边框，直接衔接详情信息流。
  */
 internal fun LazyListScope.relatedVideoItems(
     parentBvid: String = "",
@@ -38,12 +39,15 @@ internal fun LazyListScope.relatedVideoItems(
     when {
         loading && batch == null -> {
             items(count = 3, key = { "related-skeleton-$it" }) {
-                val relatedCardColor = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-                    VideoRelatedCardTitleBarDark
+                val relatedBackgroundColor = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+                    VideoDetailBackgroundDark
                 } else {
-                    VideoRelatedCardTitleBarLight
+                    VideoDetailBackgroundLight
                 }
-                YouTubeVideoCardSkeleton(containerColor = relatedCardColor)
+                YouTubeVideoCardSkeleton(
+                    containerColor = relatedBackgroundColor,
+                    shape = RectangleShape,
+                )
             }
         }
         error != null && batch == null -> {
@@ -71,10 +75,10 @@ internal fun LazyListScope.relatedVideoItems(
                 contentType = { "youtube-video-card" },
             ) { rec ->
                 val video = rec.candidate
-                val relatedCardColor = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
-                    VideoRelatedCardTitleBarDark
+                val relatedBackgroundColor = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) {
+                    VideoDetailBackgroundDark
                 } else {
-                    VideoRelatedCardTitleBarLight
+                    VideoDetailBackgroundLight
                 }
                 YouTubeVideoCard(
                     bvid = video.bvid,
@@ -93,7 +97,8 @@ internal fun LazyListScope.relatedVideoItems(
                     } else {
                         null
                     },
-                    containerColor = relatedCardColor,
+                    containerColor = relatedBackgroundColor,
+                    shape = RectangleShape,
                 )
             }
         }

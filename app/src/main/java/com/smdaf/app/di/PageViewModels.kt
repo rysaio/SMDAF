@@ -174,6 +174,7 @@ internal class PageViewModels(private val container: AppContainer) {
             container.playbackQueue.startPlaylist(playlist, startIndex = startIndex)
         },
         moveQueueItemAction = container.playbackQueue::moveItem,
+        removeQueueItemAction = container.playbackQueue::removeItemAt,
         toggleReverseOrderAction = container.playbackQueue::toggleReverseOrder,
         updatePlaylistMetadata = container.playbackQueue::updateItemMetadata,
         loadRecommendations = { detail, force ->
@@ -183,16 +184,6 @@ internal class PageViewModels(private val container: AppContainer) {
                 fallbackDurationSeconds = detail.durationSeconds,
                 fallbackCreatorMid = detail.creatorId,
                 forceRefresh = force,
-            )
-        },
-        loadRecommendationsProgressive = { detail, force, onPreliminary ->
-            container.recommendations.recommendForVideo(
-                bvid = detail.bvid,
-                fallbackTitle = detail.title,
-                fallbackDurationSeconds = detail.durationSeconds,
-                fallbackCreatorMid = detail.creatorId,
-                forceRefresh = force,
-                onPreliminary = onPreliminary,
             )
         },
     )

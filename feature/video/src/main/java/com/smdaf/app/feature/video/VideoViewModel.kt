@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.smdaf.app.data.bilibili.LoginRequiredException
 import com.smdaf.app.data.bilibili.PlaybackSource
+import com.smdaf.app.data.playlist.QueueRemoveResult
 import com.smdaf.app.domain.CommentFilterResult
 import com.smdaf.app.domain.CommentSummary
 import com.smdaf.app.domain.DiscussionComment
@@ -109,6 +110,7 @@ class VideoViewModel(
     private val activeNativeCollectionFlow: Flow<PlaybackPlaylist?> = emptyFlow(),
     private val startPlaylistAction: (PlaybackPlaylist, Int) -> Unit = { _, _ -> },
     private val moveQueueItemAction: (Int, Int) -> Unit = { _, _ -> },
+    private val removeQueueItemAction: (Int) -> QueueRemoveResult? = { null },
     private val toggleReverseOrderAction: () -> Unit = {},
     private val syncQueueOnOpen: (String) -> Unit = {},
     private val updatePlaylistMetadata: (PlaylistItem) -> Unit = {},
@@ -585,6 +587,9 @@ class VideoViewModel(
     fun moveQueueItem(fromIndex: Int, toIndex: Int) {
         moveQueueItemAction(fromIndex, toIndex)
     }
+
+    fun removeQueueItem(index: Int): QueueRemoveResult? =
+        removeQueueItemAction(index)
 
     fun activateNativeCollection(playlist: PlaybackPlaylist): PlaybackPlaylist {
         val aligned = playlist.jumpTo(bvid)

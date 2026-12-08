@@ -59,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -77,6 +78,7 @@ import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.NativeVideoPlayer
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.feature.video.player.ui.PlayerFullscreen
+import com.smdaf.app.feature.video.player.ui.PlayerFullscreenMode
 import com.smdaf.app.feature.video.player.ui.PlayerSettingsCallbacks
 import com.smdaf.app.navigation.VideoTransitionSeed
 import com.smdaf.app.ui.components.AuthorAvatar
@@ -95,11 +97,21 @@ import com.smdaf.app.ui.theme.FollowPillContainerDark
 import com.smdaf.app.ui.theme.FollowPillContainerLight
 import com.smdaf.app.ui.theme.FollowPillContentDark
 import com.smdaf.app.ui.theme.FollowPillContentLight
-import com.smdaf.app.ui.theme.VideoDetailInfoCardDark
-import com.smdaf.app.ui.theme.VideoDetailInfoCardLight
-import com.smdaf.app.ui.theme.VideoRelatedCardTitleBarDark
-import com.smdaf.app.ui.theme.VideoRelatedCardTitleBarLight
+import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
+import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
 import kotlin.math.roundToInt
+
+internal val VIDEO_DETAIL_HEADER_TOP_PADDING = 18.dp
+internal val VIDEO_DETAIL_TITLE_FONT_SIZE = 18.sp
+internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 23.sp
+internal val VIDEO_DETAIL_TITLE_FONT_WEIGHT = FontWeight.SemiBold
+internal val VIDEO_DETAIL_META_FONT_SIZE = 13.sp
+internal val VIDEO_DETAIL_META_LINE_HEIGHT = 17.5.sp
+internal val VIDEO_DETAIL_DESCRIPTION_FONT_SIZE = 12.5.sp
+internal val VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT = 17.5.sp
+internal val VIDEO_DETAIL_RELATED_TOP_SPACING = 72.dp
+private val VIDEO_DETAIL_RELATED_TOP_SPACER_HEIGHT = VIDEO_DETAIL_RELATED_TOP_SPACING - FEED_CARD_SPACING * 2
+private val VIDEO_DETAIL_SKELETON_RELATED_EXTRA_SPACING = VIDEO_DETAIL_RELATED_TOP_SPACING - FEED_CARD_SPACING
 
 /** 判定退出视频页时是否应保留底栏 MiniPlayer 续播：仅在开关开启且当前视频处于播放/就绪态时保留。 */
 fun shouldKeepMiniPlayerOnExit(
@@ -119,6 +131,10 @@ fun VideoScreen(
     blockedByMiniPlayer: Boolean = false,
     deferPlaybackTakeover: Boolean = false,
     allowMinimizeOnBack: Boolean = true,
+    fullscreenMode: PlayerFullscreenMode? = null,
+    fullscreenExitNonce: Int = 0,
+    onEnterFullscreen: ((Boolean) -> Unit)? = null,
+    onExitFullscreen: (() -> Unit)? = null,
     onExpandSettled: () -> Unit = {},
     onRequestManualTakeover: () -> Unit = {},
     exitFrame: ImageBitmap? = null,
@@ -139,7 +155,17 @@ fun VideoScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
     val isTopRoute = LocalIsTopRoute.current
-    var fullscreenPortrait by remember(viewModel) { mutableStateOf<Boolean?>(null) }
+    var localFullscreenPortrait by remember(viewModel) { mutableStateOf<Boolean?>(null) }
+    val externallyManagedFullscreen = onEnterFullscreen != null && onExitFullscreen != null
+    val fullscreenPortrait: Boolean? = if (externallyManagedFullscreen) {
+        when (fullscreenMode) {
+            PlayerFullscreenMode.PORTRAIT -> true
+            PlayerFullscreenMode.LANDSCAPE -> false
+            null -> null
+        }
+    } else {
+        localFullscreenPortrait
+    }
     var playerSettingsVisible by remember(viewModel) { mutableStateOf(false) }
     var playbackQueueVisible by remember(viewModel) { mutableStateOf(false) }
     var categorySheetVisible by remember(viewModel) { mutableStateOf(false) }
@@ -150,7 +176,36 @@ fun VideoScreen(
     var collapsedHeaderHeightPx by remember(viewModel) { mutableStateOf<Int?>(null) }
     var playStartSignal by remember(viewModel) { mutableIntStateOf(0) }
     val fullscreen = fullscreenPortrait != null
+    // 外层根级 FullscreenPlayerSession 接管全屏时，详情页保持静默竖屏布局不与全屏播放层抢占舞台或返回键
+    val delegatedFullscreenActive = externallyManagedFullscreen && fullscreen
+    val localUiFullscreen = fullscreen && !delegatedFullscreenActive
     val detailScroll = rememberFeedListState()
+    val enterFullscreenAction: (Boolean) -> Unit = { portrait ->
+        playerSettingsVisible = false
+        playbackQueueVisible = false
+        categorySheetVisible = false
+        if (externallyManagedFullscreen) {
+            onEnterFullscreen(portrait)
+        } else {
+            localFullscreenPortrait = portrait
+        }
+    }
+    val exitFullscreenAction: () -> Unit = {
+        playerSettingsVisible = false
+        playbackQueueVisible = false
+        categorySheetVisible = false
+        if (externallyManagedFullscreen) {
+            onExitFullscreen()
+        } else {
+            localFullscreenPortrait = null
+        }
+    }
+    val latestExitFullscreen by rememberUpdatedState(exitFullscreenAction)
+    LaunchedEffect(fullscreen, fullscreenPortrait) {
+        playerSettingsVisible = false
+        playbackQueueVisible = false
+        categorySheetVisible = false
+    }
 
     val effectivePlaceholderKey = transitionSeed.coverPlaceholderKey.ifBlank { coverPlaceholderKey }
     val activeCoverUrl = initialCoverUrl.ifBlank { state.detail?.coverUrl.orEmpty() }
@@ -193,7 +248,9 @@ fun VideoScreen(
     }
 
     BackHandler(enabled = isTopRoute && !fullscreen, onBack = onBack)
-    PlayerFullscreen(fullscreenPortrait) { fullscreenPortrait = null }
+    if (!externallyManagedFullscreen) {
+        PlayerFullscreen(localFullscreenPortrait) { localFullscreenPortrait = null }
+    }
     val activity = LocalActivity.current
     val view = LocalView.current
     val controller = activity?.let { WindowCompat.getInsetsController(it.window, view) }
@@ -223,6 +280,7 @@ fun VideoScreen(
     } else {
         detailTopPx?.let { top -> collapsedHeaderHeightPx?.let { height -> top + height } ?: top }
     }
+    val latestFullscreen by rememberUpdatedState(fullscreen)
     val handleSelectQueueItem = remember(viewModel, activePlayback, onSelectQueueItem, onSwitchVideo) {
         { item: PlaylistItem ->
             val currentState = viewModel.state.value
@@ -232,11 +290,26 @@ fun VideoScreen(
                     sourceType = currentState.activePlaylist?.sourceType,
                     wasPreviousPlaying = wasPreviousPlaying,
                     autoPlayOnOpen = currentState.autoPlayOnOpen,
+                    inFullscreen = latestFullscreen,
                 )
                 if (onSelectQueueItem != null) {
                     onSelectQueueItem(item, shouldAutoPlay)
                 } else {
                     onSwitchVideo(item.bvid, item.coverUrl, shouldAutoPlay)
+                }
+            }
+        }
+    }
+    val handleRemoveQueueItem = remember(viewModel, activePlayback, handleSelectQueueItem) {
+        { index: Int ->
+            val result = viewModel.removeQueueItem(index)
+            val replacement = result?.replacementCurrent
+            if (result != null && result.removedCurrent && replacement != null) {
+                if (result.removedItem.bvid == viewModel.videoBvid) {
+                    handleSelectQueueItem(replacement)
+                } else if (activePlayback != null && activePlayback.snapshot.value.bvid == result.removedItem.bvid) {
+                    val wasPlaying = activePlayback.snapshot.value.playWhenReady
+                    activePlayback.openMiniItem(replacement, autoPlay = wasPlaying)
                 }
             }
         }
@@ -257,7 +330,7 @@ fun VideoScreen(
                 if (closeTarget != null) overlayController.close(closeTarget.toMiniPlayer)
             }
         },
-        fullscreen = fullscreen,
+        fullscreen = localUiFullscreen,
         videoCanvas = { canvasModifier, folding, revealReady, surfaceReady, useTextureSurface, blockStageTouches ->
             val playerSettingsCallbacks = remember(viewModel, onOpenSettings) {
                 PlayerSettingsCallbacks(
@@ -266,7 +339,7 @@ fun VideoScreen(
                     onListLoopChange = viewModel::setListLoop,
                     onBackgroundPlaybackChange = viewModel::setBackgroundPlayback,
                     onOpenMorePlaybackSettings = {
-                        fullscreenPortrait = null
+                        latestExitFullscreen()
                         onOpenSettings()
                     },
                 )
@@ -275,13 +348,12 @@ fun VideoScreen(
                 source = state.playback,
                 revision = state.playbackRevision,
                 fallbackMessage = state.playbackError,
-                onBack = { if (fullscreen) fullscreenPortrait = null else onBack() },
-                fullscreen = fullscreen,
-                fullscreenPortrait = fullscreenPortrait == true,
+                onBack = { if (fullscreen) exitFullscreenAction() else onBack() },
+                fullscreen = localUiFullscreen,
+                fullscreenPortrait = localUiFullscreen && fullscreenPortrait == true,
+                fullscreenExitNonce = fullscreenExitNonce,
                 onToggleFullscreen = { portrait ->
-                    playerSettingsVisible = false
-                    playbackQueueVisible = false
-                    fullscreenPortrait = if (fullscreen) null else portrait
+                    if (fullscreen) exitFullscreenAction() else enterFullscreenAction(portrait)
                 },
                 videoBvid = viewModel.videoBvid,
                 coverUrl = activeCoverUrl,
@@ -292,12 +364,12 @@ fun VideoScreen(
                 blockStageTouches = blockStageTouches,
                 deferPlaybackTakeover = deferPlaybackTakeover,
                 autoPlay = autoPlay,
-                ownsDisplay = ownsDisplay,
+                ownsDisplay = ownsDisplay && !delegatedFullscreenActive,
                 blockedByMiniPlayer = blockedByMiniPlayer,
                 onRequestManualTakeover = onRequestManualTakeover,
                 exitFrame = exitFrame,
                 videoCid = state.detail?.cid ?: 0L,
-                interactive = isTopRoute && !folding,
+                interactive = isTopRoute && !folding && !delegatedFullscreenActive,
                 minimizeOnBack = state.miniPlayerOnExit && allowMinimizeOnBack,
                 singleLoop = state.playerSingleLoop,
                 listLoop = state.playerListLoop,
@@ -326,6 +398,7 @@ fun VideoScreen(
                         playlist = queueState.activePlaylist,
                         onSelectItem = handleSelectQueueItem,
                         onMoveItem = viewModel::moveQueueItem,
+                        onRemoveItem = handleRemoveQueueItem,
                         onDismiss = { playbackQueueVisible = false },
                     )
                 },
@@ -377,10 +450,15 @@ fun VideoScreen(
                         )
                     }
                     state.detail == null && displayTitle.isBlank() -> {
+                        val detailBackgroundColor = if (isLightTheme) {
+                            VideoDetailBackgroundLight
+                        } else {
+                            VideoDetailBackgroundDark
+                        }
                         VideoDetailLoadingSkeleton(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(MaterialTheme.colorScheme.background),
+                                .background(detailBackgroundColor),
                         )
                     }
                     else -> {
@@ -456,9 +534,9 @@ fun VideoScreen(
         },
     )
 
-    val useLandscapeSidebar = fullscreen && fullscreenPortrait != true
-    if (!useLandscapeSidebar && playbackQueueVisible && isTopRoute) {
-        val isPortraitFullscreen = fullscreen && fullscreenPortrait == true
+    val useLandscapeSidebar = localUiFullscreen && fullscreenPortrait != true
+    if (!delegatedFullscreenActive && !useLandscapeSidebar && playbackQueueVisible && isTopRoute) {
+        val isPortraitFullscreen = localUiFullscreen && fullscreenPortrait == true
         PlaybackQueueSheet(
             playlist = state.activePlaylist,
             darkSurface = isPortraitFullscreen,
@@ -466,6 +544,7 @@ fun VideoScreen(
             heightFraction = if (isPortraitFullscreen) 0.5f else null,
             onSelectItem = handleSelectQueueItem,
             onMoveItem = viewModel::moveQueueItem,
+            onRemoveItem = handleRemoveQueueItem,
             onDismiss = { playbackQueueVisible = false },
         )
     }
@@ -514,6 +593,7 @@ private fun YouTubeVideoDetailFeed(
     onRetryRecommendations: () -> Unit,
     onOpenRecommendedVideo: (String, String) -> Unit,
 ) {
+    val activeNativeCollection = nativeCollection?.takeIf { it.orderedItems().isNotEmpty() }
     SmdafVerticalFeedList(
         state = scroll,
         modifier = Modifier.fillMaxSize(),
@@ -524,7 +604,6 @@ private fun YouTubeVideoDetailFeed(
         item(key = "yt-detail-header", contentType = "detail-header") {
             val context = LocalContext.current
             val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-            val infoCardColor = if (isDark) VideoDetailInfoCardDark else VideoDetailInfoCardLight
             val followPillShape = RoundedCornerShape(11.dp)
             val descTransition = updateTransition(targetState = descriptionExpanded, label = "desc-expand")
             val chevronRotation by animateFloatAsState(
@@ -532,28 +611,21 @@ private fun YouTubeVideoDetailFeed(
                 animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
                 label = "desc-chevron",
             )
-            Surface(
-                color = infoCardColor,
-                shape = RoundedCornerShape(
-                    topStart = 0.dp,
-                    topEnd = 0.dp,
-                    bottomStart = 14.dp,
-                    bottomEnd = 14.dp,
-                ),
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 6.dp)
                     .onGloballyPositioned { coords ->
                         if (coords.isAttached && !descTransition.currentState && !descTransition.targetState) {
                             onCollapsedHeaderHeightChanged(coords.size.height)
                         }
-                    },
+                    }
+                    .padding(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = VIDEO_DETAIL_HEADER_TOP_PADDING,
+                        bottom = 14.dp,
+                    ),
             ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 14.dp, end = 14.dp, top = 14.dp, bottom = 14.dp),
-                ) {
                     // 1. 主标题 + 紧凑元信息（B 站风格点击原地展开/收起完整标题与视频简介）
                     Column(
                         modifier = Modifier
@@ -568,7 +640,11 @@ private fun YouTubeVideoDetailFeed(
                         ) {
                             Text(
                                 text = displayTitle,
-                                style = MaterialTheme.typography.titleLarge,
+                                style = MaterialTheme.typography.titleLarge.copy(
+                                    fontSize = VIDEO_DETAIL_TITLE_FONT_SIZE,
+                                    lineHeight = VIDEO_DETAIL_TITLE_LINE_HEIGHT,
+                                    fontWeight = VIDEO_DETAIL_TITLE_FONT_WEIGHT,
+                                ),
                                 color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = if (descriptionExpanded) Int.MAX_VALUE else 2,
                                 overflow = TextOverflow.Ellipsis,
@@ -584,7 +660,7 @@ private fun YouTubeVideoDetailFeed(
                                     .graphicsLayer { rotationZ = chevronRotation },
                             )
                         }
-                        Spacer(Modifier.height(6.dp))
+                        Spacer(Modifier.height(7.dp))
                         val metaSummary = buildDetailMetaLine(
                             creatorName = displayCreatorName,
                             viewCount = displayViewCount,
@@ -592,7 +668,10 @@ private fun YouTubeVideoDetailFeed(
                         )
                         Text(
                             text = metaSummary,
-                            style = MaterialTheme.typography.bodySmall,
+                            style = MaterialTheme.typography.bodySmall.copy(
+                                fontSize = VIDEO_DETAIL_META_FONT_SIZE,
+                                lineHeight = VIDEO_DETAIL_META_LINE_HEIGHT,
+                            ),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = if (descriptionExpanded) Int.MAX_VALUE else 1,
                             overflow = TextOverflow.Ellipsis,
@@ -647,14 +726,17 @@ private fun YouTubeVideoDetailFeed(
                             val desc = state.detail?.description?.trim().orEmpty()
                             Text(
                                 text = desc.ifBlank { "暂无视频简介" },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontSize = VIDEO_DETAIL_DESCRIPTION_FONT_SIZE,
+                                    lineHeight = VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT,
+                                ),
+                                color = MaterialTheme.colorScheme.onSurface,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                         }
                     }
 
-                    Spacer(Modifier.height(15.4.dp))
+                    Spacer(Modifier.height(16.5.dp))
 
                     // 2. YouTube 风格单行互动栏：左侧 UP 头像 + 底缘对齐柔和浅色关注胶囊，右侧紧凑点赞 / 收藏
                     Row(
@@ -852,14 +934,13 @@ private fun YouTubeVideoDetailFeed(
                             onAction = onRetryDetail,
                         )
                     }
-                }
             }
         }
 
-        if (nativeCollection != null && nativeCollection.orderedItems().isNotEmpty()) {
+        if (activeNativeCollection != null) {
             item(key = "intro-playlist", contentType = "playlist") {
                 VideoPlaylistCard(
-                    playlist = nativeCollection,
+                    playlist = activeNativeCollection,
                     currentBvid = state.detail?.bvid ?: bvid,
                     expanded = playlistExpanded,
                     onToggleExpanded = onTogglePlaylistExpanded,
@@ -868,6 +949,10 @@ private fun YouTubeVideoDetailFeed(
                     onPlayInCurrentOrder = onPlayCollectionInCurrentOrder,
                 )
             }
+        }
+
+        item(key = "related-top-spacer", contentType = "spacer") {
+            Spacer(Modifier.height(VIDEO_DETAIL_RELATED_TOP_SPACER_HEIGHT))
         }
 
         relatedVideoItems(
@@ -936,44 +1021,37 @@ internal fun buildDetailMetaLine(
 @Composable
 private fun VideoDetailLoadingSkeleton(modifier: Modifier = Modifier) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val infoCardColor = if (isDark) VideoDetailInfoCardDark else VideoDetailInfoCardLight
-    val relatedCardColor = if (isDark) VideoRelatedCardTitleBarDark else VideoRelatedCardTitleBarLight
+    val detailBackgroundColor = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(8.dp),
+        verticalArrangement = Arrangement.spacedBy(FEED_CARD_SPACING),
     ) {
-        Surface(
-            color = infoCardColor,
-            shape = RoundedCornerShape(
-                topStart = 0.dp,
-                topEnd = 0.dp,
-                bottomStart = 14.dp,
-                bottomEnd = 14.dp,
-            ),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 4.dp),
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                    .padding(
+                        start = 14.dp,
+                        end = 14.dp,
+                        top = VIDEO_DETAIL_HEADER_TOP_PADDING,
+                        bottom = 14.dp,
+                    ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 SmdafShimmerBox(
                     shape = RoundedCornerShape(4.dp),
-                    modifier = Modifier.fillMaxWidth().height(18.dp),
+                    modifier = Modifier.fillMaxWidth().height(19.dp),
                 )
                 SmdafShimmerBox(
                     shape = RoundedCornerShape(4.dp),
-                    modifier = Modifier.fillMaxWidth(0.72f).height(18.dp),
+                    modifier = Modifier.fillMaxWidth(0.72f).height(19.dp),
                 )
                 SmdafShimmerBox(
                     shape = RoundedCornerShape(4.dp),
-                    modifier = Modifier.fillMaxWidth(0.55f).height(12.dp),
+                    modifier = Modifier.fillMaxWidth(0.55f).height(13.dp),
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 5.4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.5.dp),
                     verticalAlignment = Alignment.Bottom,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
@@ -984,9 +1062,13 @@ private fun VideoDetailLoadingSkeleton(modifier: Modifier = Modifier) {
                     SmdafShimmerBox(shape = CircleShape, modifier = Modifier.width(56.dp).height(30.dp))
                 }
             }
+            Spacer(Modifier.height(VIDEO_DETAIL_SKELETON_RELATED_EXTRA_SPACING))
         }
         repeat(2) {
-            YouTubeVideoCardSkeleton(containerColor = relatedCardColor)
+            YouTubeVideoCardSkeleton(
+                containerColor = detailBackgroundColor,
+                shape = RectangleShape,
+            )
         }
     }
 }

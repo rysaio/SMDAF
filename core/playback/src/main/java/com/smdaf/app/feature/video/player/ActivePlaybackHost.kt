@@ -90,6 +90,7 @@ class ActivePlaybackHost(
     private val appContext = context.applicationContext
     private var engineInstance: PlaybackEngine? = null
     private var activeEngineVersion by mutableIntStateOf(0)
+    private var activeSurfaceRenderEpoch by mutableIntStateOf(0)
     private var selectedEngineType: PlayerEngineType = PlayerEngineType.MEDIA3
     private var videoCodecPreference: VideoCodecPreference = VideoCodecPreference.AUTO
     private val mediaSessionListeners = LinkedHashSet<(Player) -> Unit>()
@@ -132,6 +133,10 @@ class ActivePlaybackHost(
 
     val engineVersion: Int
         get() = activeEngineVersion
+
+    /** 底层视频表面完成新一帧渲染时自增，供根舞台在 TextureView/SurfaceView 交接期间精准移除桥接冻结帧。 */
+    val surfaceRenderEpoch: Int
+        get() = activeSurfaceRenderEpoch
 
     @Composable
     internal fun RenderPlayerSurface(
@@ -276,7 +281,7 @@ class ActivePlaybackHost(
 
     private fun syncQueueToEngine() {
         val engine = engineInstance ?: return
-        if (loadedBvid.isBlank() || latestQueueItems.isEmpty()) return
+        if (loadedBvid.isBlank()) return
         engine.syncQueue(
             items = latestQueueItems,
             resolveMedia = { bvid -> loadMiniMedia(bvid, false) },
@@ -402,6 +407,7 @@ class ActivePlaybackHost(
         } finally {
             suppressQueueSync = false
         }
+        syncQueueToEngine()
     }
 
     private fun notifyPlaybackStarted() {
@@ -514,8 +520,8 @@ class ActivePlaybackHost(
         if (pendingSync != null) {
             if (cleanBvid == pendingSync) {
                 pendingRouteSyncBvid = null
-            } else if (loadedBvid == pendingSync) {
-                // 系统切集刚切至新集且详情页路由正在追齐，忽略即将退场旧页面的延迟元信息回调，防止误清空活跃播放器
+            } else {
+                // 系统或全屏播放层刚切至新集且详情页路由尚未追齐，忽略旧详情页的延迟元信息回调，防止误清空活跃播放器
                 return
             }
         }
@@ -557,6 +563,10 @@ class ActivePlaybackHost(
         revision: Int,
         autoPlay: Boolean,
     ) {
+        val pendingSync = pendingRouteSyncBvid
+        if (pendingSync != null && bvid != pendingSync) {
+            return
+        }
         val engine = obtainEngine()
         if (backgroundPlaybackEnabled) {
             ensureServiceConnected()
@@ -661,6 +671,101 @@ class ActivePlaybackHost(
         loadMiniItem(item, refresh = false)
     }
 
+    /**
+     * 播放层原生切集（供全屏独立播放层直接切视频，零路由/详情页重建与零 SurfaceView 销毁）：
+     * - Media3 队列已含目标条目时直接 `seekToDefaultPosition` 零重建跳转（复用预缓冲流）；
+     * - libmpv 或队列未命中时直接走后台异步解析与原地切源，同时标记 `pendingRouteSyncBvid` 供退全屏时一次追齐路由。
+     */
+    fun switchToQueueItem(item: PlaylistItem, autoPlay: Boolean = true) {
+        val targetBvid = item.bvid.trim()
+        if (targetBvid.isBlank()) return
+        if (ownsSource(targetBvid) &&
+            mutableSnapshot.value.error == null &&
+            engineInstance?.state?.value?.failure == null
+        ) {
+            if (autoPlay) {
+                val engine = obtainEngine()
+                if (engine.state.value.isEnded) engine.seekTo(0L)
+                engine.play()
+                syncProgressFromPlayer()
+            }
+            return
+        }
+        val engine = engineInstance
+        if (engine != null && engine.seekToQueueItem(targetBvid, autoPlay = autoPlay)) {
+            if (mutablePinnedMiniBvid.value == null) {
+                pendingRouteSyncBvid = targetBvid
+            }
+            return
+        }
+        leaveMiniQueue()
+        if (loadedBvid.isNotEmpty() && loadedBvid != targetBvid) {
+            savePosition()
+        }
+        engineInstance?.callbacks?.onExpiredUrlRefresh = null
+        if (mutablePinnedMiniBvid.value == null) {
+            pendingRouteSyncBvid = targetBvid
+        }
+        miniItem = item
+        mutableSnapshot.value = ActivePlaybackSnapshot(
+            bvid = targetBvid,
+            title = item.title,
+            creatorName = item.creatorName,
+            creatorId = item.creatorId,
+            coverUrl = item.coverUrl,
+            publishedAtEpochSeconds = item.publishedAtEpochSeconds,
+            playWhenReady = autoPlay,
+            error = null,
+        )
+        loadMiniItem(item, refresh = false)
+    }
+
+    /** 全屏态未起播封面点按播放，或恢复当前活跃视频。 */
+    fun startOrLoadCurrent(fallbackItem: PlaylistItem? = null) {
+        val snap = mutableSnapshot.value
+        val targetBvid = snap.bvid.ifBlank { fallbackItem?.bvid.orEmpty() }.trim()
+        if (targetBvid.isBlank()) return
+        if (ownsSource(targetBvid)) {
+            val engine = obtainEngine()
+            if (engine.state.value.isEnded) engine.seekTo(0L)
+            engine.play()
+            syncProgressFromPlayer()
+            return
+        }
+        val target = latestQueueItems.firstOrNull { it.bvid == targetBvid }
+            ?: fallbackItem?.takeIf { it.bvid == targetBvid }
+            ?: PlaylistItem(
+                bvid = targetBvid,
+                title = snap.title,
+                creatorName = snap.creatorName,
+                creatorId = snap.creatorId,
+                coverUrl = snap.coverUrl,
+                publishedAtEpochSeconds = snap.publishedAtEpochSeconds,
+            )
+        switchToQueueItem(target, autoPlay = true)
+    }
+
+    /** 全屏态出错时强制刷新拉流重试当前视频。 */
+    fun retryActiveVideo(fallbackItem: PlaylistItem? = null) {
+        val snap = mutableSnapshot.value
+        val targetBvid = snap.bvid.ifBlank { fallbackItem?.bvid.orEmpty() }.trim()
+        if (targetBvid.isBlank()) return
+        val target = latestQueueItems.firstOrNull { it.bvid == targetBvid }
+            ?: fallbackItem?.takeIf { it.bvid == targetBvid }
+            ?: PlaylistItem(
+                bvid = targetBvid,
+                title = snap.title,
+                creatorName = snap.creatorName,
+                creatorId = snap.creatorId,
+                coverUrl = snap.coverUrl,
+                publishedAtEpochSeconds = snap.publishedAtEpochSeconds,
+            )
+        leaveMiniQueue()
+        miniItem = target
+        mutableSnapshot.update { it.copy(bvid = targetBvid, playWhenReady = true, error = null) }
+        loadMiniItem(target, refresh = true)
+    }
+
     private fun loadMiniItem(item: PlaylistItem, refresh: Boolean) {
         miniLoad?.cancel()
         miniLoad = scope.launch {
@@ -735,6 +840,9 @@ class ActivePlaybackHost(
     }
 
     private fun syncSnapshotFromEngineState(engineState: EnginePlaybackState) {
+        if (activeSurfaceRenderEpoch != engineState.surfaceRenderEpoch) {
+            activeSurfaceRenderEpoch = engineState.surfaceRenderEpoch
+        }
         mutableSnapshot.update { current ->
             if (!ownsSource(current.bvid)) {
                 current

@@ -80,6 +80,8 @@ import com.smdaf.app.ui.components.smdafNeutralSliderColors
 import com.smdaf.app.ui.components.smdafNeutralTextButtonColors
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.theme.LocalAppBrightnessPreview
+import com.smdaf.app.ui.theme.SettingsBackgroundDark
+import com.smdaf.app.ui.theme.SettingsBackgroundLight
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
@@ -115,7 +117,7 @@ fun SettingsScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
     val isDark = colors.background.luminance() < 0.5f
-    val pageBackground = if (isDark) colors.surfaceContainerLow else colors.background
+    val pageBackground = if (isDark) SettingsBackgroundDark else SettingsBackgroundLight
     val hairlineColor = if (isDark) Color.White.copy(alpha = 0.10f) else colors.outline.copy(alpha = 0.4f)
 
     Scaffold(
@@ -647,13 +649,24 @@ private fun PlaybackSettingsSection(
             onCheckedChange = viewModel::setMiniPlayerOnExit,
         )
         AnimatedVisibility(visible = settings.miniPlayerOnExit) {
-            YouTubeSettingsSwitchRow(
-                title = "持久小窗",
-                subtitle = "视频页内保持小窗，外层开启直接播放时自动关闭小窗并起播",
-                checked = settings.keepMiniPlayerOnNewVideo,
-                onCheckedChange = viewModel::setKeepMiniPlayerOnNewVideo,
-                indented = true,
-            )
+            Column(modifier = Modifier.fillMaxWidth()) {
+                YouTubeSettingsSwitchRow(
+                    title = "持久小窗",
+                    subtitle = "视频页内保持小窗，外层开启直接播放时自动关闭小窗并起播",
+                    checked = settings.keepMiniPlayerOnNewVideo,
+                    onCheckedChange = viewModel::setKeepMiniPlayerOnNewVideo,
+                    indented = true,
+                )
+                AnimatedVisibility(visible = settings.keepMiniPlayerOnNewVideo) {
+                    YouTubeSettingsSwitchRow(
+                        title = "绝对持久小窗",
+                        subtitle = "无论外层还是视频页内打开新视频都保持小窗，直到手动起播或关闭小窗",
+                        checked = settings.absoluteKeepMiniPlayer,
+                        onCheckedChange = viewModel::setAbsoluteKeepMiniPlayer,
+                        indentLevel = 2,
+                    )
+                }
+            }
         }
         YouTubeSettingsSwitchRow(
             title = "后台播放",
@@ -1145,6 +1158,7 @@ private fun YouTubeSettingsSwitchRow(
     checked: Boolean,
     onCheckedChange: (Boolean) -> Unit,
     indented: Boolean = false,
+    indentLevel: Int = if (indented) 1 else 0,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
@@ -1152,7 +1166,7 @@ private fun YouTubeSettingsSwitchRow(
             .fillMaxWidth()
             .clickable { onCheckedChange(!checked) }
             .padding(
-                start = if (indented) 36.dp else 20.dp,
+                start = (20 + indentLevel * 16).dp,
                 end = 20.dp,
                 top = 13.dp,
                 bottom = 13.dp,

@@ -10,6 +10,7 @@ import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.VideoCodecPreference
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -40,6 +41,7 @@ internal interface SettingsGateway {
     suspend fun setAutoPlayOnOpen(enabled: Boolean)
     suspend fun setMiniPlayerOnExit(enabled: Boolean)
     suspend fun setKeepMiniPlayerOnNewVideo(enabled: Boolean)
+    suspend fun setAbsoluteKeepMiniPlayer(enabled: Boolean)
     suspend fun setPlayerSingleLoop(enabled: Boolean)
     suspend fun setPlayerListLoop(enabled: Boolean)
     suspend fun setPlayerAspectMode(mode: PlayerAspectMode)
@@ -95,6 +97,10 @@ private class StoreSettingsGateway(
 
     override suspend fun setKeepMiniPlayerOnNewVideo(enabled: Boolean) {
         store.setKeepMiniPlayerOnNewVideo(enabled)
+    }
+
+    override suspend fun setAbsoluteKeepMiniPlayer(enabled: Boolean) {
+        store.setAbsoluteKeepMiniPlayer(enabled)
     }
 
     override suspend fun setPlayerSingleLoop(enabled: Boolean) {
@@ -184,7 +190,10 @@ class SettingsViewModel internal constructor(
 
     fun updateFontScale(fontScale: Float) {
         val clamped = fontScale.coerceIn(SettingsStore.MIN_FONT_SCALE, SettingsStore.MAX_FONT_SCALE)
-        updateSetting("字号配置保存失败") {
+        updateSetting(
+            fallbackError = "字号配置保存失败",
+            optimistic = { it.copy(fontScale = clamped) },
+        ) {
             gateway.setFontScale(clamped)
         }
     }
@@ -194,105 +203,175 @@ class SettingsViewModel internal constructor(
             SettingsStore.MIN_APP_BRIGHTNESS,
             SettingsStore.MAX_APP_BRIGHTNESS,
         )
-        updateSetting("亮度配置保存失败") {
+        updateSetting(
+            fallbackError = "亮度配置保存失败",
+            optimistic = { it.copy(appBrightness = clamped) },
+        ) {
             gateway.setAppBrightness(clamped)
         }
     }
 
     fun setAutoCollapseBars(enabled: Boolean) {
-        updateSetting("上下边栏自动收回设置保存失败") {
+        updateSetting(
+            fallbackError = "上下边栏自动收回设置保存失败",
+            optimistic = { it.copy(autoCollapseBars = enabled) },
+        ) {
             gateway.setAutoCollapseBars(enabled)
         }
     }
 
     fun setNotificationsEnabled(enabled: Boolean) {
-        updateSetting("通知设置保存失败") {
+        updateSetting(
+            fallbackError = "通知设置保存失败",
+            optimistic = { it.copy(notificationsEnabled = enabled) },
+        ) {
             gateway.setNotificationsEnabled(enabled)
         }
     }
 
     fun setBackgroundPlayback(enabled: Boolean) {
-        updateSetting("后台播放设置保存失败") {
+        updateSetting(
+            fallbackError = "后台播放设置保存失败",
+            optimistic = { it.copy(backgroundPlayback = enabled) },
+        ) {
             gateway.setBackgroundPlayback(enabled)
         }
     }
 
     fun setAutoPlayOnOpen(enabled: Boolean) {
-        updateSetting("进入视频直接播放设置保存失败") {
+        updateSetting(
+            fallbackError = "进入视频直接播放设置保存失败",
+            optimistic = { it.copy(autoPlayOnOpen = enabled) },
+        ) {
             gateway.setAutoPlayOnOpen(enabled)
         }
     }
 
     fun setMiniPlayerOnExit(enabled: Boolean) {
-        updateSetting("应用内小窗播放设置保存失败") {
+        updateSetting(
+            fallbackError = "应用内小窗播放设置保存失败",
+            optimistic = { it.copy(miniPlayerOnExit = enabled) },
+        ) {
             gateway.setMiniPlayerOnExit(enabled)
         }
     }
 
     fun setKeepMiniPlayerOnNewVideo(enabled: Boolean) {
-        updateSetting("持久小窗设置保存失败") {
+        updateSetting(
+            fallbackError = "持久小窗设置保存失败",
+            optimistic = { it.copy(keepMiniPlayerOnNewVideo = enabled) },
+        ) {
             gateway.setKeepMiniPlayerOnNewVideo(enabled)
         }
     }
 
+    fun setAbsoluteKeepMiniPlayer(enabled: Boolean) {
+        updateSetting(
+            fallbackError = "绝对持久小窗设置保存失败",
+            optimistic = { it.copy(absoluteKeepMiniPlayer = enabled) },
+        ) {
+            gateway.setAbsoluteKeepMiniPlayer(enabled)
+        }
+    }
+
     fun setPlayerSingleLoop(enabled: Boolean) {
-        updateSetting("单集循环设置保存失败") {
+        updateSetting(
+            fallbackError = "单集循环设置保存失败",
+            optimistic = {
+                it.copy(
+                    playerSingleLoop = enabled,
+                    playerListLoop = if (enabled) false else it.playerListLoop,
+                )
+            },
+        ) {
             gateway.setPlayerSingleLoop(enabled)
         }
     }
 
     fun setPlayerListLoop(enabled: Boolean) {
-        updateSetting("列表循环设置保存失败") {
+        updateSetting(
+            fallbackError = "列表循环设置保存失败",
+            optimistic = {
+                it.copy(
+                    playerListLoop = enabled,
+                    playerSingleLoop = if (enabled) false else it.playerSingleLoop,
+                )
+            },
+        ) {
             gateway.setPlayerListLoop(enabled)
         }
     }
 
     fun setPlayerAspectMode(mode: PlayerAspectMode) {
-        updateSetting("画面比例设置保存失败") {
+        updateSetting(
+            fallbackError = "画面比例设置保存失败",
+            optimistic = { it.copy(playerAspectMode = mode) },
+        ) {
             gateway.setPlayerAspectMode(mode)
         }
     }
 
     fun setPlayerPlaybackSpeed(speed: Float) {
         val clamped = speed.coerceIn(SettingsStore.MIN_PLAYBACK_SPEED, SettingsStore.MAX_PLAYBACK_SPEED)
-        updateSetting("播放速度设置保存失败") {
+        updateSetting(
+            fallbackError = "播放速度设置保存失败",
+            optimistic = { it.copy(playerPlaybackSpeed = clamped) },
+        ) {
             gateway.setPlayerPlaybackSpeed(clamped)
         }
     }
 
     fun setPlayerVolume(volume: Float) {
         val clamped = volume.coerceIn(0f, 1f)
-        updateSetting("播放器音量设置保存失败") {
+        updateSetting(
+            fallbackError = "播放器音量设置保存失败",
+            optimistic = { it.copy(playerVolume = clamped) },
+        ) {
             gateway.setPlayerVolume(clamped)
         }
     }
 
     fun setVolumeEqualizerEnabled(enabled: Boolean) {
-        updateSetting("音量均衡设置保存失败") {
+        updateSetting(
+            fallbackError = "音量均衡设置保存失败",
+            optimistic = { it.copy(volumeEqualizerEnabled = enabled) },
+        ) {
             gateway.setVolumeEqualizerEnabled(enabled)
         }
     }
 
     fun setVideoCodecPreference(preference: VideoCodecPreference) {
-        updateSetting("视频编码偏好保存失败") {
+        updateSetting(
+            fallbackError = "视频编码偏好保存失败",
+            optimistic = { it.copy(videoCodecPreference = preference) },
+        ) {
             gateway.setVideoCodecPreference(preference)
         }
     }
 
     fun setPlayerEngine(engine: PlayerEngineType) {
-        updateSetting("播放内核设置保存失败") {
+        updateSetting(
+            fallbackError = "播放内核设置保存失败",
+            optimistic = { it.copy(playerEngine = engine) },
+        ) {
             gateway.setPlayerEngine(engine)
         }
     }
 
     fun setPreferOfficialUposCdn(enabled: Boolean) {
-        updateSetting("官方 CDN 节点设置保存失败") {
+        updateSetting(
+            fallbackError = "官方 CDN 节点设置保存失败",
+            optimistic = { it.copy(preferOfficialUposCdn = enabled) },
+        ) {
             gateway.setPreferOfficialUposCdn(enabled)
         }
     }
 
     fun setEnableWebPlayinfoFallback(enabled: Boolean) {
-        updateSetting("高画质网页补取设置保存失败") {
+        updateSetting(
+            fallbackError = "高画质网页补取设置保存失败",
+            optimistic = { it.copy(enableWebPlayinfoFallback = enabled) },
+        ) {
             gateway.setEnableWebPlayinfoFallback(enabled)
         }
     }
@@ -301,13 +380,27 @@ class SettingsViewModel internal constructor(
         mutableState.update { it.copy(message = text) }
     }
 
-    private fun updateSetting(fallbackError: String, block: suspend () -> Unit) {
+    private fun updateSetting(
+        fallbackError: String,
+        optimistic: (SmdafSettings) -> SmdafSettings = { it },
+        block: suspend () -> Unit,
+    ) {
+        val previous = mutableState.value.settings
+        val next = optimistic(previous)
+        if (next != previous) {
+            mutableState.update { it.copy(settings = next) }
+        }
         viewModelScope.launch {
             try {
                 block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
             } catch (error: Exception) {
-                mutableState.update {
-                    it.copy(message = error.message ?: fallbackError)
+                mutableState.update { state ->
+                    state.copy(
+                        settings = if (state.settings == next) previous else state.settings,
+                        message = error.message ?: fallbackError,
+                    )
                 }
             }
         }

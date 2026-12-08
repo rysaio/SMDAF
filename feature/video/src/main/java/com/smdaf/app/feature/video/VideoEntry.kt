@@ -6,6 +6,7 @@ import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.PlaybackRuntime
+import com.smdaf.app.feature.video.player.ui.PlayerFullscreenMode
 import com.smdaf.app.navigation.VideoTransitionSeed
 
 /** 视频详情与播放功能模块统一入口。 */
@@ -21,6 +22,10 @@ fun VideoEntry(
     blockedByMiniPlayer: Boolean = false,
     deferPlaybackTakeover: Boolean = false,
     allowMinimizeOnBack: Boolean = true,
+    fullscreenMode: PlayerFullscreenMode? = null,
+    fullscreenExitNonce: Int = 0,
+    onEnterFullscreen: ((Boolean) -> Unit)? = null,
+    onExitFullscreen: (() -> Unit)? = null,
     onExpandSettled: () -> Unit = {},
     onRequestManualTakeover: () -> Unit = {},
     exitFrame: ImageBitmap? = null,
@@ -49,6 +54,10 @@ fun VideoEntry(
         blockedByMiniPlayer = blockedByMiniPlayer,
         deferPlaybackTakeover = deferPlaybackTakeover,
         allowMinimizeOnBack = allowMinimizeOnBack,
+        fullscreenMode = fullscreenMode,
+        fullscreenExitNonce = fullscreenExitNonce,
+        onEnterFullscreen = onEnterFullscreen,
+        onExitFullscreen = onExitFullscreen,
         onExpandSettled = onExpandSettled,
         onRequestManualTakeover = onRequestManualTakeover,
         exitFrame = exitFrame,

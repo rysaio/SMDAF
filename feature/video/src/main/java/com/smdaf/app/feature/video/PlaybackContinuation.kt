@@ -56,6 +56,7 @@ internal fun resolveNextEpisodeTarget(
 
 /**
  * 判定在播放列表/合集内手动切换视频时是否自动起播：
+ * - 全屏播放态切集直接起播以保持全屏连续观影；
  * - B 站原生合集或系列内，若上一视频正在播放，则无论「进入视频直接播放」是否开启均直接起播；
  * - 若上一视频未在播放，或属于非原生合集/系列的普通播放列表，则遵循「进入视频直接播放」设置。
  */
@@ -63,7 +64,8 @@ fun shouldAutoPlayOnPlaylistSwitch(
     sourceType: PlaylistSourceType?,
     wasPreviousPlaying: Boolean,
     autoPlayOnOpen: Boolean,
-): Boolean = if (sourceType?.isNativeCollectionOrSeries == true && wasPreviousPlaying) {
+    inFullscreen: Boolean = false,
+): Boolean = if (inFullscreen || (sourceType?.isNativeCollectionOrSeries == true && wasPreviousPlaying)) {
     true
 } else {
     autoPlayOnOpen
@@ -93,6 +95,7 @@ fun canSkipToNextInPlaybackQueue(
 
 /**
  * 判定 Media3 原生播放列表切集（系统弹窗下一集/上一集、后台或前台自动续播）时，是否应同步替换当前栈顶视频详情页：
+ * - 独立全屏播放层活跃时不触发详情路由重建（播放层原地无缝切集，退出全屏时一次性追齐路由）；
  * - 当前栈顶必须是另一个视频详情页（`bvid != nextBvid`）；
  * - 若开启「进入新视频保持小窗」且存在属于其他视频的活跃悬浮小窗，则不劫持当前未播放的新视频详情页。
  */
@@ -100,8 +103,9 @@ fun shouldReplaceVideoRouteOnQueueTransition(
     currentRoute: AppRoute?,
     pinnedMiniBvid: String?,
     nextBvid: String,
+    inFullscreen: Boolean = false,
 ): Boolean {
-    if (nextBvid.isBlank()) return false
+    if (inFullscreen || nextBvid.isBlank()) return false
     val videoRoute = currentRoute as? AppRoute.Video ?: return false
     if (videoRoute.bvid == nextBvid) return false
     val blockedByOtherMini = pinnedMiniBvid != null && pinnedMiniBvid != videoRoute.bvid
@@ -159,10 +163,13 @@ fun continuePlaybackQueue(
     openMiniItem: (PlaylistItem, Boolean) -> Unit,
     inBackground: Boolean = false,
     replayCurrent: () -> Unit = {},
+    inFullscreen: Boolean = false,
+    openFullscreenItem: ((PlaylistItem, Boolean) -> Unit)? = null,
 ) {
     val playlist = queue.activePlaylist.value ?: return
     if (settings.playerSingleLoop || playlist.currentItem()?.bvid != endedBvid) return
     val autoPlayNext = inBackground ||
+        inFullscreen ||
         settings.playerListLoop ||
         playlist.sourceType.isNativeCollectionOrSeries ||
         settings.autoPlayOnOpen
@@ -177,8 +184,18 @@ fun continuePlaybackQueue(
             return
         }
         openMiniItem(next, autoPlayNext)
-        if (route is AppRoute.Video && route.bvid == endedBvid) {
+        if (!inFullscreen && route is AppRoute.Video && route.bvid == endedBvid) {
             openDetailItem(next, autoPlayNext)
+        }
+        return
+    }
+    if (inFullscreen && route is AppRoute.Video) {
+        // 独立全屏播放层活跃时直接在播放层切集，不重建详情路由
+        val next = queue.advanceNext(wrapAround = settings.playerListLoop) ?: return
+        if (next.bvid == endedBvid) {
+            replayCurrent()
+        } else {
+            (openFullscreenItem ?: openMiniItem)(next, autoPlayNext)
         }
         return
     }
@@ -212,7 +229,8 @@ data class VideoCloseTarget(val toMiniPlayer: Boolean, val aboveBottomBar: Boole
  * 判定打开新视频时是否应先关闭当前悬浮小窗：
  * - 无小窗或目标视频即当前小窗视频时不关闭（复用原小窗无缝展开）；
  * - 关闭「持久小窗」时始终关闭旧小窗；
- * - 开启「持久小窗」时：若从外层页面（非视频详情页）进入新视频且开启「进入视频直接播放」，
+ * - 开启「绝对持久小窗」时（与持久小窗同时开启），无论外层或视频页内打开新视频均保持小窗，直到手动起播或关闭；
+ * - 普通「持久小窗」模式下：若从外层页面（非视频详情页）进入新视频且开启「进入视频直接播放」，
  *   则不阻止新视频起播，直接关闭旧小窗并开始播放新视频；其余情况保持小窗。
  */
 fun shouldDismissMiniPlayerOnVideoOpen(
@@ -221,9 +239,11 @@ fun shouldDismissMiniPlayerOnVideoOpen(
     targetBvid: String,
     keepMiniPlayerOnNewVideo: Boolean,
     autoPlayOnOpen: Boolean,
+    absoluteKeepMiniPlayer: Boolean = false,
 ): Boolean {
     if (activeMiniBvid == null || activeMiniBvid == targetBvid) return false
     if (!keepMiniPlayerOnNewVideo) return true
+    if (absoluteKeepMiniPlayer) return false
     return !fromVideo && autoPlayOnOpen
 }
 

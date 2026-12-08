@@ -31,6 +31,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
@@ -63,6 +64,7 @@ import com.smdaf.app.feature.video.player.ui.PlayerErrorOverlay
 import com.smdaf.app.feature.video.player.ui.PlayerSettingsCallbacks
 import com.smdaf.app.feature.video.player.ui.PlayerSettingsSheet
 import com.smdaf.app.feature.video.player.ui.PlayerSettingsSidebar
+import com.smdaf.app.feature.video.player.ui.PlayerZoomState
 import com.smdaf.app.ui.theme.LocalAppBrightness
 import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
 import com.smdaf.app.ui.applyPlaybackRefreshRate
@@ -105,6 +107,7 @@ fun NativeVideoPlayer(
     onBack: () -> Unit,
     fullscreen: Boolean,
     fullscreenPortrait: Boolean = false,
+    fullscreenExitNonce: Int = 0,
     onToggleFullscreen: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     videoBvid: String = "",
@@ -312,8 +315,16 @@ fun NativeVideoPlayer(
     val ownsSource = activePlayback?.ownsSource(videoBvid) ?: (loadedLocalVideo == resetPositionKey)
     val displayPlayer = playRequested && ownsSource && ownsDisplay && !blockedByMiniPlayer && surfaceReady
 
-    // 稳态详情页与全屏统一使用 SurfaceView 硬件直出；仅过渡动画期间按调用方请求使用 TextureView
-    val effectiveUseTextureSurface = resolveDetailUseTextureView(useTextureSurface)
+    var zoomState by remember { mutableStateOf(PlayerZoomState.Identity) }
+    var lastZoomResetKey by remember { mutableStateOf(listOf<Any>(videoBvid, fullscreen, fullscreenPortrait, aspectMode)) }
+    val currentZoomResetKey = listOf<Any>(videoBvid, fullscreen, fullscreenPortrait, aspectMode)
+    if (lastZoomResetKey != currentZoomResetKey) {
+        lastZoomResetKey = currentZoomResetKey
+        zoomState = PlayerZoomState.Identity
+    }
+
+    // 稳态详情页与全屏统一使用 SurfaceView 硬件直出；仅过渡动画期间或三指放大态切 TextureView
+    val effectiveUseTextureSurface = resolveDetailUseTextureView(useTextureSurface) || zoomState.isZoomed
 
     // 仅在 SurfaceView 实际播放 HDR / 杜比视界流时动态开启窗口 HDR 色彩模式，SDR 内容保持默认避免压暗界面
     val activity = LocalActivity.current
@@ -471,6 +482,8 @@ fun NativeVideoPlayer(
                     engineState = engineState,
                     fullscreen = fullscreen,
                     fullscreenPortrait = fullscreenPortrait,
+                    initialControlsVisible = !fullscreen && fullscreenExitNonce == 0,
+                    fullscreenExitNonce = fullscreenExitNonce,
                     onToggleFullscreen = { onToggleFullscreen(engineState.isPortraitVideo) },
                     failed = false,
                     onBack = onBack,
@@ -488,6 +501,9 @@ fun NativeVideoPlayer(
                     onRefreshPosition = { engine.refreshPositionSnapshot() },
                     onSetSpeed = engine::selectPlaybackSpeed,
                     onSpeedBoostChange = engine::setLongPressBoost,
+                    zoomState = zoomState,
+                    onZoomStateChange = { zoomState = it },
+                    onResetZoom = { zoomState = PlayerZoomState.Identity },
                     minimizeOnBack = minimizeOnBack,
                     panelVisible = playerSettingsVisible || externalPanelVisible,
                     modifier = Modifier.fillMaxSize().then(safeControls),
@@ -538,11 +554,27 @@ fun NativeVideoPlayer(
     }
 
     val detailSlotToken = remember { Any() }
-    val detailSlot = remember(detailSlotToken) { DetailPlayerStageSlot(detailSlotToken) }
+    val detailSlot = remember(detailSlotToken) {
+        DetailPlayerStageSlot(detailSlotToken).apply {
+            if (useSharedStage) {
+                isFullscreen = fullscreen
+                this.aspectMode = aspectMode
+                this.zoomState = zoomState
+                useTextureView = effectiveUseTextureSurface
+                showVideoSurface = displayPlayer
+                this.allowSurfaceMount = allowSurfaceMount
+                blockTouches = blockStageTouches
+                dimOverlayAlpha = appDimAlpha
+                readFrame = checkNotNull(readViewportFrame)
+                overlayContent = renderOverlaysContent
+            }
+        }
+    }
     SideEffect {
         if (useSharedStage) {
             detailSlot.isFullscreen = fullscreen
             detailSlot.aspectMode = aspectMode
+            detailSlot.zoomState = zoomState
             detailSlot.useTextureView = effectiveUseTextureSurface
             detailSlot.showVideoSurface = displayPlayer
             detailSlot.allowSurfaceMount = allowSurfaceMount
@@ -598,7 +630,9 @@ fun NativeVideoPlayer(
     Box(modifier.background(Color.Black)) {
         if (exitFrame != null || displayPlayer) {
             BoxWithConstraints(
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (zoomState.isZoomed) Modifier.clipToBounds() else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
                 val fixedRatio = when (aspectMode) {
@@ -616,28 +650,45 @@ fun NativeVideoPlayer(
                 } else {
                     Modifier.fillMaxSize()
                 }
-
-                if (exitFrame != null) {
-                    val contentScale = when (aspectMode) {
-                        PlayerAspectMode.FILL -> ContentScale.Crop
-                        PlayerAspectMode.RATIO_16_9,
-                        PlayerAspectMode.RATIO_4_3,
-                        PlayerAspectMode.STRETCH -> ContentScale.FillBounds
-                        PlayerAspectMode.FIT -> ContentScale.Fit
+                val zoomLayerModifier = if (zoomState.isZoomed) {
+                    Modifier.graphicsLayer {
+                        scaleX = zoomState.scale
+                        scaleY = zoomState.scale
+                        translationX = zoomState.offsetX
+                        translationY = zoomState.offsetY
                     }
-                    Image(exitFrame, null, modifier = playerFrameModifier, contentScale = contentScale)
-                } else if (activePlayback != null) {
-                    activePlayback.RenderPlayerSurface(
-                        modifier = playerFrameModifier,
-                        aspectMode = aspectMode,
-                        useTextureView = effectiveUseTextureSurface,
-                    )
                 } else {
-                    engine.RenderSurface(
-                        modifier = playerFrameModifier,
-                        aspectMode = aspectMode,
-                        useTextureView = effectiveUseTextureSurface,
-                    )
+                    Modifier
+                }
+
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .then(zoomLayerModifier),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    if (exitFrame != null) {
+                        val contentScale = when (aspectMode) {
+                            PlayerAspectMode.FILL -> ContentScale.Crop
+                            PlayerAspectMode.RATIO_16_9,
+                            PlayerAspectMode.RATIO_4_3,
+                            PlayerAspectMode.STRETCH -> ContentScale.FillBounds
+                            PlayerAspectMode.FIT -> ContentScale.Fit
+                        }
+                        Image(exitFrame, null, modifier = playerFrameModifier, contentScale = contentScale)
+                    } else if (activePlayback != null) {
+                        activePlayback.RenderPlayerSurface(
+                            modifier = playerFrameModifier,
+                            aspectMode = aspectMode,
+                            useTextureView = effectiveUseTextureSurface,
+                        )
+                    } else {
+                        engine.RenderSurface(
+                            modifier = playerFrameModifier,
+                            aspectMode = aspectMode,
+                            useTextureView = effectiveUseTextureSurface,
+                        )
+                    }
                 }
             }
         }

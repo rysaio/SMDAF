@@ -10,6 +10,7 @@ import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,6 +29,7 @@ import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -41,6 +43,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +56,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalAccessibilityManager
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.contentDescription
@@ -60,6 +64,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -81,6 +86,8 @@ internal fun PlayerControls(
     engineState: EnginePlaybackState,
     fullscreen: Boolean,
     fullscreenPortrait: Boolean = false,
+    initialControlsVisible: Boolean = !fullscreen,
+    fullscreenExitNonce: Int = 0,
     onToggleFullscreen: () -> Unit,
     failed: Boolean,
     onBack: () -> Unit,
@@ -89,6 +96,9 @@ internal fun PlayerControls(
     onRefreshPosition: () -> Unit,
     onSetSpeed: (Float) -> Unit,
     onSpeedBoostChange: (Boolean) -> Unit = {},
+    zoomState: PlayerZoomState = PlayerZoomState.Identity,
+    onZoomStateChange: (PlayerZoomState) -> Unit = {},
+    onResetZoom: () -> Unit = {},
     modifier: Modifier = Modifier,
     minimizeOnBack: Boolean = false,
     panelVisible: Boolean = false,
@@ -118,6 +128,8 @@ internal fun PlayerControls(
             playback = playback,
             fullscreen = fullscreen,
             fullscreenPortrait = fullscreenPortrait,
+            initialControlsVisible = initialControlsVisible,
+            fullscreenExitNonce = fullscreenExitNonce,
             onToggleFullscreen = onToggleFullscreen,
             failed = failed,
             onBack = onBack,
@@ -130,6 +142,9 @@ internal fun PlayerControls(
             onRefreshPosition = onRefreshPosition,
             onSetSpeed = onSetSpeed,
             onSpeedBoostChange = onSpeedBoostChange,
+            zoomState = zoomState,
+            onZoomStateChange = onZoomStateChange,
+            onResetZoom = onResetZoom,
             modifier = modifier,
         )
     }
@@ -147,16 +162,31 @@ private fun PlayerControlsContent(
     onRefreshPosition: () -> Unit = {},
     fullscreen: Boolean = false,
     fullscreenPortrait: Boolean = false,
+    initialControlsVisible: Boolean = !fullscreen,
+    fullscreenExitNonce: Int = 0,
     onToggleFullscreen: () -> Unit = {},
     minimizeOnBack: Boolean = false,
     panelVisible: Boolean = false,
     onOpenPlaybackQueue: () -> Unit = {},
     onOpenPlayerSettings: () -> Unit = {},
     onSpeedBoostChange: (Boolean) -> Unit = {},
+    zoomState: PlayerZoomState = PlayerZoomState.Identity,
+    onZoomStateChange: (PlayerZoomState) -> Unit = {},
+    onResetZoom: () -> Unit = {},
 ) {
-    var controls by remember { mutableStateOf(PlayerControlsState()) }
+    val configuration = LocalConfiguration.current
+    val isConfigLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    var controls by remember { mutableStateOf(PlayerControlsState(visible = initialControlsVisible)) }
     var speedMenuExpanded by remember { mutableStateOf(false) }
     var speedBoosting by remember { mutableStateOf(false) }
+    var zooming by remember { mutableStateOf(false) }
+    var hideControlsInstantly by remember { mutableStateOf(!initialControlsVisible) }
+    var compactProgressReady by remember {
+        mutableStateOf(!fullscreen && fullscreenExitNonce == 0 && !isConfigLandscape)
+    }
+    var lastHandledExitNonce by remember { mutableIntStateOf(fullscreenExitNonce) }
+    var lastFullscreen by remember { mutableStateOf(fullscreen) }
+    val playbackTracker = remember { PlaybackVisibilityTracker(playback.playWhenReady, playback.ended) }
     var pillTimeMs by remember { mutableLongStateOf(0L) }
     var pillVisible by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
@@ -168,6 +198,46 @@ private fun PlayerControlsContent(
         containsControls = true,
     ) ?: 3_000L
 
+    if (controls.visible && hideControlsInstantly) {
+        hideControlsInstantly = false
+    }
+
+    // 进入/退出全屏或收到退全屏序号变更时立刻隐藏悬浮控件，并在退全屏期间暂缓显示底部小进度条
+    if (fullscreen != lastFullscreen) {
+        val exited = lastFullscreen && !fullscreen
+        lastFullscreen = fullscreen
+        speedMenuExpanded = false
+        hideControlsInstantly = true
+        controls = controls.copy(visible = false)
+        if (fullscreen || exited) {
+            compactProgressReady = false
+        }
+    }
+    if (fullscreenExitNonce != lastHandledExitNonce) {
+        lastHandledExitNonce = fullscreenExitNonce
+        speedMenuExpanded = false
+        hideControlsInstantly = true
+        controls = controls.copy(visible = false)
+        if (!fullscreen) {
+            compactProgressReady = false
+        }
+    }
+
+    LaunchedEffect(fullscreen, compactProgressReady, isConfigLandscape) {
+        if (fullscreen) {
+            compactProgressReady = false
+        } else if (!compactProgressReady) {
+            if (!isConfigLandscape) {
+                delay(COMPACT_PROGRESS_REVEAL_DELAY_MS)
+                compactProgressReady = true
+            } else {
+                // 极端分屏/横屏窗口兜底，避免永久不显示
+                delay(650L)
+                compactProgressReady = true
+            }
+        }
+    }
+
     LaunchedEffect(fullscreen, panelVisible) {
         if (fullscreen && panelVisible) {
             speedMenuExpanded = false
@@ -178,7 +248,14 @@ private fun PlayerControlsContent(
         if (controls.visible) onRefreshPosition()
     }
     LaunchedEffect(playback.playWhenReady, playback.ended) {
-        if (!playback.playWhenReady || playback.ended) controls = controls.show()
+        val justPaused = playbackTracker.wasPlayWhenReady && !playback.playWhenReady
+        val justEnded = !playbackTracker.wasEnded && playback.ended
+        playbackTracker.wasPlayWhenReady = playback.playWhenReady
+        playbackTracker.wasEnded = playback.ended
+        if (justPaused || justEnded) {
+            hideControlsInstantly = false
+            controls = controls.show()
+        }
     }
     LaunchedEffect(
         controls.visible,
@@ -230,7 +307,10 @@ private fun PlayerControlsContent(
             canBoostSpeed = !failed && !hideForSidebar && playback.playWhenReady && !playback.ended,
             positionMs = playback.positionMs,
             durationMs = playback.durationMs,
-            onControls = { controls = controls.toggle() },
+            onControls = {
+                hideControlsInstantly = false
+                controls = controls.toggle()
+            },
             onPlayback = onTogglePlayback,
             onPreview = { controls = controls.copy(seekPositionMs = it) },
             onSeek = onSeek,
@@ -238,82 +318,101 @@ private fun PlayerControlsContent(
                 speedBoosting = active
                 onSpeedBoostChange(active)
             },
+            zoomState = zoomState,
+            onZoomStateChange = onZoomStateChange,
+            onZoomGestureActiveChange = { active ->
+                zooming = active
+                if (active && controls.visible) {
+                    speedMenuExpanded = false
+                    controls = controls.copy(visible = false)
+                }
+            },
         )
-        AnimatedVisibility(
-            visible = (controls.visible || failed) && !hideForSidebar,
-            enter = fadeIn(tween(160)) + slideInVertically(tween(190)) { -it / 8 },
-            exit = fadeOut(tween(130)) + slideOutVertically(tween(150)) { -it / 8 },
-            modifier = Modifier.align(Alignment.TopCenter),
-        ) {
-            Surface(
-                color = Color.Transparent,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.Black.copy(alpha = 0.48f),
-                                0.65f to Color.Black.copy(alpha = 0.14f),
-                                1.0f to Color.Transparent,
-                            ),
-                        ),
-                    ),
+        if (!hideControlsInstantly || failed) {
+            AnimatedVisibility(
+                visible = (controls.visible || failed) && !hideForSidebar,
+                enter = fadeIn(tween(160)) + slideInVertically(tween(190)) { -it / 8 },
+                exit = fadeOut(tween(130)) + slideOutVertically(tween(150)) { -it / 8 },
+                modifier = Modifier.align(Alignment.TopCenter),
             ) {
-                val topActionButtonSize = if (fullscreen) 46.dp else 44.dp
-                val topActionIconSize = if (fullscreen) 24.dp else 22.dp
-                val topActionGap = if (fullscreen) 8.dp else 6.dp
-                Row(
+                Surface(
+                    color = Color.Transparent,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 4.dp, end = if (fullscreen) 10.dp else 8.dp, top = 0.dp, bottom = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                        .background(
+                            Brush.verticalGradient(
+                                colorStops = arrayOf(
+                                    0.0f to Color.Black.copy(alpha = 0.48f),
+                                    0.65f to Color.Black.copy(alpha = 0.14f),
+                                    1.0f to Color.Transparent,
+                                ),
+                            ),
+                        ),
                 ) {
-                    PlayerBackButton(
-                        onBack = onBack,
-                        minimize = !fullscreen && minimizeOnBack,
-                        fullscreen = fullscreen,
-                    )
-                    Spacer(Modifier.weight(1f))
-                    if (!failed) {
-                        IconButton(
-                            onClick = {
-                                controls = if (fullscreen) controls.copy(visible = false) else controls.show()
-                                onOpenPlaybackQueue()
+                    val topActionButtonSize = if (fullscreen) 46.dp else 44.dp
+                    val topActionIconSize = if (fullscreen) 24.dp else 22.dp
+                    val topActionGap = if (fullscreen) 8.dp else 6.dp
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 4.dp, end = if (fullscreen) 10.dp else 8.dp, top = 0.dp, bottom = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        PlayerBackButton(
+                            onBack = {
+                                if (fullscreen) {
+                                    speedMenuExpanded = false
+                                    hideControlsInstantly = true
+                                    controls = controls.copy(visible = false)
+                                }
+                                onBack()
                             },
-                            modifier = Modifier.size(topActionButtonSize),
-                        ) {
-                            Icon(
-                                imageVector = SmdafIcons.ListVideo,
-                                contentDescription = "播放队列",
-                                tint = Color.White,
-                                modifier = Modifier.size(topActionIconSize),
-                            )
-                        }
-                        Spacer(Modifier.width(topActionGap))
-                        IconButton(
-                            onClick = {
-                                controls = if (fullscreen) controls.copy(visible = false) else controls.show()
-                                onOpenPlayerSettings()
-                            },
-                            modifier = Modifier.size(topActionButtonSize),
-                        ) {
-                            Icon(
-                                imageVector = SmdafIcons.Settings,
-                                contentDescription = "播放器设置",
-                                tint = Color.White,
-                                modifier = Modifier.size(topActionIconSize),
-                            )
+                            minimize = !fullscreen && minimizeOnBack,
+                            fullscreen = fullscreen,
+                        )
+                        Spacer(Modifier.weight(1f))
+                        if (!failed) {
+                            IconButton(
+                                onClick = {
+                                    controls = if (fullscreen) controls.copy(visible = false) else controls.show()
+                                    onOpenPlaybackQueue()
+                                },
+                                modifier = Modifier.size(topActionButtonSize),
+                            ) {
+                                Icon(
+                                    imageVector = SmdafIcons.ListVideo,
+                                    contentDescription = "播放队列",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(topActionIconSize),
+                                )
+                            }
+                            Spacer(Modifier.width(topActionGap))
+                            IconButton(
+                                onClick = {
+                                    controls = if (fullscreen) controls.copy(visible = false) else controls.show()
+                                    onOpenPlayerSettings()
+                                },
+                                modifier = Modifier.size(topActionButtonSize),
+                            ) {
+                                Icon(
+                                    imageVector = SmdafIcons.Settings,
+                                    contentDescription = "播放器设置",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(topActionIconSize),
+                                )
+                            }
                         }
                     }
                 }
             }
         }
-        AnimatedVisibility(
-            visible = controls.visible && !failed && !hideForSidebar,
-            enter = fadeIn(tween(160)) + slideInVertically(tween(190)) { it / 8 },
-            exit = fadeOut(tween(130)) + slideOutVertically(tween(150)) { it / 8 },
-            modifier = Modifier.align(Alignment.BottomCenter),
-        ) {
+        if (!hideControlsInstantly) {
+            AnimatedVisibility(
+                visible = controls.visible && !failed && !hideForSidebar,
+                enter = fadeIn(tween(160)) + slideInVertically(tween(190)) { it / 8 },
+                exit = fadeOut(tween(130)) + slideOutVertically(tween(150)) { it / 8 },
+                modifier = Modifier.align(Alignment.BottomCenter),
+            ) {
             Surface(
                 color = Color.Transparent,
                 modifier = Modifier
@@ -421,8 +520,10 @@ private fun PlayerControlsContent(
                             Spacer(Modifier.width(10.dp))
                             IconButton(
                                 onClick = {
+                                    speedMenuExpanded = false
+                                    hideControlsInstantly = true
+                                    controls = controls.copy(visible = false)
                                     onToggleFullscreen()
-                                    controls = controls.show()
                                 },
                                 modifier = Modifier.size(42.dp),
                             ) {
@@ -544,8 +645,10 @@ private fun PlayerControlsContent(
                             }
                             IconButton(
                                 onClick = {
+                                    speedMenuExpanded = false
+                                    hideControlsInstantly = true
+                                    controls = controls.copy(visible = false)
                                     onToggleFullscreen()
-                                    controls = controls.show()
                                 },
                                 modifier = Modifier.size(46.dp),
                             ) {
@@ -559,6 +662,44 @@ private fun PlayerControlsContent(
                         }
                     }
                 }
+            }
+        }
+        }
+        val showResetZoom = !hideControlsInstantly && shouldShowResetZoomButton(
+            isZoomed = zoomState.isZoomed,
+            controlsVisible = controls.visible,
+            failed = failed,
+            hideForSidebar = hideForSidebar,
+            zooming = zooming,
+        )
+        AnimatedVisibility(
+            visible = showResetZoom,
+            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.94f, animationSpec = tween(150)),
+            exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.96f, animationSpec = tween(120)),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = if (fullscreen) 84.dp else 66.dp),
+        ) {
+            Surface(
+                onClick = {
+                    onResetZoom()
+                    controls = controls.show()
+                },
+                shape = RoundedCornerShape(6.dp),
+                color = Color.Black.copy(alpha = 0.58f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.78f)),
+            ) {
+                Text(
+                    text = "还原大小",
+                    color = Color.White,
+                    fontSize = if (fullscreen) 13.5.sp else 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    maxLines = 1,
+                    modifier = Modifier.padding(
+                        horizontal = if (fullscreen) 16.dp else 12.dp,
+                        vertical = if (fullscreen) 7.dp else 5.dp,
+                    ),
+                )
             }
         }
         AnimatedVisibility(
@@ -591,16 +732,34 @@ private fun PlayerControlsContent(
                 fullscreen = fullscreen,
             )
         }
-        if (!controls.visible && !failed && !fullscreen) {
+        val showCompactProgress = shouldShowCompactBottomProgress(
+            controlsVisible = controls.visible,
+            failed = failed,
+            fullscreen = fullscreen,
+            compactProgressReady = compactProgressReady,
+            isConfigLandscape = isConfigLandscape,
+            hasRenderedFirstFrame = playback.hasRenderedFirstFrame,
+        )
+        AnimatedVisibility(
+            visible = showCompactProgress,
+            enter = fadeIn(tween(140)),
+            exit = fadeOut(tween(80)),
+            modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp),
+        ) {
             PlayerProgress(
                 progress = progress,
                 buffered = buffered,
                 accent = accent,
-                modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(2.dp),
+                modifier = Modifier.fillMaxSize(),
             )
         }
     }
 }
+
+private class PlaybackVisibilityTracker(
+    var wasPlayWhenReady: Boolean,
+    var wasEnded: Boolean,
+)
 
 
 @Composable
@@ -633,6 +792,7 @@ private data class PlaybackSnapshot(
     val ended: Boolean,
     val seekable: Boolean,
     val speed: Float,
+    val hasRenderedFirstFrame: Boolean = true,
 )
 
 private fun EnginePlaybackState.toControlSnapshot() = PlaybackSnapshot(
@@ -645,6 +805,7 @@ private fun EnginePlaybackState.toControlSnapshot() = PlaybackSnapshot(
     ended = isEnded,
     seekable = isSeekable,
     speed = playbackSpeed,
+    hasRenderedFirstFrame = hasRenderedFirstFrame,
 )
 
 private const val POSITION_POLL_INTERVAL_MS = 100L

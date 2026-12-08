@@ -5,6 +5,8 @@ import android.os.Handler
 import android.view.LayoutInflater
 import android.view.SurfaceView
 import android.view.TextureView
+import android.view.View
+import android.view.ViewGroup
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.movableContentOf
@@ -182,15 +184,19 @@ internal class Media3PlaybackEngine(
     private var qualities: List<String> = emptyList()
     private var preferredQuality: String? = null
     private var hasRenderedFirstFrame: Boolean = false
+    private var surfaceRenderEpoch: Int = 0
     private var isTransitioningMediaItem: Boolean = false
     private var hasStartedPlayback: Boolean = false
 
     private var activePlayerView: PlayerView? = null
     private var attachedSurfaceView: SurfaceView? = null
     private var attachedTexture: TextureView? = null
+    private var lastAppliedAspectView: PlayerView? = null
+    private var lastAppliedAspectMode: PlayerAspectMode? = null
 
-    private val movableSurfacePlayer: @Composable (Modifier, Int) -> Unit =
-        movableContentOf { modifier, resizeMode ->
+    private val movableSurfacePlayer: @Composable (Modifier, PlayerAspectMode) -> Unit =
+        movableContentOf { modifier, aspectMode ->
+            val resizeMode = aspectMode.toMedia3ResizeMode()
             AndroidView(
                 factory = { ctx ->
                     (LayoutInflater.from(ctx).inflate(R.layout.view_exo_surface_player, null, false) as PlayerView)
@@ -200,19 +206,21 @@ internal class Media3PlaybackEngine(
                             setKeepContentOnPlayerReset(false)
                             this.resizeMode = resizeMode
                             attachPlayerView(this)
+                            applyAspectMode(this, aspectMode, force = true)
                         }
                 },
                 update = { view ->
-                    attachPlayerView(view)
-                    if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
+                    val switched = attachPlayerView(view)
+                    applyAspectMode(view, aspectMode, force = switched)
                 },
                 onRelease = { view -> detachPlayerView(view) },
                 modifier = modifier,
             )
         }
 
-    private val movableTexturePlayer: @Composable (Modifier, Int) -> Unit =
-        movableContentOf { modifier, resizeMode ->
+    private val movableTexturePlayer: @Composable (Modifier, PlayerAspectMode) -> Unit =
+        movableContentOf { modifier, aspectMode ->
+            val resizeMode = aspectMode.toMedia3ResizeMode()
             AndroidView(
                 factory = { ctx ->
                     (LayoutInflater.from(ctx).inflate(R.layout.view_exo_texture_player, null, false) as PlayerView)
@@ -222,11 +230,12 @@ internal class Media3PlaybackEngine(
                             setKeepContentOnPlayerReset(false)
                             this.resizeMode = resizeMode
                             attachPlayerView(this)
+                            applyAspectMode(this, aspectMode, force = true)
                         }
                 },
                 update = { view ->
-                    attachPlayerView(view)
-                    if (view.resizeMode != resizeMode) view.resizeMode = resizeMode
+                    val switched = attachPlayerView(view)
+                    applyAspectMode(view, aspectMode, force = switched)
                 },
                 onRelease = { view -> detachPlayerView(view) },
                 modifier = modifier,
@@ -245,11 +254,10 @@ internal class Media3PlaybackEngine(
         aspectMode: PlayerAspectMode,
         useTextureView: Boolean,
     ) {
-        val resizeMode = aspectMode.toMedia3ResizeMode()
         if (useTextureView) {
-            movableTexturePlayer(modifier, resizeMode)
+            movableTexturePlayer(modifier, aspectMode)
         } else {
-            movableSurfacePlayer(modifier, resizeMode)
+            movableSurfacePlayer(modifier, aspectMode)
         }
     }
 
@@ -262,8 +270,9 @@ internal class Media3PlaybackEngine(
 
     override fun mediaSessionPlayer(): Player = player
 
-    private fun attachPlayerView(view: PlayerView) {
+    private fun attachPlayerView(view: PlayerView): Boolean {
         val previous = activePlayerView
+        var switched = false
         if (previous !== view) {
             if (previous != null) {
                 PlayerView.switchTargetView(player, previous, view)
@@ -271,16 +280,73 @@ internal class Media3PlaybackEngine(
                 view.player = player
             }
             activePlayerView = view
+            switched = true
         } else if (view.player !== player) {
             view.player = player
+            switched = true
         }
         attachedSurfaceView = view.videoSurfaceView as? SurfaceView
         attachedTexture = view.videoSurfaceView as? TextureView
+        return switched
+    }
+
+    private fun applyAspectMode(view: PlayerView, aspectMode: PlayerAspectMode, force: Boolean) {
+        val resizeMode = aspectMode.toMedia3ResizeMode()
+        val resizeChanged = view.resizeMode != resizeMode
+        if (resizeChanged) {
+            view.resizeMode = resizeMode
+        }
+        val modeChanged = lastAppliedAspectView !== view || lastAppliedAspectMode != aspectMode
+        if (force || resizeChanged || modeChanged) {
+            lastAppliedAspectView = view
+            lastAppliedAspectMode = aspectMode
+            forceRelayoutPlayerView(view)
+        }
+    }
+
+    /**
+     * 在 Compose `AndroidView` 容器内强制同步重排 `PlayerView` 及其 `AspectRatioFrameLayout`/`SurfaceView`：
+     * 避免外层 `Modifier.fillMaxSize()` 约束未变或正处布局事务（`isInLayout`）时子 View 的 `requestLayout()` 被吞掉，
+     * 导致首次切换画面比例（如适应屏幕 -> 铺满画面/拉伸填满）视觉上未立即生效。
+     */
+    private fun forceRelayoutPlayerView(view: PlayerView) {
+        fun markHierarchyForLayout(node: View) {
+            node.forceLayout()
+            if (node is ViewGroup) {
+                for (i in 0 until node.childCount) {
+                    markHierarchyForLayout(node.getChildAt(i))
+                }
+            }
+        }
+        fun performRelayout() {
+            if (!view.isAttachedToWindow) return
+            markHierarchyForLayout(view)
+            val w = view.width
+            val h = view.height
+            if (w > 0 && h > 0 && !view.isInLayout) {
+                view.measure(
+                    View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
+                )
+                view.layout(view.left, view.top, view.right, view.bottom)
+            }
+            view.videoSurfaceView?.requestLayout()
+            view.requestLayout()
+            view.invalidate()
+        }
+        if (!view.isInLayout) {
+            performRelayout()
+        }
+        view.post { performRelayout() }
     }
 
     private fun detachPlayerView(view: PlayerView) {
         if (activePlayerView === view) {
             activePlayerView = null
+            if (lastAppliedAspectView === view) {
+                lastAppliedAspectView = null
+                lastAppliedAspectMode = null
+            }
             if (attachedSurfaceView === view.videoSurfaceView) attachedSurfaceView = null
             if (attachedTexture === view.videoSurfaceView) attachedTexture = null
             view.player = null
@@ -383,8 +449,24 @@ internal class Media3PlaybackEngine(
     ) {
         val scope = resolveScope ?: return
         val count = player.mediaItemCount
-        if (count == 0 || items.isEmpty()) return
+        if (count == 0) return
         val currentIdx = player.currentMediaItemIndex
+        if (items.isEmpty()) {
+            if (count > 1 && currentIdx in 0 until count) {
+                isInternalPlaylistMutation = true
+                try {
+                    if (currentIdx + 1 < count) {
+                        player.removeMediaItems(currentIdx + 1, count)
+                    }
+                    if (currentIdx > 0) {
+                        player.removeMediaItems(0, currentIdx)
+                    }
+                } finally {
+                    isInternalPlaylistMutation = false
+                }
+            }
+            return
+        }
         val existingBvids = List(count) { player.getMediaItemAt(it).mediaId }
         val desiredBvids = items.map { it.bvid }
         val plan = planQueuePlaylistSync(existingBvids, currentIdx, desiredBvids) ?: return
@@ -442,6 +524,29 @@ internal class Media3PlaybackEngine(
             player.currentMediaItem?.mediaId == mediaId &&
             player.playbackState != Player.STATE_IDLE &&
             failure == null
+
+    override fun seekToQueueItem(mediaId: String, autoPlay: Boolean): Boolean {
+        if (mediaId.isBlank() || player.mediaItemCount == 0) return false
+        val targetIndex = (0 until player.mediaItemCount).firstOrNull {
+            player.getMediaItemAt(it).mediaId == mediaId
+        } ?: return false
+        if (targetIndex == player.currentMediaItemIndex &&
+            failure == null &&
+            player.playbackState != Player.STATE_IDLE
+        ) {
+            if (autoPlay && !player.playWhenReady) {
+                player.play()
+                publishState()
+            }
+            return true
+        }
+        player.playWhenReady = autoPlay
+        player.seekToDefaultPosition(targetIndex)
+        if (player.playbackState == Player.STATE_IDLE) {
+            player.prepare()
+        }
+        return true
+    }
 
     override fun play() {
         player.play()
@@ -614,6 +719,8 @@ internal class Media3PlaybackEngine(
         appHandler.removeCallbacksAndMessages(null)
         activePlayerView?.player = null
         activePlayerView = null
+        lastAppliedAspectView = null
+        lastAppliedAspectMode = null
         attachedSurfaceView = null
         attachedTexture = null
         player.removeListener(this)
@@ -622,6 +729,7 @@ internal class Media3PlaybackEngine(
 
     override fun onRenderedFirstFrame() {
         hasRenderedFirstFrame = true
+        surfaceRenderEpoch += 1
         isTransitioningMediaItem = false
         expiredRefreshAttempted = false
         publishState()
@@ -691,6 +799,7 @@ internal class Media3PlaybackEngine(
             )
         ) {
             hasRenderedFirstFrame = true
+            surfaceRenderEpoch += 1
             isTransitioningMediaItem = false
         }
         publishState()
@@ -912,6 +1021,7 @@ internal class Media3PlaybackEngine(
             playbackSpeed = if (isLongPressBoosting) preferredPlaybackSpeed else player.playbackParameters.speed,
             isLongPressBoosting = isLongPressBoosting,
             hasRenderedFirstFrame = hasRenderedFirstFrame,
+            surfaceRenderEpoch = surfaceRenderEpoch,
             isTransitioningMediaItem = isTransitioningMediaItem,
             hasStartedPlayback = hasStartedPlayback,
             qualities = qualities,

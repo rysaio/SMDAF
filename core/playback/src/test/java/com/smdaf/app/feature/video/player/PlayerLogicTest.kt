@@ -1,5 +1,6 @@
 package com.smdaf.app.feature.video.player
 
+import android.content.pm.ActivityInfo
 import androidx.media3.common.C
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
@@ -34,9 +35,19 @@ import com.smdaf.app.feature.video.player.stream.toVideoCandidate
 import com.smdaf.app.feature.video.player.stream.videoMimeType
 import com.smdaf.app.feature.video.player.ui.DragAxis
 import com.smdaf.app.feature.video.player.ui.LONG_PRESS_SPEED_TIMEOUT_MS
+import com.smdaf.app.feature.video.player.ui.PhysicalOrientation
 import com.smdaf.app.feature.video.player.ui.PlayerControlsState
+import com.smdaf.app.feature.video.player.ui.PlayerFullscreenController
+import com.smdaf.app.feature.video.player.ui.PlayerFullscreenMode
+import com.smdaf.app.feature.video.player.ui.PlayerOrientationOverride
+import com.smdaf.app.feature.video.player.ui.PlayerOrientationState
 import com.smdaf.app.feature.video.player.ui.PlayerSurfaceViewportFrame
+import com.smdaf.app.feature.video.player.ui.PlayerZoomState
 import com.smdaf.app.feature.video.player.ui.StageHandoverFrameLatch
+import com.smdaf.app.feature.video.player.ui.applyThreeFingerZoomStep
+import com.smdaf.app.feature.video.player.ui.clampZoomState
+import com.smdaf.app.feature.video.player.ui.classifyPhysicalOrientation
+import com.smdaf.app.feature.video.player.ui.computePointerCluster
 import com.smdaf.app.feature.video.player.ui.formatQualityDisplayLabel
 import com.smdaf.app.feature.video.player.ui.SeekPillAnchorSpec
 import com.smdaf.app.feature.video.player.ui.SeekPillVerticalAnchor
@@ -44,11 +55,16 @@ import com.smdaf.app.feature.video.player.ui.computeSeekPillTopOffsetPx
 import com.smdaf.app.feature.video.player.ui.dragAxis
 import com.smdaf.app.feature.video.player.ui.dragPosition
 import com.smdaf.app.feature.video.player.ui.playerTime
+import com.smdaf.app.feature.video.player.ui.resolveActivityRequestedOrientation
 import com.smdaf.app.feature.video.player.ui.resolveStageUseTextureView
 import com.smdaf.app.feature.video.player.ui.seekBarRelativeDragFraction
 import com.smdaf.app.feature.video.player.ui.seekBarTapPositionMs
 import com.smdaf.app.feature.video.player.ui.seekPillAnchorSpec
+import com.smdaf.app.feature.video.player.ui.settleZoomOnGestureEnd
+import com.smdaf.app.feature.video.player.ui.shouldCaptureSurfaceSwitchBridge
 import com.smdaf.app.feature.video.player.ui.shouldMountSharedPlayerSurface
+import com.smdaf.app.feature.video.player.ui.shouldShowCompactBottomProgress
+import com.smdaf.app.feature.video.player.ui.shouldShowResetZoomButton
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -882,15 +898,271 @@ class PlayerLogicTest {
             ),
         )
 
-        // 小窗 <-> 详情 1 帧交接锁存：同视频空档保留上帧几何，跨视频或真隐藏立即作废
+        // 小窗 <-> 详情 1 帧交接锁存：同视频空档保留上帧几何与表面类型，跨视频或真隐藏立即作废
         val latch = StageHandoverFrameLatch()
         val miniFrame = PlayerSurfaceViewportFrame(leftPx = 420f, topPx = 1500f, widthPx = 560f, heightPx = 315f, cornerRadiusDp = 12f, alpha = 1f)
-        latch.record("BV1HANDOVER", miniFrame)
+        latch.record("BV1HANDOVER", miniFrame, useTextureView = false)
         assertEquals(miniFrame, latch.fallbackFor("BV1HANDOVER", handoverEligible = true))
+        assertEquals(false, latch.fallbackUseTextureViewFor("BV1HANDOVER", handoverEligible = true))
+        assertFalse(resolveStageUseTextureView(hasVisibleSurface = true, detailUseTextureView = null, handoverUseTextureView = false))
         assertNull(latch.fallbackFor("BV1OTHER", handoverEligible = true))
         assertNull(latch.fallbackFor("BV1HANDOVER", handoverEligible = false))
         latch.clear()
         assertNull(latch.fallbackFor("BV1HANDOVER", handoverEligible = true))
+
+        // TextureView <-> SurfaceView 表面切换冻结桥接帧守卫：仅同视频可见切换时抓取，消除小窗展开落定黑闪
+        assertTrue(
+            shouldCaptureSurfaceSwitchBridge(
+                visible = true,
+                previousUseTextureView = true,
+                nextUseTextureView = false,
+                previousBvid = "BV1MINI",
+                currentBvid = "BV1MINI",
+            ),
+        )
+        assertFalse(
+            shouldCaptureSurfaceSwitchBridge(
+                visible = true,
+                previousUseTextureView = false,
+                nextUseTextureView = false,
+                previousBvid = "BV1MINI",
+                currentBvid = "BV1MINI",
+            ),
+        )
+        assertFalse(
+            shouldCaptureSurfaceSwitchBridge(
+                visible = true,
+                previousUseTextureView = true,
+                nextUseTextureView = false,
+                previousBvid = "BV1A",
+                currentBvid = "BV1B",
+            ),
+        )
+        assertFalse(
+            shouldCaptureSurfaceSwitchBridge(
+                visible = false,
+                previousUseTextureView = true,
+                nextUseTextureView = false,
+                previousBvid = "BV1MINI",
+                currentBvid = "BV1MINI",
+            ),
+        )
+
+        // 退出全屏旋转未落定或仍处于横屏配置时，暂缓显示详情页底部 2dp 小进度条
+        assertFalse(
+            shouldShowCompactBottomProgress(
+                controlsVisible = false,
+                failed = false,
+                fullscreen = false,
+                compactProgressReady = false,
+                isConfigLandscape = false,
+            ),
+        )
+        assertFalse(
+            shouldShowCompactBottomProgress(
+                controlsVisible = false,
+                failed = false,
+                fullscreen = false,
+                compactProgressReady = true,
+                isConfigLandscape = true,
+            ),
+        )
+        assertTrue(
+            shouldShowCompactBottomProgress(
+                controlsVisible = false,
+                failed = false,
+                fullscreen = false,
+                compactProgressReady = true,
+                isConfigLandscape = false,
+            ),
+        )
+        assertFalse(
+            shouldShowCompactBottomProgress(
+                controlsVisible = true,
+                failed = false,
+                fullscreen = false,
+                compactProgressReady = true,
+                isConfigLandscape = false,
+            ),
+        )
+        assertFalse(
+            shouldShowCompactBottomProgress(
+                controlsVisible = false,
+                failed = false,
+                fullscreen = false,
+                compactProgressReady = true,
+                isConfigLandscape = false,
+                hasRenderedFirstFrame = false,
+            ),
+        )
+    }
+
+    @Test
+    fun `video orientation state machine handles sensor auto-fullscreen, manual portrait exit, and non-video free rotation`() {
+        // 1. 传感器角度归类含 30° 迟滞死区与倒置忽略，并支持平板自然横屏偏移
+        assertNull(classifyPhysicalOrientation(-1))
+        assertEquals(PhysicalOrientation.PORTRAIT, classifyPhysicalOrientation(0))
+        assertEquals(PhysicalOrientation.PORTRAIT, classifyPhysicalOrientation(28))
+        assertEquals(PhysicalOrientation.PORTRAIT, classifyPhysicalOrientation(332))
+        assertNull(classifyPhysicalOrientation(45))
+        assertEquals(PhysicalOrientation.LANDSCAPE, classifyPhysicalOrientation(90))
+        assertEquals(PhysicalOrientation.LANDSCAPE, classifyPhysicalOrientation(270))
+        assertNull(classifyPhysicalOrientation(180))
+        assertEquals(PhysicalOrientation.LANDSCAPE, classifyPhysicalOrientation(0, naturalOrientationOffsetDegrees = 90))
+        assertEquals(PhysicalOrientation.PORTRAIT, classifyPhysicalOrientation(270, naturalOrientationOffsetDegrees = 90))
+
+        // 2. Activity 方向映射：非视频页保持自由旋转，视频详情锁定竖屏，全屏锁定横/竖全屏
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED,
+            resolveActivityRequestedOrientation(isVideoSessionActive = false, fullscreenMode = null),
+        )
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_PORTRAIT,
+            resolveActivityRequestedOrientation(isVideoSessionActive = true, fullscreenMode = null),
+        )
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE,
+            resolveActivityRequestedOrientation(isVideoSessionActive = true, fullscreenMode = PlayerFullscreenMode.LANDSCAPE),
+        )
+        assertEquals(
+            ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT,
+            resolveActivityRequestedOrientation(isVideoSessionActive = true, fullscreenMode = PlayerFullscreenMode.PORTRAIT),
+        )
+
+        // 3. 视频页自动旋转开启：横握自动进横向全屏，转回竖握回到竖屏详情页
+        var s = PlayerOrientationState().onEnterVideoRoute(
+            systemAutoRotateEnabled = true,
+            currentConfigLandscape = false,
+        )
+        assertNull(s.fullscreenMode)
+        s = s.onSensorOrientationChanged(PhysicalOrientation.LANDSCAPE, systemAutoRotateEnabled = true)
+        assertEquals(PlayerFullscreenMode.LANDSCAPE, s.fullscreenMode)
+        s = s.onSensorOrientationChanged(PhysicalOrientation.PORTRAIT, systemAutoRotateEnabled = true)
+        assertNull(s.fullscreenMode)
+
+        // 4. 横握状态下点击按键退出全屏：立即回到竖屏详情并锁定，保持横握不反弹；转回竖屏后再横握恢复自动全屏
+        s = s.onSensorOrientationChanged(PhysicalOrientation.LANDSCAPE, systemAutoRotateEnabled = true)
+        assertEquals(PlayerFullscreenMode.LANDSCAPE, s.fullscreenMode)
+        s = s.onManualExitFullscreen(currentConfigLandscape = true)
+        assertNull(s.fullscreenMode)
+        assertEquals(PlayerOrientationOverride.FORCED_PORTRAIT_DETAIL, s.override)
+        s = s.onSensorOrientationChanged(PhysicalOrientation.LANDSCAPE, systemAutoRotateEnabled = true)
+        assertNull("Staying landscape after manual exit must remain in portrait detail", s.fullscreenMode)
+        s = s.onSensorOrientationChanged(PhysicalOrientation.PORTRAIT, systemAutoRotateEnabled = true)
+        assertNull(s.fullscreenMode)
+        assertEquals(PlayerOrientationOverride.NONE, s.override)
+        s = s.onSensorOrientationChanged(PhysicalOrientation.LANDSCAPE, systemAutoRotateEnabled = true)
+        assertEquals(PlayerFullscreenMode.LANDSCAPE, s.fullscreenMode)
+
+        // 5. 竖握状态下手动点击全屏：锁定横向全屏直至横握解锁，之后再转回竖握可自动退出；若未横握直接退出则不留死锁
+        var manual = PlayerOrientationState().onEnterVideoRoute(
+            systemAutoRotateEnabled = true,
+            currentConfigLandscape = false,
+        )
+        manual = manual.onManualEnterFullscreen(portraitVideo = false)
+        assertEquals(PlayerFullscreenMode.LANDSCAPE, manual.fullscreenMode)
+        assertEquals(PlayerOrientationOverride.FORCED_LANDSCAPE_FULLSCREEN, manual.override)
+        manual = manual.onSensorOrientationChanged(PhysicalOrientation.PORTRAIT, systemAutoRotateEnabled = true)
+        assertEquals(PlayerFullscreenMode.LANDSCAPE, manual.fullscreenMode)
+        manual = manual.onSensorOrientationChanged(PhysicalOrientation.LANDSCAPE, systemAutoRotateEnabled = true)
+        assertEquals(PlayerOrientationOverride.NONE, manual.override)
+        manual = manual.onSensorOrientationChanged(PhysicalOrientation.PORTRAIT, systemAutoRotateEnabled = true)
+        assertNull(manual.fullscreenMode)
+
+        val quickExit = PlayerOrientationState()
+            .onEnterVideoRoute(systemAutoRotateEnabled = true, currentConfigLandscape = false)
+            .onManualEnterFullscreen(portraitVideo = false)
+            .onManualExitFullscreen(currentConfigLandscape = false)
+        assertEquals(PlayerOrientationOverride.NONE, quickExit.override)
+        assertEquals(
+            PlayerFullscreenMode.LANDSCAPE,
+            quickExit.onSensorOrientationChanged(PhysicalOrientation.LANDSCAPE, systemAutoRotateEnabled = true).fullscreenMode,
+        )
+
+        // 6. 关闭系统自动旋转时，物理横握不触发自动全屏，但手动全屏仍正常工作
+        var locked = PlayerOrientationState().onEnterVideoRoute(
+            systemAutoRotateEnabled = false,
+            currentConfigLandscape = false,
+        )
+        locked = locked.onSensorOrientationChanged(PhysicalOrientation.LANDSCAPE, systemAutoRotateEnabled = false)
+        assertNull(locked.fullscreenMode)
+        locked = locked.onManualEnterFullscreen(portraitVideo = false)
+        assertEquals(PlayerFullscreenMode.LANDSCAPE, locked.fullscreenMode)
+        locked = locked.onSensorOrientationChanged(PhysicalOrientation.PORTRAIT, systemAutoRotateEnabled = false)
+        assertEquals(PlayerFullscreenMode.LANDSCAPE, locked.fullscreenMode)
+
+        // 7. 从横屏普通页进入视频页：开启自动旋转直接进入横向全屏；切集不离路由时控制器保持全屏状态
+        val controller = PlayerFullscreenController()
+        controller.onEnterVideoRoute(
+            systemAutoRotateEnabled = true,
+            currentConfigLandscape = true,
+            allowAutoFullscreen = true,
+        )
+        assertEquals(PlayerFullscreenMode.LANDSCAPE, controller.fullscreenMode)
+        assertTrue(controller.isFullscreen)
+        controller.onLeaveVideoRoute()
+        assertNull(controller.fullscreenMode)
+        assertFalse(controller.isFullscreen)
+    }
+
+    @Test
+    fun `three finger zoom scales clamps snaps and controls reset button and texture surface`() {
+        // 少于三指不触发集群计算
+        assertNull(computePointerCluster(floatArrayOf(100f, 200f), floatArrayOf(100f, 200f)))
+
+        // 三指外扩 2 倍 -> 画面从 1x 放大至 2x，且启用 TextureView 承载缩放裁切
+        val prev = computePointerCluster(
+            xs = floatArrayOf(400f, 500f, 600f),
+            ys = floatArrayOf(250f, 350f, 250f),
+        )!!
+        val expanded = computePointerCluster(
+            xs = floatArrayOf(300f, 500f, 700f),
+            ys = floatArrayOf(200f, 400f, 200f),
+        )!!
+        val zoomed = applyThreeFingerZoomStep(
+            current = PlayerZoomState.Identity,
+            previous = prev,
+            next = expanded,
+            containerWidthPx = 1000f,
+            containerHeightPx = 600f,
+        )
+        assertTrue(zoomed.isZoomed)
+        assertTrue(zoomed.scale > 1.8f && zoomed.scale <= 4f)
+        assertTrue(
+            resolveStageUseTextureView(
+                hasVisibleSurface = true,
+                detailUseTextureView = false,
+                zoomActive = zoomed.isZoomed,
+            ),
+        )
+        assertFalse(
+            resolveStageUseTextureView(
+                hasVisibleSurface = true,
+                detailUseTextureView = false,
+                zoomActive = false,
+            ),
+        )
+
+        // 过大平移被钳位到可视画幅边界内
+        val clamped = clampZoomState(
+            state = PlayerZoomState(scale = 2f, offsetX = 9999f, offsetY = -9999f),
+            containerWidthPx = 1000f,
+            containerHeightPx = 600f,
+        )
+        assertEquals(500f, clamped.offsetX, 0.01f)
+        assertEquals(-300f, clamped.offsetY, 0.01f)
+
+        // 接近 1x 松手自动吸附还原；大于阈值保持放大态
+        assertEquals(PlayerZoomState.Identity, settleZoomOnGestureEnd(PlayerZoomState(scale = 1.02f, offsetX = 8f, offsetY = -4f)))
+        assertTrue(settleZoomOnGestureEnd(PlayerZoomState(scale = 1.25f, offsetX = 12f, offsetY = 6f)).isZoomed)
+
+        // 还原大小方框按键仅在「已放大 + 控件/进度条可见 + 无报错 + 非侧边栏 + 非缩放手势中」展示
+        assertTrue(shouldShowResetZoomButton(isZoomed = true, controlsVisible = true, failed = false, hideForSidebar = false, zooming = false))
+        assertFalse(shouldShowResetZoomButton(isZoomed = false, controlsVisible = true, failed = false, hideForSidebar = false, zooming = false))
+        assertFalse(shouldShowResetZoomButton(isZoomed = true, controlsVisible = false, failed = false, hideForSidebar = false, zooming = false))
+        assertFalse(shouldShowResetZoomButton(isZoomed = true, controlsVisible = true, failed = true, hideForSidebar = false, zooming = false))
+        assertFalse(shouldShowResetZoomButton(isZoomed = true, controlsVisible = true, failed = false, hideForSidebar = true, zooming = false))
+        assertFalse(shouldShowResetZoomButton(isZoomed = true, controlsVisible = true, failed = false, hideForSidebar = false, zooming = true))
     }
 
     private fun track(

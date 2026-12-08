@@ -1040,6 +1040,60 @@ class VideoViewModelTest {
         assertFalse(settingsFlow.value.volumeEqualizerEnabled)
     }
 
+    @Test
+    fun `queue removeItemAt deletes non-current current and last items while preserving native collection`() {
+        val store = PlaybackQueueStore()
+        val e1 = PlaylistItem("BV1E1", "第1集", "UP", 1L, "https://1.jpg", publishedAtEpochSeconds = 100L)
+        val e2 = PlaylistItem("BV1E2", "第2集", "UP", 1L, "https://2.jpg", publishedAtEpochSeconds = 200L)
+        val e3 = PlaylistItem("BV1E3", "第3集", "UP", 1L, "https://3.jpg", publishedAtEpochSeconds = 300L)
+        val e4 = PlaylistItem("BV1E4", "第4集", "UP", 1L, "https://4.jpg", publishedAtEpochSeconds = 400L)
+        val season = PlaybackPlaylist(
+            id = "season-99",
+            title = "测试合集",
+            sourceType = PlaylistSourceType.AUTHOR_COLLECTION,
+            items = listOf(e1, e2, e3, e4),
+            currentIndex = 1, // reverseOrder=true -> ordered=[E4, E3, E2, E1], current=E3
+            reverseOrder = true,
+        )
+        store.startPlaylist(season, startIndex = 1)
+        assertEquals(listOf("BV1E4", "BV1E3", "BV1E2", "BV1E1"), store.activePlaylist.value?.orderedItems()?.map { it.bvid })
+
+        // 1. 删除当前播放项之前的条目 E4 -> 当前项仍指向 E3，索引前移至 0
+        val r1 = store.removeItemAt(0)!!
+        assertEquals("BV1E4", r1.removedItem.bvid)
+        assertFalse(r1.removedCurrent)
+        assertEquals("BV1E3", r1.replacementCurrent?.bvid)
+        assertEquals(listOf("BV1E3", "BV1E2", "BV1E1"), store.activePlaylist.value?.orderedItems()?.map { it.bvid })
+        assertEquals(0, store.activePlaylist.value?.currentIndex)
+
+        // 2. 删除当前播放项之后的条目 E1 -> 当前项仍为 E3，索引不变
+        val r2 = store.removeItemAt(2)!!
+        assertEquals("BV1E1", r2.removedItem.bvid)
+        assertFalse(r2.removedCurrent)
+        assertEquals("BV1E3", store.activePlaylist.value?.currentItem()?.bvid)
+        assertEquals(listOf("BV1E3", "BV1E2"), store.activePlaylist.value?.orderedItems()?.map { it.bvid })
+
+        // 3. 删除当前播放项 E3 -> 指针自动衔接下一项 E2
+        val r3 = store.removeItemAt(0)!!
+        assertEquals("BV1E3", r3.removedItem.bvid)
+        assertTrue(r3.removedCurrent)
+        assertEquals("BV1E2", r3.replacementCurrent?.bvid)
+        assertEquals(listOf("BV1E2"), store.activePlaylist.value?.orderedItems()?.map { it.bvid })
+        assertEquals(0, store.activePlaylist.value?.currentIndex)
+
+        // 4. 越界删除安全返回 null
+        assertNull(store.removeItemAt(-1))
+        assertNull(store.removeItemAt(5))
+
+        // 5. 删除队列中仅剩的最后一项 E2 -> 队列清空，且不影响 B 站原生合集
+        val r4 = store.removeItemAt(0)!!
+        assertEquals("BV1E2", r4.removedItem.bvid)
+        assertTrue(r4.removedCurrent)
+        assertNull(r4.replacementCurrent)
+        assertNull(store.activePlaylist.value)
+        assertEquals(listOf("BV1E4", "BV1E3", "BV1E2", "BV1E1"), store.activeNativeCollection.value?.orderedItems()?.map { it.bvid })
+    }
+
     private fun viewModel(
         loadDetail: suspend (String) -> VideoDetail = { DETAIL },
         loadPlayback: suspend (VideoDetail) -> PlaybackSource = { SOURCE },

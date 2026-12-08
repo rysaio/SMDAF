@@ -173,7 +173,17 @@ fun SmdafBottomSheet(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val host = checkNotNull(LocalSmdafSheetHost.current) { "SmdafBottomSheet 需置于 SmdafSheetHost 之下" }
-    val entry = remember(host) { SheetEntry() }
+    val entry = remember(host) {
+        SheetEntry().apply {
+            this.content = content
+            this.onDismissRequest = onDismissRequest
+            this.anchorTopPx = anchorTopPx
+            this.heightFraction = heightFraction
+            this.floating = floating
+            this.darkSurface = darkSurface
+            this.scrollable = scrollable
+        }
+    }
     DisposableEffect(host, entry) {
         host.entries.add(entry)
         onDispose { entry.dismissing = true }

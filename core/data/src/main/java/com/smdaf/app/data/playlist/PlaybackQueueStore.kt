@@ -15,6 +15,13 @@ enum class EnqueueNextResult {
     IGNORED,
 }
 
+/** 从播放队列删除某条视频后的结果。 */
+data class QueueRemoveResult(
+    val removedItem: PlaylistItem,
+    val removedCurrent: Boolean,
+    val replacementCurrent: PlaylistItem?,
+)
+
 /** 保持小窗/旧会话期间从外层新开视频或合集时挂起的接管意图，待其真正起播再刷新队列。 */
 private data class PendingOuterTakeover(
     val bvids: Set<String>,
@@ -236,6 +243,33 @@ class PlaybackQueueStore {
         if (reordered != current) {
             mutableActivePlaylist.value = reordered
         }
+    }
+
+    /** 从当前播放队列删除展示顺序位于 [index] 的视频，返回删除详情供调用方决定是否切播。 */
+    fun removeItemAt(index: Int): QueueRemoveResult? {
+        val current = mutableActivePlaylist.value ?: return null
+        val ordered = current.orderedItems()
+        if (index !in ordered.indices) return null
+        val safeCurrent = current.currentIndex.coerceIn(0, ordered.lastIndex)
+        val removedItem = ordered[index]
+        val removedCurrent = index == safeCurrent
+        val updated = current.removeItemAt(index)
+        if (updated == null) {
+            insertHeadBvid = null
+            queueStarted = false
+            mutableActivePlaylist.value = null
+            return QueueRemoveResult(
+                removedItem = removedItem,
+                removedCurrent = true,
+                replacementCurrent = null,
+            )
+        }
+        mutableActivePlaylist.value = updated
+        return QueueRemoveResult(
+            removedItem = removedItem,
+            removedCurrent = removedCurrent,
+            replacementCurrent = updated.currentItem(),
+        )
     }
 
     fun toggleReverseOrder() {

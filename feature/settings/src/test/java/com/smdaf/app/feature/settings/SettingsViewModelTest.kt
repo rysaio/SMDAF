@@ -159,6 +159,7 @@ class SettingsViewModelTest {
         assertTrue(saved.autoPlayOnOpen)
         assertTrue(saved.miniPlayerOnExit)
         assertTrue(saved.keepMiniPlayerOnNewVideo)
+        assertFalse(saved.absoluteKeepMiniPlayer)
         assertTrue(saved.volumeEqualizerEnabled)
         assertFalse(saved.playerSingleLoop)
         assertFalse(saved.playerListLoop)
@@ -175,6 +176,7 @@ class SettingsViewModelTest {
         viewModel.setAutoPlayOnOpen(false)
         viewModel.setMiniPlayerOnExit(false)
         viewModel.setKeepMiniPlayerOnNewVideo(false)
+        viewModel.setAbsoluteKeepMiniPlayer(true)
         viewModel.setPlayerSingleLoop(true)
         viewModel.setPlayerListLoop(true)
         viewModel.setPlayerAspectMode(PlayerAspectMode.FILL)
@@ -196,6 +198,7 @@ class SettingsViewModelTest {
         assertFalse(updated.autoPlayOnOpen)
         assertFalse(updated.miniPlayerOnExit)
         assertFalse(updated.keepMiniPlayerOnNewVideo)
+        assertTrue(updated.absoluteKeepMiniPlayer)
         assertFalse(updated.playerSingleLoop)
         assertTrue(updated.playerListLoop)
         assertEquals(PlayerAspectMode.FILL, updated.playerAspectMode)
@@ -235,6 +238,24 @@ class SettingsViewModelTest {
         assertEquals(VideoCodecPreference.AV1, viewModel.state.value.deviceCodecReport.recommendedAutoCodec)
         assertTrue(viewModel.state.value.deviceCodecReport.supportsHdr10Pipeline)
         assertEquals("硬解 · 4K60", viewModel.state.value.deviceCodecReport.av1.statusBadge)
+    }
+
+    @Test
+    fun `player settings apply optimistically before persistence finishes`() = runTest {
+        val gateway = FakeSettingsGateway()
+        val viewModel = viewModel(gateway)
+        advanceUntilIdle()
+
+        viewModel.setPlayerAspectMode(PlayerAspectMode.FILL)
+        viewModel.setPlayerSingleLoop(true)
+        // 在协程持久化完成前，UI 状态即已同步更新，避免首次点击出现延迟或吞击
+        assertEquals(PlayerAspectMode.FILL, viewModel.state.value.settings.playerAspectMode)
+        assertTrue(viewModel.state.value.settings.playerSingleLoop)
+        assertFalse(viewModel.state.value.settings.playerListLoop)
+
+        advanceUntilIdle()
+        assertEquals(PlayerAspectMode.FILL, gateway.settings.value.playerAspectMode)
+        assertTrue(gateway.settings.value.playerSingleLoop)
     }
 
     private fun viewModel(
@@ -298,6 +319,10 @@ class SettingsViewModelTest {
 
         override suspend fun setKeepMiniPlayerOnNewVideo(enabled: Boolean) {
             this.settings.value = this.settings.value.copy(keepMiniPlayerOnNewVideo = enabled)
+        }
+
+        override suspend fun setAbsoluteKeepMiniPlayer(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(absoluteKeepMiniPlayer = enabled)
         }
 
         override suspend fun setPlayerSingleLoop(enabled: Boolean) {

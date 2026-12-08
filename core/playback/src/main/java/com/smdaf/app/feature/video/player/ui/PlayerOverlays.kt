@@ -12,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,7 +30,8 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import com.smdaf.app.ui.designsystem.SmdafIcons
-/** 播前稳态封面覆盖层：单击除进度条/收起键外的任意区域直接起播。 */
+
+/** 播前稳态封面与首帧加载覆盖层：单击除顶部操作键外的任意区域直接起播。 */
 @Composable
 internal fun PlayerCoverOverlay(
     showPlayIcon: Boolean,
@@ -123,39 +123,6 @@ internal fun PlayerCoverOverlay(
                     contentDescription = "播放视频",
                     tint = Color.White,
                     modifier = Modifier.size(32.dp),
-                )
-            }
-        }
-
-        if (!fullscreen) {
-            Box(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .height(22.dp)
-                    .background(
-                        Brush.verticalGradient(
-                            colorStops = arrayOf(
-                                0.0f to Color.Transparent,
-                                0.40f to Color.Transparent,
-                                1.0f to Color.Black.copy(alpha = 0.44f),
-                            ),
-                        ),
-                    )
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    )
-                    .padding(horizontal = 16.dp, vertical = 7.dp),
-                contentAlignment = Alignment.BottomCenter,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(2.5.dp)
-                        .clip(CircleShape)
-                        .background(Color.White.copy(alpha = 0.28f)),
                 )
             }
         }

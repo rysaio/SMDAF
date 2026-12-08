@@ -30,6 +30,13 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 
+internal const val QUEUE_AUTO_SCROLL_EDGE_ZONE_DP = 40f
+internal const val QUEUE_AUTO_SCROLL_MAX_VIEWPORT_FRACTION = 0.16f
+internal const val QUEUE_AUTO_SCROLL_MIN_SPEED_DP_PER_SEC = 55f
+internal const val QUEUE_AUTO_SCROLL_MAX_SPEED_DP_PER_SEC = 420f
+internal const val QUEUE_AUTO_SCROLL_INTENT_SLOP_DP = 6f
+internal const val QUEUE_AUTO_SCROLL_MAX_FRAME_DT_SEC = 0.05f
+
 /** 为队列条目生成唯一且随元素移动保持稳定的 LazyColumn key，避免重复 bvid 导致键冲突。 */
 internal fun uniqueQueueKeys(items: List<PlaylistItem>): List<String> {
     val seen = HashMap<String, Int>(items.size)
@@ -38,6 +45,53 @@ internal fun uniqueQueueKeys(items: List<PlaylistItem>): List<String> {
         seen[item.bvid] = count + 1
         if (count == 0) item.bvid else "${item.bvid}#$count"
     }
+}
+
+/**
+ * 计算播放队列拖动时的边缘自动滚动速度（px/s，帧率无关）：
+ * - 以手指在列表视口中的位置为准，边缘感应区收窄为 `min(edgeZonePx, viewportHeight * 0.16)`，保留约 68%~80% 中央稳定区；
+ * - 若起始按压就在边缘区（如首尾可见项），须先朝对应边缘方向移动超过防误触阈值才触发滚动，防止刚抓起就误滚；
+ * - 使用二次缓入曲线：刚触边时缓慢微调（约 1 条/秒），贴近或越过边界后平滑加速至可控上限（约 6 条/秒）。
+ */
+internal fun computeQueueAutoScrollSpeedPxPerSec(
+    pointerY: Float,
+    startPointerY: Float,
+    viewportHeightPx: Float,
+    edgeZonePx: Float,
+    minSpeedPxPerSec: Float,
+    maxSpeedPxPerSec: Float,
+    intentSlopPx: Float,
+    canScrollBackward: Boolean,
+    canScrollForward: Boolean,
+): Float {
+    if (viewportHeightPx <= 1f || edgeZonePx <= 0f) return 0f
+    val effectiveZone = minOf(edgeZonePx, viewportHeightPx * QUEUE_AUTO_SCROLL_MAX_VIEWPORT_FRACTION)
+    if (effectiveZone <= 1f) return 0f
+
+    if (pointerY < effectiveZone && canScrollBackward) {
+        val startedInTopZone = startPointerY < effectiveZone
+        val hasUpwardIntent = !startedInTopZone ||
+            pointerY <= startPointerY - intentSlopPx ||
+            (pointerY <= 0f && pointerY < startPointerY)
+        if (!hasUpwardIntent) return 0f
+        val ratio = ((effectiveZone - pointerY) / effectiveZone).coerceIn(0f, 1f)
+        val eased = ratio * ratio
+        return -(minSpeedPxPerSec + (maxSpeedPxPerSec - minSpeedPxPerSec) * eased)
+    }
+
+    val bottomEdgeStart = viewportHeightPx - effectiveZone
+    if (pointerY > bottomEdgeStart && canScrollForward) {
+        val startedInBottomZone = startPointerY > bottomEdgeStart
+        val hasDownwardIntent = !startedInBottomZone ||
+            pointerY >= startPointerY + intentSlopPx ||
+            (pointerY >= viewportHeightPx && pointerY > startPointerY)
+        if (!hasDownwardIntent) return 0f
+        val ratio = ((pointerY - bottomEdgeStart) / effectiveZone).coerceIn(0f, 1f)
+        val eased = ratio * ratio
+        return minSpeedPxPerSec + (maxSpeedPxPerSec - minSpeedPxPerSec) * eased
+    }
+
+    return 0f
 }
 
 /**
@@ -51,7 +105,9 @@ internal class QueueReorderState(
     private val listState: LazyListState,
     private val scope: CoroutineScope,
     private val edgeZonePx: Float,
-    private val maxScrollPerFramePx: Float,
+    private val minScrollPxPerSec: Float,
+    private val maxScrollPxPerSec: Float,
+    private val intentSlopPx: Float,
     private val onMoveProvider: () -> (Int, Int) -> Unit,
     private val onSwapHaptic: () -> Unit,
 ) {
@@ -64,6 +120,8 @@ internal class QueueReorderState(
     private var expectedIndex: Int = -1
     private var grabOffsetY: Float = 0f
     private var draggedItemSize: Int = 0
+    private var startPointerY: Float = 0f
+    private var rawPointerY: Float = 0f
     private var fingerContentY by mutableFloatStateOf(0f)
     private var autoScrollJob: Job? = null
 
@@ -77,6 +135,8 @@ internal class QueueReorderState(
         expectedIndex = hit.index
         grabOffsetY = contentY - hit.offset
         draggedItemSize = hit.size
+        startPointerY = pointerY
+        rawPointerY = pointerY
         fingerContentY = clampFingerContentY(contentY, layout)
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         startAutoScrollLoop()
@@ -86,6 +146,7 @@ internal class QueueReorderState(
     fun dragTo(pointerY: Float) {
         if (draggingKey == null) return
         val layout = listState.layoutInfo
+        rawPointerY = pointerY
         fingerContentY = clampFingerContentY(pointerY + layout.viewportStartOffset, layout)
         checkSwap()
     }
@@ -141,28 +202,29 @@ internal class QueueReorderState(
     private fun startAutoScrollLoop() {
         autoScrollJob?.cancel()
         autoScrollJob = scope.launch {
+            var lastFrameNanos = withFrameNanos { it }
             while (isActive && draggingKey != null) {
+                val nowNanos = withFrameNanos { it }
+                val dtSec = ((nowNanos - lastFrameNanos) / 1_000_000_000f)
+                    .coerceIn(0f, QUEUE_AUTO_SCROLL_MAX_FRAME_DT_SEC)
+                lastFrameNanos = nowNanos
                 val layout = listState.layoutInfo
-                val desiredTop = fingerContentY - grabOffsetY
-                val desiredBottom = desiredTop + draggedItemSize
-                val topZone = layout.viewportStartOffset + edgeZonePx
-                val bottomZone = layout.viewportEndOffset - edgeZonePx
-                val scrollDelta = when {
-                    desiredTop < topZone && listState.canScrollBackward -> {
-                        val ratio = ((topZone - desiredTop) / edgeZonePx).coerceIn(0f, 1f)
-                        -maxScrollPerFramePx * ratio
-                    }
-                    desiredBottom > bottomZone && listState.canScrollForward -> {
-                        val ratio = ((desiredBottom - bottomZone) / edgeZonePx).coerceIn(0f, 1f)
-                        maxScrollPerFramePx * ratio
-                    }
-                    else -> 0f
-                }
+                val speedPxPerSec = computeQueueAutoScrollSpeedPxPerSec(
+                    pointerY = rawPointerY,
+                    startPointerY = startPointerY,
+                    viewportHeightPx = layout.viewportSize.height.toFloat(),
+                    edgeZonePx = edgeZonePx,
+                    minSpeedPxPerSec = minScrollPxPerSec,
+                    maxSpeedPxPerSec = maxScrollPxPerSec,
+                    intentSlopPx = intentSlopPx,
+                    canScrollBackward = listState.canScrollBackward,
+                    canScrollForward = listState.canScrollForward,
+                )
+                val scrollDelta = speedPxPerSec * dtSec
                 if (scrollDelta != 0f) {
                     val consumed = listState.scrollBy(scrollDelta)
                     if (consumed != 0f) checkSwap()
                 }
-                withFrameNanos { }
             }
         }
     }
@@ -177,14 +239,18 @@ internal fun rememberQueueReorderState(
     val density = LocalDensity.current
     val haptics = LocalHapticFeedback.current
     val latestOnMove by rememberUpdatedState(onMove)
-    val edgeZonePx = with(density) { 56.dp.toPx() }
-    val maxScrollPx = with(density) { 14.dp.toPx() }
-    return remember(listState, scope, edgeZonePx, maxScrollPx, haptics) {
+    val edgeZonePx = with(density) { QUEUE_AUTO_SCROLL_EDGE_ZONE_DP.dp.toPx() }
+    val minScrollPxPerSec = with(density) { QUEUE_AUTO_SCROLL_MIN_SPEED_DP_PER_SEC.dp.toPx() }
+    val maxScrollPxPerSec = with(density) { QUEUE_AUTO_SCROLL_MAX_SPEED_DP_PER_SEC.dp.toPx() }
+    val intentSlopPx = with(density) { QUEUE_AUTO_SCROLL_INTENT_SLOP_DP.dp.toPx() }
+    return remember(listState, scope, edgeZonePx, minScrollPxPerSec, maxScrollPxPerSec, intentSlopPx, haptics) {
         QueueReorderState(
             listState = listState,
             scope = scope,
             edgeZonePx = edgeZonePx,
-            maxScrollPerFramePx = maxScrollPx,
+            minScrollPxPerSec = minScrollPxPerSec,
+            maxScrollPxPerSec = maxScrollPxPerSec,
+            intentSlopPx = intentSlopPx,
             onMoveProvider = { latestOnMove },
             onSwapHaptic = { haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove) },
         )

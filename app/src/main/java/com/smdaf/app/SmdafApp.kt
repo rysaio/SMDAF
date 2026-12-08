@@ -1,5 +1,6 @@
 package com.smdaf.app
 
+import android.content.res.Configuration
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
@@ -19,13 +20,17 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.ViewModelStoreOwner
@@ -57,12 +62,18 @@ import com.smdaf.app.feature.search.SearchResultsEntry
 import com.smdaf.app.ui.HomeRootScreen
 import com.smdaf.app.feature.settings.SettingsEntry
 import com.smdaf.app.feature.settings.SettingsViewModel
+import com.smdaf.app.feature.video.PlaybackQueueSheet
+import com.smdaf.app.feature.video.PlaybackQueueSidebar
 import com.smdaf.app.feature.video.VideoEntry
 import com.smdaf.app.feature.video.VideoExit
 import com.smdaf.app.feature.video.player.ui.FloatingMiniPlayerOverlay
+import com.smdaf.app.feature.video.player.ui.FullscreenPlayerSession
 import com.smdaf.app.feature.video.player.ui.LocalPlayerSurfaceStage
+import com.smdaf.app.feature.video.player.ui.PlayerFullscreenHost
+import com.smdaf.app.feature.video.player.ui.PlayerSettingsCallbacks
 import com.smdaf.app.feature.video.player.ui.PlayerSurfaceStageState
 import com.smdaf.app.feature.video.player.ui.SharedPlayerSurfaceHost
+import com.smdaf.app.feature.video.player.ui.rememberPlayerFullscreenController
 import com.smdaf.app.feature.video.popWithVideoFrame
 import com.smdaf.app.feature.video.shouldDismissMiniPlayerOnVideoOpen
 import com.smdaf.app.feature.video.shouldKeepMiniPlayerOnExit
@@ -85,6 +96,8 @@ import com.smdaf.app.ui.components.SmdafNavHost
 import com.smdaf.app.ui.components.SmdafSheetHost
 import com.smdaf.app.ui.components.SmdafSheetHostState
 import com.smdaf.app.ui.designsystem.LocalFeedHazeState
+import com.smdaf.app.ui.theme.LibraryBackgroundDark
+import com.smdaf.app.ui.theme.LibraryBackgroundLight
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
@@ -111,6 +124,8 @@ fun SmdafApp(container: AppContainer) {
     val feedChromeState = remember { FeedChromeState() }
     val sheetHostState = remember { SmdafSheetHostState() }
     val playerStage = remember { PlayerSurfaceStageState() }
+    val fullscreenController = rememberPlayerFullscreenController()
+    val configuration = LocalConfiguration.current
     val sessionTracker = remember { AppSessionTracker(current) }
 
     LaunchedEffect(settingsState.settings.backgroundPlayback) {
@@ -150,6 +165,7 @@ fun SmdafApp(container: AppContainer) {
                             currentRoute = latestCurrent,
                             pinnedMiniBvid = container.activePlayback.pinnedMiniBvid.value,
                             nextBvid = activeSnap.bvid,
+                            inFullscreen = fullscreenController.isFullscreen,
                         ) && container.activePlayback.hasPendingRouteSyncFor(activeSnap.bvid) &&
                         container.activePlayback.ownsSource(activeSnap.bvid)
                     ) {
@@ -292,6 +308,7 @@ fun SmdafApp(container: AppContainer) {
             targetBvid = bvid,
             keepMiniPlayerOnNewVideo = settingsState.settings.keepMiniPlayerOnNewVideo,
             autoPlayOnOpen = settingsState.settings.autoPlayOnOpen,
+            absoluteKeepMiniPlayer = settingsState.settings.absoluteKeepMiniPlayer,
         )
         if (dismissMini) {
             container.activePlayback.dismissMiniPlayer()
@@ -312,7 +329,7 @@ fun SmdafApp(container: AppContainer) {
         navigator.openVideo(bvid, coverUrl)
         val opened = navigator.current as? AppRoute.Video
         if (opened != null && opened.bvid == bvid) {
-            if (canHandoffVisual && !opened.transitionSeed.skipExpandAnimation && !opened.transitionSeed.isFromMiniPlayer) {
+            if (canHandoffVisual && !fullscreenController.isFullscreen && !opened.transitionSeed.skipExpandAnimation && !opened.transitionSeed.isFromMiniPlayer) {
                 transitionHandoff = VideoTransitionHandoff(
                     fromVisit = prevRoute.visit,
                     toVisit = opened.visit,
@@ -370,6 +387,7 @@ fun SmdafApp(container: AppContainer) {
                 targetBvid = candidate.bvid,
                 keepMiniPlayerOnNewVideo = settingsState.settings.keepMiniPlayerOnNewVideo,
                 autoPlayOnOpen = autoPlay,
+                absoluteKeepMiniPlayer = settingsState.settings.absoluteKeepMiniPlayer,
             )
         val blockedByOuterMini = !fromVideo &&
             settingsState.settings.keepMiniPlayerOnNewVideo &&
@@ -403,6 +421,7 @@ fun SmdafApp(container: AppContainer) {
                         targetBvid = picked.bvid,
                         keepMiniPlayerOnNewVideo = settingsState.settings.keepMiniPlayerOnNewVideo,
                         autoPlayOnOpen = autoPlay,
+                        absoluteKeepMiniPlayer = settingsState.settings.absoluteKeepMiniPlayer,
                     )
                 ) {
                     container.activePlayback.dismissMiniPlayer()
@@ -417,12 +436,75 @@ fun SmdafApp(container: AppContainer) {
 
     val hasActivePinnedMini = pinnedMiniBvid != null &&
         container.activePlayback.canShowMini(pinnedMiniBvid!!)
+    val exiting = videoExit?.takeIf { it.parents == routes }
+    val isVideoRoute = current is AppRoute.Video
+    val currentBlockedByMini = current is AppRoute.Video &&
+        settingsState.settings.keepMiniPlayerOnNewVideo &&
+        hasActivePinnedMini &&
+        pinnedMiniBvid != current.bvid
+
+    var fullscreenExitToken by remember { mutableIntStateOf(0) }
+    var fullscreenExitTargetBvid by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(isVideoRoute) {
+        if (!isVideoRoute) {
+            fullscreenExitTargetBvid = null
+        }
+    }
+
+    val syncDetailRouteOnFullscreenExit: () -> Unit = {
+        val currentVideo = navigator.current as? AppRoute.Video
+        val activeSnap = container.activePlayback.snapshot.value
+        val targetBvid = if (currentVideo != null &&
+            activeSnap.active &&
+            activeSnap.bvid != currentVideo.bvid
+        ) {
+            navigator.replaceTopVideo(
+                bvid = activeSnap.bvid,
+                coverUrl = activeSnap.coverUrl,
+                autoPlay = activeSnap.playWhenReady,
+                transitionSeed = VideoTransitionSeed(
+                    title = activeSnap.title,
+                    creatorName = activeSnap.creatorName,
+                    creatorId = activeSnap.creatorId,
+                    creatorAvatar = activeSnap.creatorAvatar,
+                    publishedAtEpochSeconds = activeSnap.publishedAtEpochSeconds,
+                    viewCount = activeSnap.viewCount,
+                    skipExpandAnimation = true,
+                ),
+            )
+            activeSnap.bvid
+        } else {
+            currentVideo?.bvid
+        }
+        fullscreenExitTargetBvid = targetBvid
+        fullscreenExitToken += 1
+    }
+    val exitFullscreenAndSync: () -> Unit = {
+        syncDetailRouteOnFullscreenExit()
+        fullscreenController.exitFullscreen(
+            currentConfigLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE,
+        )
+    }
+
+    PlayerFullscreenHost(
+        controller = fullscreenController,
+        isVideoRoute = isVideoRoute,
+        holdVideoOrientation = isVideoRoute || exiting != null,
+        allowAutoFullscreen = !currentBlockedByMini,
+        onWillExitFullscreen = syncDetailRouteOnFullscreenExit,
+    )
+
+    val isVideoFullscreen = isVideoRoute && fullscreenController.isFullscreen
+    SideEffect { container.isFullscreenPlayback = isVideoFullscreen }
+    DisposableEffect(container) {
+        onDispose { container.isFullscreenPlayback = false }
+    }
     val showFloatingMiniPlayer = settingsState.settings.miniPlayerOnExit &&
+        !isVideoFullscreen &&
         current != AppRoute.Login &&
         !current.isSettings &&
         (current !is AppRoute.Video || (settingsState.settings.keepMiniPlayerOnNewVideo && hasActivePinnedMini && current.bvid != pinnedMiniBvid))
 
-    val exiting = videoExit?.takeIf { it.parents == routes }
     val displayStack = videoExit?.displayStack(routes) ?: routes
     val dockingVisit = exiting?.takeIf {
         it.target.toMiniPlayer && container.activePlayback.canShowMini(it.route.bvid)
@@ -500,10 +582,14 @@ fun SmdafApp(container: AppContainer) {
                             blockedAuthorMid = route.blockedAuthorMid,
                             initialCoverUrl = route.initialCoverUrl,
                             autoPlay = openAutoPlay,
-                            ownsDisplay = route.visit == surfaceOwner,
+                            ownsDisplay = !isVideoFullscreen && route.visit == surfaceOwner,
                             blockedByMiniPlayer = blockedByMini,
                             deferPlaybackTakeover = deferTakeover,
                             allowMinimizeOnBack = settingsState.settings.keepMiniPlayerOnNewVideo || !hasParentVideo,
+                            fullscreenMode = if (route == current) fullscreenController.fullscreenMode else null,
+                            fullscreenExitNonce = if (fullscreenExitTargetBvid == route.bvid) fullscreenExitToken else 0,
+                            onEnterFullscreen = { portrait -> fullscreenController.enterFullscreen(portrait) },
+                            onExitFullscreen = exitFullscreenAndSync,
                             onExpandSettled = {
                                 if (transitionHandoff?.toVisit == route.visit) {
                                     transitionHandoff = null
@@ -618,6 +704,86 @@ fun SmdafApp(container: AppContainer) {
                         onOpenVideo = openVideoTracked,
                     )
                 }
+            }
+
+            if (isVideoFullscreen) {
+                val fallbackItem = remember(current) {
+                    PlaylistItem(
+                        bvid = current.bvid,
+                        title = current.transitionSeed.title,
+                        creatorName = current.transitionSeed.creatorName,
+                        creatorId = current.transitionSeed.creatorId,
+                        coverUrl = current.initialCoverUrl,
+                        publishedAtEpochSeconds = current.transitionSeed.publishedAtEpochSeconds,
+                    )
+                }
+                val latestExitFullscreenAndSync by rememberUpdatedState(exitFullscreenAndSync)
+                val latestCaptureCoverFreeze by rememberUpdatedState(captureCoverFreeze)
+                val fullscreenSettingsCallbacks = remember(settingsViewModel, navigator) {
+                    PlayerSettingsCallbacks(
+                        onSingleLoopChange = settingsViewModel::setPlayerSingleLoop,
+                        onListLoopChange = settingsViewModel::setPlayerListLoop,
+                        onBackgroundPlaybackChange = settingsViewModel::setBackgroundPlayback,
+                        onOpenMorePlaybackSettings = {
+                            latestExitFullscreenAndSync()
+                            (navigator.current as? AppRoute.Video)?.let(latestCaptureCoverFreeze)
+                            navigator.push(AppRoute.SettingsPage(SettingsCategory.PLAYBACK))
+                        },
+                    )
+                }
+                val removeFullscreenQueueItem = remember(container) {
+                    { index: Int ->
+                        val result = container.playbackQueue.removeItemAt(index)
+                        val replacement = result?.replacementCurrent
+                        if (result != null && result.removedCurrent && replacement != null) {
+                            val wasPlaying = container.activePlayback.snapshot.value.playWhenReady
+                            container.activePlayback.switchToQueueItem(replacement, autoPlay = wasPlaying)
+                        }
+                    }
+                }
+                FullscreenPlayerSession(
+                    activePlayback = container.activePlayback,
+                    fullscreenPortrait = fullscreenController.isPortraitFullscreen,
+                    defaultAspectMode = settingsState.settings.playerAspectMode,
+                    singleLoop = settingsState.settings.playerSingleLoop,
+                    listLoop = settingsState.settings.playerListLoop,
+                    backgroundPlayback = settingsState.settings.backgroundPlayback,
+                    fallbackItem = fallbackItem,
+                    onExitFullscreen = exitFullscreenAndSync,
+                    playerSettingsCallbacks = fullscreenSettingsCallbacks,
+                    queueSidebarOverlay = { visible, onDismiss ->
+                        val activePlaylist by container.playbackQueue.activePlaylist.collectAsStateWithLifecycle()
+                        PlaybackQueueSidebar(
+                            visible = visible,
+                            playlist = activePlaylist,
+                            onSelectItem = { item ->
+                                val picked = container.playbackQueue.jumpTo(item.bvid) ?: item
+                                container.activePlayback.switchToQueueItem(picked, autoPlay = true)
+                            },
+                            onMoveItem = container.playbackQueue::moveItem,
+                            onRemoveItem = removeFullscreenQueueItem,
+                            onDismiss = onDismiss,
+                        )
+                    },
+                    queueSheetOverlay = { visible, onDismiss ->
+                        if (visible) {
+                            val activePlaylist by container.playbackQueue.activePlaylist.collectAsStateWithLifecycle()
+                            PlaybackQueueSheet(
+                                playlist = activePlaylist,
+                                darkSurface = true,
+                                anchorTopPx = null,
+                                heightFraction = 0.5f,
+                                onSelectItem = { item ->
+                                    val picked = container.playbackQueue.jumpTo(item.bvid) ?: item
+                                    container.activePlayback.switchToQueueItem(picked, autoPlay = true)
+                                },
+                                onMoveItem = container.playbackQueue::moveItem,
+                                onRemoveItem = removeFullscreenQueueItem,
+                                onDismiss = onDismiss,
+                            )
+                        }
+                    },
+                )
             }
 
             SharedPlayerSurfaceHost(
@@ -765,29 +931,37 @@ private fun RootContent(
                     },
                 )
             }
-            else -> Surface(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .windowInsetsPadding(
-                        WindowInsets.statusBars.union(WindowInsets.displayCutout).only(
-                            WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
-                        ),
-                    ),
-                color = MaterialTheme.colorScheme.background,
-            ) {
-                LibraryEntry(
-                    viewModel = viewModel(viewModelStoreOwner = rootOwner) {
-                        pages.library(createSavedStateHandle())
-                    },
-                    page = (selected as? AppRoute.LibraryPage)?.page,
-                    onOpenPage = { navigator.push(AppRoute.LibraryPage(it)) },
-                    onBack = { navigator.back() },
-                    contentPadding = rootContentPadding,
-                    onOpenVideo = onOpenVideo,
-                    onOpenAuthor = navigator::openAuthor,
-                    onLogin = navigator::openLogin,
-                    onSettings = openSettings,
-                )
+            else -> {
+                val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+                val libraryBackground = if (isDark) LibraryBackgroundDark else LibraryBackgroundLight
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = libraryBackground,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .windowInsetsPadding(
+                                WindowInsets.statusBars.union(WindowInsets.displayCutout).only(
+                                    WindowInsetsSides.Top + WindowInsetsSides.Horizontal,
+                                ),
+                            ),
+                    ) {
+                        LibraryEntry(
+                            viewModel = viewModel(viewModelStoreOwner = rootOwner) {
+                                pages.library(createSavedStateHandle())
+                            },
+                            page = (selected as? AppRoute.LibraryPage)?.page,
+                            onOpenPage = { navigator.push(AppRoute.LibraryPage(it)) },
+                            onBack = { navigator.back() },
+                            contentPadding = rootContentPadding,
+                            onOpenVideo = onOpenVideo,
+                            onOpenAuthor = navigator::openAuthor,
+                            onLogin = navigator::openLogin,
+                            onSettings = openSettings,
+                        )
+                    }
+                }
             }
         }
     }

@@ -34,6 +34,7 @@ class SettingsStore(private val context: Context) {
             autoPlayOnOpen = values[AUTO_PLAY_ON_OPEN] ?: true,
             miniPlayerOnExit = values[MINI_PLAYER_ON_EXIT] ?: true,
             keepMiniPlayerOnNewVideo = values[KEEP_MINI_PLAYER_ON_NEW_VIDEO] ?: true,
+            absoluteKeepMiniPlayer = values[ABSOLUTE_KEEP_MINI_PLAYER] ?: false,
             playerSingleLoop = values[PLAYER_SINGLE_LOOP] ?: false,
             playerListLoop = if (values[PLAYER_SINGLE_LOOP] == true) false else (values[PLAYER_LIST_LOOP] ?: false),
             playerAspectMode = parseAspectMode(values[PLAYER_ASPECT_MODE]),
@@ -109,6 +110,12 @@ class SettingsStore(private val context: Context) {
     suspend fun setKeepMiniPlayerOnNewVideo(enabled: Boolean) {
         context.settingsDataStore.edit {
             it[KEEP_MINI_PLAYER_ON_NEW_VIDEO] = enabled
+        }
+    }
+
+    suspend fun setAbsoluteKeepMiniPlayer(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[ABSOLUTE_KEEP_MINI_PLAYER] = enabled
         }
     }
 
@@ -203,6 +210,7 @@ class SettingsStore(private val context: Context) {
         private val AUTO_PLAY_ON_OPEN = booleanPreferencesKey("auto_play_on_open")
         private val MINI_PLAYER_ON_EXIT = booleanPreferencesKey("mini_player_on_exit")
         private val KEEP_MINI_PLAYER_ON_NEW_VIDEO = booleanPreferencesKey("keep_mini_player_on_new_video")
+        private val ABSOLUTE_KEEP_MINI_PLAYER = booleanPreferencesKey("absolute_keep_mini_player")
         private val PLAYER_SINGLE_LOOP = booleanPreferencesKey("player_single_loop")
         private val PLAYER_LIST_LOOP = booleanPreferencesKey("player_list_loop")
         private val PLAYER_ASPECT_MODE = stringPreferencesKey("player_aspect_mode")

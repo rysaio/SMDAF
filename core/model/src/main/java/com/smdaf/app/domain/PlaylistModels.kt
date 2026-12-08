@@ -187,6 +187,29 @@ data class PlaybackPlaylist(
         )
     }
 
+    /**
+     * 从当前展示顺序中删除位于 [index] 的条目，并同步校准 [currentIndex]：
+     * - 删除唯一条目时返回 `null`（队列清空）；
+     * - 删除非当前条目时继续指向原当前播放项；
+     * - 删除当前条目时指向后继条目（若为末项则回退至新末项）。
+     */
+    fun removeItemAt(index: Int): PlaybackPlaylist? {
+        val ordered = orderedItems().toMutableList()
+        if (index !in ordered.indices) return this
+        if (ordered.size == 1) return null
+        val safeCurrent = currentIndex.coerceIn(0, ordered.lastIndex)
+        ordered.removeAt(index)
+        val nextCurrent = when {
+            index < safeCurrent -> safeCurrent - 1
+            index == safeCurrent -> safeCurrent.coerceAtMost(ordered.lastIndex)
+            else -> safeCurrent
+        }
+        return copy(
+            items = if (reverseOrder) ordered.asReversed() else ordered,
+            currentIndex = nextCurrent,
+        )
+    }
+
     fun toggledReverse(): PlaybackPlaylist {
         val activeBvid = currentItem()?.bvid
         val nextReverse = !reverseOrder

@@ -38,15 +38,21 @@ val DiscoverCardTitleDark = Color(0xFFF5F5F5)
 val DiscoverCardMetaLight = Color(0xFF606060)
 val DiscoverCardMetaDark = Color(0xFFAAAAAA)
 
-// 视频详情页信息卡片（加深贴近背景）、相关推荐标题栏卡片（深于常规卡片、浅于背景与信息栏）与中性浅色关注胶囊
-val VideoDetailInfoCardLight = Color(0xFFE9E9E9)
-val VideoDetailInfoCardDark = Color(0xFF090909)
-val VideoRelatedCardTitleBarLight = Color(0xFFF6F6F6)
-val VideoRelatedCardTitleBarDark = Color(0xFF101010)
+// 视频详情页与下方平铺相关推荐统一底色（较此前 #F6F6F6 / #101010 更纯净）与中性浅色关注胶囊
+val VideoDetailBackgroundLight = Color(0xFFFCFCFC)
+val VideoDetailBackgroundDark = Color(0xFF080808)
 val FollowPillContainerLight = Color(0xFFE2E2E2)
 val FollowPillContentLight = Color(0xFF181818)
 val FollowPillContainerDark = Color(0xFFDCDCDC)
 val FollowPillContentDark = Color(0xFF141414)
+
+// 设置页纯净底色（浅色纯白、深色对齐参考图 #0F0F0F，去除此前偏灰表面底色）
+val SettingsBackgroundLight = Color(0xFFFFFFFF)
+val SettingsBackgroundDark = Color(0xFF0F0F0F)
+
+// 「我的」片库页柔和底色（非纯黑/非纯白：深色带微亮层次 #0F0F0F，浅色保持柔和浅灰 #F4F4F4）
+val LibraryBackgroundLight = Paper
+val LibraryBackgroundDark = Color(0xFF0F0F0F)
 
 val ErrorLight = Color(0xFFE53935)
 val ErrorDark = Color(0xFFFF6B6B)

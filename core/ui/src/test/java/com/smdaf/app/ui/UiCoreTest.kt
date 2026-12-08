@@ -39,18 +39,21 @@ import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.theme.FollowPillContainerDark
 import com.smdaf.app.ui.theme.FollowPillContentDark
 import com.smdaf.app.ui.theme.Ink
+import com.smdaf.app.ui.theme.LibraryBackgroundDark
+import com.smdaf.app.ui.theme.LibraryBackgroundLight
 import com.smdaf.app.ui.theme.Night
 import com.smdaf.app.ui.theme.NightMuted
 import com.smdaf.app.ui.theme.NightRaised
+import com.smdaf.app.ui.theme.NightSurfaceContainerLow
 import com.smdaf.app.ui.theme.NightText
 import com.smdaf.app.ui.theme.Paper
+import com.smdaf.app.ui.theme.SettingsBackgroundDark
+import com.smdaf.app.ui.theme.SettingsBackgroundLight
 import com.smdaf.app.ui.theme.SmdafTypography
 import com.smdaf.app.ui.theme.VideoCardTitleBarDark
 import com.smdaf.app.ui.theme.VideoCardTitleBarLight
-import com.smdaf.app.ui.theme.VideoDetailInfoCardDark
-import com.smdaf.app.ui.theme.VideoDetailInfoCardLight
-import com.smdaf.app.ui.theme.VideoRelatedCardTitleBarDark
-import com.smdaf.app.ui.theme.VideoRelatedCardTitleBarLight
+import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
+import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
 import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
 import com.smdaf.app.ui.theme.smdafColorScheme
 import org.junit.Assert.assertEquals
@@ -325,16 +328,20 @@ class UiCoreTest {
             "Dark secondary text should stay balanced and readable on near-black background",
             NightMuted.luminance() in 0.32f..0.40f,
         )
-        // 详情信息栏深于常规表面，相关推荐标题栏卡片深于常规卡片但浅于背景和信息栏
-        assertTrue(Night.luminance() < VideoDetailInfoCardDark.luminance())
-        assertTrue(VideoDetailInfoCardDark.luminance() < NightRaised.luminance())
-        assertTrue(VideoDetailInfoCardDark.luminance() < VideoRelatedCardTitleBarDark.luminance())
-        assertTrue(VideoRelatedCardTitleBarDark.luminance() < VideoCardTitleBarDark.luminance())
-        assertTrue(VideoDetailInfoCardLight.luminance() < Paper.luminance())
-        assertTrue(Paper.luminance() < VideoRelatedCardTitleBarLight.luminance())
-        assertTrue(VideoRelatedCardTitleBarLight.luminance() < VideoCardTitleBarLight.luminance())
+        // 视频详情页与下方平铺相关推荐共用更纯净的统一底色：浅色更接近纯白，深色紧贴近纯黑背景
+        assertTrue(VideoDetailBackgroundLight.luminance() > VideoCardTitleBarLight.luminance())
+        assertTrue(VideoDetailBackgroundLight.luminance() > Paper.luminance())
+        assertTrue(VideoDetailBackgroundDark.luminance() <= Night.luminance())
+        assertTrue(VideoDetailBackgroundDark.luminance() < VideoCardTitleBarDark.luminance())
+        assertTrue(VideoDetailBackgroundDark.luminance() < NightRaised.luminance())
         assertTrue(FollowPillContainerDark.luminance() > 0.65f)
         assertTrue(FollowPillContentDark.luminance() < 0.05f)
+        // 设置页采用更纯净的浅白/深黑底色（较此前 #262626 显著更深更纯）；「我的」页采用柔和非纯黑/非纯白底色（深色较 #080808 更有亮度）
+        assertTrue(SettingsBackgroundLight.luminance() > Paper.luminance())
+        assertTrue(SettingsBackgroundDark.luminance() < NightSurfaceContainerLow.luminance())
+        assertTrue(LibraryBackgroundDark.luminance() > Night.luminance())
+        assertTrue(LibraryBackgroundDark.luminance() < NightRaised.luminance())
+        assertTrue(LibraryBackgroundLight.luminance() < SettingsBackgroundLight.luminance())
         // 全局统一亮度：默认 1.00f 原亮无遮罩，0.90f 对应 0.10f 遮罩，0.70f 对应 0.30f 遮罩，下限钳位于 0.30f（0.70f 遮罩）
         assertEquals(0.00f, computeAppDimOverlayAlpha(1.00f), 0.0001f)
         assertEquals(0.10f, computeAppDimOverlayAlpha(0.90f), 0.0001f)

@@ -40,6 +40,7 @@ import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -125,6 +126,7 @@ fun YouTubeVideoCard(
     modifier: Modifier = Modifier,
     onCreatorClick: (() -> Unit)? = null,
     containerColor: Color = youTubeVideoCardContainerColor(),
+    shape: Shape = YouTubeCardShape,
     showCreatorAvatar: Boolean = true,
 ) {
     val containerWidthPx = videoCoverContainerWidthPx()
@@ -164,7 +166,7 @@ fun YouTubeVideoCard(
     Surface(
         onClick = handleCardClick,
         color = containerColor,
-        shape = YouTubeCardShape,
+        shape = shape,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -363,13 +365,14 @@ private fun PlayCountTriangleIcon(
 fun YouTubeVideoCardSkeleton(
     modifier: Modifier = Modifier,
     containerColor: Color = youTubeVideoCardContainerColor(),
+    shape: Shape = YouTubeCardShape,
     showCreatorAvatar: Boolean = true,
 ) {
     val sharedShimmer = LocalSmdafShimmer.current ?: rememberShimmer(shimmerBounds = ShimmerBounds.Window)
     CompositionLocalProvider(LocalSmdafShimmer provides sharedShimmer) {
         Surface(
             color = containerColor,
-            shape = YouTubeCardShape,
+            shape = shape,
             modifier = modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {

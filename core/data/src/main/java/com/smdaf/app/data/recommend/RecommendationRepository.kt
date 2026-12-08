@@ -199,7 +199,7 @@ class RecommendationRepository internal constructor(
             val result = if (extraCandidates.isEmpty() && preliminaryBatch != null) {
                 preliminaryBatch
             } else {
-                rankWithFallback(
+                val ranked = rankWithFallback(
                     seedBvid = bvid,
                     seedTitle = seedTitle,
                     seedDurationSeconds = seedDuration,
@@ -209,6 +209,15 @@ class RecommendationRepository internal constructor(
                     config = config,
                     recentlyShownBvids = recentShown,
                 )
+                if (preliminaryBatch != null && preliminaryBatch.items.isNotEmpty()) {
+                    mergePreliminaryRecommendationBatch(
+                        preliminary = preliminaryBatch,
+                        enriched = ranked,
+                        limit = VIDEO_RECOMMEND_LIMIT,
+                    )
+                } else {
+                    ranked
+                }
             }
             recordShown(result.items.map { it.candidate.bvid })
             if (result.items.isNotEmpty()) {
@@ -434,4 +443,21 @@ class RecommendationRepository internal constructor(
         const val DEFAULT_CACHE_TTL_MS = 10L * 60L * 1000L
         const val EXTRA_RECALL_TIMEOUT_MS = 1_800L
     }
+}
+
+/**
+ * 渐进推荐合并保护：若首阶段已推送初版列表，二阶段仅追加不重复新项而不改写或顶替已展示的前置视频，
+ * 从源头避免相关推荐先闪现一批视频再突变为另一批视频。
+ */
+internal fun mergePreliminaryRecommendationBatch(
+    preliminary: RecommendationBatch,
+    enriched: RecommendationBatch,
+    limit: Int,
+): RecommendationBatch {
+    if (preliminary.items.isEmpty()) return enriched
+    val seen = preliminary.items.mapTo(HashSet(preliminary.items.size)) { it.candidate.bvid }
+    val appended = enriched.items.filter { it.candidate.bvid !in seen }
+    return enriched.copy(
+        items = (preliminary.items + appended).take(limit.coerceAtLeast(preliminary.items.size)),
+    )
 }

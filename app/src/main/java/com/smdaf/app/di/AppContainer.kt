@@ -79,6 +79,8 @@ class AppContainer(context: Context) {
     private val playbackAdvance = Channel<PlaybackAdvance>(Channel.UNLIMITED)
     internal val playbackAdvances = playbackAdvance.receiveAsFlow()
     internal var playbackRoute: AppRoute? = null
+    @Volatile
+    internal var isFullscreenPlayback: Boolean = false
     private val mutableSessionCleared = MutableSharedFlow<Unit>(
         replay = 1,
         extraBufferCapacity = 1,
@@ -248,6 +250,7 @@ class AppContainer(context: Context) {
 
     private fun shouldAutoPlayAutoTransition(@Suppress("UNUSED_PARAMETER") nextBvid: String): Boolean {
         if (activePlayback.isInBackground) return latestSettings.backgroundPlayback
+        if (isFullscreenPlayback) return true
         val route = playbackRoute
         if (route == AppRoute.Login || route?.isSettings == true) return false
         if (route !is AppRoute.Video) {
@@ -278,6 +281,7 @@ class AppContainer(context: Context) {
                 currentRoute = playbackRoute,
                 pinnedMiniBvid = activePlayback.pinnedMiniBvid.value,
                 nextBvid = nextBvid,
+                inFullscreen = isFullscreenPlayback,
             )
         ) {
             playbackAdvance.trySend(PlaybackAdvance(item = item, autoPlay = autoPlay, expectedCurrentBvid = null))
@@ -299,6 +303,10 @@ class AppContainer(context: Context) {
                 openMiniItem = activePlayback::openMiniItem,
                 inBackground = activePlayback.isInBackground,
                 replayCurrent = { activePlayback.replayCurrent(bvid) },
+                inFullscreen = isFullscreenPlayback,
+                openFullscreenItem = { item, autoPlay ->
+                    activePlayback.switchToQueueItem(item, autoPlay = autoPlay)
+                },
             )
         }
     }

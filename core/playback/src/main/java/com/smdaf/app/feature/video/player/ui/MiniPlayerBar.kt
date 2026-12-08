@@ -34,6 +34,7 @@ import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -114,16 +115,26 @@ fun FloatingMiniPlayerOverlay(
             maxWidthPx = maxWidthPx,
         )
 
-        var posX by remember(snapshot.bvid) { mutableFloatStateOf(defaultRect.leftPx) }
-        var posY by remember(snapshot.bvid) { mutableFloatStateOf(defaultRect.topPx) }
-        var hasCustomPosition by remember(snapshot.bvid) { mutableStateOf(false) }
-        var controlsVisible by remember(snapshot.bvid) { mutableStateOf(false) }
-        var controlsInteractionId by remember(snapshot.bvid) { mutableIntStateOf(0) }
+        var posX by remember { mutableFloatStateOf(defaultRect.leftPx) }
+        var posY by remember { mutableFloatStateOf(defaultRect.topPx) }
+        var hasCustomPosition by remember { mutableStateOf(false) }
+        var controlsVisible by remember { mutableStateOf(false) }
+        var controlsInteractionId by remember { mutableIntStateOf(0) }
+        var lastMiniBvid by remember { mutableStateOf(snapshot.bvid) }
+        if (lastMiniBvid != snapshot.bvid) {
+            lastMiniBvid = snapshot.bvid
+            controlsVisible = false
+            controlsInteractionId = 0
+        }
 
         val minX = marginPx
         val maxX = (screenWidthPx - defaultRect.widthPx - marginPx).coerceAtLeast(minX)
         val minY = statusBarPx + marginPx
         val maxY = (screenHeightPx - bottomOffsetPx - defaultRect.heightPx - marginPx).coerceAtLeast(minY)
+        val latestMinX by rememberUpdatedState(minX)
+        val latestMaxX by rememberUpdatedState(maxX)
+        val latestMinY by rememberUpdatedState(minY)
+        val latestMaxY by rememberUpdatedState(maxY)
 
         LaunchedEffect(defaultRect.leftPx, defaultRect.topPx, minX, maxX, minY, maxY, hasCustomPosition) {
             if (!hasCustomPosition) {
@@ -157,19 +168,25 @@ fun FloatingMiniPlayerOverlay(
         val hasStartedVideo = activePlayback.hasStartedVideo(snapshot.bvid)
         val useSharedStage = stage != null && hasStartedVideo
         val miniSlotToken = remember { Any() }
-        val miniSlot = remember(miniSlotToken) { MiniPlayerStageSlot(miniSlotToken) }
+        val readMiniFrame: () -> PlayerSurfaceViewportFrame = {
+            PlayerSurfaceViewportFrame(
+                leftPx = posX,
+                topPx = posY,
+                widthPx = defaultRect.widthPx,
+                heightPx = defaultRect.heightPx,
+                cornerRadiusDp = 12f,
+                alpha = 1f,
+            )
+        }
+        val miniSlot = remember(miniSlotToken) {
+            MiniPlayerStageSlot(miniSlotToken).apply {
+                dimOverlayAlpha = appDimAlpha
+                readFrame = readMiniFrame
+            }
+        }
         SideEffect {
             miniSlot.dimOverlayAlpha = appDimAlpha
-            miniSlot.readFrame = {
-                PlayerSurfaceViewportFrame(
-                    leftPx = posX,
-                    topPx = posY,
-                    widthPx = defaultRect.widthPx,
-                    heightPx = defaultRect.heightPx,
-                    cornerRadiusDp = 12f,
-                    alpha = 1f,
-                )
-            }
+            miniSlot.readFrame = readMiniFrame
         }
         DisposableEffect(stage, useSharedStage) {
             if (stage != null && useSharedStage) {
@@ -193,17 +210,17 @@ fun FloatingMiniPlayerOverlay(
                     translationY = posY
                 }
                 .size(width = miniWidthDp, height = miniHeightDp)
-                .pointerInput(minX, maxX, minY, maxY) {
+                .pointerInput(Unit) {
                     detectDragGestures { change, dragAmount ->
                         change.consume()
                         hasCustomPosition = true
                         val (nx, ny) = clampMiniPlayerPosition(
                             x = posX + dragAmount.x,
                             y = posY + dragAmount.y,
-                            minX = minX,
-                            maxX = maxX,
-                            minY = minY,
-                            maxY = maxY,
+                            minX = latestMinX,
+                            maxX = latestMaxX,
+                            minY = latestMinY,
+                            maxY = latestMaxY,
                         )
                         posX = nx
                         posY = ny

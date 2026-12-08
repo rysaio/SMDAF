@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import java.util.Locale
 
 /** 长按 2.0x 倍速的触发阈值（短于系统默认 400~500ms 长按延迟，按住即刻响应）。 */
 internal const val LONG_PRESS_SPEED_TIMEOUT_MS = 200L
@@ -99,6 +100,9 @@ internal fun PlayerGestures(
     onPreview: (Long?) -> Unit,
     onSeek: (Long) -> Unit,
     onSpeedBoostChange: (Boolean) -> Unit = {},
+    zoomState: PlayerZoomState = PlayerZoomState.Identity,
+    onZoomStateChange: (PlayerZoomState) -> Unit = {},
+    onZoomGestureActiveChange: (Boolean) -> Unit = {},
 ) {
     val toggleControls by rememberUpdatedState(onControls)
     val togglePlayback by rememberUpdatedState(onPlayback)
@@ -107,10 +111,14 @@ internal fun PlayerGestures(
     val position by rememberUpdatedState(positionMs)
     val canBoost by rememberUpdatedState(canBoostSpeed)
     val speedBoostChange by rememberUpdatedState(onSpeedBoostChange)
+    val latestZoomState by rememberUpdatedState(zoomState)
+    val zoomStateChange by rememberUpdatedState(onZoomStateChange)
+    val zoomGestureActiveChange by rememberUpdatedState(onZoomGestureActiveChange)
     val haptics = LocalHapticFeedback.current
     var feedbackMs by remember { mutableLongStateOf(0) }
     var dragging by remember { mutableStateOf(false) }
     var speedBoosting by remember { mutableStateOf(false) }
+    var zooming by remember { mutableStateOf(false) }
 
     fun stopSpeedBoost() {
         if (speedBoosting) {
@@ -120,13 +128,14 @@ internal fun PlayerGestures(
     }
 
     suspend fun AwaitPointerEventScope.holdSpeedBoostUntilRelease() {
-        if (!enabled || !canBoost || dragging) return
+        if (!enabled || !canBoost || dragging || zooming) return
         speedBoosting = true
         speedBoostChange(true)
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         try {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Main)
+                if (zooming || event.changes.count { it.pressed } >= 3) break
                 event.changes.forEach { it.consume() }
                 if (event.changes.none { it.pressed }) break
             }
@@ -139,9 +148,19 @@ internal fun PlayerGestures(
         if (!enabled || !canBoostSpeed) {
             stopSpeedBoost()
         }
+        if (!enabled && zooming) {
+            zooming = false
+            zoomGestureActiveChange(false)
+        }
     }
     DisposableEffect(Unit) {
-        onDispose { stopSpeedBoost() }
+        onDispose {
+            stopSpeedBoost()
+            if (zooming) {
+                zooming = false
+                zoomGestureActiveChange(false)
+            }
+        }
     }
     Box(Modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().semantics {
@@ -152,10 +171,78 @@ internal fun PlayerGestures(
                 true
             }
         }.pointerInput(enabled) {
+            if (!enabled) return@pointerInput
+            awaitEachGesture {
+                var activeZoom = false
+                var workingZoom = latestZoomState
+                var previousCluster: PointerClusterMetrics? = null
+                var previousIds: Set<Long> = emptySet()
+                try {
+                    while (true) {
+                        val event = awaitPointerEvent(PointerEventPass.Initial)
+                        val pressed = event.changes.filter { it.pressed }
+                        if (!activeZoom) {
+                            if (pressed.isEmpty()) break
+                            if (pressed.size >= 3) {
+                                activeZoom = true
+                                zooming = true
+                                stopSpeedBoost()
+                                zoomGestureActiveChange(true)
+                                workingZoom = latestZoomState
+                                val xs = FloatArray(pressed.size) { pressed[it].position.x }
+                                val ys = FloatArray(pressed.size) { pressed[it].position.y }
+                                previousCluster = computePointerCluster(xs, ys)
+                                previousIds = pressed.mapTo(HashSet(pressed.size)) { it.id.value }
+                                event.changes.forEach { it.consume() }
+                            }
+                            continue
+                        }
+                        event.changes.forEach { it.consume() }
+                        if (pressed.isEmpty()) break
+                        if (pressed.size >= 3) {
+                            val xs = FloatArray(pressed.size) { pressed[it].position.x }
+                            val ys = FloatArray(pressed.size) { pressed[it].position.y }
+                            val currentCluster = computePointerCluster(xs, ys)
+                            val currentIds = pressed.mapTo(HashSet(pressed.size)) { it.id.value }
+                            val prev = previousCluster
+                            if (prev != null && currentCluster != null && currentIds == previousIds) {
+                                val nextZoom = applyThreeFingerZoomStep(
+                                    current = workingZoom,
+                                    previous = prev,
+                                    next = currentCluster,
+                                    containerWidthPx = size.width.toFloat(),
+                                    containerHeightPx = size.height.toFloat(),
+                                )
+                                if (nextZoom != workingZoom) {
+                                    workingZoom = nextZoom
+                                    zoomStateChange(nextZoom)
+                                }
+                            }
+                            previousCluster = currentCluster
+                            previousIds = currentIds
+                        } else {
+                            previousCluster = null
+                            previousIds = emptySet()
+                        }
+                    }
+                } finally {
+                    if (activeZoom) {
+                        val settled = settleZoomOnGestureEnd(workingZoom)
+                        if (settled != workingZoom) {
+                            zoomStateChange(settled)
+                        }
+                        zooming = false
+                        zoomGestureActiveChange(false)
+                    }
+                }
+            }
+        }.pointerInput(enabled) {
+            if (!enabled) return@pointerInput
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = true)
+                if (zooming) return@awaitEachGesture
                 when (awaitReleaseOrCancelBefore(down, LONG_PRESS_SPEED_TIMEOUT_MS)) {
-                    PressOutcome.TIMEOUT -> holdSpeedBoostUntilRelease()
+                    PressOutcome.TIMEOUT -> if (!zooming) holdSpeedBoostUntilRelease()
                     PressOutcome.CANCELLED -> Unit
                     PressOutcome.UP -> {
                         val secondDown = withTimeoutOrNull(viewConfiguration.doubleTapTimeoutMillis) {
@@ -166,12 +253,15 @@ internal fun PlayerGestures(
                             } while (candidate.uptimeMillis < minTime)
                             candidate
                         }
+                        if (zooming) return@awaitEachGesture
                         if (secondDown == null) {
                             toggleControls()
                         } else {
                             when (awaitReleaseOrCancelBefore(secondDown, LONG_PRESS_SPEED_TIMEOUT_MS)) {
-                                PressOutcome.UP -> if (enabled) togglePlayback() else toggleControls()
-                                PressOutcome.TIMEOUT -> holdSpeedBoostUntilRelease()
+                                PressOutcome.UP -> if (!zooming) {
+                                    if (enabled) togglePlayback() else toggleControls()
+                                }
+                                PressOutcome.TIMEOUT -> if (!zooming) holdSpeedBoostUntilRelease()
                                 PressOutcome.CANCELLED -> Unit
                             }
                         }
@@ -183,17 +273,17 @@ internal fun PlayerGestures(
             val edge = 24.dp.toPx()
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                if (speedBoosting || down.position.x !in edge..(size.width - edge) || down.position.y > size.height - edge) {
+                if (speedBoosting || zooming || down.position.x !in edge..(size.width - edge) || down.position.y > size.height - edge) {
                     return@awaitEachGesture
                 }
                 var axis: DragAxis? = null
                 val start = awaitTouchSlopOrCancellation(down.id) { change, _ ->
-                    if (speedBoosting) return@awaitTouchSlopOrCancellation
+                    if (speedBoosting || zooming) return@awaitTouchSlopOrCancellation
                     val offset = change.position - down.position
                     axis = dragAxis(offset.x, offset.y)
                     if (axis == DragAxis.Horizontal) change.consume()
                 } ?: return@awaitEachGesture
-                if (axis != DragAxis.Horizontal || speedBoosting) return@awaitEachGesture
+                if (axis != DragAxis.Horizontal || speedBoosting || zooming) return@awaitEachGesture
                 val origin = position
                 var offset = start.position - down.position
                 fun updatePreview() {
@@ -205,11 +295,12 @@ internal fun PlayerGestures(
                 try {
                     updatePreview()
                     val finished = drag(start.id) { change ->
+                        if (zooming) return@drag
                         offset = change.position - down.position
                         change.consume()
                         updatePreview()
                     }
-                    if (finished) seek(feedbackMs)
+                    if (finished && !zooming) seek(feedbackMs)
                 } finally {
                     preview(null)
                     dragging = false
@@ -221,7 +312,7 @@ internal fun PlayerGestures(
                 .clipToBounds().padding(top = 6.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
-            AnimatedVisibility(speedBoosting, enter = fadeIn(tween(65)), exit = fadeOut(tween(110))) {
+            AnimatedVisibility(speedBoosting && !zooming, enter = fadeIn(tween(65)), exit = fadeOut(tween(110))) {
                 Row(
                     modifier = Modifier
                         .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
@@ -241,6 +332,24 @@ internal fun PlayerGestures(
                         contentDescription = "2.0 倍速播放中",
                         tint = Color.White,
                         modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+            AnimatedVisibility(zooming, enter = fadeIn(tween(65)), exit = fadeOut(tween(110))) {
+                val scaleLabel = String.format(Locale.ROOT, "%.1f×", zoomState.scale)
+                Row(
+                    modifier = Modifier
+                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 10.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    Text(
+                        text = scaleLabel,
+                        color = Color.White,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 12.sp,
+                        maxLines = 1,
                     )
                 }
             }

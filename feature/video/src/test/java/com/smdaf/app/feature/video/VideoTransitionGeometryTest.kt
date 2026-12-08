@@ -1,5 +1,6 @@
 package com.smdaf.app.feature.video
 
+import androidx.compose.ui.text.font.FontWeight
 import com.smdaf.app.feature.video.player.ui.computeDefaultMiniPlayerRect
 import com.smdaf.app.navigation.VideoLaunchRect
 import org.junit.Assert.assertEquals
@@ -128,5 +129,18 @@ class VideoTransitionGeometryTest {
         assertEquals(50f, fromMini.videoLeftPx, 0.01f)
         assertEquals(280f, fromMini.videoTopPx, 0.01f)
         assertEquals(12f, fromMini.videoCornerRadiusDp, 0.01f)
+    }
+
+    @Test
+    fun `video detail typography and related spacing scale match hierarchy`() {
+        assertEquals(18f, VIDEO_DETAIL_HEADER_TOP_PADDING.value, 0.01f)
+        assertEquals(18f, VIDEO_DETAIL_TITLE_FONT_SIZE.value, 0.01f)
+        assertEquals(23f, VIDEO_DETAIL_TITLE_LINE_HEIGHT.value, 0.01f)
+        assertEquals(FontWeight.SemiBold, VIDEO_DETAIL_TITLE_FONT_WEIGHT)
+        assertEquals(13f, VIDEO_DETAIL_META_FONT_SIZE.value, 0.01f)
+        assertEquals(17.5f, VIDEO_DETAIL_META_LINE_HEIGHT.value, 0.01f)
+        assertEquals(12.5f, VIDEO_DETAIL_DESCRIPTION_FONT_SIZE.value, 0.01f)
+        assertEquals(17.5f, VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT.value, 0.01f)
+        assertEquals(72f, VIDEO_DETAIL_RELATED_TOP_SPACING.value, 0.01f)
     }
 }

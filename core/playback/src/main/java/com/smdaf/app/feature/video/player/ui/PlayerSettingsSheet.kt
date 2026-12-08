@@ -46,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -157,6 +158,7 @@ fun PlayerOverlaySidebar(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     BackHandler(enabled = visible, onBack = onDismiss)
+    val latestOnDismiss by rememberUpdatedState(onDismiss)
     Box(modifier = modifier.fillMaxSize()) {
         AnimatedVisibility(
             visible = visible,
@@ -167,7 +169,13 @@ fun PlayerOverlaySidebar(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black.copy(alpha = 0.45f))
-                    .pointerInput(Unit) { detectTapGestures { onDismiss() } },
+                    .then(
+                        if (visible) {
+                            Modifier.pointerInput(Unit) { detectTapGestures { latestOnDismiss() } }
+                        } else {
+                            Modifier
+                        },
+                    ),
             )
         }
         AnimatedVisibility(
@@ -187,7 +195,13 @@ fun PlayerOverlaySidebar(
                     .padding(vertical = 10.dp, horizontal = 10.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(YouTubeDarkPanel.copy(alpha = 0.96f))
-                    .pointerInput(Unit) { detectTapGestures { } }
+                    .then(
+                        if (visible) {
+                            Modifier.pointerInput(Unit) { detectTapGestures { } }
+                        } else {
+                            Modifier
+                        },
+                    )
                     .windowInsetsPadding(panelInsets)
                     .then(if (scrollable) Modifier.verticalScroll(rememberScrollState()) else Modifier)
                     .padding(vertical = 8.dp),

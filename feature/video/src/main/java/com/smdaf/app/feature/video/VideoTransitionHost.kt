@@ -53,6 +53,8 @@ import com.smdaf.app.feature.video.player.ui.computeDefaultMiniPlayerRect
 import com.smdaf.app.navigation.VideoLaunchRect
 import com.smdaf.app.ui.components.ROOT_BOTTOM_BAR_HEIGHT
 import com.smdaf.app.ui.theme.LocalAppBrightness
+import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
+import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
 import com.smdaf.app.ui.theme.brightnessDimOverlay
 import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
 import kotlinx.coroutines.delay
@@ -307,7 +309,7 @@ internal fun VideoTransitionHost(
     val miniMinWidthPx = with(density) { 176.dp.toPx() }
     val miniMaxWidthPx = with(density) { 228.dp.toPx() }
 
-    var hasExpandedOnce by rememberSaveable(bvid) { mutableStateOf(skipExpandAnimation) }
+    var hasExpandedOnce by rememberSaveable(bvid) { mutableStateOf(skipExpandAnimation || fullscreen) }
     val progress = remember(bvid) { Animatable(if (hasExpandedOnce) 1f else 0f) }
     var phase by remember(bvid) {
         mutableStateOf(if (hasExpandedOnce) VideoOverlayPhase.SETTLED else VideoOverlayPhase.EXPANDING)
@@ -322,8 +324,9 @@ internal fun VideoTransitionHost(
         }
     }
 
-    LaunchedEffect(bvid) {
-        if (hasExpandedOnce) {
+    LaunchedEffect(bvid, fullscreen) {
+        if (hasExpandedOnce || fullscreen) {
+            hasExpandedOnce = true
             phase = VideoOverlayPhase.SETTLED
             expandRevealReached = true
             progress.snapTo(1f)
@@ -391,7 +394,7 @@ internal fun VideoTransitionHost(
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val closeVeilColor = if (isDark) Color(0xFF2E2F34) else Color(0xFFEAECEF)
-    val backgroundColor = MaterialTheme.colorScheme.background
+    val backgroundColor = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
     val veilColor = if (phase == VideoOverlayPhase.EXPANDING) backgroundColor else closeVeilColor
     val appBrightness = LocalAppBrightness.current
     val appDimAlpha = computeAppDimOverlayAlpha(appBrightness)

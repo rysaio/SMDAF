@@ -12,6 +12,7 @@ import android.os.Looper
 import android.util.Log
 import android.view.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.media3.common.Player
@@ -106,6 +107,8 @@ internal class MpvPlaybackEngine(
     private var isEnded: Boolean = false
     private var isSeekable: Boolean = false
     private var hasRenderedFirstFrame: Boolean = false
+    private var surfaceRenderEpoch: Int = 0
+    private var awaitingSurfaceFrame: Boolean = false
     private var hasStartedPlayback: Boolean = false
     private var fileLoadedForCurrentPlan: Boolean = false
     private var resumeOnStart: Boolean = false
@@ -200,9 +203,11 @@ internal class MpvPlaybackEngine(
         aspectMode: PlayerAspectMode,
         useTextureView: Boolean,
     ) {
-        if (this.aspectMode != aspectMode) {
-            this.aspectMode = aspectMode
-            applyAspectMode()
+        SideEffect {
+            if (this.aspectMode != aspectMode) {
+                this.aspectMode = aspectMode
+                applyAspectMode()
+            }
         }
         surfaceHost.Render(modifier = modifier, useTextureView = useTextureView)
     }
@@ -447,6 +452,7 @@ internal class MpvPlaybackEngine(
                 engine.setPropertyString("vid", "auto")
                 if (surfaceHost.hasAttachedSurface) {
                     engine.setPropertyString("vo", activeVo)
+                    applyAspectMode()
                 }
             }
         }
@@ -658,6 +664,7 @@ internal class MpvPlaybackEngine(
 
     private fun handleSurfaceAttached(surface: Surface, width: Int, height: Int) {
         val engine = ensureInitialized() ?: return
+        awaitingSurfaceFrame = true
         engine.attachSurface(surface)
         if (!videoOutputDisabledForBackground) {
             engine.setPropertyString("force-window", "yes")
@@ -672,6 +679,7 @@ internal class MpvPlaybackEngine(
     private fun handleSurfaceResized(width: Int, height: Int) {
         if (width <= 0 || height <= 0) return
         mpv?.setPropertyString("android-surface-size", "${width}x${height}")
+        applyAspectMode()
     }
 
     private fun handleSurfaceDetached() {
@@ -713,6 +721,10 @@ internal class MpvPlaybackEngine(
                     if (value >= 0.0) {
                         positionMs = (value * 1_000.0).roundToLong()
                         selfHealFirstFrameIfNeeded()
+                        if (awaitingSurfaceFrame && hasRenderedFirstFrame) {
+                            awaitingSurfaceFrame = false
+                            surfaceRenderEpoch += 1
+                        }
                     }
                 }
                 "duration" -> if (value > 0.0) durationMs = (value * 1_000.0).roundToLong()
@@ -749,6 +761,10 @@ internal class MpvPlaybackEngine(
                     if (value && fileLoadedForCurrentPlan) {
                         hasRenderedFirstFrame = true
                         expiredRefreshAttempted = false
+                        if (awaitingSurfaceFrame) {
+                            awaitingSurfaceFrame = false
+                            surfaceRenderEpoch += 1
+                        }
                     }
                 }
                 "eof-reached" -> {
@@ -802,6 +818,7 @@ internal class MpvPlaybackEngine(
                     mpv?.getPropertyDouble("duration")?.takeIf { it.isFinite() && it > 0.0 }?.let { sec ->
                         durationMs = (sec * 1_000.0).roundToLong()
                     }
+                    applyAspectMode()
                     ensureExternalAudioAttachedIfMissing()
                     publishState()
                 }
@@ -813,6 +830,9 @@ internal class MpvPlaybackEngine(
                         isBuffering = false
                         hasRenderedFirstFrame = true
                         expiredRefreshAttempted = false
+                        if (aspectMode != PlayerAspectMode.FIT) {
+                            applyAspectMode()
+                        }
                     }
                     publishState()
                 }
@@ -981,6 +1001,7 @@ internal class MpvPlaybackEngine(
             playbackSpeed = preferredPlaybackSpeed,
             isLongPressBoosting = isLongPressBoosting,
             hasRenderedFirstFrame = hasRenderedFirstFrame,
+            surfaceRenderEpoch = surfaceRenderEpoch,
             isTransitioningMediaItem = false,
             hasStartedPlayback = hasStartedPlayback,
             qualities = qualities,

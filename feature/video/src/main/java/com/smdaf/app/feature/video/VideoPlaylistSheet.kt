@@ -1,5 +1,6 @@
 package com.smdaf.app.feature.video
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
@@ -26,13 +27,17 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -62,6 +67,7 @@ private val QueueDarkMuted = Color(0xFFAAAAAA)
 private val QueueDarkDivider = Color(0xFF383838)
 private val QueueDarkActiveRow = Color(0xFF2B2B2B)
 private val QueueDarkDraggedRow = Color(0xFF353535)
+private val QueueDarkDanger = Color(0xFFFF6B6B)
 private val QueueDraggedShape = RoundedCornerShape(8.dp)
 
 /**
@@ -253,15 +259,16 @@ internal fun VideoPlaylistCard(
     }
 }
 
-/** 非全屏/竖屏全屏「播放队列」底部弹层（由 VideoScreen 在打开时按需挂载）。 */
+/** 非全屏/竖屏全屏「播放队列」底部弹层（由 VideoScreen 或根全屏层按需挂载）。 */
 @Composable
-internal fun PlaybackQueueSheet(
+fun PlaybackQueueSheet(
     playlist: PlaybackPlaylist?,
     darkSurface: Boolean,
     anchorTopPx: Int?,
     heightFraction: Float?,
     onSelectItem: (PlaylistItem) -> Unit,
     onMoveItem: (Int, Int) -> Unit,
+    onRemoveItem: ((Int) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     SmdafBottomSheet(
@@ -275,11 +282,13 @@ internal fun PlaybackQueueSheet(
         PlaybackQueueContent(
             playlist = playlist,
             darkSurface = darkSurface,
+            visible = true,
             onSelectItem = { item ->
                 onDismiss()
                 onSelectItem(item)
             },
             onMoveItem = onMoveItem,
+            onRemoveItem = onRemoveItem,
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = true),
@@ -289,11 +298,12 @@ internal fun PlaybackQueueSheet(
 
 /** 横屏全屏「播放队列」右侧滑出侧边栏（直接复用 PlayerOverlaySidebar 壳子）。 */
 @Composable
-internal fun PlaybackQueueSidebar(
+fun PlaybackQueueSidebar(
     visible: Boolean,
     playlist: PlaybackPlaylist?,
     onSelectItem: (PlaylistItem) -> Unit,
     onMoveItem: (Int, Int) -> Unit,
+    onRemoveItem: ((Int) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
     PlayerOverlaySidebar(
@@ -305,11 +315,13 @@ internal fun PlaybackQueueSidebar(
         PlaybackQueueContent(
             playlist = playlist,
             darkSurface = true,
+            visible = visible,
             onSelectItem = { item ->
                 onDismiss()
                 onSelectItem(item)
             },
             onMoveItem = onMoveItem,
+            onRemoveItem = onRemoveItem,
             modifier = Modifier.fillMaxSize(),
         )
     }
@@ -319,15 +331,27 @@ internal fun PlaybackQueueSidebar(
 private fun PlaybackQueueContent(
     playlist: PlaybackPlaylist?,
     darkSurface: Boolean,
+    visible: Boolean,
     onSelectItem: (PlaylistItem) -> Unit,
     onMoveItem: (Int, Int) -> Unit,
+    onRemoveItem: ((Int) -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val ordered = playlist?.orderedItems().orEmpty()
+    val canEdit = ordered.isNotEmpty() && onRemoveItem != null
+    var editing by remember { mutableStateOf(false) }
+    LaunchedEffect(visible, canEdit) {
+        if (!visible || !canEdit) {
+            editing = false
+        }
+    }
+    BackHandler(enabled = visible && editing) { editing = false }
+
     val colors = MaterialTheme.colorScheme
     val isDark = darkSurface || colors.background.luminance() < 0.5f
     val primaryText = if (darkSurface) QueueDarkText else colors.onSurface
     val mutedText = if (darkSurface) QueueDarkMuted else colors.onSurfaceVariant
+    val dangerTint = if (darkSurface) QueueDarkDanger else colors.error
     val dividerColor = if (darkSurface) QueueDarkDivider else colors.outline.copy(alpha = 0.4f)
     val activeRowBg = when {
         darkSurface -> QueueDarkActiveRow
@@ -342,33 +366,50 @@ private fun PlaybackQueueContent(
     val thumbBg = if (darkSurface) Color(0xFF1F1F1F) else colors.surfaceVariant
     val subtitle = when {
         playlist == null || ordered.isEmpty() -> "暂无队列视频"
+        editing -> "点击右侧删除图标移出播放队列"
         playlist.sourceType.isNativeCollectionOrSeries ->
             "${playlist.title} · ${playlist.currentIndex.coerceIn(0, ordered.lastIndex) + 1} / ${ordered.size}"
         else -> "${playlist.currentIndex.coerceIn(0, ordered.lastIndex) + 1} / ${ordered.size} 个视频"
     }
 
     Column(modifier = modifier) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 8.dp),
+                .padding(start = 18.dp, end = 10.dp, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text(
-                text = "播放队列",
-                fontSize = 17.sp,
-                fontWeight = FontWeight.Bold,
-                color = primaryText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = subtitle,
-                fontSize = 12.5.sp,
-                color = mutedText,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "播放队列",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = primaryText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Spacer(Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    fontSize = 12.5.sp,
+                    color = mutedText,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            if (canEdit) {
+                TextButton(
+                    onClick = { editing = !editing },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                ) {
+                    Text(
+                        text = if (editing) "完成" else "编辑",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = if (editing) primaryText else mutedText,
+                    )
+                }
+            }
         }
         HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
 
@@ -393,6 +434,9 @@ private fun PlaybackQueueContent(
 
         val listState = rememberLazyListState()
         val reorderState = rememberQueueReorderState(listState = listState, onMove = onMoveItem)
+        LaunchedEffect(editing) {
+            if (editing) reorderState.endDrag()
+        }
         val itemKeys = remember(ordered) { uniqueQueueKeys(ordered) }
         LaunchedEffect(playlist.id) {
             if (!reorderState.isDragging && playlist.currentIndex in ordered.indices) {
@@ -405,7 +449,13 @@ private fun PlaybackQueueContent(
             modifier = Modifier
                 .fillMaxWidth()
                 .weight(1f, fill = true)
-                .queueDragReorderHandleArea(reorderState = reorderState),
+                .then(
+                    if (editing) {
+                        Modifier
+                    } else {
+                        Modifier.queueDragReorderHandleArea(reorderState = reorderState)
+                    },
+                ),
         ) {
             LazyColumn(
                 state = listState,
@@ -417,7 +467,7 @@ private fun PlaybackQueueContent(
                     key = { idx, _ -> itemKeys[idx] },
                 ) { index, item ->
                     val itemKey = itemKeys[index]
-                    val dragging = reorderState.draggingKey == itemKey
+                    val dragging = !editing && reorderState.draggingKey == itemKey
                     val liftScale by animateFloatAsState(
                         targetValue = if (dragging) 1.02f else 1f,
                         label = "queue-drag-scale",
@@ -454,7 +504,14 @@ private fun PlaybackQueueContent(
                         mutedText = mutedText,
                         thumbPlaceholderBg = thumbBg,
                         thumbWidth = 92.dp,
-                        showDragHandle = true,
+                        showDragHandle = !editing,
+                        editing = editing,
+                        dangerTint = dangerTint,
+                        onRemove = if (editing && onRemoveItem != null) {
+                            { onRemoveItem(index) }
+                        } else {
+                            null
+                        },
                         dragging = dragging,
                         draggedBg = draggedRowBg,
                         onClick = { onSelectItem(item) },
@@ -479,6 +536,9 @@ private fun PlaylistEpisodeRow(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
     showDragHandle: Boolean = false,
+    editing: Boolean = false,
+    dangerTint: Color = mutedText,
+    onRemove: (() -> Unit)? = null,
     dragging: Boolean = false,
     draggedBg: Color = activeBg,
 ) {
@@ -487,14 +547,15 @@ private fun PlaylistEpisodeRow(
         active -> activeBg
         else -> Color.Transparent
     }
+    val hasTrailingAction = showDragHandle || (editing && onRemove != null)
     Row(
         modifier = modifier
             .fillMaxWidth()
             .background(rowBg)
-            .clickable(enabled = !dragging, onClick = onClick)
+            .clickable(enabled = !dragging && !editing, onClick = onClick)
             .padding(
                 start = 6.dp,
-                end = if (showDragHandle) 4.dp else 12.dp,
+                end = if (hasTrailingAction) 4.dp else 12.dp,
                 top = 7.dp,
                 bottom = 7.dp,
             ),
@@ -564,7 +625,20 @@ private fun PlaylistEpisodeRow(
                 )
             }
         }
-        if (showDragHandle) {
+        if (editing && onRemove != null) {
+            Spacer(Modifier.width(4.dp))
+            IconButton(
+                onClick = onRemove,
+                modifier = Modifier.size(width = 40.dp, height = 44.dp),
+            ) {
+                Icon(
+                    imageVector = SmdafIcons.Trash,
+                    contentDescription = "从播放队列删除",
+                    tint = dangerTint,
+                    modifier = Modifier.size(18.dp),
+                )
+            }
+        } else if (showDragHandle) {
             Spacer(Modifier.width(4.dp))
             Box(
                 modifier = Modifier.size(width = 40.dp, height = 44.dp),

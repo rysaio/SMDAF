@@ -200,6 +200,7 @@ data class SmdafSettings(
     val autoPlayOnOpen: Boolean = true,
     val miniPlayerOnExit: Boolean = true,
     val keepMiniPlayerOnNewVideo: Boolean = true,
+    val absoluteKeepMiniPlayer: Boolean = false,
     val playerSingleLoop: Boolean = false,
     val playerListLoop: Boolean = false,
     val playerAspectMode: PlayerAspectMode = PlayerAspectMode.FIT,

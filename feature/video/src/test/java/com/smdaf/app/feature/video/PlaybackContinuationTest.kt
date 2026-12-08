@@ -584,6 +584,35 @@ class PlaybackContinuationTest {
 
         // 开启「进入新视频保持小窗」时，若当前小窗属于 A 而用户停留在未播的新视频页 X，切小窗集不劫持 X
         assertFalse(shouldReplaceVideoRouteOnQueueTransition(videoX, pinnedMiniBvid = "A", nextBvid = "B"))
+
+        // 独立全屏播放层活跃时，切集仅在播放层原地执行，绝不触发详情页路由重建
+        assertFalse(shouldReplaceVideoRouteOnQueueTransition(videoA, pinnedMiniBvid = null, nextBvid = "B", inFullscreen = true))
+    }
+
+    @Test
+    fun `fullscreen continuation switches directly in playback layer without rebuilding detail route`() {
+        val fsNav = AppNavigator().apply { openVideo("A") }
+        val fsQueue = PlaybackQueueStore().apply {
+            startPlaylist(
+                PlaybackPlaylist("trail", "队列", sourceType = PlaylistSourceType.SESSION_TRAIL, items = items, reverseOrder = false),
+            )
+        }
+        val fullscreenCalls = mutableListOf<Pair<String, Boolean>>()
+        val unexpectedDetail: (PlaylistItem, Boolean) -> Unit = { _, _ -> fail("Should not rebuild detail route while fullscreen") }
+        val unexpectedMini: (PlaylistItem, Boolean) -> Unit = { _, _ -> fail("Should use fullscreen callback") }
+        continuePlaybackQueue(
+            endedBvid = "A",
+            settings = SmdafSettings(autoPlayOnOpen = false, playerListLoop = false),
+            queue = fsQueue,
+            route = fsNav.current,
+            openDetailItem = unexpectedDetail,
+            openMiniItem = unexpectedMini,
+            inFullscreen = true,
+            openFullscreenItem = { item, play -> fullscreenCalls += item.bvid to play },
+        )
+        assertEquals(listOf("B" to true), fullscreenCalls)
+        assertEquals("A", fsNav.currentVideoBvid())
+        assertEquals("B", fsQueue.activePlaylist.value?.currentItem()?.bvid)
     }
 
     @Test
@@ -654,6 +683,203 @@ class PlaybackContinuationTest {
                 keepMiniPlayerOnNewVideo = true,
                 autoPlayOnOpen = true,
             ),
+        )
+        // 开启「绝对持久小窗」后恢复旧持久小窗行为：即使从外层页面进入且开启直接播放，仍保持小窗不自动关闭
+        assertFalse(
+            shouldDismissMiniPlayerOnVideoOpen(
+                fromVideo = false,
+                activeMiniBvid = "A",
+                targetBvid = "B",
+                keepMiniPlayerOnNewVideo = true,
+                autoPlayOnOpen = true,
+                absoluteKeepMiniPlayer = true,
+            ),
+        )
+        assertFalse(
+            shouldDismissMiniPlayerOnVideoOpen(
+                fromVideo = true,
+                activeMiniBvid = "A",
+                targetBvid = "B",
+                keepMiniPlayerOnNewVideo = true,
+                autoPlayOnOpen = true,
+                absoluteKeepMiniPlayer = true,
+            ),
+        )
+        // 若总开关「持久小窗」关闭，即使绝对持久小窗为 true 也会按关闭处理
+        assertTrue(
+            shouldDismissMiniPlayerOnVideoOpen(
+                fromVideo = false,
+                activeMiniBvid = "A",
+                targetBvid = "B",
+                keepMiniPlayerOnNewVideo = false,
+                autoPlayOnOpen = false,
+                absoluteKeepMiniPlayer = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `fullscreen playlist switch auto-plays to preserve continuous fullscreen playback`() {
+        assertTrue(
+            shouldAutoPlayOnPlaylistSwitch(
+                sourceType = PlaylistSourceType.SESSION_TRAIL,
+                wasPreviousPlaying = false,
+                autoPlayOnOpen = false,
+                inFullscreen = true,
+            ),
+        )
+        assertTrue(
+            shouldAutoPlayOnPlaylistSwitch(
+                sourceType = PlaylistSourceType.AUTHOR_UPLOADS,
+                wasPreviousPlaying = true,
+                autoPlayOnOpen = false,
+                inFullscreen = true,
+            ),
+        )
+    }
+
+    @Test
+    fun `queue drag auto-scroll uses narrow adaptive edge zone, guards initial grab, and ramps smoothly`() {
+        val viewportH = 1000f
+        val edgeZone = 120f // 40dp @ 3x
+        val minSpeed = 165f // 55dp/s @ 3x
+        val maxSpeed = 1260f // 420dp/s @ 3x
+        val slop = 18f // 6dp @ 3x
+
+        // 1. 中央大部分区域（120..880）完全静止不滚动
+        assertEquals(
+            0f,
+            computeQueueAutoScrollSpeedPxPerSec(
+                pointerY = 500f,
+                startPointerY = 500f,
+                viewportHeightPx = viewportH,
+                edgeZonePx = edgeZone,
+                minSpeedPxPerSec = minSpeed,
+                maxSpeedPxPerSec = maxSpeed,
+                intentSlopPx = slop,
+                canScrollBackward = true,
+                canScrollForward = true,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            0f,
+            computeQueueAutoScrollSpeedPxPerSec(
+                pointerY = 125f,
+                startPointerY = 500f,
+                viewportHeightPx = viewportH,
+                edgeZonePx = edgeZone,
+                minSpeedPxPerSec = minSpeed,
+                maxSpeedPxPerSec = maxSpeed,
+                intentSlopPx = slop,
+                canScrollBackward = true,
+                canScrollForward = true,
+            ),
+            0.001f,
+        )
+
+        // 2. 抓起已在边缘区的条目时，未朝边界推动或向内拖动绝不误触发滚动
+        assertEquals(
+            0f,
+            computeQueueAutoScrollSpeedPxPerSec(
+                pointerY = 40f,
+                startPointerY = 40f,
+                viewportHeightPx = viewportH,
+                edgeZonePx = edgeZone,
+                minSpeedPxPerSec = minSpeed,
+                maxSpeedPxPerSec = maxSpeed,
+                intentSlopPx = slop,
+                canScrollBackward = true,
+                canScrollForward = true,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            0f,
+            computeQueueAutoScrollSpeedPxPerSec(
+                pointerY = 60f,
+                startPointerY = 40f,
+                viewportHeightPx = viewportH,
+                edgeZonePx = edgeZone,
+                minSpeedPxPerSec = minSpeed,
+                maxSpeedPxPerSec = maxSpeed,
+                intentSlopPx = slop,
+                canScrollBackward = true,
+                canScrollForward = true,
+            ),
+            0.001f,
+        )
+        assertTrue(
+            computeQueueAutoScrollSpeedPxPerSec(
+                pointerY = 15f,
+                startPointerY = 40f,
+                viewportHeightPx = viewportH,
+                edgeZonePx = edgeZone,
+                minSpeedPxPerSec = minSpeed,
+                maxSpeedPxPerSec = maxSpeed,
+                intentSlopPx = slop,
+                canScrollBackward = true,
+                canScrollForward = true,
+            ) < 0f,
+        )
+
+        // 3. 刚进入边缘区为温和缓入速度，贴近/越过边界封顶于 maxSpeed
+        val shallowDown = computeQueueAutoScrollSpeedPxPerSec(
+            pointerY = 910f, // 25% into 120px bottom zone
+            startPointerY = 500f,
+            viewportHeightPx = viewportH,
+            edgeZonePx = edgeZone,
+            minSpeedPxPerSec = minSpeed,
+            maxSpeedPxPerSec = maxSpeed,
+            intentSlopPx = slop,
+            canScrollBackward = true,
+            canScrollForward = true,
+        )
+        val deepDown = computeQueueAutoScrollSpeedPxPerSec(
+            pointerY = 1040f, // beyond bottom edge
+            startPointerY = 500f,
+            viewportHeightPx = viewportH,
+            edgeZonePx = edgeZone,
+            minSpeedPxPerSec = minSpeed,
+            maxSpeedPxPerSec = maxSpeed,
+            intentSlopPx = slop,
+            canScrollBackward = true,
+            canScrollForward = true,
+        )
+        assertTrue("Shallow edge touch should stay slow and controllable", shallowDown in minSpeed..(maxSpeed * 0.25f))
+        assertEquals(maxSpeed, deepDown, 0.01f)
+
+        // 4. 较矮横屏侧边栏自动按 16% 视口高度收窄感应区，且遵循不可滚动边界
+        val shortViewport = 500f // 16% = 80px < 120px
+        assertEquals(
+            0f,
+            computeQueueAutoScrollSpeedPxPerSec(
+                pointerY = 95f,
+                startPointerY = 250f,
+                viewportHeightPx = shortViewport,
+                edgeZonePx = edgeZone,
+                minSpeedPxPerSec = minSpeed,
+                maxSpeedPxPerSec = maxSpeed,
+                intentSlopPx = slop,
+                canScrollBackward = true,
+                canScrollForward = true,
+            ),
+            0.001f,
+        )
+        assertEquals(
+            0f,
+            computeQueueAutoScrollSpeedPxPerSec(
+                pointerY = 10f,
+                startPointerY = 250f,
+                viewportHeightPx = shortViewport,
+                edgeZonePx = edgeZone,
+                minSpeedPxPerSec = minSpeed,
+                maxSpeedPxPerSec = maxSpeed,
+                intentSlopPx = slop,
+                canScrollBackward = false,
+                canScrollForward = true,
+            ),
+            0.001f,
         )
     }
 }
