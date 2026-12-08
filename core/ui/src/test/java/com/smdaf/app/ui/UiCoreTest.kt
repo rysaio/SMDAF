@@ -377,11 +377,36 @@ class UiCoreTest {
         assertTrue(shouldCollapseTopBar(firstVisibleItemIndex = 0, firstVisibleItemScrollOffset = 101, thresholdPx = 100f))
         assertTrue(shouldCollapseTopBar(firstVisibleItemIndex = 1, firstVisibleItemScrollOffset = 0, thresholdPx = 100f))
 
-        // FeedChromeState 跨路由保活顶栏折叠态，双击回顶刷新重置
+        // FeedChromeState 默认不自动收回上下边栏，开启后按滚动显隐；关注页 UP 栏手动展开/缩回与该开关解耦
         val chrome = FeedChromeState()
+        assertFalse(chrome.autoCollapseBars)
         assertFalse(chrome.topBarCollapsed)
         chrome.updateTopBarCollapsed(true)
         assertTrue(chrome.topBarCollapsed)
+        // 默认不自动收回时，下滑不会隐藏底栏
+        chrome.onVerticalScrollDelta(deltaY = -80f, isAtTop = false, thresholdPx = 40f)
+        assertTrue(chrome.bottomBarVisible)
+
+        // 关注页顶部单击「关注」不进入手动展开；下滑后单击弹出初始态，再单击缩回，下滑也可收回
+        chrome.toggleFollowingStripManualExpanded()
+        assertFalse(chrome.followingStripManualExpanded)
+        chrome.updateFollowingPastFirstVideo(true)
+        chrome.toggleFollowingStripManualExpanded()
+        assertTrue(chrome.followingStripManualExpanded)
+        chrome.toggleFollowingStripManualExpanded()
+        assertFalse(chrome.followingStripManualExpanded)
+        chrome.toggleFollowingStripManualExpanded()
+        assertTrue(chrome.followingStripManualExpanded)
+        chrome.onVerticalScrollDelta(deltaY = -50f, isAtTop = false, thresholdPx = 40f)
+        assertFalse(chrome.followingStripManualExpanded)
+        assertTrue(chrome.bottomBarVisible)
+        chrome.toggleFollowingStripManualExpanded()
+        assertTrue(chrome.followingStripManualExpanded)
+        chrome.updateFollowingPastFirstVideo(false)
+        assertFalse(chrome.followingStripManualExpanded)
+
+        // 开启上下边栏自动收回后，下滑隐藏底栏，回到顶层或关闭开关立即恢复显示
+        chrome.updateAutoCollapseBars(true)
         chrome.requestHomeReselect()
         assertFalse(chrome.topBarCollapsed)
         assertTrue(chrome.bottomBarVisible)
@@ -392,6 +417,10 @@ class UiCoreTest {
         chrome.revealBottomBarFromReturn()
         assertTrue(chrome.bottomBarVisible)
         assertEquals(beforeReveal + 1, chrome.bottomBarReturnRevealNonce)
+        chrome.onVerticalScrollDelta(deltaY = -80f, isAtTop = false, thresholdPx = 40f)
+        assertFalse(chrome.bottomBarVisible)
+        chrome.updateAutoCollapseBars(false)
+        assertTrue(chrome.bottomBarVisible)
 
         // 统一底部弹层动画曲线：弹出前程近匀速、末段快减速并微过冲回落，消失先快加速再匀速滑出
         assertEquals(0f, SheetEnterEasing.transform(0f), 0.0001f)

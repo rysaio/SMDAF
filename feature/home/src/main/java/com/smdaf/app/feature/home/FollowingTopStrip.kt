@@ -81,16 +81,17 @@ internal enum class TopStripMode {
 }
 
 /**
- * 依据「首个视频顶部是否越过屏幕顶部」与上下栏回滑显隐信号解析头像栏形态：
- * - 未越过时恒为展开态（即便处于紧凑弹出态回到顶部，也复原默认尺寸）；
- * - 越过后随回滑信号在隐藏与紧凑之间切换；首页宿主可关闭紧凑弹出，避免与顶栏叠加过高。
+ * 依据「首个视频顶部是否越过屏幕顶部」、手动展开开关与回滑显隐信号解析头像栏形态：
+ * - 未越过或手动点击「关注」展开时呈初始展开态；
+ * - 越过后且未手动展开时，若允许紧凑弹出则随回滑信号在隐藏与紧凑间切换，否则直接隐藏。
  */
 internal fun resolveTopStripMode(
     pastFirstVideo: Boolean,
     revealed: Boolean,
     compactRevealEnabled: Boolean = true,
+    manualExpanded: Boolean = false,
 ): TopStripMode = when {
-    !pastFirstVideo -> TopStripMode.EXPANDED
+    !pastFirstVideo || manualExpanded -> TopStripMode.EXPANDED
     revealed && compactRevealEnabled -> TopStripMode.COMPACT
     else -> TopStripMode.HIDDEN
 }
@@ -147,6 +148,7 @@ internal fun FollowingTopStrip(
         compactProgress = compactProgress,
         hiddenProgress = { hiddenState.value },
         topOffset = topChromeHeight,
+        interactive = interactive,
         modifier = modifier,
     ) {
         LazyRow(

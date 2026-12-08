@@ -155,9 +155,11 @@ class SettingsViewModelTest {
         val saved = viewModel.state.value.settings
         assertEquals(1.00f, saved.appBrightness, 0.001f)
         assertEquals(1.00f, saved.playerPlaybackSpeed, 0.001f)
-        assertFalse(saved.autoPlayOnOpen)
-        assertFalse(saved.miniPlayerOnExit)
-        assertFalse(saved.keepMiniPlayerOnNewVideo)
+        assertFalse(saved.autoCollapseBars)
+        assertTrue(saved.autoPlayOnOpen)
+        assertTrue(saved.miniPlayerOnExit)
+        assertTrue(saved.keepMiniPlayerOnNewVideo)
+        assertTrue(saved.volumeEqualizerEnabled)
         assertFalse(saved.playerSingleLoop)
         assertFalse(saved.playerListLoop)
         assertFalse(saved.preferOfficialUposCdn)
@@ -167,17 +169,18 @@ class SettingsViewModelTest {
 
         viewModel.updateFontScale(2.0f)
         viewModel.updateAppBrightness(0.62f)
+        viewModel.setAutoCollapseBars(true)
         viewModel.setNotificationsEnabled(false)
         viewModel.setBackgroundPlayback(true)
-        viewModel.setAutoPlayOnOpen(true)
-        viewModel.setMiniPlayerOnExit(true)
-        viewModel.setKeepMiniPlayerOnNewVideo(true)
+        viewModel.setAutoPlayOnOpen(false)
+        viewModel.setMiniPlayerOnExit(false)
+        viewModel.setKeepMiniPlayerOnNewVideo(false)
         viewModel.setPlayerSingleLoop(true)
         viewModel.setPlayerListLoop(true)
         viewModel.setPlayerAspectMode(PlayerAspectMode.FILL)
         viewModel.setPlayerPlaybackSpeed(1.5f)
         viewModel.setPlayerVolume(0.65f)
-        viewModel.setVolumeEqualizerEnabled(true)
+        viewModel.setVolumeEqualizerEnabled(false)
         viewModel.setVideoCodecPreference(VideoCodecPreference.AV1)
         viewModel.setPlayerEngine(PlayerEngineType.LIBMPV)
         viewModel.setPreferOfficialUposCdn(true)
@@ -187,17 +190,18 @@ class SettingsViewModelTest {
         val updated = viewModel.state.value.settings
         assertEquals(1.30f, updated.fontScale, 0.001f)
         assertEquals(0.62f, updated.appBrightness, 0.001f)
+        assertTrue(updated.autoCollapseBars)
         assertFalse(updated.notificationsEnabled)
         assertTrue(updated.backgroundPlayback)
-        assertTrue(updated.autoPlayOnOpen)
-        assertTrue(updated.miniPlayerOnExit)
-        assertTrue(updated.keepMiniPlayerOnNewVideo)
+        assertFalse(updated.autoPlayOnOpen)
+        assertFalse(updated.miniPlayerOnExit)
+        assertFalse(updated.keepMiniPlayerOnNewVideo)
         assertFalse(updated.playerSingleLoop)
         assertTrue(updated.playerListLoop)
         assertEquals(PlayerAspectMode.FILL, updated.playerAspectMode)
         assertEquals(1.5f, updated.playerPlaybackSpeed, 0.001f)
         assertEquals(0.65f, updated.playerVolume, 0.001f)
-        assertTrue(updated.volumeEqualizerEnabled)
+        assertFalse(updated.volumeEqualizerEnabled)
         assertEquals(VideoCodecPreference.AV1, updated.videoCodecPreference)
         assertEquals(PlayerEngineType.LIBMPV, updated.playerEngine)
         assertTrue(updated.preferOfficialUposCdn)
@@ -270,6 +274,10 @@ class SettingsViewModelTest {
 
         override suspend fun setAppBrightness(brightness: Float) {
             this.settings.value = this.settings.value.copy(appBrightness = brightness)
+        }
+
+        override suspend fun setAutoCollapseBars(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(autoCollapseBars = enabled)
         }
 
         override suspend fun setNotificationsEnabled(enabled: Boolean) {

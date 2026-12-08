@@ -585,4 +585,75 @@ class PlaybackContinuationTest {
         // 开启「进入新视频保持小窗」时，若当前小窗属于 A 而用户停留在未播的新视频页 X，切小窗集不劫持 X
         assertFalse(shouldReplaceVideoRouteOnQueueTransition(videoX, pinnedMiniBvid = "A", nextBvid = "B"))
     }
+
+    @Test
+    fun `persistent mini player dismisses when opening new video from outer page with auto-play enabled`() {
+        // 外层页面进入新视频且开启直接播放：即使开启持久小窗也关闭旧小窗并直接起播新视频
+        assertTrue(
+            shouldDismissMiniPlayerOnVideoOpen(
+                fromVideo = false,
+                activeMiniBvid = "A",
+                targetBvid = "B",
+                keepMiniPlayerOnNewVideo = true,
+                autoPlayOnOpen = true,
+            ),
+        )
+        // 外层页面进入新视频但关闭直接播放：开启持久小窗时继续保持旧小窗
+        assertFalse(
+            shouldDismissMiniPlayerOnVideoOpen(
+                fromVideo = false,
+                activeMiniBvid = "A",
+                targetBvid = "B",
+                keepMiniPlayerOnNewVideo = true,
+                autoPlayOnOpen = false,
+            ),
+        )
+        // 视频页内跳转新视频：开启持久小窗时无论是否开启直接播放都保持既有小窗
+        assertFalse(
+            shouldDismissMiniPlayerOnVideoOpen(
+                fromVideo = true,
+                activeMiniBvid = "A",
+                targetBvid = "B",
+                keepMiniPlayerOnNewVideo = true,
+                autoPlayOnOpen = true,
+            ),
+        )
+        assertFalse(
+            shouldDismissMiniPlayerOnVideoOpen(
+                fromVideo = true,
+                activeMiniBvid = "A",
+                targetBvid = "B",
+                keepMiniPlayerOnNewVideo = true,
+                autoPlayOnOpen = false,
+            ),
+        )
+        // 关闭持久小窗时打开任意其他视频均关闭旧小窗；重开同一视频或无小窗时不关闭
+        assertTrue(
+            shouldDismissMiniPlayerOnVideoOpen(
+                fromVideo = true,
+                activeMiniBvid = "A",
+                targetBvid = "B",
+                keepMiniPlayerOnNewVideo = false,
+                autoPlayOnOpen = false,
+            ),
+        )
+        assertFalse(
+            shouldDismissMiniPlayerOnVideoOpen(
+                fromVideo = false,
+                activeMiniBvid = "A",
+                targetBvid = "A",
+                keepMiniPlayerOnNewVideo = false,
+                autoPlayOnOpen = true,
+            ),
+        )
+        assertFalse(
+            shouldDismissMiniPlayerOnVideoOpen(
+                fromVideo = false,
+                activeMiniBvid = null,
+                targetBvid = "B",
+                keepMiniPlayerOnNewVideo = true,
+                autoPlayOnOpen = true,
+            ),
+        )
+    }
 }

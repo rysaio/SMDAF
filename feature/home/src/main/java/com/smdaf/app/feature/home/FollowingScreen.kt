@@ -312,13 +312,17 @@ private fun HomeFeedContent(
     val showAuthorStrip = state.loggedIn && state.authorSections.isNotEmpty()
     val activeAuthorKey = activeAuthor?.sectionKey
 
-    var fallbackTopBarCollapsed by rememberSaveable { mutableStateOf(false) }
-    val topBarCollapsed = chromeState?.topBarCollapsed ?: fallbackTopBarCollapsed
-    val setTopBarCollapsed: (Boolean) -> Unit = { collapsed ->
+    var fallbackPastFirstVideo by rememberSaveable { mutableStateOf(false) }
+    val pastFirstVideo = chromeState?.followingPastFirstVideo ?: fallbackPastFirstVideo
+    val manualStripExpanded = chromeState?.followingStripManualExpanded ?: false
+    val setPastFirstVideo: (Boolean) -> Unit = { collapsed ->
         if (chromeState != null) {
-            chromeState.updateTopBarCollapsed(collapsed)
+            chromeState.updateFollowingPastFirstVideo(collapsed)
+            if (isActive) {
+                chromeState.updateTopBarCollapsed(collapsed)
+            }
         } else {
-            fallbackTopBarCollapsed = collapsed
+            fallbackPastFirstVideo = collapsed
         }
     }
     var scrollToTopKey by remember { mutableStateOf("") }
@@ -329,7 +333,7 @@ private fun HomeFeedContent(
         if (target != null) {
             scrollToTopKey = target.sectionKey
             scrollToTopNonce += 1
-            setTopBarCollapsed(false)
+            setPastFirstVideo(false)
             chromeState?.showBottomBar()
             if (target.kind == FollowingTabKind.AUTHOR && target.mid > 0L) {
                 onRefreshAuthor(target.mid)
@@ -357,11 +361,12 @@ private fun HomeFeedContent(
         if (showAuthorStrip) TOP_STRIP_EXPANDED_HEIGHT else 0.dp
     val feedTopPadding = if (showAuthorStrip) expandedTopOverlayHeight + TOP_STRIP_CONTENT_GAP else expandedTopOverlayHeight
     val bottomPadding = contentPadding.calculateBottomPadding() + 18.dp
-    // 越过首个视频顶部后，复用上下栏共享的回滑显隐信号在隐藏与紧凑弹出之间切换
+    // 关注页 UP 栏独立于上下边栏自动收回开关：顶部保持初始展开，下滑收回，单击「关注」可切换初始态弹出/缩回
     val topStripMode = resolveTopStripMode(
-        pastFirstVideo = topBarCollapsed,
+        pastFirstVideo = pastFirstVideo,
         revealed = chromeState?.bottomBarVisible ?: true,
         compactRevealEnabled = compactStripRevealEnabled,
+        manualExpanded = manualStripExpanded,
     )
 
     Box(
@@ -488,7 +493,7 @@ private fun HomeFeedContent(
                                 scrollToTopNonce = if (scrollToTopKey == target.sectionKey) scrollToTopNonce else 0,
                                 onTopBarCollapsedChanged = { collapsed ->
                                     if (isTargetActive) {
-                                        setTopBarCollapsed(collapsed)
+                                        setPastFirstVideo(collapsed)
                                     }
                                 },
                                 onRefresh = {
@@ -579,7 +584,7 @@ private fun AuthorVideosPage(
     }
 
     LaunchedEffect(isActivePage, chromeActive, shouldCollapse) {
-        if (isActivePage && chromeActive) {
+        if (isActivePage) {
             latestOnCollapsedChanged(shouldCollapse)
         }
     }

@@ -1,14 +1,13 @@
 # 文档导航
 
-产品规格说明行为，架构文档说明当前实现，交付记录说明验证结果。
-工程操作从根 [README](../README.md) 和 [脚本说明](../scripts/README.md) 开始。
+产品规格说明行为，架构文档说明当前实现。
+工程测试、构建与发版从根 [README](../README.md) 和 [脚本说明](../scripts/README.md) 开始。
 
 ## 常用入口
 
 - [项目结构与包依赖](architecture/structure.md)
 - [架构总览与数据流](architecture/overview.md)
-- [版本与发布流程](delivery/version-workflow.md)
-- [本地开发测试包构建说明（非 Release）](delivery/dev-build.md)
+- [工程脚本与构建说明](../scripts/README.md)
 - [开发经验记录](EXPERIENCE.md)
 - [设计系统](design/design-system.md) · [体验与交互](design/experience.md)
 

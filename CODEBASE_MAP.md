@@ -3,7 +3,7 @@
 USAGE
 - 路由：先读本文件 `ENTRIES / FLOWS` -> 命中 `[map]` 再读 `<dir>/CODEBASE_MAP.md` -> 仅对目标子目录 `ls` 或定向 `rg` 查符号 -> 再读具体代码行；禁止一上来递归列全仓文件名、通读全仓或扫 `build/`、`.gradle/`。
 - 维护：只记目录路由、跨模块锚点链路与隐藏约束，禁罗列 ls 可见文件名。
-- 验证：`.\scripts\test\scope.ps1 <scope>|-Changed [-Compile] [-Lint] [-Apk] [-Raw]`（日志落盘 `.tmp/test-logs/`，终端仅输出 `test-logger`/`rg`/Lint 摘要） | 全量：`.\scripts\test\check.ps1`
+- 验证：`.\scripts\test\scope.ps1 -Changed [-Compile] [-Lint] [-Apk] [-Raw]`（自动识别改动域，日志落盘 `.tmp/test-logs/`） | 全量：`.\scripts\test\check.ps1`
 
 ENTRIES (dir | scope | summary)
 app/ | boundary | 进程入口、仓库与页面装配、路由渲染、Manifest/ProGuard
@@ -23,7 +23,7 @@ feature/login/ | login | WebView 登录与 URL 策略
 agent/ | agent | 休眠独立 Agent（严禁接入生产）
 integrations/agent-bridge/ | - | 休眠 Python MCP 桥接与单测
 scripts/ | - | 单域测试、全量门禁、发布脚本
-docs/ | - | 架构、ADR、设计、交付与调研文档
+docs/ | - | 架构、ADR、设计与调研文档
 
 FLOWS (跨模块主链路 + 高中心度锚点符号，rg 直达)
 - 路由装配: AppRoute(core/navigation) -> *Entry(feature/*) -> SmdafApp / PageViewModels(app)

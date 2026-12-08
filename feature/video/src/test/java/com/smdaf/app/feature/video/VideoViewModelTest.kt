@@ -757,7 +757,7 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `autoPlayOnOpen and miniPlayerOnExit default false and persist changes cleanly`() = runTest {
+    fun `autoPlayOnOpen miniPlayerOnExit and keepMiniPlayerOnNewVideo default true and persist changes cleanly`() = runTest {
         val settingsFlow = MutableStateFlow(SmdafSettings())
         var savedAutoPlay: Boolean? = null
         var savedMiniPlayer: Boolean? = null
@@ -787,24 +787,24 @@ class VideoViewModelTest {
         )
         advanceUntilIdle()
 
-        assertFalse(viewModel.state.value.autoPlayOnOpen)
-        assertFalse(viewModel.state.value.miniPlayerOnExit)
-        assertFalse(viewModel.state.value.keepMiniPlayerOnNewVideo)
+        assertTrue(viewModel.state.value.autoPlayOnOpen)
+        assertTrue(viewModel.state.value.miniPlayerOnExit)
+        assertTrue(viewModel.state.value.keepMiniPlayerOnNewVideo)
         assertFalse(shouldKeepMiniPlayerOnExit(miniPlayerEnabled = false, isActivelyPlaying = true))
         assertFalse(shouldKeepMiniPlayerOnExit(miniPlayerEnabled = true, isActivelyPlaying = false))
         assertTrue(shouldKeepMiniPlayerOnExit(miniPlayerEnabled = true, isActivelyPlaying = true))
 
-        viewModel.setAutoPlayOnOpen(true)
-        viewModel.setMiniPlayerOnExit(true)
-        viewModel.setKeepMiniPlayerOnNewVideo(true)
+        viewModel.setAutoPlayOnOpen(false)
+        viewModel.setMiniPlayerOnExit(false)
+        viewModel.setKeepMiniPlayerOnNewVideo(false)
         advanceUntilIdle()
 
-        assertEquals(true, savedAutoPlay)
-        assertEquals(true, savedMiniPlayer)
-        assertEquals(true, savedKeepMiniOnNewVideo)
-        assertTrue(viewModel.state.value.autoPlayOnOpen)
-        assertTrue(viewModel.state.value.miniPlayerOnExit)
-        assertTrue(viewModel.state.value.keepMiniPlayerOnNewVideo)
+        assertEquals(false, savedAutoPlay)
+        assertEquals(false, savedMiniPlayer)
+        assertEquals(false, savedKeepMiniOnNewVideo)
+        assertFalse(viewModel.state.value.autoPlayOnOpen)
+        assertFalse(viewModel.state.value.miniPlayerOnExit)
+        assertFalse(viewModel.state.value.keepMiniPlayerOnNewVideo)
     }
 
     @Test
@@ -1029,15 +1029,15 @@ class VideoViewModelTest {
         )
         advanceUntilIdle()
         assertEquals(1f, viewModel.state.value.playerVolume, 0.001f)
-        assertFalse(viewModel.state.value.volumeEqualizerEnabled)
+        assertTrue(viewModel.state.value.volumeEqualizerEnabled)
 
         viewModel.setPlayerVolume(0.45f)
-        viewModel.setVolumeEqualizerEnabled(true)
+        viewModel.setVolumeEqualizerEnabled(false)
         advanceUntilIdle()
         assertEquals(0.45f, viewModel.state.value.playerVolume, 0.001f)
-        assertTrue(viewModel.state.value.volumeEqualizerEnabled)
+        assertFalse(viewModel.state.value.volumeEqualizerEnabled)
         assertEquals(0.45f, settingsFlow.value.playerVolume, 0.001f)
-        assertTrue(settingsFlow.value.volumeEqualizerEnabled)
+        assertFalse(settingsFlow.value.volumeEqualizerEnabled)
     }
 
     private fun viewModel(

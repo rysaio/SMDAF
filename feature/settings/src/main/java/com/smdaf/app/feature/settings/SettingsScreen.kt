@@ -185,8 +185,10 @@ fun SettingsScreen(
                         SettingsCategory.APPEARANCE -> AppearanceSettingsSection(
                             fontScale = state.settings.fontScale,
                             appBrightness = state.settings.appBrightness,
+                            autoCollapseBars = state.settings.autoCollapseBars,
                             onFontScaleChange = viewModel::updateFontScale,
                             onAppBrightnessChange = viewModel::updateAppBrightness,
+                            onAutoCollapseBarsChange = viewModel::setAutoCollapseBars,
                         )
                         SettingsCategory.PLAYBACK -> PlaybackSettingsSection(
                             state = state,
@@ -436,8 +438,10 @@ private fun AccountSettingsSection(
 private fun AppearanceSettingsSection(
     fontScale: Float,
     appBrightness: Float,
+    autoCollapseBars: Boolean,
     onFontScaleChange: (Float) -> Unit,
     onAppBrightnessChange: (Float) -> Unit,
+    onAutoCollapseBarsChange: (Boolean) -> Unit,
 ) {
     var sliderFontScale by remember { mutableFloatStateOf(fontScale) }
     var sliderBrightness by remember { mutableFloatStateOf(appBrightness) }
@@ -605,6 +609,15 @@ private fun AppearanceSettingsSection(
                 }
             }
         }
+
+        SettingsSectionDivider()
+        SettingsSectionLabel("导航栏")
+        YouTubeSettingsSwitchRow(
+            title = "上下边栏自动收回",
+            subtitle = "滑动列表时自动隐藏顶栏与底栏",
+            checked = autoCollapseBars,
+            onCheckedChange = onAutoCollapseBarsChange,
+        )
     }
 }
 
@@ -636,7 +649,7 @@ private fun PlaybackSettingsSection(
         AnimatedVisibility(visible = settings.miniPlayerOnExit) {
             YouTubeSettingsSwitchRow(
                 title = "持久小窗",
-                subtitle = "打开新视频时保持小窗，直到手动起播",
+                subtitle = "视频页内保持小窗，外层开启直接播放时自动关闭小窗并起播",
                 checked = settings.keepMiniPlayerOnNewVideo,
                 onCheckedChange = viewModel::setKeepMiniPlayerOnNewVideo,
                 indented = true,

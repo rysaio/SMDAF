@@ -119,7 +119,7 @@ class ActivePlaybackHost(
     private var listLoopEnabled: Boolean = false
     private var playerVolume: Float = 1f
     private var mutedForTransition: Boolean = false
-    private var volumeEqualizerEnabled: Boolean = false
+    private var volumeEqualizerEnabled: Boolean = true
     private var defaultPlaybackSpeed: Float = 1f
     private var serviceConnection: ListenableFuture<MediaController>? = null
 

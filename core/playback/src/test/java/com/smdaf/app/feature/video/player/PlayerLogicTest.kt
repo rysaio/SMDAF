@@ -43,6 +43,7 @@ import com.smdaf.app.feature.video.player.ui.SeekPillVerticalAnchor
 import com.smdaf.app.feature.video.player.ui.computeSeekPillTopOffsetPx
 import com.smdaf.app.feature.video.player.ui.dragAxis
 import com.smdaf.app.feature.video.player.ui.dragPosition
+import com.smdaf.app.feature.video.player.ui.playerTime
 import com.smdaf.app.feature.video.player.ui.resolveStageUseTextureView
 import com.smdaf.app.feature.video.player.ui.seekBarRelativeDragFraction
 import com.smdaf.app.feature.video.player.ui.seekBarTapPositionMs
@@ -70,6 +71,16 @@ import java.io.InterruptedIOException
 
 /** 播放器纯逻辑归口测试：控制状态机、手势轴向判定与 CDN 线路切换。 */
 class PlayerLogicTest {
+    @Test
+    fun `player time rounds to the nearest second`() {
+        assertEquals("00:00", playerTime(0L))
+        assertEquals("00:00", playerTime(499L))
+        assertEquals("00:01", playerTime(500L))
+        assertEquals("00:01", playerTime(1_000L))
+        assertEquals("00:13", playerTime(12_550L))
+        assertEquals("1:00:00", playerTime(3_599_500L))
+    }
+
     @Test
     fun `diagonal movement is neutral and scrubbing respects duration`() {
         assertNull(dragAxis(80f, -75f))

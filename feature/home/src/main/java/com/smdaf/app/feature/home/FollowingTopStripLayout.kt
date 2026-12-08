@@ -1,6 +1,7 @@
 package com.smdaf.app.feature.home
 
 import androidx.compose.foundation.gestures.animateScrollBy
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.scrollBy
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -20,6 +21,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -43,6 +45,7 @@ internal fun FollowingTopStripFrame(
     compactProgress: () -> Float,
     hiddenProgress: () -> Float,
     topOffset: Dp = 0.dp,
+    interactive: Boolean = true,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
@@ -63,6 +66,13 @@ internal fun FollowingTopStripFrame(
                     translationY = -((TOP_STRIP_CONTENT_HEIGHT - TOP_STRIP_COMPACT_HEIGHT).toPx() *
                         compactProgress() + (TOP_STRIP_COMPACT_HEIGHT + topOffset).toPx() * hiddenProgress())
                 }
+                .then(
+                    if (interactive) {
+                        Modifier.pointerInput(Unit) { detectTapGestures { } }
+                    } else {
+                        Modifier
+                    },
+                )
                 .padding(bottom = TOP_STRIP_EXPANDED_BOTTOM_SPACE)
                 .windowInsetsPadding(
                     WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal),

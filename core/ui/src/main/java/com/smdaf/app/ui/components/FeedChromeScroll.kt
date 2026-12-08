@@ -94,10 +94,21 @@ class DoubleTapTracker(
  */
 @Stable
 class FeedChromeState {
+    var autoCollapseBars: Boolean by mutableStateOf(false)
+        private set
+
     var topBarCollapsed: Boolean by mutableStateOf(false)
         private set
 
     var bottomBarVisible: Boolean by mutableStateOf(true)
+        private set
+
+    /** 关注页列表是否已下滑越过首个视频顶部（独立于上下边栏自动收回开关）。 */
+    var followingPastFirstVideo: Boolean by mutableStateOf(false)
+        private set
+
+    /** 关注页下滑收回 UP 栏后，通过单击顶栏「关注」键手动切换初始态弹出/缩回。 */
+    var followingStripManualExpanded: Boolean by mutableStateOf(false)
         private set
 
     /** 首页横向二级页：0 = 发现，1 = 关注。 */
@@ -111,6 +122,16 @@ class FeedChromeState {
         private set
 
     private var accumulatedDeltaPx: Float by mutableFloatStateOf(0f)
+    private var stripDismissDeltaPx: Float by mutableFloatStateOf(0f)
+
+    fun updateAutoCollapseBars(enabled: Boolean) {
+        if (autoCollapseBars == enabled) return
+        autoCollapseBars = enabled
+        if (!enabled) {
+            bottomBarVisible = true
+            accumulatedDeltaPx = 0f
+        }
+    }
 
     fun updateHomePage(page: Int) {
         if (homePage != page) homePage = page
@@ -122,11 +143,63 @@ class FeedChromeState {
         }
     }
 
+    fun updateFollowingPastFirstVideo(pastFirstVideo: Boolean) {
+        if (followingPastFirstVideo != pastFirstVideo) {
+            followingPastFirstVideo = pastFirstVideo
+        }
+        if (!pastFirstVideo && followingStripManualExpanded) {
+            followingStripManualExpanded = false
+            stripDismissDeltaPx = 0f
+        }
+    }
+
+    fun toggleFollowingStripManualExpanded() {
+        if (!followingPastFirstVideo) {
+            followingStripManualExpanded = false
+            stripDismissDeltaPx = 0f
+            return
+        }
+        val next = !followingStripManualExpanded
+        followingStripManualExpanded = next
+        stripDismissDeltaPx = 0f
+        if (next) {
+            showBottomBar()
+        }
+    }
+
+    fun collapseFollowingStripManual() {
+        followingStripManualExpanded = false
+        stripDismissDeltaPx = 0f
+    }
+
     fun onVerticalScrollDelta(
         deltaY: Float,
         isAtTop: Boolean,
         thresholdPx: Float,
     ) {
+        if (followingStripManualExpanded) {
+            when {
+                isAtTop -> {
+                    followingStripManualExpanded = false
+                    stripDismissDeltaPx = 0f
+                }
+                deltaY < 0f && thresholdPx > 0f -> {
+                    stripDismissDeltaPx += deltaY
+                    if (stripDismissDeltaPx <= -thresholdPx) {
+                        followingStripManualExpanded = false
+                        stripDismissDeltaPx = 0f
+                    }
+                }
+                deltaY > 0f -> {
+                    stripDismissDeltaPx = 0f
+                }
+            }
+        }
+        if (!autoCollapseBars) {
+            bottomBarVisible = true
+            accumulatedDeltaPx = 0f
+            return
+        }
         val (nextVisible, nextAccumulated) = resolveBottomBarVisibility(
             currentVisible = bottomBarVisible,
             accumulatedDeltaPx = accumulatedDeltaPx,
@@ -154,7 +227,9 @@ class FeedChromeState {
     fun requestHomeReselect() {
         topBarCollapsed = false
         bottomBarVisible = true
+        followingStripManualExpanded = false
         accumulatedDeltaPx = 0f
+        stripDismissDeltaPx = 0f
         homeReselectNonce += 1
     }
 }

@@ -34,6 +34,7 @@ internal interface SettingsGateway {
     suspend fun saveAi(endpoint: String, model: String)
     suspend fun setFontScale(fontScale: Float)
     suspend fun setAppBrightness(brightness: Float)
+    suspend fun setAutoCollapseBars(enabled: Boolean)
     suspend fun setNotificationsEnabled(enabled: Boolean)
     suspend fun setBackgroundPlayback(enabled: Boolean)
     suspend fun setAutoPlayOnOpen(enabled: Boolean)
@@ -70,6 +71,10 @@ private class StoreSettingsGateway(
 
     override suspend fun setAppBrightness(brightness: Float) {
         store.setAppBrightness(brightness)
+    }
+
+    override suspend fun setAutoCollapseBars(enabled: Boolean) {
+        store.setAutoCollapseBars(enabled)
     }
 
     override suspend fun setNotificationsEnabled(enabled: Boolean) {
@@ -191,6 +196,12 @@ class SettingsViewModel internal constructor(
         )
         updateSetting("亮度配置保存失败") {
             gateway.setAppBrightness(clamped)
+        }
+    }
+
+    fun setAutoCollapseBars(enabled: Boolean) {
+        updateSetting("上下边栏自动收回设置保存失败") {
+            gateway.setAutoCollapseBars(enabled)
         }
     }
 

@@ -28,11 +28,12 @@ class SettingsStore(private val context: Context) {
             appBrightness = values[APP_BRIGHTNESS]?.toFloatOrNull()
                 ?.coerceIn(MIN_APP_BRIGHTNESS, MAX_APP_BRIGHTNESS)
                 ?: DEFAULT_APP_BRIGHTNESS,
+            autoCollapseBars = values[AUTO_COLLAPSE_BARS] ?: false,
             notificationsEnabled = values[NOTIFICATIONS] ?: true,
             backgroundPlayback = values[BACKGROUND_PLAYBACK] ?: false,
-            autoPlayOnOpen = values[AUTO_PLAY_ON_OPEN] ?: false,
-            miniPlayerOnExit = values[MINI_PLAYER_ON_EXIT] ?: false,
-            keepMiniPlayerOnNewVideo = values[KEEP_MINI_PLAYER_ON_NEW_VIDEO] ?: false,
+            autoPlayOnOpen = values[AUTO_PLAY_ON_OPEN] ?: true,
+            miniPlayerOnExit = values[MINI_PLAYER_ON_EXIT] ?: true,
+            keepMiniPlayerOnNewVideo = values[KEEP_MINI_PLAYER_ON_NEW_VIDEO] ?: true,
             playerSingleLoop = values[PLAYER_SINGLE_LOOP] ?: false,
             playerListLoop = if (values[PLAYER_SINGLE_LOOP] == true) false else (values[PLAYER_LIST_LOOP] ?: false),
             playerAspectMode = parseAspectMode(values[PLAYER_ASPECT_MODE]),
@@ -40,7 +41,7 @@ class SettingsStore(private val context: Context) {
                 ?.coerceIn(MIN_PLAYBACK_SPEED, MAX_PLAYBACK_SPEED)
                 ?: DEFAULT_PLAYBACK_SPEED,
             playerVolume = values[PLAYER_VOLUME]?.toFloatOrNull()?.coerceIn(0f, 1f) ?: 1f,
-            volumeEqualizerEnabled = values[VOLUME_EQUALIZER_ENABLED] ?: false,
+            volumeEqualizerEnabled = values[VOLUME_EQUALIZER_ENABLED] ?: true,
             videoCodecPreference = parseVideoCodecPreference(values[VIDEO_CODEC_PREFERENCE]),
             playerEngine = parsePlayerEngine(values[PLAYER_ENGINE]),
             preferOfficialUposCdn = values[PREFER_OFFICIAL_UPOS_CDN] ?: false,
@@ -72,6 +73,12 @@ class SettingsStore(private val context: Context) {
     suspend fun setAppBrightness(brightness: Float) {
         context.settingsDataStore.edit {
             it[APP_BRIGHTNESS] = brightness.coerceIn(MIN_APP_BRIGHTNESS, MAX_APP_BRIGHTNESS).toString()
+        }
+    }
+
+    suspend fun setAutoCollapseBars(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[AUTO_COLLAPSE_BARS] = enabled
         }
     }
 
@@ -190,6 +197,7 @@ class SettingsStore(private val context: Context) {
         private val AI_MODEL = stringPreferencesKey("ai_model")
         private val FONT_SCALE = stringPreferencesKey("font_scale")
         private val APP_BRIGHTNESS = stringPreferencesKey("app_brightness")
+        private val AUTO_COLLAPSE_BARS = booleanPreferencesKey("auto_collapse_bars")
         private val NOTIFICATIONS = booleanPreferencesKey("notifications_enabled")
         private val BACKGROUND_PLAYBACK = booleanPreferencesKey("background_playback")
         private val AUTO_PLAY_ON_OPEN = booleanPreferencesKey("auto_play_on_open")

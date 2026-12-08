@@ -18,17 +18,17 @@ SMDAF 不展示热搜、排行榜、直播、分区或。视频使用原生 Medi
 
 ## 环境与构建
 
-安装 JDK 17、Android SDK Platform 36 和 Build Tools 36.0.0。项目自带正式签名链路，日常拉取代码验证可直接运行单测与 Debug 构建（`.\gradlew.bat testDebugUnitTest :app:assembleDebug`）；维护者本机打包正式签名包时按 [构建说明](scripts/README.md) 与 [keystore.properties.example](keystore.properties.example) 将正式密钥置于被 Git 忽略的 `.signing/smdaf-release.jks` 并配置 `keystore.properties`。
+安装 JDK 17、Android SDK Platform 36 和 Build Tools 36.0.0。项目自带正式签名链路，日常代码验证可直接构建可覆盖正式版的Apk安装包并进行装机实测。
 
 ```powershell
-# 小阶段单域测试并构建正式签名测试 APK
-.\scripts\test\scope.ps1 video,settings -Apk
+# 小阶段自动识别修改域跑测试并构建正式签名测试 APK
+.\scripts\test\scope.ps1 -Changed -Apk
 
 # 或直接构建正式签名 Release APK
 .\gradlew.bat :app:assembleRelease -PrequireReleaseSigning=true
 ```
 
-日常测试包同步输出至 `artifacts/dev/smdaf-dev.apk`（`app/build/outputs/apk/release/app-release.apk`），确认版本后的正式发布流程见 [版本与发布流程](docs/delivery/version-workflow.md)。
+日常测试包同步输出至 `artifacts/dev/smdaf-dev.apk`（`app/build/outputs/apk/release/app-release.apk`），测试与发布流程见 [工程脚本与构建说明](scripts/README.md)。
 
 ## 项目布局
 
@@ -43,7 +43,7 @@ SMDAF 不展示热搜、排行榜、直播、分区或。视频使用原生 Medi
 | `integrations` | 外部适配器及其专属测试 |
 | `scripts` | 单域测试、本地可选全量校验与 CI 先行发版打 Tag 脚本 |
 | `.github/workflows` | GitHub Actions 隔离 Debug CI（`ci.yml`）与受保护正式 Release 工作流（`release.yml`） |
-| `docs` | 架构、设计、交付流程、调研与决策 |
+| `docs` | 架构、设计、调研与决策 |
 | `artifacts/dev` | 本机不发布的日常临时测试包（Git 忽略，不存正式发版副本） |
 | `tools`、`.tmp` | 本机工具链与按用途组织的临时文件 |
 
@@ -61,7 +61,7 @@ Agent 代码仅作为隔离的休眠实现保留，不属于当前生产功能�
 ## 文档
 
 文档入口与架构、设计、工程标准见 [docs/README.md](docs/README.md)。
-版本发布与 Release 规范见 [版本与发布流程](docs/delivery/version-workflow.md)。
+版本发布与构建规范见 [工程脚本与构建说明](scripts/README.md)。
 
 ## 限制
 

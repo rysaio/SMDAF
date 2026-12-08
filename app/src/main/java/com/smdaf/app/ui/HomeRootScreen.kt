@@ -8,6 +8,7 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -50,6 +51,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -106,8 +108,11 @@ fun HomeRootScreen(
         .asPaddingValues()
         .calculateTopPadding()
     val topContentPadding = statusTopInset + HOME_TOP_BAR_HEIGHT
-    // 顶栏与关注页头像栏共用滚动显隐；隐藏后只保留状态栏安全区，不再额外压一层 52dp。
-    val topBarVisible = !chromeState.topBarCollapsed || chromeState.bottomBarVisible
+    // 上下边栏自动收回关闭时始终保持顶栏可见；开启后随滚动显隐，并在关注页手动展开 UP 栏时保持可见。
+    val topBarVisible = !chromeState.autoCollapseBars ||
+        !chromeState.topBarCollapsed ||
+        chromeState.bottomBarVisible ||
+        (pagerState.currentPage == FOLLOWING_PAGE && chromeState.followingStripManualExpanded)
     val topBarOffset by animateDpAsState(
         targetValue = if (topBarVisible) 0.dp else -topContentPadding,
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
@@ -115,12 +120,14 @@ fun HomeRootScreen(
     )
 
     val selectPage: (Int) -> Unit = { page ->
-        chromeState.updateTopBarCollapsed(false)
         chromeState.showBottomBar()
         if (pagerState.currentPage != page) {
+            chromeState.collapseFollowingStripManual()
             scope.launch { pagerState.animateScrollToPage(page) }
         } else if (page == DISCOVER_PAGE) {
             discoverScrollToTopNonce += 1
+        } else if (page == FOLLOWING_PAGE) {
+            chromeState.toggleFollowingStripManualExpanded()
         }
     }
 
@@ -165,6 +172,7 @@ fun HomeRootScreen(
         HomeTopBar(
             selectedPage = pagerState.currentPage,
             offsetY = topBarOffset,
+            interactive = topBarVisible,
             onSelectPage = selectPage,
             onOpenSearch = onOpenSearch,
             modifier = Modifier.align(Alignment.TopCenter),
@@ -175,7 +183,7 @@ fun HomeRootScreen(
         val page = pagerState.currentPage
         chromeState.updateHomePage(page)
         if (page == DISCOVER_PAGE) {
-            chromeState.updateTopBarCollapsed(false)
+            chromeState.collapseFollowingStripManual()
         }
     }
 
@@ -194,6 +202,7 @@ fun HomeRootScreen(
 private fun HomeTopBar(
     selectedPage: Int,
     offsetY: Dp,
+    interactive: Boolean,
     onSelectPage: (Int) -> Unit,
     onOpenSearch: () -> Unit,
     modifier: Modifier = Modifier,
@@ -215,7 +224,14 @@ private fun HomeTopBar(
         modifier = modifier
             .fillMaxWidth()
             .offset(y = offsetY)
-            .background(barBg),
+            .background(barBg)
+            .then(
+                if (interactive) {
+                    Modifier.pointerInput(Unit) { detectTapGestures { } }
+                } else {
+                    Modifier
+                },
+            ),
     ) {
         Spacer(
             Modifier.windowInsetsTopHeight(

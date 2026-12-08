@@ -64,6 +64,7 @@ import com.smdaf.app.feature.video.player.ui.LocalPlayerSurfaceStage
 import com.smdaf.app.feature.video.player.ui.PlayerSurfaceStageState
 import com.smdaf.app.feature.video.player.ui.SharedPlayerSurfaceHost
 import com.smdaf.app.feature.video.popWithVideoFrame
+import com.smdaf.app.feature.video.shouldDismissMiniPlayerOnVideoOpen
 import com.smdaf.app.feature.video.shouldKeepMiniPlayerOnExit
 import com.smdaf.app.feature.video.shouldReplaceVideoRouteOnQueueTransition
 import com.smdaf.app.navigation.AppNavigator
@@ -129,6 +130,9 @@ fun SmdafApp(container: AppContainer) {
     }
     LaunchedEffect(settingsState.settings.playerPlaybackSpeed) {
         container.activePlayback.setDefaultPlaybackSpeed(settingsState.settings.playerPlaybackSpeed)
+    }
+    LaunchedEffect(settingsState.settings.autoCollapseBars) {
+        feedChromeState.updateAutoCollapseBars(settingsState.settings.autoCollapseBars)
     }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -282,9 +286,17 @@ fun SmdafApp(container: AppContainer) {
         container.activePlayback.clearPendingRouteSync()
         val prevRoute = navigator.current as? AppRoute.Video
         val activeMini = container.activePlayback.pinnedMiniBvid.value
-        if (!settingsState.settings.keepMiniPlayerOnNewVideo && activeMini != null && activeMini != bvid) {
+        val dismissMini = shouldDismissMiniPlayerOnVideoOpen(
+            fromVideo = prevRoute != null,
+            activeMiniBvid = activeMini,
+            targetBvid = bvid,
+            keepMiniPlayerOnNewVideo = settingsState.settings.keepMiniPlayerOnNewVideo,
+            autoPlayOnOpen = settingsState.settings.autoPlayOnOpen,
+        )
+        if (dismissMini) {
             container.activePlayback.dismissMiniPlayer()
         }
+        val effectiveActiveMini = if (dismissMini) null else activeMini
         val canHandoffVisual = prevRoute != null &&
             prevRoute.bvid != bvid &&
             container.activePlayback.pinnedMiniBvid.value == null &&
@@ -320,7 +332,7 @@ fun SmdafApp(container: AppContainer) {
                 ),
                 fromVideo = prevRoute != null,
                 fromBvid = prevRoute?.bvid,
-                activeMiniBvid = activeMini,
+                activeMiniBvid = effectiveActiveMini,
             )
         } else if (canHandoffVisual) {
             container.activePlayback.restoreTransitionMute()
@@ -346,21 +358,32 @@ fun SmdafApp(container: AppContainer) {
 
     val openPlaylistWithAutoPlay: (PlaybackPlaylist, Int, Boolean) -> Unit = { playlist, startIndex, autoPlay ->
         container.activePlayback.clearPendingRouteSync()
+        val fromVideo = navigator.current is AppRoute.Video
         val ordered = playlist.orderedItems()
         val candidate = ordered.getOrNull(startIndex.coerceIn(0, (ordered.size - 1).coerceAtLeast(0)))
         val activeMini = container.activePlayback.pinnedMiniBvid.value
-        val blockedByOuterMini = navigator.current !is AppRoute.Video &&
+        val dismissOuterMini = !fromVideo &&
+            candidate != null &&
+            shouldDismissMiniPlayerOnVideoOpen(
+                fromVideo = false,
+                activeMiniBvid = activeMini,
+                targetBvid = candidate.bvid,
+                keepMiniPlayerOnNewVideo = settingsState.settings.keepMiniPlayerOnNewVideo,
+                autoPlayOnOpen = autoPlay,
+            )
+        val blockedByOuterMini = !fromVideo &&
             settingsState.settings.keepMiniPlayerOnNewVideo &&
             activeMini != null &&
             candidate != null &&
-            activeMini != candidate.bvid
+            activeMini != candidate.bvid &&
+            !dismissOuterMini
         val picked = container.playbackQueue.startPlaylist(
             playlist = playlist,
             startIndex = startIndex,
             deferUntilPlayed = blockedByOuterMini,
         )
         if (picked != null) {
-            if (navigator.current is AppRoute.Video) {
+            if (fromVideo) {
                 navigator.replaceTopVideo(
                     bvid = picked.bvid,
                     coverUrl = picked.coverUrl,
@@ -374,7 +397,14 @@ fun SmdafApp(container: AppContainer) {
                     ),
                 )
             } else {
-                if (!settingsState.settings.keepMiniPlayerOnNewVideo && activeMini != null && activeMini != picked.bvid) {
+                if (shouldDismissMiniPlayerOnVideoOpen(
+                        fromVideo = false,
+                        activeMiniBvid = activeMini,
+                        targetBvid = picked.bvid,
+                        keepMiniPlayerOnNewVideo = settingsState.settings.keepMiniPlayerOnNewVideo,
+                        autoPlayOnOpen = autoPlay,
+                    )
+                ) {
                     container.activePlayback.dismissMiniPlayer()
                 }
                 navigator.openVideo(picked.bvid, picked.coverUrl, autoPlay = autoPlay)

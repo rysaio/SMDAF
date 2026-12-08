@@ -129,7 +129,7 @@ fun NativeVideoPlayer(
     defaultPlaybackSpeed: Float = 1f,
     backgroundPlayback: Boolean = false,
     playerVolume: Float = 1f,
-    volumeEqualizerEnabled: Boolean = false,
+    volumeEqualizerEnabled: Boolean = true,
     videoCodecPreference: VideoCodecPreference = VideoCodecPreference.AUTO,
     playerEngine: PlayerEngineType = PlayerEngineType.MEDIA3,
     playStartSignal: Int = 0,

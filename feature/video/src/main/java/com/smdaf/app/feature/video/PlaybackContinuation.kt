@@ -209,6 +209,25 @@ fun continuePlaybackQueue(
 data class VideoCloseTarget(val toMiniPlayer: Boolean, val aboveBottomBar: Boolean)
 
 /**
+ * 判定打开新视频时是否应先关闭当前悬浮小窗：
+ * - 无小窗或目标视频即当前小窗视频时不关闭（复用原小窗无缝展开）；
+ * - 关闭「持久小窗」时始终关闭旧小窗；
+ * - 开启「持久小窗」时：若从外层页面（非视频详情页）进入新视频且开启「进入视频直接播放」，
+ *   则不阻止新视频起播，直接关闭旧小窗并开始播放新视频；其余情况保持小窗。
+ */
+fun shouldDismissMiniPlayerOnVideoOpen(
+    fromVideo: Boolean,
+    activeMiniBvid: String?,
+    targetBvid: String,
+    keepMiniPlayerOnNewVideo: Boolean,
+    autoPlayOnOpen: Boolean,
+): Boolean {
+    if (activeMiniBvid == null || activeMiniBvid == targetBvid) return false
+    if (!keepMiniPlayerOnNewVideo) return true
+    return !fromVideo && autoPlayOnOpen
+}
+
+/**
  * 判定关闭视频页时的收缩目标：
  * - 允许连续跳转视频退出到上一层 `AppRoute.Video` 时按 [keepMiniOnVideoParent] 决定是否保留内层 MiniPlayer；
  * - 若已存在另一个活跃的内层 MiniPlayer（`hasOtherPinnedMini == true`），则不再创建第二个 MiniPlayer，维持唯一小窗约束。

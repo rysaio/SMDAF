@@ -73,6 +73,7 @@ import com.smdaf.app.ui.theme.SmdafTheme
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.Locale
+import kotlin.math.roundToLong
 
 @Composable
 internal fun PlayerControls(
@@ -649,7 +650,7 @@ private fun EnginePlaybackState.toControlSnapshot() = PlaybackSnapshot(
 private const val POSITION_POLL_INTERVAL_MS = 100L
 
 fun playerTime(positionMs: Long): String {
-    val seconds = positionMs / 1_000
+    val seconds = (positionMs / 1_000.0).roundToLong()
     return if (seconds >= 3_600) {
         String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3_600, seconds / 60 % 60, seconds % 60)
     } else {

@@ -235,15 +235,6 @@ private fun LibraryHomeContent(
                 onClick = { onOpenSubPage(LibrarySubPage.FOLLOWINGS) },
             )
         }
-
-        item(key = "you-menu-settings") {
-            YouMenuRow(
-                icon = SmdafIcons.Settings,
-                title = "设置",
-                trailingCount = null,
-                onClick = onSettings,
-            )
-        }
     }
 }
 
