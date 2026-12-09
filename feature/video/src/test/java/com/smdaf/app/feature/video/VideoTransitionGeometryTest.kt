@@ -136,7 +136,7 @@ class VideoTransitionGeometryTest {
         assertEquals(18f, VIDEO_DETAIL_HEADER_TOP_PADDING.value, 0.01f)
         assertEquals(18f, VIDEO_DETAIL_TITLE_FONT_SIZE.value, 0.01f)
         assertEquals(23f, VIDEO_DETAIL_TITLE_LINE_HEIGHT.value, 0.01f)
-        assertEquals(FontWeight.SemiBold, VIDEO_DETAIL_TITLE_FONT_WEIGHT)
+        assertEquals(FontWeight.Bold, VIDEO_DETAIL_TITLE_FONT_WEIGHT)
         assertEquals(13f, VIDEO_DETAIL_META_FONT_SIZE.value, 0.01f)
         assertEquals(17.5f, VIDEO_DETAIL_META_LINE_HEIGHT.value, 0.01f)
         assertEquals(12.5f, VIDEO_DETAIL_DESCRIPTION_FONT_SIZE.value, 0.01f)

@@ -88,7 +88,7 @@ fun Modifier.brightnessDimOverlay(dimAlpha: Float): Modifier =
 @Composable
 fun SmdafTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    fontScale: Float = 1f,
+    fontScale: Float = SettingsStore.DEFAULT_FONT_SCALE,
     content: @Composable () -> Unit,
 ) {
     val colors = smdafColorScheme(darkTheme)

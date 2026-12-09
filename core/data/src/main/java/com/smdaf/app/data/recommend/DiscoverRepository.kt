@@ -38,8 +38,8 @@ import kotlin.math.tanh
 
 /**
  * 双模高速发现页推送仓库：
- * - 默认模式（`useAppPush = false`）：参考 PiliPlus / PiliNara 直连 B 站 App 端 `x/v2/feed/index`
- *   （失败自动兜底 Web WBI 首页推荐），配合预取缓冲池实现首屏单 RTT、后续亚毫秒级出图；
+ * - 默认模式（`useAppPush = false`）：优先走 B 站 Web WBI 首页推荐流
+ *   （失败或空数据时自动兜底 App 端签名 REST `x/v2/feed/index`），配合预取缓冲池实现首屏低延迟、后续亚毫秒级出图；
  * - 应用推送模式（`useAppPush = true`）：6 游戏多路召回 + 单遍 Aho-Corasick 净化 + 64-bit 去重 + 指数多样性重排。
  */
 class DiscoverRepository internal constructor(
@@ -211,6 +211,16 @@ class DiscoverRepository internal constructor(
     private suspend fun fetchAppFeedOnce(pull: Boolean): List<DiscoverFeedItem> {
         val (idx, flush, webIdx) = synchronized(lock) { Triple(if (pull) 0L else appNextIdx, appFlush++, appWebIdx++) }
         var lastError: Throwable? = null
+        fetchWebFeed?.let { loader ->
+            try {
+                val items = loader(webIdx)
+                if (items.isNotEmpty()) return items.map { DiscoverFeedItem(candidate = it) }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Throwable) {
+                lastError = e
+            }
+        }
         fetchAppFeed?.let { loader ->
             try {
                 val page = loader(idx, pull, flush)
@@ -218,11 +228,11 @@ class DiscoverRepository internal constructor(
                     synchronized(lock) { if (page.nextIdx > 0L) appNextIdx = page.nextIdx }
                     return page.items.map { DiscoverFeedItem(candidate = it) }
                 }
-            } catch (c: CancellationException) { throw c } catch (e: Throwable) { lastError = e }
-        }
-        fetchWebFeed?.let { loader ->
-            val items = loader(webIdx)
-            if (items.isNotEmpty()) return items.map { DiscoverFeedItem(candidate = it) }
+            } catch (c: CancellationException) {
+                throw c
+            } catch (e: Throwable) {
+                lastError = e
+            }
         }
         lastError?.let { throw it }
         return emptyList()

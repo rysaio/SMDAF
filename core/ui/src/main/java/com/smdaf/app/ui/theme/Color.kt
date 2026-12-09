@@ -38,13 +38,20 @@ val DiscoverCardTitleDark = Color(0xFFF5F5F5)
 val DiscoverCardMetaLight = Color(0xFF606060)
 val DiscoverCardMetaDark = Color(0xFFAAAAAA)
 
-// 视频详情页与下方平铺相关推荐统一底色（较此前 #F6F6F6 / #101010 更纯净）与中性浅色关注胶囊
-val VideoDetailBackgroundLight = Color(0xFFFCFCFC)
-val VideoDetailBackgroundDark = Color(0xFF080808)
-val FollowPillContainerLight = Color(0xFFE2E2E2)
-val FollowPillContentLight = Color(0xFF181818)
-val FollowPillContainerDark = Color(0xFFDCDCDC)
-val FollowPillContentDark = Color(0xFF141414)
+// 视频详情页与下方平铺相关推荐统一底色（深色微提亮至 #121212 避免压黑，浅色近白 #FEFEFE 非纯白）
+// 按钮与卡片靠更亮的凸起面（#2B2B2B / #F0F0F0）及 YouTube 风格高对比关注胶囊拉开整体亮度与层次
+val VideoDetailBackgroundLight = Color(0xFFFEFEFE)
+val VideoDetailBackgroundDark = Color(0xFF121212)
+val VideoDetailChipLight = Color(0xFFF0F0F0)
+val VideoDetailChipDark = Color(0xFF2B2B2B)
+val VideoDetailTextPrimaryLight = Color(0xFF0F0F0F)
+val VideoDetailTextPrimaryDark = Color(0xFFF1F1F1)
+val VideoDetailTextSecondaryLight = Color(0xFF606060)
+val VideoDetailTextSecondaryDark = Color(0xFFAAAAAA)
+val FollowPillContainerLight = Color(0xFF0F0F0F)
+val FollowPillContentLight = Color(0xFFFAFAFA)
+val FollowPillContainerDark = Color(0xFFF2F2F2)
+val FollowPillContentDark = Color(0xFF0F0F0F)
 
 // 设置页纯净底色（浅色纯白、深色对齐参考图 #0F0F0F，去除此前偏灰表面底色）
 val SettingsBackgroundLight = Color(0xFFFFFFFF)

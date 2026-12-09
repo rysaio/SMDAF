@@ -332,47 +332,46 @@ class BilibiliAppSearchTest {
             onCreatorFollowHint = { mid, followed -> hintedFollows[mid] = followed },
         )
 
-        // 1. Tier 1 App gRPC 正常命中（单次请求，零降级）
-        val grpcAll = repo.searchAll("星穹铁道", sort = SearchVideoSort.DEFAULT)
-        assertEquals(SearchChannel.APP_GRPC, grpcAll.channel)
-        assertEquals(listOf("gRPC:SearchAll"), callTrace)
+        // 1. Tier 1 Web WBI 正常命中（默认不触碰 App gRPC / App REST）
+        val webAll = repo.searchAll("星穹铁道", sort = SearchVideoSort.DEFAULT)
+        assertEquals(SearchChannel.WEB_WBI, webAll.channel)
+        assertEquals("BV17x411w7KC", webAll.videos.single().bvid)
+        assertEquals(9L, webAll.videos.single().danmakuCount)
+        assertTrue(callTrace.containsAll(listOf("Web:video", "Web:bili_user")))
+        assertTrue(callTrace.none { it.startsWith("gRPC:") || it.startsWith("REST:") })
 
         callTrace.clear()
-        val grpcUsers = repo.searchUsers("星穹铁道", sort = SearchUserSort.FANS_DESC)
-        assertEquals(SearchChannel.APP_GRPC, grpcUsers.channel)
-        assertEquals(listOf("gRPC:SearchByType"), callTrace)
+        val webUsers = repo.searchUsers("星穹铁道", sort = SearchUserSort.FANS_DESC)
+        assertEquals(SearchChannel.WEB_WBI, webUsers.channel)
+        assertEquals(listOf("Web:bili_user"), callTrace)
 
-        // 2. gRPC 不可用时无缝切至 Tier 2 App REST，且翻到第 2 页（无 gRPC cursor）不会回跳 gRPC 重拉第 1 页
+        // 2. Web 返回 v_voucher 软风控时无缝切至 Tier 2 App REST（依然零 gRPC 调用）
         callTrace.clear()
         repo.clearCache()
-        failGrpc = true
+        webReturnVoucherBlock = true
         val restP1 = repo.searchAll("星穹铁道", page = 1)
         assertEquals(SearchChannel.APP_REST, restP1.channel)
         assertEquals("BV17x411w7KC", restP1.videos.single().bvid)
         assertEquals(true, hintedFollows[777L])
-        assertEquals(listOf("gRPC:SearchAll", "REST:SearchAll(pn=1)"), callTrace)
+        assertTrue(callTrace.contains("Web:video"))
+        assertTrue(callTrace.contains("REST:SearchAll(pn=1)"))
+        assertTrue(callTrace.none { it.startsWith("gRPC:") })
 
         callTrace.clear()
         val restP2 = repo.searchAll("星穹铁道", page = restP1.nextPage, cursor = restP1.nextCursor)
         assertEquals(SearchChannel.APP_REST, restP2.channel)
-        assertEquals(listOf("REST:SearchAll(pn=2)"), callTrace)
+        assertTrue(callTrace.contains("REST:SearchAll(pn=2)"))
+        assertTrue(callTrace.none { it.startsWith("gRPC:") })
 
-        // 3. App 双通道均不可用时降级至加固版 Tier 3 Web WBI (/wbi/search/type)
+        // 3. Web 软风控且 App REST 同样不可用时，不得静默伪装成「无搜索结果」，应显式抛出异常供 UI 呈现重试态
         callTrace.clear()
         repo.clearCache()
         failRest = true
-        val webAll = repo.searchAll("星穹铁道", page = 1)
-        assertEquals(SearchChannel.WEB_WBI, webAll.channel)
-        assertEquals("BV17x411w7KC", webAll.videos.single().bvid)
-        assertEquals(9L, webAll.videos.single().danmakuCount)
-        assertTrue(callTrace.containsAll(listOf("gRPC:SearchAll", "REST:SearchAll(pn=1)", "Web:video", "Web:bili_user")))
-
-        // 4. Web 返回 v_voucher 软风控空数据时不得静默伪装成「无搜索结果」，应显式抛出异常供 UI 呈现重试态
-        webReturnVoucherBlock = true
         val blockedError = runCatching { webApi.search("星穹铁道") }.exceptionOrNull()
         assertTrue(blockedError is BilibiliApiException)
         assertEquals(-412, (blockedError as BilibiliApiException).code)
         assertNull(runCatching { repo.searchUsers("星穹铁道") }.getOrNull())
+        assertTrue(callTrace.none { it.startsWith("gRPC:") })
     }
 
     @Test
@@ -419,11 +418,12 @@ class BilibiliAppSearchTest {
     }
 
     @Test
-    fun `searchRepository caches repeated queries and trips gRPC circuit breaker after consecutive failures`() = runTest {
+    fun `searchRepository caches repeated queries and trips Web WBI circuit breaker after consecutive failures`() = runTest {
         var now = 10_000L
         var grpcCalls = 0
+        var webVideoCalls = 0
         var restCalls = 0
-        var failGrpc = true
+        var failWeb = true
 
         val sessionStore = object : BilibiliAppSessionStorage {
             override fun read(): BilibiliAppSession? = null
@@ -435,13 +435,41 @@ class BilibiliAppSearchTest {
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 val req = chain.request()
+                val path = req.url.encodedPath
                 when {
                     req.url.host == "grpc.biliapi.net" -> {
                         grpcCalls++
                         Response.Builder()
                             .request(req).protocol(Protocol.HTTP_2).code(200).message("OK")
-                            .header("grpc-status", if (failGrpc) "14" else "0")
+                            .header("grpc-status", "0")
                             .body(BilibiliGrpcWire.wrapGrpcFrame(wireAll).toResponseBody())
+                            .build()
+                    }
+                    path.endsWith("/x/frontend/finger/spi") -> Response.Builder()
+                        .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body("""{"code":0,"data":{"b_3":"B3","b_4":"B4"}}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                    path.endsWith("/x/web-interface/nav") -> Response.Builder()
+                        .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body(
+                            javaClass.getResource("/fixtures/bilibili/nav-logged-in.json")!!
+                                .readText()
+                                .toResponseBody("application/json".toMediaType()),
+                        )
+                        .build()
+                    path.endsWith("/x/web-interface/wbi/search/type") -> {
+                        val sType = req.url.queryParameter("search_type")
+                        if (sType == "video") webVideoCalls++
+                        val body = if (failWeb) {
+                            """{"code":0,"data":{"v_voucher":"voucher_blocked"}}"""
+                        } else if (sType == "bili_user") {
+                            """{"code":0,"data":{"result":[]}}"""
+                        } else {
+                            """{"code":0,"data":{"page":1,"numPages":1,"result":[{"type":"video","bvid":"BV17x411w7KC","title":"Web命中","author":"UP","mid":1,"play":100,"duration":"01:00"}]}}"""
+                        }
+                        Response.Builder()
+                            .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body(body.toResponseBody("application/json".toMediaType()))
                             .build()
                     }
                     req.url.host == "app.bilibili.com" -> {
@@ -466,26 +494,30 @@ class BilibiliAppSearchTest {
             circuitCooldownMs = 60_000L,
         )
 
-        // 第 1 次 & 第 2 次不同词触发 gRPC 连续失败 2 次 -> 熔断开启
+        // 第 1 次 & 第 2 次不同词触发 Web WBI 连续失败 2 次 -> 熔断开启，自动降级 App REST（零 gRPC）
         assertEquals(SearchChannel.APP_REST, repo.searchAll("词A").channel)
         assertEquals(SearchChannel.APP_REST, repo.searchAll("词B").channel)
-        assertEquals(2, grpcCalls)
+        assertEquals(2, webVideoCalls)
         assertEquals(2, restCalls)
+        assertEquals(0, grpcCalls)
 
-        // 第 3 次新词直接跳过已熔断的 gRPC（grpcCalls 不增）
+        // 第 3 次新词直接跳过已熔断的 Web WBI（webVideoCalls 不增，直接命中 App REST）
         assertEquals(SearchChannel.APP_REST, repo.searchAll("词C").channel)
-        assertEquals(2, grpcCalls)
+        assertEquals(2, webVideoCalls)
         assertEquals(3, restCalls)
+        assertEquals(0, grpcCalls)
 
         // 重复查 词A 命中 LRU 缓存（零新增网络请求）
         assertEquals(SearchChannel.APP_REST, repo.searchAll("词A").channel)
-        assertEquals(2, grpcCalls)
+        assertEquals(2, webVideoCalls)
         assertEquals(3, restCalls)
+        assertEquals(0, grpcCalls)
 
-        // 冷却期结束后自动探活恢复 Tier 1 gRPC
-        failGrpc = false
+        // 冷却期结束后自动探活恢复 Tier 1 Web WBI
+        failWeb = false
         now += 61_000L
-        assertEquals(SearchChannel.APP_GRPC, repo.searchAll("词D").channel)
-        assertEquals(3, grpcCalls)
+        assertEquals(SearchChannel.WEB_WBI, repo.searchAll("词D").channel)
+        assertEquals(3, webVideoCalls)
+        assertEquals(0, grpcCalls)
     }
 }

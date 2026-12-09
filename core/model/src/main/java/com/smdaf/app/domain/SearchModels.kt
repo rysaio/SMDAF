@@ -71,7 +71,7 @@ data class SearchAllPage(
     val nextCursor: String = "",
     val nextPage: Int = 2,
     val hasMore: Boolean = false,
-    val channel: SearchChannel = SearchChannel.APP_GRPC,
+    val channel: SearchChannel = SearchChannel.WEB_WBI,
 )
 
 /**「用户」Tab 单页搜索结果。 */
@@ -81,5 +81,5 @@ data class SearchUsersPage(
     val nextCursor: String = "",
     val nextPage: Int = 2,
     val hasMore: Boolean = false,
-    val channel: SearchChannel = SearchChannel.APP_GRPC,
+    val channel: SearchChannel = SearchChannel.WEB_WBI,
 )

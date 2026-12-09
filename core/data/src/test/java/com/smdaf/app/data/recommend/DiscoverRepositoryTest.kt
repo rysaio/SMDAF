@@ -449,12 +449,11 @@ class DiscoverRepositoryTest {
             seenStore = seen,
             fetchAppFeed = { idx, _, _ ->
                 appFeedCalls++
-                if (failAppFeed) throw RuntimeException("app feed down")
                 com.smdaf.app.data.bilibili.AppFeedPage(
                     items = (1..12).map { i ->
                         RecommendationCandidate(
                             bvid = "BV1APP_${appFeedCalls}_$i",
-                            title = "B站App推荐视频 $i",
+                            title = "B站App兜底视频 $i",
                             creatorName = "UP_$i",
                             creatorId = 500L + i,
                             durationSeconds = 180L,
@@ -466,10 +465,11 @@ class DiscoverRepositoryTest {
             },
             fetchWebFeed = { freshIdx ->
                 webFeedCalls++
-                (1..10).map { i ->
+                if (failAppFeed) throw RuntimeException("web feed down")
+                (1..12).map { i ->
                     RecommendationCandidate(
                         bvid = "BV1WEB_${freshIdx}_$i",
-                        title = "B站Web兜底视频 $i",
+                        title = "B站Web推荐视频 $i",
                         creatorName = "WebUP_$i",
                         creatorId = 700L + i,
                         durationSeconds = 180L,
@@ -482,19 +482,20 @@ class DiscoverRepositoryTest {
             enableBackgroundPrefetch = false,
         )
 
-        // 1. 默认走 B 站 App 端推荐流（零自定义搜索调用）
-        val appBatch = repo.refresh(force = true)
-        assertEquals(12, appBatch.items.size)
-        assertTrue(appBatch.items.all { it.candidate.bvid.startsWith("BV1APP_") })
-        assertEquals(1, appFeedCalls)
-        assertEquals(0, customSearchCalls)
-
-        // 2. App 端推荐接口异常时自动兜底 Web 推荐流
-        failAppFeed = true
-        val webBatch = repo.loadMore()
-        assertEquals(10, webBatch.items.size)
+        // 1. 默认优先走 B 站 Web WBI 首页推荐流（零 App 推荐与自定义搜索调用）
+        val webBatch = repo.refresh(force = true)
+        assertEquals(12, webBatch.items.size)
         assertTrue(webBatch.items.all { it.candidate.bvid.startsWith("BV1WEB_") })
         assertEquals(1, webFeedCalls)
+        assertEquals(0, appFeedCalls)
+        assertEquals(0, customSearchCalls)
+
+        // 2. Web 端推荐接口异常时自动兜底 App REST 推荐流
+        failAppFeed = true
+        val appBatch = repo.loadMore()
+        assertEquals(10, appBatch.items.size)
+        assertTrue(appBatch.items.all { it.candidate.bvid.startsWith("BV1APP_") })
+        assertEquals(1, appFeedCalls)
 
         // 3. 设置内开启「应用推送」后无缝切回现有多路精选推送机制
         repo.setUseAppPush(true)

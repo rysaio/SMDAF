@@ -657,17 +657,25 @@ fun SmdafApp(container: AppContainer) {
                                 settingsViewModel.refreshAccount()
                                 navigator.back()
                             },
-                            requestAppAuth = {
-                                val qr = container.bilibiliAppAuth.requestQrAuth()
-                                AppAuthChallenge(authCode = qr.authCode, confirmUrl = qr.confirmUrl)
-                            },
-                            pollAppAuth = { authCode ->
-                                when (container.bilibiliAppAuth.pollQrAuth(authCode)) {
-                                    BilibiliAppAuthPollResult.Pending -> AppAuthPollStatus.PENDING
-                                    BilibiliAppAuthPollResult.Expired -> AppAuthPollStatus.EXPIRED
-                                    is BilibiliAppAuthPollResult.Success -> AppAuthPollStatus.SUCCESS
-                                    is BilibiliAppAuthPollResult.Failed -> AppAuthPollStatus.FAILED
+                            requestAppAuth = if (ENABLE_APP_OAUTH_LOGIN) {
+                                {
+                                    val qr = container.bilibiliAppAuth.requestQrAuth()
+                                    AppAuthChallenge(authCode = qr.authCode, confirmUrl = qr.confirmUrl)
                                 }
+                            } else {
+                                null
+                            },
+                            pollAppAuth = if (ENABLE_APP_OAUTH_LOGIN) {
+                                { authCode ->
+                                    when (container.bilibiliAppAuth.pollQrAuth(authCode)) {
+                                        BilibiliAppAuthPollResult.Pending -> AppAuthPollStatus.PENDING
+                                        BilibiliAppAuthPollResult.Expired -> AppAuthPollStatus.EXPIRED
+                                        is BilibiliAppAuthPollResult.Success -> AppAuthPollStatus.SUCCESS
+                                        is BilibiliAppAuthPollResult.Failed -> AppAuthPollStatus.FAILED
+                                    }
+                                }
+                            } else {
+                                null
                             },
                         )
                     }
@@ -829,6 +837,8 @@ fun SmdafApp(container: AppContainer) {
         }
     }
 }
+
+private const val ENABLE_APP_OAUTH_LOGIN = false
 
 private class AppSessionTracker(
     var previousRoute: AppRoute,

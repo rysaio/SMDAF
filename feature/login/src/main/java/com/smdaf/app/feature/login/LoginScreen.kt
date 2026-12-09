@@ -63,9 +63,7 @@ fun LoginScreen(
     val context = LocalContext.current
     val webView = remember { mutableStateOf<WebView?>(null) }
     var finished by remember { mutableStateOf(false) }
-    var mode by remember {
-        mutableStateOf(if (supportsAppAuth) LoginMode.APP_OAUTH else LoginMode.WEB_LOGIN)
-    }
+    var mode by remember { mutableStateOf(LoginMode.WEB_LOGIN) }
     var authNonce by remember { mutableIntStateOf(0) }
     var challenge by remember { mutableStateOf<AppAuthChallenge?>(null) }
     var loadingChallenge by remember { mutableStateOf(false) }
@@ -180,14 +178,14 @@ fun LoginScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     FilterChip(
-                        selected = mode == LoginMode.APP_OAUTH,
-                        onClick = { mode = LoginMode.APP_OAUTH },
-                        label = { Text("App 端授权（推荐）") },
-                    )
-                    FilterChip(
                         selected = mode == LoginMode.WEB_LOGIN,
                         onClick = { mode = LoginMode.WEB_LOGIN },
-                        label = { Text("网页登录") },
+                        label = { Text("网页登录（推荐）") },
+                    )
+                    FilterChip(
+                        selected = mode == LoginMode.APP_OAUTH,
+                        onClick = { mode = LoginMode.APP_OAUTH },
+                        label = { Text("App 端授权") },
                     )
                 }
                 if (mode == LoginMode.APP_OAUTH) {

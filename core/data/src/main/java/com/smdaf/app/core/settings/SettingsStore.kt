@@ -24,7 +24,9 @@ class SettingsStore(private val context: Context) {
         SmdafSettings(
             aiEndpoint = values[AI_ENDPOINT].orEmpty(),
             aiModel = values[AI_MODEL].orEmpty(),
-            fontScale = values[FONT_SCALE]?.toFloatOrNull()?.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE) ?: 1f,
+            fontScale = values[FONT_SCALE]?.toFloatOrNull()
+                ?.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)
+                ?: DEFAULT_FONT_SCALE,
             appBrightness = values[APP_BRIGHTNESS]?.toFloatOrNull()
                 ?.coerceIn(MIN_APP_BRIGHTNESS, MAX_APP_BRIGHTNESS)
                 ?: DEFAULT_APP_BRIGHTNESS,
@@ -200,6 +202,7 @@ class SettingsStore(private val context: Context) {
     companion object {
         const val MIN_FONT_SCALE = 0.85f
         const val MAX_FONT_SCALE = 1.30f
+        const val DEFAULT_FONT_SCALE = 0.95f
         const val MIN_APP_BRIGHTNESS = 0.30f
         const val MAX_APP_BRIGHTNESS = 1.00f
         const val DEFAULT_APP_BRIGHTNESS = 1.00f

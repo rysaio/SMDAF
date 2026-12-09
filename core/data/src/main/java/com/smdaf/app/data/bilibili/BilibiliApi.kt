@@ -590,7 +590,7 @@ class BilibiliApi(
         query: Map<String, String> = emptyMap(),
         referer: String = DEFAULT_REFERER,
     ): JsonObject = withContext(Dispatchers.IO) {
-        ensureBuvid3()
+        ensureWbiSessionReady()
         val firstKeys = wbiSigner.currentKeysOrNull() ?: fetchWbiKeysQuietly()
         val firstParams = if (firstKeys != null) wbiSigner.sign(query, firstKeys) else query
         try {

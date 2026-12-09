@@ -319,7 +319,7 @@ fun BiliSearchCreatorCard(
                 )
             }
         }
-        // 与视频详情页关注胶囊一致：未关注为中性实心浅灰胶囊，已关注为描边弱化胶囊。
+        // 与视频详情页关注胶囊一致：未关注为高对比中性实心胶囊（浅色近黑、深色浅白），已关注为描边弱化胶囊。
         val followContainer = when {
             isFollowing -> colors.surfaceVariant.copy(alpha = 0.55f)
             isDark -> FollowPillContainerDark

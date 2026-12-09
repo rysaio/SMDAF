@@ -192,7 +192,7 @@ data class DeviceCodecReport(
 data class SmdafSettings(
     val aiEndpoint: String = "",
     val aiModel: String = "",
-    val fontScale: Float = 1f,
+    val fontScale: Float = 0.95f,
     val appBrightness: Float = 1.00f,
     val autoCollapseBars: Boolean = false,
     val notificationsEnabled: Boolean = true,

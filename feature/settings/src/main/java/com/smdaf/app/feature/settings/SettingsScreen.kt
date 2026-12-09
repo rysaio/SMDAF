@@ -88,10 +88,10 @@ import kotlin.math.roundToInt
 private data class FontPreset(val label: String, val scale: Float)
 
 private val FONT_PRESETS = listOf(
-    FontPreset("小", 0.88f),
-    FontPreset("标准", 1.00f),
-    FontPreset("偏大", 1.12f),
-    FontPreset("大", 1.24f),
+    FontPreset("小", 0.85f),
+    FontPreset("标准", SettingsStore.DEFAULT_FONT_SCALE),
+    FontPreset("偏大", 1.08f),
+    FontPreset("大", 1.20f),
 )
 
 private data class BrightnessPreset(val label: String, val brightness: Float)
@@ -390,55 +390,6 @@ private fun AccountSettingsSection(
                     colors = smdafNeutralButtonColors(),
                 ) {
                     Text("登录 B 站")
-                }
-            }
-        }
-        SettingsSectionDivider()
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            val isDark = colors.background.luminance() < 0.5f
-            Column(
-                modifier = Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp),
-            ) {
-                Text(
-                    text = "App 端登录授权",
-                    fontSize = 16.sp,
-                    color = colors.onSurface,
-                    fontWeight = FontWeight.Medium,
-                )
-                Text(
-                    text = if (state.hasAppSession) {
-                        "已授权，用于移动端搜索与登录态同步"
-                    } else {
-                        "授权后可增强搜索稳定性并同步登录状态"
-                    },
-                    fontSize = 13.sp,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-            }
-            if (state.hasAppSession) {
-                OutlinedButton(
-                    onClick = onLogin,
-                    shape = CircleShape,
-                    colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.onSurface),
-                    border = BorderStroke(1.dp, if (isDark) Color.White.copy(alpha = 0.24f) else colors.outline),
-                ) {
-                    Text("重新授权")
-                }
-            } else {
-                Button(
-                    onClick = onLogin,
-                    shape = CircleShape,
-                    colors = smdafNeutralButtonColors(),
-                ) {
-                    Text("立即授权")
                 }
             }
         }
@@ -1251,8 +1202,8 @@ private fun SettingsNoticeBanner(
 }
 
 private fun fontScaleLabel(scale: Float): String = when {
-    scale < 0.94f -> "小"
-    scale < 1.06f -> "标准"
-    scale < 1.18f -> "偏大"
+    scale < 0.90f -> "小"
+    scale < 1.02f -> "标准"
+    scale < 1.14f -> "偏大"
     else -> "大"
 }

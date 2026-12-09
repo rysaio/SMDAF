@@ -196,11 +196,7 @@ class BilibiliAppSearchClient(
             "dm", "danmaku" -> SearchVideoSort.DANMAKU
             else -> SearchVideoSort.DEFAULT
         }
-        val videos = if (page <= 1) {
-            runCatching { searchAllGrpc(query, sort).videos }.getOrElse { searchAllRest(query, 1, sort).videos }
-        } else {
-            searchAllRest(query, page, sort).videos
-        }
+        val videos = searchAllRest(query, page.coerceAtLeast(1), sort).videos
         return videos.map { v ->
             RecommendationCandidate(
                 bvid = v.bvid,

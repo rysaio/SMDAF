@@ -61,6 +61,8 @@ import com.smdaf.app.ui.components.SmdafBottomSheet
 import com.smdaf.app.ui.components.VideoDurationBadge
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
+import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
 
 private val QueueDarkText = Color(0xFFF1F1F1)
 private val QueueDarkMuted = Color(0xFFAAAAAA)
@@ -96,10 +98,12 @@ internal fun VideoPlaylistCard(
     val colors = MaterialTheme.colorScheme
     val motion = LocalSmdafDesignTokens.current.motion
     val isDark = colors.background.luminance() < 0.5f
-    val headerBg = if (isDark) colors.surfaceVariant else colors.surface
-    val listBg = colors.background
+    val headerBg = videoDetailChipColor()
+    val listBg = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
+    val primaryText = videoDetailPrimaryContentColor()
+    val secondaryText = videoDetailSecondaryContentColor()
     val borderColor = colors.outline.copy(alpha = if (isDark) 0.95f else 0.85f)
-    val panelShape = RoundedCornerShape(6.dp)
+    val panelShape = RoundedCornerShape(12.dp)
     val creatorLabel = playlist.subtitle.ifBlank {
         ordered.getOrNull(activeIndex)?.creatorName.orEmpty()
     }
@@ -112,7 +116,7 @@ internal fun VideoPlaylistCard(
     Surface(
         color = if (expanded) listBg else headerBg,
         shape = panelShape,
-        border = BorderStroke(0.75.dp, borderColor),
+        border = if (!expanded) null else BorderStroke(0.75.dp, borderColor),
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 6.dp)
@@ -132,7 +136,7 @@ internal fun VideoPlaylistCard(
                     fontSize = 14.sp,
                     lineHeight = 19.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = colors.onSurface,
+                    color = primaryText,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -158,7 +162,7 @@ internal fun VideoPlaylistCard(
                         fontSize = 16.sp,
                         lineHeight = 21.sp,
                         fontWeight = FontWeight.Bold,
-                        color = colors.onSurface,
+                        color = primaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
@@ -166,7 +170,7 @@ internal fun VideoPlaylistCard(
                         text = progressMeta,
                         fontSize = 12.sp,
                         lineHeight = 16.sp,
-                        color = colors.onSurfaceVariant,
+                        color = secondaryText,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.padding(top = 3.dp),

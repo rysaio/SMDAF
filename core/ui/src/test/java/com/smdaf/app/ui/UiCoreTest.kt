@@ -37,12 +37,21 @@ import com.smdaf.app.ui.components.videoCoverTransitionKey
 import com.smdaf.app.ui.designsystem.SmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.theme.FollowPillContainerDark
+import com.smdaf.app.ui.theme.FollowPillContainerLight
 import com.smdaf.app.ui.theme.FollowPillContentDark
+import com.smdaf.app.ui.theme.FollowPillContentLight
 import com.smdaf.app.ui.theme.Ink
 import com.smdaf.app.ui.theme.LibraryBackgroundDark
 import com.smdaf.app.ui.theme.LibraryBackgroundLight
 import com.smdaf.app.ui.theme.Night
 import com.smdaf.app.ui.theme.NightMuted
+import com.smdaf.app.ui.theme.NightLow
+import com.smdaf.app.ui.theme.VideoDetailChipDark
+import com.smdaf.app.ui.theme.VideoDetailChipLight
+import com.smdaf.app.ui.theme.VideoDetailTextPrimaryDark
+import com.smdaf.app.ui.theme.VideoDetailTextPrimaryLight
+import com.smdaf.app.ui.theme.VideoDetailTextSecondaryDark
+import com.smdaf.app.ui.theme.VideoDetailTextSecondaryLight
 import com.smdaf.app.ui.theme.NightRaised
 import com.smdaf.app.ui.theme.NightSurfaceContainerLow
 import com.smdaf.app.ui.theme.NightText
@@ -328,14 +337,22 @@ class UiCoreTest {
             "Dark secondary text should stay balanced and readable on near-black background",
             NightMuted.luminance() in 0.32f..0.40f,
         )
-        // 视频详情页与下方平铺相关推荐共用更纯净的统一底色：浅色更接近纯白，深色紧贴近纯黑背景
+        // 视频详情页底色：深色 #121212 微提亮非纯黑、浅色 #FEFEFE 近白非纯白；凸起胶囊与高亮字色参考 YouTube 拉开层次
         assertTrue(VideoDetailBackgroundLight.luminance() > VideoCardTitleBarLight.luminance())
         assertTrue(VideoDetailBackgroundLight.luminance() > Paper.luminance())
-        assertTrue(VideoDetailBackgroundDark.luminance() <= Night.luminance())
-        assertTrue(VideoDetailBackgroundDark.luminance() < VideoCardTitleBarDark.luminance())
+        assertTrue(VideoDetailBackgroundDark.luminance() > Night.luminance())
+        assertTrue(VideoDetailBackgroundLight.luminance() < 1f)
+        assertTrue(VideoDetailBackgroundDark.luminance() >= VideoCardTitleBarDark.luminance())
         assertTrue(VideoDetailBackgroundDark.luminance() < NightRaised.luminance())
+        assertTrue(VideoDetailChipDark.luminance() > NightLow.luminance())
+        assertTrue(VideoDetailChipLight.luminance() < VideoDetailBackgroundLight.luminance())
+        assertTrue(VideoDetailTextPrimaryDark.luminance() > NightText.luminance())
+        assertTrue(VideoDetailTextSecondaryDark.luminance() > NightMuted.luminance())
+        assertTrue(VideoDetailTextPrimaryLight.luminance() < VideoDetailTextSecondaryLight.luminance())
         assertTrue(FollowPillContainerDark.luminance() > 0.65f)
         assertTrue(FollowPillContentDark.luminance() < 0.05f)
+        assertTrue(FollowPillContainerLight.luminance() < 0.05f)
+        assertTrue(FollowPillContentLight.luminance() > 0.85f)
         // 设置页采用更纯净的浅白/深黑底色（较此前 #262626 显著更深更纯）；「我的」页采用柔和非纯黑/非纯白底色（深色较 #080808 更有亮度）
         assertTrue(SettingsBackgroundLight.luminance() > Paper.luminance())
         assertTrue(SettingsBackgroundDark.luminance() < NightSurfaceContainerLow.luminance())

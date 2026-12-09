@@ -153,6 +153,7 @@ class SettingsViewModelTest {
         advanceUntilIdle()
 
         val saved = viewModel.state.value.settings
+        assertEquals(0.95f, saved.fontScale, 0.001f)
         assertEquals(1.00f, saved.appBrightness, 0.001f)
         assertEquals(1.00f, saved.playerPlaybackSpeed, 0.001f)
         assertFalse(saved.autoCollapseBars)

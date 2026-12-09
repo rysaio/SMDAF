@@ -17,13 +17,13 @@ import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicLong
 
 /**
- * B 站三级搜索容灾路由器（带通道熔断、短期 LRU 结果缓存与并发请求合并）：
- * 1. Tier 1 — 原生 App gRPC 聚合搜索；
- * 2. Tier 2 — 原生 App 签名 REST v2；
- * 3. Tier 3 — 加固版 Web WBI 兜底。
+ * B 站多通道搜索容灾路由器（带通道熔断、短期 LRU 结果缓存与并发请求合并）：
+ * 1. Tier 1 — Web WBI 签名搜索（主流主渠道）；
+ * 2. Tier 2 — 原生 App 签名 REST v2（自动兜底，不强依赖 App 授权）；
+ * 3. Tier 3 — 原生 App gRPC（默认关闭，仅当显式开启 `enableGrpcFallback` 时参与兜底）。
  *
  * 优化：
- * - 连续失败触发短期熔断，避免每次搜索重复等待已阻塞通道超时；
+ * - 连续失败触发短期熔断，避免每次搜索重复等待风控或阻塞通道；
  * - 相同查询/排序/分页命中 45s 内存 LRU 缓存或合并在途请求，实现 0ms 二次响应与零重复网络消耗。
  */
 class BilibiliSearchRepository(
@@ -34,19 +34,22 @@ class BilibiliSearchRepository(
     private val cacheTtlMs: Long = DEFAULT_CACHE_TTL_MS,
     private val circuitFailureThreshold: Int = DEFAULT_FAILURE_THRESHOLD,
     private val circuitCooldownMs: Long = DEFAULT_COOLDOWN_MS,
+    private val enableGrpcFallback: Boolean = false,
 ) {
     private val allCache = TtlLruCache<String, SearchAllPage>(CACHE_MAX_ENTRIES, nowMs)
     private val usersCache = TtlLruCache<String, SearchUsersPage>(CACHE_MAX_ENTRIES, nowMs)
     private val inFlightAll = ConcurrentHashMap<String, CompletableDeferred<SearchAllPage>>()
     private val inFlightUsers = ConcurrentHashMap<String, CompletableDeferred<SearchUsersPage>>()
-    private val grpcHealth = TierCircuit(circuitFailureThreshold, circuitCooldownMs, nowMs)
+    private val webHealth = TierCircuit(circuitFailureThreshold, circuitCooldownMs, nowMs)
     private val restHealth = TierCircuit(circuitFailureThreshold, circuitCooldownMs, nowMs)
+    private val grpcHealth = TierCircuit(circuitFailureThreshold, circuitCooldownMs, nowMs)
 
     fun clearCache() {
         allCache.clear()
         usersCache.clear()
-        grpcHealth.reset()
+        webHealth.reset()
         restHealth.reset()
+        grpcHealth.reset()
     }
 
     suspend fun searchAll(
@@ -91,16 +94,39 @@ class BilibiliSearchRepository(
         page: Int = 1,
         recallSource: RecallSource = RecallSource.TAG_SEARCH,
     ): List<RecommendationCandidate> {
-        if (grpcHealth.isAvailable() || restHealth.isAvailable()) {
+        var triedWeb = false
+        var lastError: Throwable? = null
+        if (webHealth.isAvailable()) {
+            triedWeb = true
             try {
-                return appSearch.searchRecommendationCandidates(query, order, page, recallSource)
+                return webApi.searchRecommendationCandidates(query, order, page, recallSource).also {
+                    webHealth.onSuccess()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Throwable) {
-                // 回退至 Web WBI
+            } catch (error: Throwable) {
+                webHealth.onFailure()
+                lastError = error
             }
         }
-        return webApi.searchRecommendationCandidates(query, order, page, recallSource)
+        if (restHealth.isAvailable()) {
+            try {
+                return appSearch.searchRecommendationCandidates(query, order, page, recallSource).also {
+                    restHealth.onSuccess()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                restHealth.onFailure()
+                lastError = error
+            }
+        }
+        if (!triedWeb) {
+            return webApi.searchRecommendationCandidates(query, order, page, recallSource).also {
+                webHealth.onSuccess()
+            }
+        }
+        throw checkNotNull(lastError)
     }
 
     private suspend fun fetchSearchAll(
@@ -109,16 +135,20 @@ class BilibiliSearchRepository(
         cursor: String,
         sort: SearchVideoSort,
     ): SearchAllPage {
-        if ((safePage == 1 || cursor.isNotBlank()) && grpcHealth.isAvailable()) {
+        var triedWeb = false
+        var lastError: Throwable? = null
+        if (webHealth.isAvailable()) {
+            triedWeb = true
             try {
-                return appSearch.searchAllGrpc(keyword, sort, cursor).copy(nextPage = safePage + 1).also {
-                    grpcHealth.onSuccess()
+                return searchAllViaWeb(keyword, safePage, sort).also {
+                    webHealth.onSuccess()
                     publishFollowHints(it.inlineCreators.filter { c -> c.isFollowed }.map { c -> c.mid })
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Throwable) {
-                grpcHealth.onFailure()
+            } catch (error: Throwable) {
+                webHealth.onFailure()
+                lastError = error
             }
         }
         if (restHealth.isAvailable()) {
@@ -129,11 +159,31 @@ class BilibiliSearchRepository(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
                 restHealth.onFailure()
+                lastError = error
             }
         }
-        return searchAllViaWeb(keyword, safePage, sort)
+        if (enableGrpcFallback && (safePage == 1 || cursor.isNotBlank()) && grpcHealth.isAvailable()) {
+            try {
+                return appSearch.searchAllGrpc(keyword, sort, cursor).copy(nextPage = safePage + 1).also {
+                    grpcHealth.onSuccess()
+                    publishFollowHints(it.inlineCreators.filter { c -> c.isFollowed }.map { c -> c.mid })
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                grpcHealth.onFailure()
+                lastError = error
+            }
+        }
+        if (!triedWeb) {
+            return searchAllViaWeb(keyword, safePage, sort).also {
+                webHealth.onSuccess()
+                publishFollowHints(it.inlineCreators.filter { c -> c.isFollowed }.map { c -> c.mid })
+            }
+        }
+        throw checkNotNull(lastError)
     }
 
     private suspend fun fetchSearchUsers(
@@ -142,16 +192,20 @@ class BilibiliSearchRepository(
         cursor: String,
         sort: SearchUserSort,
     ): SearchUsersPage {
-        if ((safePage == 1 || cursor.isNotBlank()) && grpcHealth.isAvailable()) {
+        var triedWeb = false
+        var lastError: Throwable? = null
+        if (webHealth.isAvailable()) {
+            triedWeb = true
             try {
-                return appSearch.searchUsersGrpc(keyword, sort, cursor).copy(nextPage = safePage + 1).also {
-                    grpcHealth.onSuccess()
+                return searchUsersViaWeb(keyword, safePage, sort).also {
+                    webHealth.onSuccess()
                     publishFollowHints(it.creators.filter { c -> c.isFollowed }.map { c -> c.mid })
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Throwable) {
-                grpcHealth.onFailure()
+            } catch (error: Throwable) {
+                webHealth.onFailure()
+                lastError = error
             }
         }
         if (restHealth.isAvailable()) {
@@ -162,10 +216,38 @@ class BilibiliSearchRepository(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Throwable) {
+            } catch (error: Throwable) {
                 restHealth.onFailure()
+                lastError = error
             }
         }
+        if (enableGrpcFallback && (safePage == 1 || cursor.isNotBlank()) && grpcHealth.isAvailable()) {
+            try {
+                return appSearch.searchUsersGrpc(keyword, sort, cursor).copy(nextPage = safePage + 1).also {
+                    grpcHealth.onSuccess()
+                    publishFollowHints(it.creators.filter { c -> c.isFollowed }.map { c -> c.mid })
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Throwable) {
+                grpcHealth.onFailure()
+                lastError = error
+            }
+        }
+        if (!triedWeb) {
+            return searchUsersViaWeb(keyword, safePage, sort).also {
+                webHealth.onSuccess()
+                publishFollowHints(it.creators.filter { c -> c.isFollowed }.map { c -> c.mid })
+            }
+        }
+        throw checkNotNull(lastError)
+    }
+
+    private suspend fun searchUsersViaWeb(
+        keyword: String,
+        safePage: Int,
+        sort: SearchUserSort,
+    ): SearchUsersPage {
         val creators = webApi.searchCreators(keyword, safePage, sort.webOrder, sort.webOrderSort)
         return SearchUsersPage(
             creators = creators,
