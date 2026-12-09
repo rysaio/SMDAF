@@ -49,7 +49,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.smdaf.app.ui.designsystem.SmdafIcons
-import java.util.Locale
 
 /** 长按 2.0x 倍速的触发阈值（短于系统默认 400~500ms 长按延迟，按住即刻响应）。 */
 internal const val LONG_PRESS_SPEED_TIMEOUT_MS = 200L
@@ -332,24 +331,6 @@ internal fun PlayerGestures(
                         contentDescription = "2.0 倍速播放中",
                         tint = Color.White,
                         modifier = Modifier.size(14.dp),
-                    )
-                }
-            }
-            AnimatedVisibility(zooming, enter = fadeIn(tween(65)), exit = fadeOut(tween(110))) {
-                val scaleLabel = String.format(Locale.ROOT, "%.1f×", zoomState.scale)
-                Row(
-                    modifier = Modifier
-                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                ) {
-                    Text(
-                        text = scaleLabel,
-                        color = Color.White,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.sp,
-                        maxLines = 1,
                     )
                 }
             }

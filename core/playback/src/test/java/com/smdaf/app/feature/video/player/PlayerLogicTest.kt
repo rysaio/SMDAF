@@ -8,6 +8,7 @@ import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.AudioProcessor.StreamMetadata
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
+import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.feature.video.player.engine.media3.MediaHttpOpenResult
@@ -18,6 +19,8 @@ import com.smdaf.app.feature.video.player.engine.media3.canonicalMediaCacheKey
 import com.smdaf.app.feature.video.player.engine.media3.isSameMediaItemSeek
 import com.smdaf.app.feature.video.player.engine.media3.planQueuePlaylistSync
 import com.smdaf.app.feature.video.player.engine.media3.resolvePlayerRepeatMode
+import com.smdaf.app.feature.video.player.engine.VideoAspectSessionState
+import com.smdaf.app.feature.video.player.engine.computeVideoSurfaceSize
 import com.smdaf.app.feature.video.player.engine.resolveLongPressPlaybackSpeed
 import com.smdaf.app.feature.video.player.engine.shouldSelfHealRenderedFirstFrame
 import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
@@ -1163,6 +1166,81 @@ class PlayerLogicTest {
         assertFalse(shouldShowResetZoomButton(isZoomed = true, controlsVisible = true, failed = true, hideForSidebar = false, zooming = false))
         assertFalse(shouldShowResetZoomButton(isZoomed = true, controlsVisible = true, failed = false, hideForSidebar = true, zooming = false))
         assertFalse(shouldShowResetZoomButton(isZoomed = true, controlsVisible = true, failed = false, hideForSidebar = false, zooming = true))
+    }
+
+    @Test
+    fun `computeVideoSurfaceSize derives exact surface bounds for all five aspect modes and orientations`() {
+        // 1. 20:9 横屏全屏 (2400x1080) 播放 16:9 视频
+        val fit16x9 = computeVideoSurfaceSize(2400f, 1080f, 16f / 9f, PlayerAspectMode.FIT)
+        assertEquals(1920f, fit16x9.widthPx, 0.5f)
+        assertEquals(1080f, fit16x9.heightPx, 0.5f)
+
+        val fill16x9 = computeVideoSurfaceSize(2400f, 1080f, 16f / 9f, PlayerAspectMode.FILL)
+        assertEquals(2400f, fill16x9.widthPx, 0.5f)
+        assertEquals(1350f, fill16x9.heightPx, 0.5f)
+
+        val ratio4x3 = computeVideoSurfaceSize(2400f, 1080f, 16f / 9f, PlayerAspectMode.RATIO_4_3)
+        assertEquals(1440f, ratio4x3.widthPx, 0.5f)
+        assertEquals(1080f, ratio4x3.heightPx, 0.5f)
+
+        val ratio16x9 = computeVideoSurfaceSize(2400f, 1080f, 4f / 3f, PlayerAspectMode.RATIO_16_9)
+        assertEquals(1920f, ratio16x9.widthPx, 0.5f)
+        assertEquals(1080f, ratio16x9.heightPx, 0.5f)
+
+        val stretch = computeVideoSurfaceSize(2400f, 1080f, 4f / 3f, PlayerAspectMode.STRETCH)
+        assertEquals(2400f, stretch.widthPx, 0.5f)
+        assertEquals(1080f, stretch.heightPx, 0.5f)
+
+        // 2. 20:9 横屏全屏播放 21:9 超宽电影：FIT 按宽适配上下黑边，FILL 按高铺满左右裁切
+        val fit21x9 = computeVideoSurfaceSize(2400f, 1080f, 21f / 9f, PlayerAspectMode.FIT)
+        assertEquals(2400f, fit21x9.widthPx, 0.5f)
+        assertEquals(2400f * 9f / 21f, fit21x9.heightPx, 0.5f)
+
+        val fill21x9 = computeVideoSurfaceSize(2400f, 1080f, 21f / 9f, PlayerAspectMode.FILL)
+        assertEquals(1080f * 21f / 9f, fill21x9.widthPx, 0.5f)
+        assertEquals(1080f, fill21x9.heightPx, 0.5f)
+
+        // 3. 竖屏全屏 (1080x2400) 播放 9:16 竖屏视频
+        val portraitFit = computeVideoSurfaceSize(1080f, 2400f, 9f / 16f, PlayerAspectMode.FIT)
+        assertEquals(1080f, portraitFit.widthPx, 0.5f)
+        assertEquals(1920f, portraitFit.heightPx, 0.5f)
+
+        val portraitFill = computeVideoSurfaceSize(1080f, 2400f, 9f / 16f, PlayerAspectMode.FILL)
+        assertEquals(1350f, portraitFill.widthPx, 0.5f)
+        assertEquals(2400f, portraitFill.heightPx, 0.5f)
+
+        // 4. 视频分辨率尚未解码 (videoAspectRatio == 0f)：FIT/FILL/STRETCH 安全回退容器尺寸，固定比例依然准确
+        val unknownFit = computeVideoSurfaceSize(2400f, 1080f, 0f, PlayerAspectMode.FIT)
+        assertEquals(2400f, unknownFit.widthPx, 0.5f)
+        assertEquals(1080f, unknownFit.heightPx, 0.5f)
+        val unknown4x3 = computeVideoSurfaceSize(2400f, 1080f, 0f, PlayerAspectMode.RATIO_4_3)
+        assertEquals(1440f, unknown4x3.widthPx, 0.5f)
+        assertEquals(1080f, unknown4x3.heightPx, 0.5f)
+    }
+
+    @Test
+    fun `video aspect session keeps per-video override across fullscreen reentry and resets on video or global default change`() {
+        var session = VideoAspectSessionState(defaultMode = PlayerAspectMode.FILL)
+        assertEquals(PlayerAspectMode.FILL, session.resolve("BV1A"))
+
+        // 单视频全屏调整为 4:3：同视频保留（含退出全屏再进入），切其他视频立即使用全局默认 FILL
+        session = session.withOverride("BV1A", PlayerAspectMode.RATIO_4_3)
+        assertEquals(PlayerAspectMode.RATIO_4_3, session.resolve("BV1A"))
+        assertEquals(PlayerAspectMode.FILL, session.resolve("BV1B"))
+
+        // 相同默认比例再次下发（如其他设置项变动触发 settings collect）不冲掉当前视频覆盖
+        session = session.withDefault(PlayerAspectMode.FILL)
+        assertEquals(PlayerAspectMode.RATIO_4_3, session.resolve("BV1A"))
+
+        // 切集到 BV1B 后清除旧覆盖，此后即使再回到 BV1A 也重新按全局默认生效
+        session = session.clearIfNotMatching("BV1B")
+        assertEquals(PlayerAspectMode.FILL, session.resolve("BV1B"))
+        assertEquals(PlayerAspectMode.FILL, session.resolve("BV1A"))
+
+        // 全局默认变更时立即生效并清除单视频覆盖
+        session = session.withOverride("BV1B", PlayerAspectMode.RATIO_16_9)
+        session = session.withDefault(PlayerAspectMode.STRETCH)
+        assertEquals(PlayerAspectMode.STRETCH, session.resolve("BV1B"))
     }
 
     private fun track(

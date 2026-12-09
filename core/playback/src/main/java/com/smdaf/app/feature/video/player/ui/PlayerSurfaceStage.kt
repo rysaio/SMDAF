@@ -309,7 +309,7 @@ fun SharedPlayerSurfaceHost(
     }
 
     val isFullscreen = detail?.isFullscreen == true
-    val aspectMode = detail?.aspectMode ?: PlayerAspectMode.FIT
+    val aspectMode = if (isFullscreen) detail.aspectMode else PlayerAspectMode.FIT
     val dimAlpha = detail?.dimOverlayAlpha ?: mini?.dimOverlayAlpha ?: 0f
     // 详情态由顶层 DetailStageOverlayLayer 统一承担单层亮度遮罩，避免 Layer 1 + Layer 2 双重压暗视频画面；小窗态无 Layer 2，由 Layer 1 承担
     val surfaceDimAlpha = if (detail != null) 0f else dimAlpha
@@ -451,25 +451,10 @@ fun SharedPlayerSurfaceHost(
                     .brightnessDimOverlay(surfaceDimAlpha)
             }
 
-            BoxWithConstraints(
+            Box(
                 modifier = surfaceContainerModifier,
                 contentAlignment = Alignment.Center,
             ) {
-                val fixedRatio = when (aspectMode) {
-                    PlayerAspectMode.RATIO_16_9 -> 16f / 9f
-                    PlayerAspectMode.RATIO_4_3 -> 4f / 3f
-                    else -> null
-                }
-                val playerFrameModifier = if (fixedRatio != null && maxWidth > 0.dp && maxHeight > 0.dp) {
-                    val containerRatio = maxWidth.value / maxHeight.value
-                    if (containerRatio > fixedRatio) {
-                        Modifier.size(width = maxHeight * fixedRatio, height = maxHeight)
-                    } else {
-                        Modifier.size(width = maxWidth, height = maxWidth / fixedRatio)
-                    }
-                } else {
-                    Modifier.fillMaxSize()
-                }
                 val zoomLayerModifier = if (zoomState.isZoomed) {
                     Modifier.graphicsLayer {
                         scaleX = zoomState.scale
@@ -487,23 +472,21 @@ fun SharedPlayerSurfaceHost(
                     contentAlignment = Alignment.Center,
                 ) {
                     activePlayback.RenderPlayerSurface(
-                        modifier = playerFrameModifier,
+                        modifier = Modifier.fillMaxSize(),
                         aspectMode = aspectMode,
                         useTextureView = resolvedUseTextureView,
                     )
                     bridgeFrame?.let { frame ->
-                        val bridgeScale = when (aspectMode) {
-                            PlayerAspectMode.FILL -> ContentScale.Crop
-                            PlayerAspectMode.RATIO_16_9,
-                            PlayerAspectMode.RATIO_4_3,
-                            PlayerAspectMode.STRETCH -> ContentScale.FillBounds
-                            PlayerAspectMode.FIT -> ContentScale.Fit
+                        val bridgeScale = if (aspectMode == PlayerAspectMode.FILL) {
+                            ContentScale.Crop
+                        } else {
+                            ContentScale.Fit
                         }
                         Image(
                             bitmap = frame,
                             contentDescription = null,
                             contentScale = bridgeScale,
-                            modifier = playerFrameModifier,
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }

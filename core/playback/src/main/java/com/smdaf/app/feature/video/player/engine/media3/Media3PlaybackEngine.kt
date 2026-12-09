@@ -2,16 +2,22 @@ package com.smdaf.app.feature.video.player.engine.media3
 
 import android.content.Context
 import android.os.Handler
-import android.view.LayoutInflater
 import android.view.SurfaceView
 import android.view.TextureView
-import android.view.View
 import android.view.ViewGroup
 import androidx.annotation.OptIn
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.movableContentOf
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -22,6 +28,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
@@ -32,8 +39,6 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
-import androidx.media3.ui.PlayerView
-import com.smdaf.app.core.playback.R
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlayerAspectMode
@@ -47,6 +52,7 @@ import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.feature.video.player.engine.EngineTransitionReason
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
+import com.smdaf.app.feature.video.player.engine.computeVideoSurfaceSize
 import com.smdaf.app.feature.video.player.engine.resolveLongPressPlaybackSpeed
 import com.smdaf.app.feature.video.player.engine.shouldSelfHealRenderedFirstFrame
 import com.smdaf.app.feature.video.player.host.SurfaceFrameCapture
@@ -59,6 +65,7 @@ import com.smdaf.app.feature.video.player.stream.rankVideoCandidates
 import com.smdaf.app.feature.video.player.stream.selectAutoVideoCandidate
 import com.smdaf.app.feature.video.player.stream.shortVideoCodecLabel
 import com.smdaf.app.feature.video.player.stream.videoMimeType
+import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -188,56 +195,43 @@ internal class Media3PlaybackEngine(
     private var isTransitioningMediaItem: Boolean = false
     private var hasStartedPlayback: Boolean = false
 
-    private var activePlayerView: PlayerView? = null
     private var attachedSurfaceView: SurfaceView? = null
     private var attachedTexture: TextureView? = null
-    private var lastAppliedAspectView: PlayerView? = null
-    private var lastAppliedAspectMode: PlayerAspectMode? = null
+    private var videoAspectRatio by mutableFloatStateOf(0f)
 
-    private val movableSurfacePlayer: @Composable (Modifier, PlayerAspectMode) -> Unit =
-        movableContentOf { modifier, aspectMode ->
-            val resizeMode = aspectMode.toMedia3ResizeMode()
+    private val movableSurfaceView: @Composable (Modifier) -> Unit =
+        movableContentOf { modifier ->
             AndroidView(
                 factory = { ctx ->
-                    (LayoutInflater.from(ctx).inflate(R.layout.view_exo_surface_player, null, false) as PlayerView)
-                        .apply {
-                            useController = false
-                            artworkDisplayMode = PlayerView.ARTWORK_DISPLAY_MODE_OFF
-                            setKeepContentOnPlayerReset(false)
-                            this.resizeMode = resizeMode
-                            attachPlayerView(this)
-                            applyAspectMode(this, aspectMode, force = true)
-                        }
+                    SurfaceView(ctx).apply {
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        attachSurfaceView(this)
+                    }
                 },
-                update = { view ->
-                    val switched = attachPlayerView(view)
-                    applyAspectMode(view, aspectMode, force = switched)
-                },
-                onRelease = { view -> detachPlayerView(view) },
+                update = { view -> attachSurfaceView(view) },
+                onRelease = { view -> detachSurfaceView(view) },
                 modifier = modifier,
             )
         }
 
-    private val movableTexturePlayer: @Composable (Modifier, PlayerAspectMode) -> Unit =
-        movableContentOf { modifier, aspectMode ->
-            val resizeMode = aspectMode.toMedia3ResizeMode()
+    private val movableTextureView: @Composable (Modifier) -> Unit =
+        movableContentOf { modifier ->
             AndroidView(
                 factory = { ctx ->
-                    (LayoutInflater.from(ctx).inflate(R.layout.view_exo_texture_player, null, false) as PlayerView)
-                        .apply {
-                            useController = false
-                            artworkDisplayMode = PlayerView.ARTWORK_DISPLAY_MODE_OFF
-                            setKeepContentOnPlayerReset(false)
-                            this.resizeMode = resizeMode
-                            attachPlayerView(this)
-                            applyAspectMode(this, aspectMode, force = true)
-                        }
+                    TextureView(ctx).apply {
+                        isOpaque = true
+                        layoutParams = ViewGroup.LayoutParams(
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                            ViewGroup.LayoutParams.MATCH_PARENT,
+                        )
+                        attachTextureView(this)
+                    }
                 },
-                update = { view ->
-                    val switched = attachPlayerView(view)
-                    applyAspectMode(view, aspectMode, force = switched)
-                },
-                onRelease = { view -> detachPlayerView(view) },
+                update = { view -> attachTextureView(view) },
+                onRelease = { view -> detachTextureView(view) },
                 modifier = modifier,
             )
         }
@@ -254,10 +248,28 @@ internal class Media3PlaybackEngine(
         aspectMode: PlayerAspectMode,
         useTextureView: Boolean,
     ) {
-        if (useTextureView) {
-            movableTexturePlayer(modifier, aspectMode)
-        } else {
-            movableSurfacePlayer(modifier, aspectMode)
+        val density = LocalDensity.current
+        BoxWithConstraints(
+            modifier = modifier.then(if (useTextureView) Modifier.clipToBounds() else Modifier),
+            contentAlignment = Alignment.Center,
+        ) {
+            val surfaceSize = computeVideoSurfaceSize(
+                containerWidthPx = constraints.maxWidth.toFloat(),
+                containerHeightPx = constraints.maxHeight.toFloat(),
+                videoAspectRatio = videoAspectRatio,
+                aspectMode = aspectMode,
+            )
+            val surfaceModifier = with(density) {
+                Modifier.requiredSize(
+                    width = surfaceSize.widthPx.roundToInt().coerceAtLeast(1).toDp(),
+                    height = surfaceSize.heightPx.roundToInt().coerceAtLeast(1).toDp(),
+                )
+            }
+            if (useTextureView) {
+                movableTextureView(surfaceModifier)
+            } else {
+                movableSurfaceView(surfaceModifier)
+            }
         }
     }
 
@@ -270,86 +282,31 @@ internal class Media3PlaybackEngine(
 
     override fun mediaSessionPlayer(): Player = player
 
-    private fun attachPlayerView(view: PlayerView): Boolean {
-        val previous = activePlayerView
-        var switched = false
-        if (previous !== view) {
-            if (previous != null) {
-                PlayerView.switchTargetView(player, previous, view)
-            } else {
-                view.player = player
-            }
-            activePlayerView = view
-            switched = true
-        } else if (view.player !== player) {
-            view.player = player
-            switched = true
-        }
-        attachedSurfaceView = view.videoSurfaceView as? SurfaceView
-        attachedTexture = view.videoSurfaceView as? TextureView
-        return switched
+    private fun attachSurfaceView(view: SurfaceView) {
+        if (attachedSurfaceView === view && attachedTexture == null) return
+        attachedTexture = null
+        attachedSurfaceView = view
+        player.setVideoSurfaceView(view)
     }
 
-    private fun applyAspectMode(view: PlayerView, aspectMode: PlayerAspectMode, force: Boolean) {
-        val resizeMode = aspectMode.toMedia3ResizeMode()
-        val resizeChanged = view.resizeMode != resizeMode
-        if (resizeChanged) {
-            view.resizeMode = resizeMode
-        }
-        val modeChanged = lastAppliedAspectView !== view || lastAppliedAspectMode != aspectMode
-        if (force || resizeChanged || modeChanged) {
-            lastAppliedAspectView = view
-            lastAppliedAspectMode = aspectMode
-            forceRelayoutPlayerView(view)
+    private fun detachSurfaceView(view: SurfaceView) {
+        if (attachedSurfaceView === view) {
+            attachedSurfaceView = null
+            player.clearVideoSurfaceView(view)
         }
     }
 
-    /**
-     * 在 Compose `AndroidView` 容器内强制同步重排 `PlayerView` 及其 `AspectRatioFrameLayout`/`SurfaceView`：
-     * 避免外层 `Modifier.fillMaxSize()` 约束未变或正处布局事务（`isInLayout`）时子 View 的 `requestLayout()` 被吞掉，
-     * 导致首次切换画面比例（如适应屏幕 -> 铺满画面/拉伸填满）视觉上未立即生效。
-     */
-    private fun forceRelayoutPlayerView(view: PlayerView) {
-        fun markHierarchyForLayout(node: View) {
-            node.forceLayout()
-            if (node is ViewGroup) {
-                for (i in 0 until node.childCount) {
-                    markHierarchyForLayout(node.getChildAt(i))
-                }
-            }
-        }
-        fun performRelayout() {
-            if (!view.isAttachedToWindow) return
-            markHierarchyForLayout(view)
-            val w = view.width
-            val h = view.height
-            if (w > 0 && h > 0 && !view.isInLayout) {
-                view.measure(
-                    View.MeasureSpec.makeMeasureSpec(w, View.MeasureSpec.EXACTLY),
-                    View.MeasureSpec.makeMeasureSpec(h, View.MeasureSpec.EXACTLY),
-                )
-                view.layout(view.left, view.top, view.right, view.bottom)
-            }
-            view.videoSurfaceView?.requestLayout()
-            view.requestLayout()
-            view.invalidate()
-        }
-        if (!view.isInLayout) {
-            performRelayout()
-        }
-        view.post { performRelayout() }
+    private fun attachTextureView(view: TextureView) {
+        if (attachedTexture === view && attachedSurfaceView == null) return
+        attachedSurfaceView = null
+        attachedTexture = view
+        player.setVideoTextureView(view)
     }
 
-    private fun detachPlayerView(view: PlayerView) {
-        if (activePlayerView === view) {
-            activePlayerView = null
-            if (lastAppliedAspectView === view) {
-                lastAppliedAspectView = null
-                lastAppliedAspectMode = null
-            }
-            if (attachedSurfaceView === view.videoSurfaceView) attachedSurfaceView = null
-            if (attachedTexture === view.videoSurfaceView) attachedTexture = null
-            view.player = null
+    private fun detachTextureView(view: TextureView) {
+        if (attachedTexture === view) {
+            attachedTexture = null
+            player.clearVideoTextureView(view)
         }
     }
 
@@ -369,6 +326,7 @@ internal class Media3PlaybackEngine(
             qualities = emptyList()
             preferredQuality = null
             hasStartedPlayback = false
+            videoAspectRatio = 0f
             volumeEqualizer.resetForNewVideo()
             clearVideoTrackOverrides()
         }
@@ -703,6 +661,7 @@ internal class Media3PlaybackEngine(
             hasRenderedFirstFrame = false
             isTransitioningMediaItem = false
             hasStartedPlayback = false
+            videoAspectRatio = 0f
             volumeEqualizer.resetForNewVideo()
             clearVideoTrackOverrides()
             player.stop()
@@ -717,14 +676,17 @@ internal class Media3PlaybackEngine(
     override fun release() {
         pendingTransitionToken += 1
         appHandler.removeCallbacksAndMessages(null)
-        activePlayerView?.player = null
-        activePlayerView = null
-        lastAppliedAspectView = null
-        lastAppliedAspectMode = null
+        attachedSurfaceView?.let(player::clearVideoSurfaceView)
+        attachedTexture?.let(player::clearVideoTextureView)
         attachedSurfaceView = null
         attachedTexture = null
         player.removeListener(this)
         player.release()
+    }
+
+    override fun onVideoSizeChanged(videoSize: VideoSize) {
+        videoAspectRatio = computeDisplayAspectRatio(videoSize)
+        publishState()
     }
 
     override fun onRenderedFirstFrame() {
@@ -765,6 +727,7 @@ internal class Media3PlaybackEngine(
         hasRenderedFirstFrame = false
         isTransitioningMediaItem = true
         hasStartedPlayback = player.playWhenReady
+        videoAspectRatio = 0f
         source = null
         sourceFactory = null
         activeMediaId = nextId
@@ -1008,6 +971,10 @@ internal class Media3PlaybackEngine(
         val dynamicRange = activeFormat?.let(::resolveFormatDynamicRange) ?: VideoDynamicRange.SDR
         val fps = activeFormat?.frameRate?.takeIf { it.isFinite() && it > 0f } ?: 0f
         val size = player.videoSize
+        val resolvedAspect = computeDisplayAspectRatio(size)
+        if (resolvedAspect > 0f && videoAspectRatio != resolvedAspect) {
+            videoAspectRatio = resolvedAspect
+        }
         val next = EnginePlaybackState(
             engineType = PlayerEngineType.MEDIA3,
             positionMs = player.currentPosition.coerceAtLeast(0L),
@@ -1038,6 +1005,15 @@ internal class Media3PlaybackEngine(
         mutableState.value = next
         callbacks.onStateChanged?.invoke(next)
         return next
+    }
+
+    @Suppress("DEPRECATION")
+    private fun computeDisplayAspectRatio(size: VideoSize): Float {
+        if (size.width <= 0 || size.height <= 0) return 0f
+        val par = size.pixelWidthHeightRatio.takeIf { it.isFinite() && it > 0f } ?: 1f
+        val width = size.width.toFloat() * par
+        val height = size.height.toFloat()
+        return if (size.unappliedRotationDegrees % 180 != 0) height / width else width / height
     }
 
     companion object {

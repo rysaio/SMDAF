@@ -66,6 +66,84 @@ internal fun shouldReuseLoadedStream(
 }
 
 @Immutable
+internal data class VideoSurfaceSize(
+    val widthPx: Float,
+    val heightPx: Float,
+)
+
+/**
+ * 纯几何视频画布尺寸计算（单一真值）：
+ * 直接由容器尺寸、视频真实显示宽高比与 [PlayerAspectMode] 推导出底层视频表面精确像素矩形，
+ * 避免依赖 Android View 层 `AspectRatioFrameLayout` 在 Compose `AndroidView` 中的异步重排。
+ */
+internal fun computeVideoSurfaceSize(
+    containerWidthPx: Float,
+    containerHeightPx: Float,
+    videoAspectRatio: Float,
+    aspectMode: PlayerAspectMode,
+): VideoSurfaceSize {
+    val cw = containerWidthPx.coerceAtLeast(1f)
+    val ch = containerHeightPx.coerceAtLeast(1f)
+    val containerRatio = cw / ch
+    val sourceRatio = videoAspectRatio.takeIf { it.isFinite() && it > 0.01f } ?: containerRatio
+
+    fun fitRatio(targetRatio: Float): VideoSurfaceSize = if (containerRatio > targetRatio) {
+        VideoSurfaceSize(widthPx = ch * targetRatio, heightPx = ch)
+    } else {
+        VideoSurfaceSize(widthPx = cw, heightPx = cw / targetRatio)
+    }
+
+    fun coverRatio(targetRatio: Float): VideoSurfaceSize = if (containerRatio > targetRatio) {
+        VideoSurfaceSize(widthPx = cw, heightPx = cw / targetRatio)
+    } else {
+        VideoSurfaceSize(widthPx = ch * targetRatio, heightPx = ch)
+    }
+
+    return when (aspectMode) {
+        PlayerAspectMode.FIT -> fitRatio(sourceRatio)
+        PlayerAspectMode.FILL -> coverRatio(sourceRatio)
+        PlayerAspectMode.RATIO_16_9 -> fitRatio(16f / 9f)
+        PlayerAspectMode.RATIO_4_3 -> fitRatio(4f / 3f)
+        PlayerAspectMode.STRETCH -> VideoSurfaceSize(widthPx = cw, heightPx = ch)
+    }
+}
+
+/**
+ * 全屏画面比例会话真值：
+ * - 全局「默认画面比例」变更时立即生效并清除单视频覆盖；无关设置变动不干扰当前覆盖；
+ * - 单视频在全屏内切换比例时按 bvid 绑定，退出再进全屏仍保留，切到其他视频自动回退全局默认。
+ */
+@Immutable
+internal data class VideoAspectSessionState(
+    val defaultMode: PlayerAspectMode = PlayerAspectMode.FIT,
+    val overrideBvid: String = "",
+    val overrideMode: PlayerAspectMode? = null,
+) {
+    fun resolve(activeBvid: String): PlayerAspectMode =
+        if (overrideMode != null && activeBvid.isNotBlank() && activeBvid == overrideBvid) {
+            overrideMode
+        } else {
+            defaultMode
+        }
+
+    fun withDefault(mode: PlayerAspectMode): VideoAspectSessionState =
+        if (defaultMode == mode) this else VideoAspectSessionState(defaultMode = mode)
+
+    fun withOverride(bvid: String, mode: PlayerAspectMode): VideoAspectSessionState =
+        if (bvid.isBlank()) this else copy(overrideBvid = bvid, overrideMode = mode)
+
+    fun clearOverride(): VideoAspectSessionState =
+        if (overrideMode == null && overrideBvid.isEmpty()) this else VideoAspectSessionState(defaultMode = defaultMode)
+
+    fun clearIfNotMatching(activeBvid: String): VideoAspectSessionState =
+        if (overrideMode != null && activeBvid.isNotBlank() && overrideBvid != activeBvid) {
+            clearOverride()
+        } else {
+            this
+        }
+}
+
+@Immutable
 internal data class EngineMediaMetadata(
     val title: String = "",
     val creatorName: String = "",

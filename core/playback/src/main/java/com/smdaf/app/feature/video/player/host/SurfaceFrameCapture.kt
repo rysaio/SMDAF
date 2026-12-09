@@ -31,7 +31,12 @@ internal object SurfaceFrameCapture {
         textureView: TextureView?,
     ): ImageBitmap? {
         if (!hasRenderedFirstFrame) return null
-        textureView?.bitmap?.let { return it.asImageBitmap() }
+        if (textureView != null && textureView.isAvailable && textureView.width > 0 && textureView.height > 0) {
+            val scale = minOf(1f, MAX_FREEZE_FRAME_EDGE_PX.toFloat() / maxOf(textureView.width, textureView.height))
+            val targetW = (textureView.width * scale).toInt().coerceAtLeast(1)
+            val targetH = (textureView.height * scale).toInt().coerceAtLeast(1)
+            textureView.getBitmap(targetW, targetH)?.let { return it.asImageBitmap() }
+        }
         val sv = surfaceView ?: return null
         val surface = sv.holder?.surface ?: return null
         if (!surface.isValid || sv.width <= 0 || sv.height <= 0) return null

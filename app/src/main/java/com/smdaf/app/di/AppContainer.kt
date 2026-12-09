@@ -214,6 +214,7 @@ class AppContainer(context: Context) {
                 activePlayback.setPlayerVolume(next.playerVolume)
                 activePlayback.setVolumeEqualizerEnabled(next.volumeEqualizerEnabled)
                 activePlayback.setDefaultPlaybackSpeed(next.playerPlaybackSpeed)
+                activePlayback.setDefaultAspectMode(next.playerAspectMode)
                 activePlayback.setVideoCodecPreference(next.videoCodecPreference)
                 activePlayback.setPlayerEngine(next.playerEngine)
             }

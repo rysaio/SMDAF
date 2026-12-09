@@ -29,6 +29,7 @@ import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.feature.video.player.engine.EngineTransitionReason
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
+import com.smdaf.app.feature.video.player.engine.VideoAspectSessionState
 import com.smdaf.app.feature.video.player.engine.media3.Media3PlaybackEngine
 import com.smdaf.app.feature.video.player.engine.mpv.MpvPlaybackEngine
 import com.smdaf.app.feature.video.player.engine.playOnSourceLoad
@@ -122,6 +123,7 @@ class ActivePlaybackHost(
     private var mutedForTransition: Boolean = false
     private var volumeEqualizerEnabled: Boolean = true
     private var defaultPlaybackSpeed: Float = 1f
+    private var aspectSession by mutableStateOf(VideoAspectSessionState())
     private var serviceConnection: ListenableFuture<MediaController>? = null
 
     private val mutableSnapshot = MutableStateFlow(ActivePlaybackSnapshot())
@@ -202,6 +204,18 @@ class ActivePlaybackHost(
     internal fun unregisterMediaSessionListener(listener: (Player) -> Unit) {
         mediaSessionListeners.remove(listener)
     }
+
+    fun setDefaultAspectMode(mode: PlayerAspectMode) {
+        aspectSession = aspectSession.withDefault(mode)
+    }
+
+    fun selectVideoAspectMode(bvid: String, mode: PlayerAspectMode) {
+        val targetBvid = bvid.trim().ifBlank { loadedBvid.ifBlank { mutableSnapshot.value.bvid } }
+        aspectSession = aspectSession.withOverride(targetBvid, mode)
+    }
+
+    fun aspectModeFor(bvid: String): PlayerAspectMode =
+        aspectSession.resolve(bvid.trim().ifBlank { loadedBvid.ifBlank { mutableSnapshot.value.bvid } })
 
     fun setVideoCodecPreference(preference: VideoCodecPreference) {
         if (videoCodecPreference == preference) return
@@ -339,6 +353,7 @@ class ActivePlaybackHost(
         loadedCid = resolved?.first?.cid ?: 0L
         loadedSource = resolved?.second
         loadedRevision = 1
+        aspectSession = aspectSession.clearIfNotMatching(nextBvid)
         pendingRouteSyncBvid = if (mutablePinnedMiniBvid.value == null) nextBvid else null
         if (resolved != null) {
             engineInstance?.attachResolvedSource(nextBvid, resolved.second)
@@ -526,6 +541,7 @@ class ActivePlaybackHost(
             }
         }
         leaveMiniQueue()
+        aspectSession = aspectSession.clearIfNotMatching(cleanBvid)
         if (loadedBvid.isNotEmpty() && loadedBvid != cleanBvid) clearLoadedSource()
         mutableSnapshot.update { previous ->
             val current = if (previous.bvid == cleanBvid) previous else ActivePlaybackSnapshot()
@@ -613,7 +629,7 @@ class ActivePlaybackHost(
             return
         }
         val position = if (sameVideo) engine.refreshPositionSnapshot().positionMs else {
-            prepareForSourceSwitch()
+            prepareForSourceSwitch(bvid)
             resumePositionMs
         }
         loadedBvid = bvid
@@ -916,7 +932,8 @@ class ActivePlaybackHost(
     }
 
     /** 切换新视频源前的轻量收尾：保存进度并解除过渡静音，但不先停机清空媒体项，避免后台前台服务掉活。 */
-    private fun prepareForSourceSwitch() {
+    private fun prepareForSourceSwitch(nextBvid: String = "") {
+        aspectSession = aspectSession.clearIfNotMatching(nextBvid)
         if (loadedBvid.isEmpty()) return
         savePosition()
         loadedBvid = ""
@@ -947,6 +964,7 @@ class ActivePlaybackHost(
     fun stopAndClear() {
         pendingRouteSyncBvid = null
         mutablePinnedMiniBvid.value = null
+        aspectSession = aspectSession.clearOverride()
         leaveMiniQueue()
         clearLoadedSource()
         restoreTransitionMute()

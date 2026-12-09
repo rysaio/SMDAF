@@ -12,9 +12,7 @@ import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.HttpDataSource
-import androidx.media3.ui.AspectRatioFrameLayout
 import com.smdaf.app.data.bilibili.VideoDynamicRange
-import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
@@ -36,15 +34,6 @@ internal fun resolvePlayerRepeatMode(singleLoop: Boolean, listLoop: Boolean): In
     singleLoop -> Player.REPEAT_MODE_ONE
     listLoop -> Player.REPEAT_MODE_ALL
     else -> Player.REPEAT_MODE_OFF
-}
-
-@OptIn(UnstableApi::class)
-internal fun PlayerAspectMode.toMedia3ResizeMode(): Int = when (this) {
-    PlayerAspectMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-    PlayerAspectMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-    PlayerAspectMode.RATIO_16_9,
-    PlayerAspectMode.RATIO_4_3,
-    PlayerAspectMode.STRETCH -> AspectRatioFrameLayout.RESIZE_MODE_FILL
 }
 
 /** 在不中断当前正在播放条目的前提下，计算将 Media3 原生播放列表同步至目标队列所需的最小前后缀增删操作。 */

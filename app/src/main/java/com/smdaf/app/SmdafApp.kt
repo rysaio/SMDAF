@@ -146,6 +146,9 @@ fun SmdafApp(container: AppContainer) {
     LaunchedEffect(settingsState.settings.playerPlaybackSpeed) {
         container.activePlayback.setDefaultPlaybackSpeed(settingsState.settings.playerPlaybackSpeed)
     }
+    LaunchedEffect(settingsState.settings.playerAspectMode) {
+        container.activePlayback.setDefaultAspectMode(settingsState.settings.playerAspectMode)
+    }
     LaunchedEffect(settingsState.settings.autoCollapseBars) {
         feedChromeState.updateAutoCollapseBars(settingsState.settings.autoCollapseBars)
     }
@@ -744,7 +747,6 @@ fun SmdafApp(container: AppContainer) {
                 FullscreenPlayerSession(
                     activePlayback = container.activePlayback,
                     fullscreenPortrait = fullscreenController.isPortraitFullscreen,
-                    defaultAspectMode = settingsState.settings.playerAspectMode,
                     singleLoop = settingsState.settings.playerSingleLoop,
                     listLoop = settingsState.settings.playerListLoop,
                     backgroundPlayback = settingsState.settings.backgroundPlayback,

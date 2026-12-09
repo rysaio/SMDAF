@@ -830,9 +830,7 @@ internal class MpvPlaybackEngine(
                         isBuffering = false
                         hasRenderedFirstFrame = true
                         expiredRefreshAttempted = false
-                        if (aspectMode != PlayerAspectMode.FIT) {
-                            applyAspectMode()
-                        }
+                        applyAspectMode()
                     }
                     publishState()
                 }

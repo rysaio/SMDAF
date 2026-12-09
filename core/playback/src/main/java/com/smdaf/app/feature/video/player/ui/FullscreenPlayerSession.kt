@@ -28,7 +28,6 @@ import coil.compose.AsyncImage
 import coil.size.Scale
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
-import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
@@ -50,7 +49,6 @@ import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
 fun FullscreenPlayerSession(
     activePlayback: ActivePlaybackHost,
     fullscreenPortrait: Boolean,
-    defaultAspectMode: PlayerAspectMode,
     singleLoop: Boolean,
     listLoop: Boolean,
     backgroundPlayback: Boolean,
@@ -69,26 +67,21 @@ fun FullscreenPlayerSession(
 
     var playerSettingsVisible by remember { mutableStateOf(false) }
     var playbackQueueVisible by remember { mutableStateOf(false) }
-    var localAspectOverride by remember { mutableStateOf<PlayerAspectMode?>(null) }
-    var lastAspectResetKey by remember { mutableStateOf(snapshot.bvid to defaultAspectMode) }
-    val currentAspectResetKey = snapshot.bvid to defaultAspectMode
-    if (lastAspectResetKey != currentAspectResetKey) {
-        lastAspectResetKey = currentAspectResetKey
-        localAspectOverride = null
-    }
-    val effectiveAspectMode = localAspectOverride ?: defaultAspectMode
+    val activeBvid = snapshot.bvid.ifBlank { fallbackItem?.bvid.orEmpty() }
+    val effectiveAspectMode = activePlayback.aspectModeFor(activeBvid)
     var zoomState by remember { mutableStateOf(PlayerZoomState.Identity) }
-    var lastZoomResetKey by remember { mutableStateOf(Triple(snapshot.bvid, fullscreenPortrait, effectiveAspectMode)) }
-    val currentZoomResetKey = Triple(snapshot.bvid, fullscreenPortrait, effectiveAspectMode)
+    var lastZoomResetKey by remember { mutableStateOf(Triple(activeBvid, fullscreenPortrait, effectiveAspectMode)) }
+    val currentZoomResetKey = Triple(activeBvid, fullscreenPortrait, effectiveAspectMode)
     if (lastZoomResetKey != currentZoomResetKey) {
         lastZoomResetKey = currentZoomResetKey
         zoomState = PlayerZoomState.Identity
     }
+    val latestActiveBvid by rememberUpdatedState(activeBvid)
     val latestSettingsCallbacks by rememberUpdatedState(playerSettingsCallbacks)
-    val effectiveSettingsCallbacks = remember {
+    val effectiveSettingsCallbacks = remember(activePlayback) {
         PlayerSettingsCallbacks(
             onAspectModeChange = { mode ->
-                localAspectOverride = mode
+                activePlayback.selectVideoAspectMode(latestActiveBvid, mode)
                 zoomState = PlayerZoomState.Identity
                 latestSettingsCallbacks.onAspectModeChange(mode)
             },
@@ -107,7 +100,6 @@ fun FullscreenPlayerSession(
     // 注册在 SharedPlayerSurfaceHost（侧边栏）与 SmdafSheetHost（底部弹层）之前，确保返回键先关面板再退全屏
     BackHandler(enabled = true, onBack = onExitFullscreen)
 
-    val activeBvid = snapshot.bvid.ifBlank { fallbackItem?.bvid.orEmpty() }
     val ownsSource = activeBvid.isNotBlank() && activePlayback.ownsSource(activeBvid)
     val hasStartedCurrent = activeBvid.isNotBlank() && activePlayback.hasStartedVideo(activeBvid)
     val isSwitchingOrPlaying = snapshot.playWhenReady || engineState.isTransitioningMediaItem

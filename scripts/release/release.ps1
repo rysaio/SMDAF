@@ -11,6 +11,10 @@ param(
 )
 
 $ErrorActionPreference = 'Stop'
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$OutputEncoding = $utf8NoBom
+try { [Console]::InputEncoding = $utf8NoBom } catch {}
+try { [Console]::OutputEncoding = $utf8NoBom } catch {}
 $projectRoot = Split-Path (Split-Path $PSScriptRoot -Parent) -Parent
 $repoSlug = 'rysaio/SMDAF'
 
@@ -182,12 +186,14 @@ function Resolve-CiCheckPlan([string]$root, [string]$headSha, [string]$remoteNam
 
 function Get-CiRunsForSha([string]$slug, [string]$sha, [string]$branchName) {
     $endpoint = "repos/$slug/actions/workflows/ci.yml/runs?head_sha=$sha&event=push&per_page=20"
-    $rawJson = (& gh api $endpoint) -join "`n"
+    $jqFilter = '[.workflow_runs[] | {id, status, conclusion, head_branch, html_url, created_at}]'
+    $rawJson = (& gh api $endpoint --jq $jqFilter) -join "`n"
     if ($LASTEXITCODE -ne 0) {
         throw "查询 GitHub Actions CI 状态失败（$endpoint）。"
     }
-    $payload = $rawJson | ConvertFrom-Json
-    return @($payload.workflow_runs | Where-Object { $_.head_branch -eq $branchName })
+    if (-not $rawJson.Trim()) { return @() }
+    $runs = @($rawJson | ConvertFrom-Json)
+    return @($runs | Where-Object { $_.head_branch -eq $branchName })
 }
 
 function Wait-CiSuccess([string]$slug, [pscustomobject]$ciPlan, [string]$branchName, [string]$tagName, [int]$timeoutMinutes) {

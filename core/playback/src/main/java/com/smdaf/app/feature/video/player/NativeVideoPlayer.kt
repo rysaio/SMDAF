@@ -8,12 +8,10 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
@@ -38,7 +36,6 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -315,9 +312,10 @@ fun NativeVideoPlayer(
     val ownsSource = activePlayback?.ownsSource(videoBvid) ?: (loadedLocalVideo == resetPositionKey)
     val displayPlayer = playRequested && ownsSource && ownsDisplay && !blockedByMiniPlayer && surfaceReady
 
+    val effectiveAspectMode = if (fullscreen) aspectMode else PlayerAspectMode.FIT
     var zoomState by remember { mutableStateOf(PlayerZoomState.Identity) }
-    var lastZoomResetKey by remember { mutableStateOf(listOf<Any>(videoBvid, fullscreen, fullscreenPortrait, aspectMode)) }
-    val currentZoomResetKey = listOf<Any>(videoBvid, fullscreen, fullscreenPortrait, aspectMode)
+    var lastZoomResetKey by remember { mutableStateOf(listOf<Any>(videoBvid, fullscreen, fullscreenPortrait, effectiveAspectMode)) }
+    val currentZoomResetKey = listOf<Any>(videoBvid, fullscreen, fullscreenPortrait, effectiveAspectMode)
     if (lastZoomResetKey != currentZoomResetKey) {
         lastZoomResetKey = currentZoomResetKey
         zoomState = PlayerZoomState.Identity
@@ -558,7 +556,7 @@ fun NativeVideoPlayer(
         DetailPlayerStageSlot(detailSlotToken).apply {
             if (useSharedStage) {
                 isFullscreen = fullscreen
-                this.aspectMode = aspectMode
+                this.aspectMode = effectiveAspectMode
                 this.zoomState = zoomState
                 useTextureView = effectiveUseTextureSurface
                 showVideoSurface = displayPlayer
@@ -573,7 +571,7 @@ fun NativeVideoPlayer(
     SideEffect {
         if (useSharedStage) {
             detailSlot.isFullscreen = fullscreen
-            detailSlot.aspectMode = aspectMode
+            detailSlot.aspectMode = effectiveAspectMode
             detailSlot.zoomState = zoomState
             detailSlot.useTextureView = effectiveUseTextureSurface
             detailSlot.showVideoSurface = displayPlayer
@@ -629,27 +627,12 @@ fun NativeVideoPlayer(
 
     Box(modifier.background(Color.Black)) {
         if (exitFrame != null || displayPlayer) {
-            BoxWithConstraints(
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .then(if (zoomState.isZoomed) Modifier.clipToBounds() else Modifier),
                 contentAlignment = Alignment.Center,
             ) {
-                val fixedRatio = when (aspectMode) {
-                    PlayerAspectMode.RATIO_16_9 -> 16f / 9f
-                    PlayerAspectMode.RATIO_4_3 -> 4f / 3f
-                    else -> null
-                }
-                val playerFrameModifier = if (fixedRatio != null && maxWidth > 0.dp && maxHeight > 0.dp) {
-                    val containerRatio = maxWidth.value / maxHeight.value
-                    if (containerRatio > fixedRatio) {
-                        Modifier.size(width = maxHeight * fixedRatio, height = maxHeight)
-                    } else {
-                        Modifier.size(width = maxWidth, height = maxWidth / fixedRatio)
-                    }
-                } else {
-                    Modifier.fillMaxSize()
-                }
                 val zoomLayerModifier = if (zoomState.isZoomed) {
                     Modifier.graphicsLayer {
                         scaleX = zoomState.scale
@@ -668,24 +651,22 @@ fun NativeVideoPlayer(
                     contentAlignment = Alignment.Center,
                 ) {
                     if (exitFrame != null) {
-                        val contentScale = when (aspectMode) {
-                            PlayerAspectMode.FILL -> ContentScale.Crop
-                            PlayerAspectMode.RATIO_16_9,
-                            PlayerAspectMode.RATIO_4_3,
-                            PlayerAspectMode.STRETCH -> ContentScale.FillBounds
-                            PlayerAspectMode.FIT -> ContentScale.Fit
+                        val contentScale = if (effectiveAspectMode == PlayerAspectMode.FILL) {
+                            ContentScale.Crop
+                        } else {
+                            ContentScale.Fit
                         }
-                        Image(exitFrame, null, modifier = playerFrameModifier, contentScale = contentScale)
+                        Image(exitFrame, null, modifier = Modifier.fillMaxSize(), contentScale = contentScale)
                     } else if (activePlayback != null) {
                         activePlayback.RenderPlayerSurface(
-                            modifier = playerFrameModifier,
-                            aspectMode = aspectMode,
+                            modifier = Modifier.fillMaxSize(),
+                            aspectMode = effectiveAspectMode,
                             useTextureView = effectiveUseTextureSurface,
                         )
                     } else {
                         engine.RenderSurface(
-                            modifier = playerFrameModifier,
-                            aspectMode = aspectMode,
+                            modifier = Modifier.fillMaxSize(),
+                            aspectMode = effectiveAspectMode,
                             useTextureView = effectiveUseTextureSurface,
                         )
                     }
