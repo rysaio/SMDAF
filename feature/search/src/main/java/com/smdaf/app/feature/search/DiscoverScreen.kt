@@ -4,13 +4,22 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.staggeredgrid.LazyVerticalStaggeredGrid
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridCells
+import androidx.compose.foundation.lazy.staggeredgrid.StaggeredGridItemSpan
+import androidx.compose.foundation.lazy.staggeredgrid.items
+import androidx.compose.foundation.lazy.staggeredgrid.rememberLazyStaggeredGridState
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -34,18 +43,12 @@ import com.smdaf.app.ui.components.DiscoverVideoCardSkeleton
 import com.smdaf.app.ui.components.EmptyCanvas
 import com.smdaf.app.ui.components.FeedChromeState
 import com.smdaf.app.ui.components.MessagePanel
-import com.smdaf.app.ui.components.SmdafVerticalFeedList
 import com.smdaf.app.ui.components.discoverFeedBackgroundColor
 import com.smdaf.app.ui.components.discoverVideoCardContainerColor
 import com.smdaf.app.ui.components.rememberFeedChromeNestedScroll
-import com.smdaf.app.ui.components.rememberFeedListState
 import com.smdaf.app.ui.components.shouldCollapseTopBar
 
-/**
- * 横版发现信息流：只展示 16:9 视频卡片，不插入竖屏推荐或右侧互动操作列。
- * 卡片采用全宽封面 + 置顶标题 + 头像/双行元信息 + 右侧三点菜单布局，
- * 并在距底部约 10 条及滑至底部时自动快速续载新内容，支持持续顺滑下滑。
- */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DiscoverScreen(
     viewModel: DiscoverViewModel,
@@ -53,13 +56,14 @@ fun DiscoverScreen(
     topContentPadding: Dp,
     chromeState: FeedChromeState?,
     isActive: Boolean,
+    dualColumn: Boolean = false,
     scrollToTopNonce: Int = 0,
     bottomReselectNonce: Int = 0,
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val listState = rememberFeedListState()
+    val gridState = rememberLazyStaggeredGridState()
     var handledScrollToTopNonce by rememberSaveable { mutableIntStateOf(0) }
     var handledBottomReselectNonce by rememberSaveable { mutableIntStateOf(0) }
     var handledRefreshGeneration by rememberSaveable { mutableIntStateOf(0) }
@@ -76,16 +80,16 @@ fun DiscoverScreen(
     LaunchedEffect(isActive, scrollToTopNonce) {
         if (isActive && scrollToTopNonce > handledScrollToTopNonce) {
             handledScrollToTopNonce = scrollToTopNonce
-            if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
-                listState.animateScrollToItem(0)
+            if (gridState.firstVisibleItemIndex != 0 || gridState.firstVisibleItemScrollOffset != 0) {
+                gridState.animateScrollToItem(0)
             }
         }
     }
     LaunchedEffect(isActive, bottomReselectNonce) {
         if (isActive && bottomReselectNonce > handledBottomReselectNonce) {
             handledBottomReselectNonce = bottomReselectNonce
-            if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
-                listState.animateScrollToItem(0)
+            if (gridState.firstVisibleItemIndex != 0 || gridState.firstVisibleItemScrollOffset != 0) {
+                gridState.animateScrollToItem(0)
             }
             viewModel.refresh(force = true)
         }
@@ -93,28 +97,28 @@ fun DiscoverScreen(
     LaunchedEffect(state.refreshGeneration) {
         if (state.refreshGeneration > handledRefreshGeneration) {
             handledRefreshGeneration = state.refreshGeneration
-            if (listState.firstVisibleItemIndex != 0 || listState.firstVisibleItemScrollOffset != 0) {
-                listState.scrollToItem(0)
+            if (gridState.firstVisibleItemIndex != 0 || gridState.firstVisibleItemScrollOffset != 0) {
+                gridState.scrollToItem(0)
             }
         }
     }
 
-    val isAtTop by remember(listState) {
+    val isAtTop by remember(gridState) {
         derivedStateOf {
-            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= 4
+            gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset <= 4
         }
     }
-    val isAtBottom by remember(listState) {
+    val isAtBottom by remember(gridState) {
         derivedStateOf {
-            val total = listState.layoutInfo.totalItemsCount
-            total > 0 && !listState.canScrollForward
+            val total = gridState.layoutInfo.totalItemsCount
+            total > 0 && !gridState.canScrollForward
         }
     }
-    val shouldCollapse by remember(listState, collapseThresholdPx) {
+    val shouldCollapse by remember(gridState, collapseThresholdPx) {
         derivedStateOf {
             shouldCollapseTopBar(
-                firstVisibleItemIndex = listState.firstVisibleItemIndex,
-                firstVisibleItemScrollOffset = listState.firstVisibleItemScrollOffset,
+                firstVisibleItemIndex = gridState.firstVisibleItemIndex,
+                firstVisibleItemScrollOffset = gridState.firstVisibleItemScrollOffset,
                 thresholdPx = collapseThresholdPx,
             )
         }
@@ -122,12 +126,19 @@ fun DiscoverScreen(
     val chromeNestedScroll = rememberFeedChromeNestedScroll(
         chromeState = if (isActive) chromeState else null,
         isAtTopProvider = {
-            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset <= 4
+            gridState.firstVisibleItemIndex == 0 && gridState.firstVisibleItemScrollOffset <= 4
         },
     )
 
-    // 触底自动快速续载：快速惯性滑动直达底部时，若当前未在加载则立即追加下一批新内容
+    val nearEnd by remember(gridState) {
+        derivedStateOf {
+            val info = gridState.layoutInfo
+            val last = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            last >= 2 && last >= info.totalItemsCount - 10
+        }
+    }
     LaunchedEffect(
+        nearEnd,
         isActive,
         isAtBottom,
         state.items.size,
@@ -137,7 +148,7 @@ fun DiscoverScreen(
         state.loadMoreError,
     ) {
         if (isActive &&
-            isAtBottom &&
+            (nearEnd || isAtBottom) &&
             state.items.isNotEmpty() &&
             state.hasMore &&
             !state.loadingMore &&
@@ -149,10 +160,10 @@ fun DiscoverScreen(
     }
 
     // 底部加载曾短暂受阻时，用户再次向底滑动即自动重试
-    LaunchedEffect(isActive, isAtBottom, listState.isScrollInProgress, state.loadMoreError) {
+    LaunchedEffect(isActive, isAtBottom, gridState.isScrollInProgress, state.loadMoreError) {
         if (isActive &&
             isAtBottom &&
-            listState.isScrollInProgress &&
+            gridState.isScrollInProgress &&
             state.loadMoreError != null &&
             !state.loadingMore
         ) {
@@ -167,33 +178,13 @@ fun DiscoverScreen(
         if (isActive && isAtTop) chromeState?.showBottomBar()
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier
             .fillMaxSize()
             .background(feedBackground),
     ) {
         when {
-            state.items.isEmpty() && (state.refreshing || !state.initialized) -> {
-                SmdafVerticalFeedList(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(
-                        top = topContentPadding + 6.dp,
-                        bottom = contentPadding.calculateBottomPadding() + 18.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
-                    isRefreshing = state.refreshing,
-                    onRefresh = { viewModel.refresh(force = true) },
-                    refreshIndicatorTopPadding = topContentPadding,
-                ) {
-                    items(count = 3, key = { "discover-skeleton-$it" }) {
-                        DiscoverVideoCardSkeleton(
-                            containerColor = cardColor,
-                        )
-                    }
-                }
-            }
-            state.items.isEmpty() && state.error != null -> {
+            state.items.isEmpty() && !state.refreshing && state.error != null -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -212,7 +203,7 @@ fun DiscoverScreen(
                     )
                 }
             }
-            state.items.isEmpty() -> {
+            state.items.isEmpty() && state.initialized && !state.refreshing -> {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -230,98 +221,115 @@ fun DiscoverScreen(
                 }
             }
             else -> {
-                SmdafVerticalFeedList(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .nestedScroll(chromeNestedScroll),
-                    contentPadding = PaddingValues(
-                        top = topContentPadding + 6.dp,
-                        bottom = contentPadding.calculateBottomPadding() + 18.dp,
-                    ),
-                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                val pullState = rememberPullToRefreshState()
+                val sidePadding = if (dualColumn) 8.dp else 0.dp
+                val columnGap = 8.dp
+                val coverWidth = if (dualColumn) (maxWidth - sidePadding * 2 - columnGap) / 2 else maxWidth
+                PullToRefreshBox(
                     isRefreshing = state.refreshing,
                     onRefresh = { viewModel.refresh(force = true) },
-                    refreshIndicatorTopPadding = topContentPadding,
-                    loadMoreEnabled = state.hasMore &&
-                        !state.loadingMore &&
-                        !state.refreshing &&
-                        state.loadMoreError == null,
-                    loadMoreBuffer = 10,
-                    loadMoreMinVisibleIndex = 2,
-                    onLoadMore = { viewModel.loadMore() },
-                ) {
-                    items(
-                        items = state.items,
-                        key = { item -> item.candidate.bvid },
-                        contentType = { "discover-video-card" },
-                    ) { item ->
-                        val video = item.candidate
-                        DiscoverVideoCard(
-                            containerColor = cardColor,
-                            bvid = video.bvid,
-                            title = video.title,
-                            creatorName = video.creatorName,
-                            creatorId = video.creatorId,
-                            creatorAvatar = video.creatorAvatar,
-                            coverUrl = video.coverUrl,
-                            durationText = video.durationText,
-                            publishedAtEpochSeconds = video.publishedAtEpochSeconds,
-                            viewCount = video.stat.view,
-                            transitionScene = "discover",
-                            onClick = { onOpenVideo(video.bvid, video.coverUrl) },
-                            onCreatorClick = if (video.creatorId > 0L) {
-                                {
-                                    onOpenAuthor(
-                                        video.creatorId,
-                                        video.creatorName,
-                                        video.creatorAvatar,
-                                    )
-                                }
-                            } else {
-                                null
-                            },
+                    state = pullState,
+                    modifier = Modifier.fillMaxSize().nestedScroll(chromeNestedScroll),
+                    indicator = {
+                        PullToRefreshDefaults.Indicator(
+                            state = pullState,
+                            isRefreshing = state.refreshing,
+                            modifier = Modifier.align(Alignment.TopCenter).padding(top = topContentPadding),
                         )
-                    }
-                    when {
-                        state.loadingMore -> {
-                            item(key = "discover-loading-more", contentType = "loading-more") {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 14.dp),
-                                    horizontalArrangement = Arrangement.spacedBy(
-                                        space = 8.dp,
-                                        alignment = Alignment.CenterHorizontally,
-                                    ),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    CircularProgressIndicator(
-                                        modifier = Modifier.size(16.dp),
-                                        strokeWidth = 2.dp,
-                                    )
-                                    Text(
-                                        text = "正在加载新内容...",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    )
-                                }
+                    },
+                ) {
+                    LazyVerticalStaggeredGrid(
+                        columns = StaggeredGridCells.Fixed(if (dualColumn) 2 else 1),
+                        state = gridState,
+                        modifier = Modifier.fillMaxSize(),
+                        contentPadding = PaddingValues(
+                            start = sidePadding,
+                            end = sidePadding,
+                            top = topContentPadding + 6.dp,
+                            bottom = contentPadding.calculateBottomPadding() + 18.dp,
+                        ),
+                        horizontalArrangement = Arrangement.spacedBy(columnGap),
+                        verticalItemSpacing = if (dualColumn) 10.dp else 20.dp,
+                    ) {
+                        if (state.items.isEmpty()) {
+                            items(if (dualColumn) 6 else 3, key = { "discover-skeleton-$it" }) {
+                                DiscoverVideoCardSkeleton(compact = dualColumn, containerColor = cardColor)
                             }
                         }
-                        state.loadMoreError != null -> {
-                            item(key = "discover-load-more-error", contentType = "load-more-error") {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable { viewModel.loadMore(forceRetry = true) }
-                                        .padding(vertical = 14.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Text(
-                                        text = "加载新内容受阻，继续下滑或轻点重试",
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.primary,
-                                    )
+                        items(
+                            items = state.items,
+                            key = { item -> item.candidate.bvid },
+                            contentType = { "discover-video-card" },
+                        ) { item ->
+                            val video = item.candidate
+                            DiscoverVideoCard(
+                                containerColor = cardColor,
+                                compact = dualColumn,
+                                coverWidth = coverWidth,
+                                bvid = video.bvid,
+                                title = video.title,
+                                creatorName = video.creatorName,
+                                creatorId = video.creatorId,
+                                creatorAvatar = video.creatorAvatar,
+                                coverUrl = video.coverUrl,
+                                durationText = video.durationText,
+                                publishedAtEpochSeconds = video.publishedAtEpochSeconds,
+                                viewCount = video.stat.view,
+                                transitionScene = "discover",
+                                onClick = { onOpenVideo(video.bvid, video.coverUrl) },
+                                onCreatorClick = if (video.creatorId > 0L) {
+                                    {
+                                        onOpenAuthor(
+                                            video.creatorId,
+                                            video.creatorName,
+                                            video.creatorAvatar,
+                                        )
+                                    }
+                                } else {
+                                    null
+                                },
+                            )
+                        }
+                        when {
+                            state.loadingMore -> {
+                                item(key = "discover-loading-more", contentType = "loading-more", span = StaggeredGridItemSpan.FullLine) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 14.dp),
+                                        horizontalArrangement = Arrangement.spacedBy(
+                                            space = 8.dp,
+                                            alignment = Alignment.CenterHorizontally,
+                                        ),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                    ) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(16.dp),
+                                            strokeWidth = 2.dp,
+                                        )
+                                        Text(
+                                            text = "正在加载新内容...",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        )
+                                    }
+                                }
+                            }
+                            state.loadMoreError != null -> {
+                                item(key = "discover-load-more-error", contentType = "load-more-error", span = StaggeredGridItemSpan.FullLine) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clickable { viewModel.loadMore(forceRetry = true) }
+                                            .padding(vertical = 14.dp),
+                                        contentAlignment = Alignment.Center,
+                                    ) {
+                                        Text(
+                                            text = "加载新内容受阻，继续下滑或轻点重试",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.primary,
+                                        )
+                                    }
                                 }
                             }
                         }

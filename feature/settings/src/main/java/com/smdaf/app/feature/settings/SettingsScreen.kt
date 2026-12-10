@@ -174,6 +174,7 @@ fun SettingsScreen(
                     SettingsCategoryIndex(
                         state = state,
                         onOpenCategory = onOpenCategory,
+                        onToggleDualColumn = viewModel::setDiscoverDualColumn,
                         onToggleAppDiscoverPush = viewModel::setEnableAppDiscoverPush,
                     )
                 }
@@ -226,6 +227,7 @@ private fun SettingsCategory.label(): String = when (this) {
 private fun SettingsCategoryIndex(
     state: SettingsUiState,
     onOpenCategory: (SettingsCategory) -> Unit,
+    onToggleDualColumn: (Boolean) -> Unit,
     onToggleAppDiscoverPush: (Boolean) -> Unit,
 ) {
     val settings = state.settings
@@ -269,6 +271,12 @@ private fun SettingsCategoryIndex(
         )
         SettingsSectionDivider()
         SettingsSectionLabel("发现与推送")
+        YouTubeSettingsSwitchRow(
+            title = "发现页双列布局",
+            subtitle = null,
+            checked = settings.discoverDualColumn,
+            onCheckedChange = onToggleDualColumn,
+        )
         YouTubeSettingsSwitchRow(
             title = "应用推送",
             subtitle = "关闭时默认使用哔哩哔哩 App 端推荐；开启后切换为应用内置精选推送",

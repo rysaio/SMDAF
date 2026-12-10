@@ -84,6 +84,7 @@ import com.smdaf.app.feature.video.player.ui.PlayerFullscreen
 import com.smdaf.app.feature.video.player.ui.PlayerFullscreenMode
 import com.smdaf.app.feature.video.player.ui.PlayerSettingsCallbacks
 import com.smdaf.app.navigation.VideoTransitionSeed
+import com.smdaf.app.ui.components.FadingTitle
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.FEED_CARD_SPACING
 import com.smdaf.app.ui.components.FavoriteCategorySheet
@@ -655,7 +656,7 @@ private fun YouTubeVideoDetailFeed(
                             verticalAlignment = Alignment.Top,
                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                         ) {
-                            Text(
+                            FadingTitle(
                                 text = displayTitle,
                                 style = MaterialTheme.typography.titleLarge.copy(
                                     fontSize = VIDEO_DETAIL_TITLE_FONT_SIZE,
@@ -665,7 +666,6 @@ private fun YouTubeVideoDetailFeed(
                                 ),
                                 color = primaryTextColor,
                                 maxLines = if (descriptionExpanded) Int.MAX_VALUE else 1,
-                                overflow = TextOverflow.Ellipsis,
                                 modifier = Modifier.weight(1f),
                             )
                             Icon(

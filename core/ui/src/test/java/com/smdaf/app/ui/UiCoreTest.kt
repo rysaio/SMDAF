@@ -32,10 +32,15 @@ import com.smdaf.app.ui.components.resolveVideoCoverSpec
 import com.smdaf.app.ui.components.shouldCollapseTopBar
 import com.smdaf.app.ui.components.shouldTriggerFeedLoadMore
 import com.smdaf.app.ui.components.sheetContentColor
+import com.smdaf.app.ui.components.tuneAmbientCoverColor
 import com.smdaf.app.ui.components.videoCardTransitionKey
 import com.smdaf.app.ui.components.videoCoverTransitionKey
 import com.smdaf.app.ui.designsystem.SmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.theme.DiscoverCardSurfaceDark
+import com.smdaf.app.ui.theme.DiscoverCardSurfaceLight
+import com.smdaf.app.ui.theme.DiscoverFeedBackgroundDark
+import com.smdaf.app.ui.theme.DiscoverFeedBackgroundLight
 import com.smdaf.app.ui.theme.FollowPillContainerDark
 import com.smdaf.app.ui.theme.FollowPillContainerLight
 import com.smdaf.app.ui.theme.FollowPillContentDark
@@ -353,6 +358,14 @@ class UiCoreTest {
         assertTrue(FollowPillContentDark.luminance() < 0.05f)
         assertTrue(FollowPillContainerLight.luminance() < 0.05f)
         assertTrue(FollowPillContentLight.luminance() > 0.85f)
+        // 发现页卡片降低纯色生硬感，并支持柔和封面光染微调
+        assertTrue(DiscoverCardSurfaceLight.luminance() < 1f)
+        assertTrue(DiscoverCardSurfaceLight.luminance() > DiscoverFeedBackgroundLight.luminance())
+        assertTrue(DiscoverCardSurfaceDark.luminance() > DiscoverFeedBackgroundDark.luminance())
+        val tunedDark = tuneAmbientCoverColor(androidx.compose.ui.graphics.Color(0xFFFF2266), isDark = true)
+        val tunedLight = tuneAmbientCoverColor(androidx.compose.ui.graphics.Color(0xFF2288FF), isDark = false)
+        assertTrue(tunedDark.luminance() in 0.02f..0.09f)
+        assertTrue(tunedLight.luminance() in 0.72f..0.93f)
         // 设置页采用更纯净的浅白/深黑底色（较此前 #262626 显著更深更纯）；「我的」页采用柔和非纯黑/非纯白底色（深色较 #080808 更有亮度）
         assertTrue(SettingsBackgroundLight.luminance() > Paper.luminance())
         assertTrue(SettingsBackgroundDark.luminance() < NightSurfaceContainerLow.luminance())

@@ -87,6 +87,7 @@ private val HOME_TOP_BAR_HEIGHT = 52.dp
 fun HomeRootScreen(
     homeViewModel: HomeViewModel,
     discoverViewModel: DiscoverViewModel,
+    discoverDualColumn: Boolean,
     contentPadding: PaddingValues,
     chromeState: FeedChromeState,
     onOpenVideo: (String, String) -> Unit,
@@ -144,6 +145,7 @@ fun HomeRootScreen(
             when (page) {
                 DISCOVER_PAGE -> DiscoverEntry(
                     viewModel = discoverViewModel,
+                    dualColumn = discoverDualColumn,
                     contentPadding = contentPadding,
                     topContentPadding = topContentPadding,
                     chromeState = chromeState,

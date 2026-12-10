@@ -52,6 +52,7 @@ internal interface SettingsGateway {
     suspend fun setPlayerEngine(engine: PlayerEngineType)
     suspend fun setPreferOfficialUposCdn(enabled: Boolean)
     suspend fun setEnableWebPlayinfoFallback(enabled: Boolean)
+    suspend fun setDiscoverDualColumn(enabled: Boolean)
     suspend fun setEnableAppDiscoverPush(enabled: Boolean)
     fun putAiKey(apiKey: String?)
 }
@@ -143,6 +144,8 @@ private class StoreSettingsGateway(
     override suspend fun setEnableWebPlayinfoFallback(enabled: Boolean) {
         store.setEnableWebPlayinfoFallback(enabled)
     }
+
+    override suspend fun setDiscoverDualColumn(enabled: Boolean) = store.setDiscoverDualColumn(enabled)
 
     override suspend fun setEnableAppDiscoverPush(enabled: Boolean) {
         store.setEnableAppDiscoverPush(enabled)
@@ -379,6 +382,13 @@ class SettingsViewModel internal constructor(
         ) {
             gateway.setEnableWebPlayinfoFallback(enabled)
         }
+    }
+
+    fun setDiscoverDualColumn(enabled: Boolean) {
+        updateSetting(
+            fallbackError = "发现页布局保存失败",
+            optimistic = { it.copy(discoverDualColumn = enabled) },
+        ) { gateway.setDiscoverDualColumn(enabled) }
     }
 
     fun setEnableAppDiscoverPush(enabled: Boolean) {

@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.RecommendedVideo
+import com.smdaf.app.ui.components.FadingTitle
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SharedVideoCover
 import com.smdaf.app.ui.components.rememberVideoCoverClick
@@ -456,13 +457,12 @@ private fun LabResultRow(
                 modifier = Modifier.width(120.dp),
             )
             Column(modifier = Modifier.weight(1f)) {
-                Text(
+                FadingTitle(
                     text = video.title,
                     fontSize = 13.5.sp,
                     lineHeight = 18.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 Spacer(Modifier.height(3.dp))
                 val meta = buildString {

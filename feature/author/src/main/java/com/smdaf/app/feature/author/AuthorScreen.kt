@@ -79,6 +79,7 @@ import com.smdaf.app.domain.AuthorDynamicType
 import com.smdaf.app.domain.AuthorProfile
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.ui.components.FadingTitle
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.CompactTabRow
 import com.smdaf.app.ui.components.EmptyCanvas
@@ -535,13 +536,12 @@ private fun AuthorCollectionsTab(
                                 }
                             }
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(
+                                FadingTitle(
                                     text = summary.title,
                                     fontSize = 14.5.sp,
                                     lineHeight = 19.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
                                 )
                                 Spacer(Modifier.height(3.dp))
                                 Text(
@@ -670,12 +670,11 @@ private fun CollectionEpisodeRow(
             fontWeight = FontWeight.Medium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-        Text(
+        FadingTitle(
             text = item.title,
             fontSize = 13.sp,
             lineHeight = 17.sp,
             maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f),
         )
         if (item.durationText.isNotBlank()) {
@@ -1117,13 +1116,12 @@ private fun DynamicVideoAttachment(
                         .padding(7.dp),
                 )
             }
-            Text(
+            FadingTitle(
                 text = title,
                 fontSize = 13.5.sp,
                 lineHeight = 18.5.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
             )
         }

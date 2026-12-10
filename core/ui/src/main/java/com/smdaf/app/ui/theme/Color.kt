@@ -28,11 +28,11 @@ val NightHairline = Color(0xFF282828)
 val VideoCardTitleBarLight = Color(0xFFF8F8F8)
 val VideoCardTitleBarDark = Color(0xFF121212)
 
-// 发现页画布与卡片视觉令牌（高对比文字、浅灰/纯白与近黑/炭灰层次）
-val DiscoverFeedBackgroundLight = Color(0xFFF2F2F4)
+// 发现页画布与卡片视觉令牌（高对比文字、浅灰柔和半透底与炭灰微透磨砂层次，降低纯色生硬感）
+val DiscoverFeedBackgroundLight = Color(0xFFECECF0)
 val DiscoverFeedBackgroundDark = Color(0xFF0F0F0F)
-val DiscoverCardSurfaceLight = Color(0xFFFFFFFF)
-val DiscoverCardSurfaceDark = Color(0xFF212121)
+val DiscoverCardSurfaceLight = Color(0xFFF7F7FA)
+val DiscoverCardSurfaceDark = Color(0xFF1D1F22)
 val DiscoverCardTitleLight = Color(0xFF0F0F0F)
 val DiscoverCardTitleDark = Color(0xFFF5F5F5)
 val DiscoverCardMetaLight = Color(0xFF606060)

@@ -49,6 +49,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.smdaf.app.domain.LibraryVideo
+import com.smdaf.app.ui.components.FadingTitle
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.EmptyCanvas
 import com.smdaf.app.ui.components.MessagePanel
@@ -506,13 +507,12 @@ private fun LibraryVideoRow(
                 .heightIn(min = 81.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
-            Text(
+            FadingTitle(
                 text = video.title,
                 fontSize = 14.sp,
                 lineHeight = 19.sp,
                 fontWeight = FontWeight.Medium,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
             Column(modifier = Modifier.padding(top = 4.dp)) {
                 if (onCreatorClick != null && video.creatorName.isNotBlank()) {

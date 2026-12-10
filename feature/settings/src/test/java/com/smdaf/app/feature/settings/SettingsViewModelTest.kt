@@ -167,6 +167,7 @@ class SettingsViewModelTest {
         assertFalse(saved.preferOfficialUposCdn)
         assertFalse(saved.enableWebPlayinfoFallback)
         assertFalse(saved.enableAppDiscoverPush)
+        assertFalse(saved.discoverDualColumn)
         assertEquals(VideoCodecPreference.AUTO, saved.videoCodecPreference)
         assertEquals(PlayerEngineType.MEDIA3, saved.playerEngine)
 
@@ -190,6 +191,7 @@ class SettingsViewModelTest {
         viewModel.setPreferOfficialUposCdn(true)
         viewModel.setEnableWebPlayinfoFallback(true)
         viewModel.setEnableAppDiscoverPush(true)
+        viewModel.setDiscoverDualColumn(true)
         advanceUntilIdle()
 
         val updated = viewModel.state.value.settings
@@ -213,6 +215,7 @@ class SettingsViewModelTest {
         assertTrue(updated.preferOfficialUposCdn)
         assertTrue(updated.enableWebPlayinfoFallback)
         assertTrue(updated.enableAppDiscoverPush)
+        assertTrue(updated.discoverDualColumn)
 
         viewModel.setPlayerSingleLoop(true)
         viewModel.updateAppBrightness(0.05f)
@@ -373,6 +376,10 @@ class SettingsViewModelTest {
 
         override suspend fun setEnableWebPlayinfoFallback(enabled: Boolean) {
             this.settings.value = this.settings.value.copy(enableWebPlayinfoFallback = enabled)
+        }
+
+        override suspend fun setDiscoverDualColumn(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(discoverDualColumn = enabled)
         }
 
         override suspend fun setEnableAppDiscoverPush(enabled: Boolean) {

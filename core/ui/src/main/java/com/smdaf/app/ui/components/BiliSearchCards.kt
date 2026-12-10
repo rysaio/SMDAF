@@ -169,12 +169,11 @@ fun BiliSearchVideoCard(
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                Text(
+                FadingTitle(
                     text = title,
                     style = typography.bodyMedium.copy(fontSize = 13.sp, lineHeight = 17.sp),
                     color = colors.onSurface,
                     maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 if (video.badges.isNotEmpty()) {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {

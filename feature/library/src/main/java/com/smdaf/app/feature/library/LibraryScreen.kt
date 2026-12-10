@@ -46,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.livedata.observeAsState
 import com.smdaf.app.domain.LibraryVideo
+import com.smdaf.app.ui.components.FadingTitle
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.SharedVideoCover
 import com.smdaf.app.navigation.LibrarySubPage
@@ -378,14 +379,13 @@ private fun VideoPosterRail(
                     modifier = Modifier.fillMaxWidth(),
                 )
                 Spacer(Modifier.height(6.dp))
-                Text(
+                FadingTitle(
                     text = video.title,
                     fontSize = 13.sp,
                     lineHeight = 17.sp,
                     fontWeight = FontWeight.Medium,
                     maxLines = 2,
                     minLines = 2,
-                    overflow = TextOverflow.Ellipsis,
                 )
                 if (video.creatorName.isNotBlank()) {
                     Text(

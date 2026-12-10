@@ -711,6 +711,7 @@ fun SmdafApp(container: AppContainer) {
                         rootOwner = rootOwner,
                         homeViewModel = homeViewModel,
                         discoverViewModel = discoverViewModel,
+                        discoverDualColumn = settingsState.settings.discoverDualColumn,
                         settingsViewModel = settingsViewModel,
                         onOpenVideo = openVideoTracked,
                     )
@@ -882,6 +883,7 @@ private fun RootContent(
     rootOwner: ViewModelStoreOwner,
     homeViewModel: HomeViewModel,
     discoverViewModel: DiscoverViewModel,
+    discoverDualColumn: Boolean,
     settingsViewModel: SettingsViewModel,
     onOpenVideo: (String, String) -> Unit,
 ) {
@@ -903,6 +905,7 @@ private fun RootContent(
                 HomeRootScreen(
                     homeViewModel = homeViewModel,
                     discoverViewModel = discoverViewModel,
+                    discoverDualColumn = discoverDualColumn,
                     contentPadding = rootContentPadding,
                     chromeState = chromeState,
                     onOpenVideo = onOpenVideo,

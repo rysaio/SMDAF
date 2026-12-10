@@ -214,6 +214,7 @@ fun SharedVideoCover(
     compactBadge: Boolean = true,
     badgePadding: Dp = if (compactBadge) 4.dp else 8.dp,
     imageSpecOverride: SmdafImageSpec? = null,
+    onImageSuccess: (() -> Unit)? = null,
     overlayContent: (@Composable BoxScope.() -> Unit)? = null,
 ) {
     Box(
@@ -231,6 +232,7 @@ fun SharedVideoCover(
             minEdgePx = minEdgePx,
             preserveAspectRatio = contentScale == ContentScale.Fit,
             imageSpecOverride = imageSpecOverride,
+            onImageSuccess = onImageSuccess,
             modifier = Modifier.fillMaxSize(),
         )
         if (overlayContent != null) {

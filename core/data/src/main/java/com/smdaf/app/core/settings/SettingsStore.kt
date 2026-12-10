@@ -49,6 +49,7 @@ class SettingsStore(private val context: Context) {
             playerEngine = parsePlayerEngine(values[PLAYER_ENGINE]),
             preferOfficialUposCdn = values[PREFER_OFFICIAL_UPOS_CDN] ?: false,
             enableWebPlayinfoFallback = values[ENABLE_WEB_PLAYINFO_FALLBACK] ?: false,
+            discoverDualColumn = values[DISCOVER_DUAL_COLUMN] ?: false,
             enableAppDiscoverPush = values[ENABLE_APP_DISCOVER_PUSH] ?: false,
         )
     }
@@ -184,6 +185,10 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setDiscoverDualColumn(enabled: Boolean) {
+        context.settingsDataStore.edit { it[DISCOVER_DUAL_COLUMN] = enabled }
+    }
+
     suspend fun setEnableAppDiscoverPush(enabled: Boolean) {
         context.settingsDataStore.edit {
             it[ENABLE_APP_DISCOVER_PUSH] = enabled
@@ -231,6 +236,7 @@ class SettingsStore(private val context: Context) {
         private val PLAYER_ENGINE = stringPreferencesKey("player_engine")
         private val PREFER_OFFICIAL_UPOS_CDN = booleanPreferencesKey("prefer_official_upos_cdn")
         private val ENABLE_WEB_PLAYINFO_FALLBACK = booleanPreferencesKey("enable_web_playinfo_fallback")
+        private val DISCOVER_DUAL_COLUMN = booleanPreferencesKey("discover_dual_column")
         private val ENABLE_APP_DISCOVER_PUSH = booleanPreferencesKey("enable_app_discover_push")
     }
 }

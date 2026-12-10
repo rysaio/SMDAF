@@ -56,6 +56,7 @@ import androidx.compose.ui.zIndex
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.video.player.ui.PlayerOverlaySidebar
+import com.smdaf.app.ui.components.FadingTitle
 import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.components.SmdafBottomSheet
 import com.smdaf.app.ui.components.VideoDurationBadge
@@ -131,14 +132,13 @@ internal fun VideoPlaylistCard(
                     .clickable(onClick = onToggleExpanded)
                     .padding(horizontal = 12.dp, vertical = 11.dp),
             ) {
-                Text(
+                FadingTitle(
                     text = playlist.title,
                     fontSize = 14.sp,
                     lineHeight = 19.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = primaryText,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
                 )
             }
         } else {
@@ -157,14 +157,13 @@ internal fun VideoPlaylistCard(
                         .clickable(onClick = onToggleExpanded)
                         .padding(horizontal = 12.dp, vertical = 10.dp),
                 ) {
-                    Text(
+                    FadingTitle(
                         text = playlist.title,
                         fontSize = 16.sp,
                         lineHeight = 21.sp,
                         fontWeight = FontWeight.Bold,
                         color = primaryText,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
                         text = progressMeta,
@@ -608,14 +607,13 @@ private fun PlaylistEpisodeRow(
         }
         Spacer(Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(
+            FadingTitle(
                 text = item.title.ifBlank { item.bvid },
                 fontSize = 13.5.sp,
                 lineHeight = 18.sp,
                 fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
                 color = primaryText,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
             )
             if (item.creatorName.isNotBlank()) {
                 Text(

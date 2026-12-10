@@ -212,6 +212,7 @@ data class SmdafSettings(
     val preferOfficialUposCdn: Boolean = false,
     val enableWebPlayinfoFallback: Boolean = false,
     val enableAppDiscoverPush: Boolean = false,
+    val discoverDualColumn: Boolean = false,
 )
 
 data class FeedPage(

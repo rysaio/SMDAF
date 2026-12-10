@@ -233,12 +233,11 @@ fun YouTubeVideoCard(
                             end = 6.dp,
                         ),
                 ) {
-                    Text(
+                    FadingTitle(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
                     )
                     val cleanCreator = creatorName.trim()
                     if (cleanCreator.isNotEmpty() || formattedViews.isNotEmpty() || formattedTime.isNotEmpty()) {
@@ -510,12 +509,11 @@ fun VideoCardOptionsSheet(
                 .fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
         ) {
-            Text(
+            FadingTitle(
                 text = title,
                 style = MaterialTheme.typography.titleSmall,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
             )
             Spacer(Modifier.height(8.dp))
