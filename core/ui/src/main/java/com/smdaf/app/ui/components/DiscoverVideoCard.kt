@@ -39,7 +39,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -93,17 +92,13 @@ private val CoverAmbientArgbCache = LruCache<String, Int>(160)
 private val DefaultAmbientFrostDark = Color(0xFF2B2E36)
 private val DefaultAmbientFrostLight = Color(0xFFEEEFF4)
 
-private val DiscoverCardShape = RoundedCornerShape(
-    topStart = 0.dp,
-    topEnd = 0.dp,
-    bottomStart = 16.dp,
-    bottomEnd = 16.dp,
-)
+private val DiscoverCardShape = RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
+private val CompactCardShape = RoundedCornerShape(4.dp)
 
 private val DISCOVER_AVATAR_SIZE = 38.dp
 private val DISCOVER_HORIZONTAL_PADDING = 16.dp
 private val DISCOVER_COVER_TO_TITLE_SPACING = 11.dp
-private val DISCOVER_TITLE_TO_META_SPACING = 13.dp
+private val DISCOVER_TITLE_TO_META_SPACING = 12.35.dp
 private val DISCOVER_BOTTOM_PADDING = 18.dp
 private val DISCOVER_AVATAR_TO_META_SPACING = 10.dp
 private val DISCOVER_META_LINE_SPACING = 4.dp
@@ -117,9 +112,9 @@ private val DiscoverLineHeightStyle = LineHeightStyle(
 
 private val DiscoverTitleTextStyle = TextStyle(
     fontFamily = FontFamily.SansSerif,
-    fontWeight = FontWeight.SemiBold,
-    fontSize = 17.sp,
-    lineHeight = 23.sp,
+    fontWeight = FontWeight.Medium,
+    fontSize = 16.5.sp,
+    lineHeight = 22.sp,
     letterSpacing = 0.sp,
     platformStyle = DiscoverPlatformTextStyle,
     lineHeightStyle = DiscoverLineHeightStyle,
@@ -135,7 +130,11 @@ private val DiscoverCreatorTextStyle = TextStyle(
     lineHeightStyle = DiscoverLineHeightStyle,
 )
 
-private val CompactTitleTextStyle = DiscoverTitleTextStyle.copy(fontSize = 15.5.sp, lineHeight = 21.sp)
+private val CompactTitleTextStyle = DiscoverTitleTextStyle.copy(
+    fontSize = 13.5.sp,
+    lineHeight = 18.sp,
+    fontWeight = FontWeight.Normal,
+)
 private val CompactCreatorTextStyle = DiscoverCreatorTextStyle.copy(fontSize = 12.sp, lineHeight = 16.sp)
 
 private val DiscoverStatsTextStyle = TextStyle(
@@ -257,11 +256,12 @@ fun DiscoverVideoCard(
         animationSpec = tween(durationMillis = 280),
         label = "discover-card-ambient",
     )
+    val cardShape = if (compact) CompactCardShape else DiscoverCardShape
     val badgeInset = if (compact) 5.dp else 10.dp
     val cardRimColor = if (isDark) {
-        Color.White.copy(alpha = 0.06f)
+        Color.White.copy(alpha = 0.04f)
     } else {
-        Color.White.copy(alpha = 0.60f)
+        Color.White.copy(alpha = 0.45f)
     }
     val cardInteraction = remember { MutableInteractionSource() }
 
@@ -269,7 +269,7 @@ fun DiscoverVideoCard(
         onClick = handleCardClick,
         interactionSource = cardInteraction,
         color = Color.Transparent,
-        shape = DiscoverCardShape,
+        shape = cardShape,
         modifier = modifier.fillMaxWidth(),
     ) {
         Column(modifier = Modifier.fillMaxWidth()) {
@@ -313,50 +313,8 @@ fun DiscoverVideoCard(
                     .fillMaxWidth()
                     .background(containerColor.copy(alpha = if (isDark) 0.88f else 0.90f))
                     .drawWithCache {
-                        val verticalGradient = if (isDark) {
-                            val topTint = lerp(Color(0xFF1C1E22), animatedAmbientColor, 0.28f).copy(alpha = 0.86f)
-                            val midTint = lerp(Color(0xFF22242A), animatedAmbientColor, 0.42f).copy(alpha = 0.88f)
-                            val bottomTint = lerp(Color(0xFF272A30), animatedAmbientColor, 0.46f).copy(alpha = 0.94f)
-                            Brush.verticalGradient(
-                                0.00f to topTint,
-                                0.48f to midTint,
-                                1.00f to bottomTint,
-                            )
-                        } else {
-                            val topTint = lerp(Color(0xFFEEEEF2), animatedAmbientColor, 0.62f).copy(alpha = 0.92f)
-                            val midTint = lerp(Color(0xFFF1F1F5), animatedAmbientColor, 0.30f).copy(alpha = 0.90f)
-                            val bottomTint = Color(0xFFF5F5F7).copy(alpha = 0.94f)
-                            Brush.verticalGradient(
-                                0.00f to topTint,
-                                0.52f to midTint,
-                                1.00f to bottomTint,
-                            )
-                        }
-                        val radialGlow = Brush.radialGradient(
-                            colors = if (isDark) {
-                                listOf(
-                                    animatedAmbientColor.copy(alpha = 0.17f),
-                                    Color.White.copy(alpha = 0.02f),
-                                    Color.Transparent,
-                                )
-                            } else {
-                                listOf(
-                                    animatedAmbientColor.copy(alpha = 0.28f),
-                                    Color.White.copy(alpha = 0.14f),
-                                    Color.Transparent,
-                                )
-                            },
-                            center = Offset(size.width * 0.42f, 0f),
-                            radius = (size.width * 0.85f).coerceAtLeast(1f),
-                        )
-                        val bottomSheen = Brush.verticalGradient(
-                            colors = if (isDark) {
-                                listOf(Color.Transparent, Color.White.copy(alpha = 0.025f))
-                            } else {
-                                listOf(Color.Transparent, Color.White.copy(alpha = 0.20f))
-                            },
-                        )
-                        val rPx = 16.dp.toPx()
+                        val verticalGradient = discoverInfoGradient(animatedAmbientColor, isDark)
+                        val rPx = cardShape.bottomStart.toPx(size, this)
                         val strokePx = 0.7.dp.toPx()
                         val halfStroke = strokePx * 0.5f
                         val w = size.width
@@ -393,8 +351,6 @@ fun DiscoverVideoCard(
                         val rimStroke = Stroke(width = strokePx)
                         onDrawBehind {
                             drawRect(verticalGradient)
-                            drawRect(radialGlow)
-                            drawRect(bottomSheen)
                             drawPath(path = uRimPath, color = cardRimColor, style = rimStroke)
                         }
                     }
@@ -484,6 +440,16 @@ fun DiscoverVideoCard(
             onDismiss = { optionsSheetVisible = false },
         )
     }
+}
+
+private fun discoverInfoGradient(ambient: Color, isDark: Boolean): Brush {
+    val titleBase = if (isDark) Color(0xFF181819) else Color(0xFFEDEDF0)
+    val footerBase = if (isDark) Color(0xFF242426) else Color(0xFFF5F5F7)
+    return Brush.verticalGradient(
+        0f to titleBase,
+        0.48f to lerp(titleBase, ambient, if (isDark) 0.06f else 0.12f),
+        1f to lerp(footerBase, ambient, if (isDark) 0.22f else 0.18f),
+    )
 }
 
 @Composable
@@ -593,7 +559,7 @@ fun DiscoverVideoCardSkeleton(
     CompositionLocalProvider(LocalSmdafShimmer provides sharedShimmer) {
         Surface(
             color = Color.Transparent,
-            shape = DiscoverCardShape,
+            shape = if (compact) CompactCardShape else DiscoverCardShape,
             modifier = modifier.fillMaxWidth(),
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
@@ -606,21 +572,7 @@ fun DiscoverVideoCardSkeleton(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(
-                            brush = Brush.verticalGradient(
-                                colors = if (isDark) {
-                                    listOf(
-                                        containerColor.copy(alpha = 0.88f),
-                                        Color(0xFF2A2C32).copy(alpha = 0.92f),
-                                    )
-                                } else {
-                                    listOf(
-                                        Color(0xFFEEEEF2).copy(alpha = 0.92f),
-                                        Color(0xFFF5F5F7).copy(alpha = 0.94f),
-                                    )
-                                },
-                            ),
-                        )
+                        .background(discoverInfoGradient(containerColor, isDark))
                         .padding(
                             start = if (compact) 9.dp else DISCOVER_HORIZONTAL_PADDING,
                             end = if (compact) 9.dp else DISCOVER_HORIZONTAL_PADDING,
@@ -632,7 +584,7 @@ fun DiscoverVideoCardSkeleton(
                         shape = RoundedCornerShape(4.dp),
                         modifier = Modifier
                             .fillMaxWidth(0.84f)
-                            .height(if (compact) 15.dp else 17.dp),
+                            .height(if (compact) 13.5.dp else 16.5.dp),
                     )
                     Spacer(Modifier.height(if (compact) 6.dp else DISCOVER_TITLE_TO_META_SPACING))
                     Row(
