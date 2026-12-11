@@ -1087,6 +1087,9 @@ private fun VideoDetailLoadingSkeleton(modifier: Modifier = Modifier) {
             YouTubeVideoCardSkeleton(
                 containerColor = detailBackgroundColor,
                 shape = RectangleShape,
+                infoTopPadding = VIDEO_DETAIL_RELATED_INFO_TOP_PADDING,
+                infoBottomPadding = VIDEO_DETAIL_RELATED_INFO_BOTTOM_PADDING,
+                modifier = Modifier.padding(bottom = VIDEO_DETAIL_RELATED_ITEM_EXTRA_SPACING),
             )
         }
     }

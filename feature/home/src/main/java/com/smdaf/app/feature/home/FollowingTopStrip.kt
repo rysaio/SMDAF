@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -24,6 +25,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -38,10 +40,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathOperation
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -58,13 +64,20 @@ import androidx.compose.ui.unit.sp
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.DoubleTapTracker
 import com.smdaf.app.ui.components.SizedAsyncImage
+import com.smdaf.app.ui.designsystem.FollowingFeedHazeKey
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import dev.chrisbanes.haze.ExperimentalHazeApi
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
 
 private val TOP_STRIP_AVATAR_OUTER_SIZE: Dp = 58.dp
 private val TOP_STRIP_AVATAR_DECODE_SIZE: Dp = 50.dp
 private val TOP_STRIP_RING_WIDTH: Dp = 2.dp * (10f / 7f)
 private val TOP_STRIP_RING_GAP: Dp = 2.dp
+private val TOP_STRIP_RING_OUTER_SIZE: Dp =
+    TOP_STRIP_AVATAR_DECODE_SIZE + (TOP_STRIP_RING_GAP + TOP_STRIP_RING_WIDTH) * 2
 private val TOP_STRIP_ITEM_WIDTH: Dp = 65.dp
 private val TOP_STRIP_COMPACT_ITEM_WIDTH: Dp = 43.dp
 private val TOP_STRIP_AVATAR_SHIFT: Dp = 18.dp
@@ -101,7 +114,7 @@ internal fun resolveTopStripMode(
  * - 布局高度恒定（`statusBars + 86.dp`），三态切换仅在离散 `mode` 翻转时触发一次动画；
  *   槽位按目标形态测量，横移由列表位置动画处理，上移、缩放与淡出由图层处理；
  * - 隐藏态整体上移至仅保留状态栏模糊带，紧凑态收窄头像间距以展示更多右侧头像；
- * - 选中圈为深灰（深色模式为白）纯色圆环，环与头像间留出透明缝隙透出底层磨砂，选中切换时渐隐渐显；
+ * - 选中圈在深色模式为柔白圆环，浅色模式为微透毛玻璃磨砂圈，环与头像间留出透明缝隙透出底层磨砂，选中切换时渐隐渐显；
  * - 右侧渐变遮罩承接 YouTube 风格「全部」入口，单击当前头像回顶，双击其他头像切换并回顶。
  */
 @Composable
@@ -136,7 +149,7 @@ internal fun FollowingTopStrip(
     val avatarShiftPx = remember(density) { with(density) { TOP_STRIP_AVATAR_SHIFT.toPx() } }
     val allShiftPx = remember(density) { with(density) { TOP_STRIP_ALL_LABEL_SHIFT.toPx() } }
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val ringColor = if (isDark) Color.White.copy(alpha = 0.94f) else Color(0xFF55555B)
+    val ringColor = Color.White.copy(alpha = 0.94f)
     val interactive = mode != TopStripMode.HIDDEN
     val doubleTapTracker = remember { DoubleTapTracker() }
     var lastTapSwitched by remember { mutableStateOf(false) }
@@ -187,6 +200,8 @@ internal fun FollowingTopStrip(
                     section = author,
                     selected = selected,
                     enabled = interactive,
+                    isDark = isDark,
+                    hazeState = hazeState,
                     ringColor = ringColor,
                     slotWidth = slotWidth,
                     modifier = Modifier.animateItem(fadeInSpec = null, placementSpec = placementSpec, fadeOutSpec = null),
@@ -260,6 +275,8 @@ private fun FollowingAvatarItem(
     section: FollowingAuthorSection,
     selected: Boolean,
     enabled: Boolean,
+    isDark: Boolean,
+    hazeState: HazeState?,
     ringColor: Color,
     slotWidth: Dp,
     modifier: Modifier,
@@ -308,20 +325,28 @@ private fun FollowingAvatarItem(
                     translationY = avatarShiftPx * progress
                 }
                 .drawBehind {
-                    val ringAlpha = selectionProgress.value
-                    if (ringAlpha > 0f) {
-                        val strokePx = TOP_STRIP_RING_WIDTH.toPx()
-                        drawCircle(
-                            color = ringColor,
-                            radius = TOP_STRIP_AVATAR_DECODE_SIZE.toPx() / 2f +
-                                TOP_STRIP_RING_GAP.toPx() + strokePx / 2f,
-                            alpha = ringAlpha,
-                            style = Stroke(width = strokePx),
-                        )
+                    if (isDark) {
+                        val ringAlpha = selectionProgress.value
+                        if (ringAlpha > 0f) {
+                            val strokePx = TOP_STRIP_RING_WIDTH.toPx()
+                            drawCircle(
+                                color = ringColor,
+                                radius = TOP_STRIP_AVATAR_DECODE_SIZE.toPx() / 2f +
+                                    TOP_STRIP_RING_GAP.toPx() + strokePx / 2f,
+                                alpha = ringAlpha,
+                                style = Stroke(width = strokePx),
+                            )
+                        }
                     }
                 },
             contentAlignment = Alignment.Center,
         ) {
+            if (!isDark && selectionProgress.value > 0.005f) {
+                LightFrostedSelectionRing(
+                    hazeState = hazeState,
+                    alphaProvider = { selectionProgress.value },
+                )
+            }
             when (section.kind) {
                 FollowingTabKind.ALL -> Box(
                     modifier = Modifier
@@ -381,6 +406,51 @@ private fun FollowingAvatarItem(
             )
         }
     }
+}
+
+@OptIn(ExperimentalHazeApi::class)
+@Composable
+private fun LightFrostedSelectionRing(
+    hazeState: HazeState?,
+    alphaProvider: () -> Float,
+) {
+    val ringShape = remember {
+        val innerFraction =
+            (TOP_STRIP_AVATAR_DECODE_SIZE + TOP_STRIP_RING_GAP * 2) / TOP_STRIP_RING_OUTER_SIZE
+        GenericShape { size, _ ->
+            val outer = Path().apply { addOval(Rect(0f, 0f, size.width, size.height)) }
+            val insetX = size.width * (1f - innerFraction) * 0.5f
+            val insetY = size.height * (1f - innerFraction) * 0.5f
+            val inner = Path().apply {
+                addOval(Rect(insetX, insetY, size.width - insetX, size.height - insetY))
+            }
+            op(outer, inner, PathOperation.Difference)
+        }
+    }
+    val hazeStyle = remember {
+        HazeStyle(
+            backgroundColor = Color(0xFFE7EAF0),
+            tint = HazeTint(color = Color(0xFFBCC4D3).copy(alpha = 0.42f)),
+            blurRadius = 18.dp,
+            noiseFactor = 0.045f,
+            fallbackTint = HazeTint(color = Color(0xFFBCC4D3).copy(alpha = 0.52f)),
+        )
+    }
+    val blurModifier = if (hazeState != null) {
+        Modifier.hazeEffect(state = hazeState, style = hazeStyle) {
+            canDrawArea = { it.key == FollowingFeedHazeKey }
+        }
+    } else {
+        Modifier.background(Color(0xFFBCC4D3).copy(alpha = 0.52f))
+    }
+    Box(
+        modifier = Modifier
+            .requiredSize(TOP_STRIP_RING_OUTER_SIZE)
+            .graphicsLayer { alpha = alphaProvider() }
+            .clip(ringShape)
+            .then(blurModifier)
+            .background(Color.White.copy(alpha = 0.14f)),
+    )
 }
 
 @Composable

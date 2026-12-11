@@ -22,6 +22,10 @@ import com.smdaf.app.ui.relativePublishedTime
 import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
 import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
 
+internal val VIDEO_DETAIL_RELATED_INFO_TOP_PADDING = 5.dp
+internal val VIDEO_DETAIL_RELATED_INFO_BOTTOM_PADDING = 16.dp
+internal val VIDEO_DETAIL_RELATED_ITEM_EXTRA_SPACING = 12.dp
+
 /**
  * 播放页下方竖向相关推荐视频列表：
  * 与视频详情页统一底色、平铺无圆角卡片边框，直接衔接详情信息流。
@@ -47,6 +51,9 @@ internal fun LazyListScope.relatedVideoItems(
                 YouTubeVideoCardSkeleton(
                     containerColor = relatedBackgroundColor,
                     shape = RectangleShape,
+                    infoTopPadding = VIDEO_DETAIL_RELATED_INFO_TOP_PADDING,
+                    infoBottomPadding = VIDEO_DETAIL_RELATED_INFO_BOTTOM_PADDING,
+                    modifier = Modifier.padding(bottom = VIDEO_DETAIL_RELATED_ITEM_EXTRA_SPACING),
                 )
             }
         }
@@ -99,6 +106,9 @@ internal fun LazyListScope.relatedVideoItems(
                     },
                     containerColor = relatedBackgroundColor,
                     shape = RectangleShape,
+                    infoTopPadding = VIDEO_DETAIL_RELATED_INFO_TOP_PADDING,
+                    infoBottomPadding = VIDEO_DETAIL_RELATED_INFO_BOTTOM_PADDING,
+                    modifier = Modifier.padding(bottom = VIDEO_DETAIL_RELATED_ITEM_EXTRA_SPACING),
                 )
             }
         }

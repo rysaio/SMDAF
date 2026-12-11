@@ -367,6 +367,9 @@ class UiCoreTest {
         assertTrue(tunedDark.luminance() in 0.02f..0.09f)
         assertTrue(tunedLight.luminance() in 0.72f..0.93f)
         // 设置页采用更纯净的浅白/深黑底色（较此前 #262626 显著更深更纯）；「我的」页采用柔和非纯黑/非纯白底色（深色较 #080808 更有亮度）
+        // 浅色整体底色不偏纯白，与卡片标题栏及设置白底保持清晰层次差
+        assertTrue(Paper.luminance() < 0.88f)
+        assertTrue(VideoCardTitleBarLight.luminance() > Paper.luminance())
         assertTrue(SettingsBackgroundLight.luminance() > Paper.luminance())
         assertTrue(SettingsBackgroundDark.luminance() < NightSurfaceContainerLow.luminance())
         assertTrue(LibraryBackgroundDark.luminance() > Night.luminance())
@@ -424,21 +427,19 @@ class UiCoreTest {
         chrome.onVerticalScrollDelta(deltaY = -80f, isAtTop = false, thresholdPx = 40f)
         assertTrue(chrome.bottomBarVisible)
 
-        // 关注页顶部单击「关注」不进入手动展开；下滑后单击弹出初始态，再单击缩回，下滑也可收回
+        // 关注页顶部单击「关注」不进入手动展开；下滑后单击弹出初始态，非顶部继续下滑不自动收回，仅再单击「关注」或回顶后重置
         chrome.toggleFollowingStripManualExpanded()
         assertFalse(chrome.followingStripManualExpanded)
         chrome.updateFollowingPastFirstVideo(true)
         chrome.toggleFollowingStripManualExpanded()
         assertTrue(chrome.followingStripManualExpanded)
-        chrome.toggleFollowingStripManualExpanded()
-        assertFalse(chrome.followingStripManualExpanded)
-        chrome.toggleFollowingStripManualExpanded()
-        assertTrue(chrome.followingStripManualExpanded)
         chrome.onVerticalScrollDelta(deltaY = -50f, isAtTop = false, thresholdPx = 40f)
+        assertTrue(chrome.followingStripManualExpanded)
+        chrome.toggleFollowingStripManualExpanded()
         assertFalse(chrome.followingStripManualExpanded)
-        assertTrue(chrome.bottomBarVisible)
         chrome.toggleFollowingStripManualExpanded()
         assertTrue(chrome.followingStripManualExpanded)
+        assertTrue(chrome.bottomBarVisible)
         chrome.updateFollowingPastFirstVideo(false)
         assertFalse(chrome.followingStripManualExpanded)
 

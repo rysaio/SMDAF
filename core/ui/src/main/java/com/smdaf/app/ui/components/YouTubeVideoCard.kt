@@ -51,6 +51,7 @@ import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.data.library.LibraryStore
@@ -79,8 +80,8 @@ val LocalEnqueuePlayNext = staticCompositionLocalOf<((PlaylistItem) -> EnqueueNe
 internal const val YOUTUBE_CARD_COVER_ASPECT_RATIO = 16f / 9f
 private val YOUTUBE_CARD_AVATAR_SIZE = 34.dp
 /** 头像与标题栏整体微沉 2dp，与上方视频封面拉开更舒展的呼吸感。 */
-private val YOUTUBE_CARD_AVATAR_TOP_OFFSET = 2.5.dp
-private val YOUTUBE_CARD_TITLE_TOP_OFFSET = 4.dp
+private val YOUTUBE_CARD_AVATAR_TOP_OFFSET = 1.5.dp
+private val YOUTUBE_CARD_TITLE_TOP_OFFSET = 2.dp
 
 private val YouTubeCardShape = RoundedCornerShape(
     topStart = 0.dp,
@@ -128,6 +129,8 @@ fun YouTubeVideoCard(
     containerColor: Color = youTubeVideoCardContainerColor(),
     shape: Shape = YouTubeCardShape,
     showCreatorAvatar: Boolean = true,
+    infoTopPadding: Dp = if (showCreatorAvatar) 5.dp else 6.dp,
+    infoBottomPadding: Dp = if (showCreatorAvatar) 9.dp else 10.dp,
 ) {
     val containerWidthPx = videoCoverContainerWidthPx()
     val screenWidth = videoCardCoverWidth()
@@ -195,8 +198,8 @@ fun YouTubeVideoCard(
                     .padding(
                         start = if (showCreatorAvatar) 10.dp else 12.dp,
                         end = 12.dp,
-                        top = if (showCreatorAvatar) 7.dp else 8.dp,
-                        bottom = if (showCreatorAvatar) 9.dp else 10.dp,
+                        top = infoTopPadding,
+                        bottom = infoBottomPadding,
                     ),
                 verticalAlignment = if (showCreatorAvatar) Alignment.Top else Alignment.CenterVertically,
             ) {
@@ -366,6 +369,8 @@ fun YouTubeVideoCardSkeleton(
     containerColor: Color = youTubeVideoCardContainerColor(),
     shape: Shape = YouTubeCardShape,
     showCreatorAvatar: Boolean = true,
+    infoTopPadding: Dp = 9.dp,
+    infoBottomPadding: Dp = 10.dp,
 ) {
     val sharedShimmer = LocalSmdafShimmer.current ?: rememberShimmer(shimmerBounds = ShimmerBounds.Window)
     CompositionLocalProvider(LocalSmdafShimmer provides sharedShimmer) {
@@ -384,7 +389,7 @@ fun YouTubeVideoCardSkeleton(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 10.dp),
+                        .padding(start = 12.dp, end = 12.dp, top = infoTopPadding, bottom = infoBottomPadding),
                     verticalAlignment = Alignment.Top,
                 ) {
                     if (showCreatorAvatar) {

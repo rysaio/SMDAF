@@ -122,7 +122,6 @@ class FeedChromeState {
         private set
 
     private var accumulatedDeltaPx: Float by mutableFloatStateOf(0f)
-    private var stripDismissDeltaPx: Float by mutableFloatStateOf(0f)
 
     fun updateAutoCollapseBars(enabled: Boolean) {
         if (autoCollapseBars == enabled) return
@@ -149,19 +148,16 @@ class FeedChromeState {
         }
         if (!pastFirstVideo && followingStripManualExpanded) {
             followingStripManualExpanded = false
-            stripDismissDeltaPx = 0f
         }
     }
 
     fun toggleFollowingStripManualExpanded() {
         if (!followingPastFirstVideo) {
             followingStripManualExpanded = false
-            stripDismissDeltaPx = 0f
             return
         }
         val next = !followingStripManualExpanded
         followingStripManualExpanded = next
-        stripDismissDeltaPx = 0f
         if (next) {
             showBottomBar()
         }
@@ -169,7 +165,6 @@ class FeedChromeState {
 
     fun collapseFollowingStripManual() {
         followingStripManualExpanded = false
-        stripDismissDeltaPx = 0f
     }
 
     fun onVerticalScrollDelta(
@@ -177,23 +172,8 @@ class FeedChromeState {
         isAtTop: Boolean,
         thresholdPx: Float,
     ) {
-        if (followingStripManualExpanded) {
-            when {
-                isAtTop -> {
-                    followingStripManualExpanded = false
-                    stripDismissDeltaPx = 0f
-                }
-                deltaY < 0f && thresholdPx > 0f -> {
-                    stripDismissDeltaPx += deltaY
-                    if (stripDismissDeltaPx <= -thresholdPx) {
-                        followingStripManualExpanded = false
-                        stripDismissDeltaPx = 0f
-                    }
-                }
-                deltaY > 0f -> {
-                    stripDismissDeltaPx = 0f
-                }
-            }
+        if (followingStripManualExpanded && isAtTop) {
+            followingStripManualExpanded = false
         }
         if (!autoCollapseBars) {
             bottomBarVisible = true
@@ -229,7 +209,6 @@ class FeedChromeState {
         bottomBarVisible = true
         followingStripManualExpanded = false
         accumulatedDeltaPx = 0f
-        stripDismissDeltaPx = 0f
         homeReselectNonce += 1
     }
 }

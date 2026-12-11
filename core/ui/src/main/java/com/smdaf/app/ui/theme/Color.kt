@@ -11,10 +11,10 @@ val BiliPinkDark = Color(0xFFFFD9E3)
 
 val Ink = Color(0xFF181818)
 val InkMuted = Color(0xFF636363)
-val Paper = Color(0xFFF4F4F4)
+val Paper = Color(0xFFECECEE)
 val PaperRaised = Color(0xFFFAFAFA)
-val PaperLow = Color(0xFFEDEDED)
-val Hairline = Color(0xFFE3E3E3)
+val PaperLow = Color(0xFFE5E5E8)
+val Hairline = Color(0xFFDCDCE0)
 
 val Night = Color(0xFF080808)
 val NightRaised = Color(0xFF151515)
