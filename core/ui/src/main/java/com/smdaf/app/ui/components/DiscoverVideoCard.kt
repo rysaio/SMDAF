@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -93,7 +94,10 @@ private val DefaultAmbientFrostDark = Color(0xFF2B2E36)
 private val DefaultAmbientFrostLight = Color(0xFFEEEFF4)
 
 private val DiscoverCardShape = RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
-private val CompactCardShape = RoundedCornerShape(4.dp)
+private val CompactCardRadius = 4.dp
+private val CompactCardShape = RoundedCornerShape(CompactCardRadius)
+private val CompactCoverShape = RoundedCornerShape(topStart = CompactCardRadius, topEnd = CompactCardRadius)
+private val CompactCoverScrim = Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.40f)))
 
 private val DISCOVER_AVATAR_SIZE = 38.dp
 private val DISCOVER_HORIZONTAL_PADDING = 16.dp
@@ -131,8 +135,8 @@ private val DiscoverCreatorTextStyle = TextStyle(
 )
 
 private val CompactTitleTextStyle = DiscoverTitleTextStyle.copy(
-    fontSize = 13.5.sp,
-    lineHeight = 18.sp,
+    fontSize = 14.5.sp,
+    lineHeight = 20.sp,
     fontWeight = FontWeight.Normal,
 )
 private val CompactCreatorTextStyle = DiscoverCreatorTextStyle.copy(fontSize = 12.sp, lineHeight = 16.sp)
@@ -257,7 +261,11 @@ fun DiscoverVideoCard(
         label = "discover-card-ambient",
     )
     val cardShape = if (compact) CompactCardShape else DiscoverCardShape
-    val badgeInset = if (compact) 5.dp else 10.dp
+    val badgeInset = if (compact) 7.dp else 10.dp
+    // 标准字号下，一行约容纳 11 个汉字。窄屏和大屏仍保留可读的字号范围。
+    val typeScale = if (compact) (coverWidth / 172.dp).coerceIn(0.92f, 1.12f) else 1f
+    val titleStyle = if (compact) CompactTitleTextStyle else DiscoverTitleTextStyle
+    val creatorStyle = if (compact) CompactCreatorTextStyle else DiscoverCreatorTextStyle
     val cardRimColor = if (isDark) {
         Color.White.copy(alpha = 0.04f)
     } else {
@@ -277,7 +285,7 @@ fun DiscoverVideoCard(
                 coverUrl = coverUrl,
                 widthDp = coverWidth,
                 heightDp = coverHeight,
-                shape = RectangleShape,
+                shape = if (compact) CompactCoverShape else RectangleShape,
                 aspectRatio = coverAspectRatio,
                 contentScale = if (compact) ContentScale.Crop else ContentScale.Fit,
                 containerColor = Color.Black,
@@ -287,10 +295,17 @@ fun DiscoverVideoCard(
                 imageSpecOverride = coverSpec,
                 onImageSuccess = { coverReady = true },
                 overlayContent = {
+                    if (compact && (formattedViews.isNotEmpty() || durationText.isNotBlank())) {
+                        Spacer(
+                            Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(30.dp)
+                                .background(CompactCoverScrim),
+                        )
+                    }
                     if (durationText.isNotBlank()) {
                         DiscoverCoverBadge(
                             text = durationText,
                             compact = compact,
+                            typeScale = typeScale,
                             modifier = Modifier.align(Alignment.BottomEnd).padding(badgeInset),
                         )
                     }
@@ -298,6 +313,7 @@ fun DiscoverVideoCard(
                         DiscoverCoverBadge(
                             text = formattedViews,
                             compact = true,
+                            typeScale = typeScale,
                             showPlayIcon = true,
                             modifier = Modifier.align(Alignment.BottomStart).padding(badgeInset),
                         )
@@ -357,17 +373,19 @@ fun DiscoverVideoCard(
                     .indication(cardInteraction, LocalIndication.current)
                     .padding(
                         start = if (compact) 9.dp else DISCOVER_HORIZONTAL_PADDING,
-                        end = if (compact) 9.dp else DISCOVER_HORIZONTAL_PADDING,
+                        end = if (compact) 4.dp else DISCOVER_HORIZONTAL_PADDING,
                         top = if (compact) 7.dp else DISCOVER_COVER_TO_TITLE_SPACING,
                         bottom = if (compact) 8.dp else DISCOVER_BOTTOM_PADDING,
                     ),
             ) {
                 FadingTitle(
                     text = title,
-                    style = if (compact) CompactTitleTextStyle else DiscoverTitleTextStyle,
+                    style = titleStyle,
+                    fontSize = titleStyle.fontSize * typeScale,
+                    lineHeight = titleStyle.lineHeight * typeScale,
                     color = titleColor,
                     maxLines = 2,
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier.fillMaxWidth().padding(end = if (compact) 5.dp else 0.dp),
                 )
 
                 Spacer(Modifier.height(if (compact) 6.dp else DISCOVER_TITLE_TO_META_SPACING))
@@ -392,7 +410,9 @@ fun DiscoverVideoCard(
                         if (cleanCreator.isNotEmpty()) {
                             Text(
                                 text = cleanCreator,
-                                style = if (compact) CompactCreatorTextStyle else DiscoverCreatorTextStyle,
+                                style = creatorStyle,
+                                fontSize = creatorStyle.fontSize * typeScale,
+                                lineHeight = creatorStyle.lineHeight * typeScale,
                                 modifier = if (compact) creatorLink else Modifier,
                                 color = metaColor,
                                 maxLines = 1,
@@ -418,8 +438,12 @@ fun DiscoverVideoCard(
                         Icon(
                             imageVector = if (compact) SmdafIcons.MoreVertical else SmdafIcons.MoreHorizontal,
                             contentDescription = "更多选项",
-                            tint = moreIconTint,
-                            modifier = Modifier.size(20.dp),
+                            tint = if (compact) metaColor else moreIconTint,
+                            modifier = if (compact) {
+                                Modifier.fillMaxWidth().wrapContentWidth(Alignment.End).size(15.dp)
+                            } else {
+                                Modifier.size(20.dp)
+                            },
                         )
                     }
                 }
@@ -456,11 +480,12 @@ private fun discoverInfoGradient(ambient: Color, isDark: Boolean): Brush {
 private fun DiscoverCoverBadge(
     text: String,
     compact: Boolean,
+    typeScale: Float,
     modifier: Modifier = Modifier,
     showPlayIcon: Boolean = false,
 ) {
     Row(
-        modifier = modifier
+        modifier = if (compact) modifier else modifier
             .clip(RoundedCornerShape(8.dp))
             .background(Color.Black.copy(alpha = 0.72f))
             .padding(horizontal = 6.dp, vertical = 3.dp),
@@ -471,8 +496,8 @@ private fun DiscoverCoverBadge(
         Text(
             text = text,
             color = Color.White,
-            fontSize = if (compact) 10.5.sp else 11.5.sp,
-            lineHeight = if (compact) 13.sp else 13.5.sp,
+            fontSize = if (compact) 11.sp * typeScale else 11.5.sp,
+            lineHeight = if (compact) 14.sp * typeScale else 13.5.sp,
             fontWeight = FontWeight.Medium,
             maxLines = 1,
             softWrap = false,
@@ -564,7 +589,7 @@ fun DiscoverVideoCardSkeleton(
         ) {
             Column(modifier = Modifier.fillMaxWidth()) {
                 SmdafShimmerBox(
-                    shape = RectangleShape,
+                    shape = if (compact) CompactCoverShape else RectangleShape,
                     modifier = Modifier
                         .fillMaxWidth()
                         .aspectRatio(if (compact) COMPACT_COVER_ASPECT_RATIO else YOUTUBE_CARD_COVER_ASPECT_RATIO),

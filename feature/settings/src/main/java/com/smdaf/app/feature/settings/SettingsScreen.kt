@@ -174,8 +174,6 @@ fun SettingsScreen(
                     SettingsCategoryIndex(
                         state = state,
                         onOpenCategory = onOpenCategory,
-                        onToggleDualColumn = viewModel::setDiscoverDualColumn,
-                        onToggleAppDiscoverPush = viewModel::setEnableAppDiscoverPush,
                     )
                 }
             } else {
@@ -208,6 +206,11 @@ fun SettingsScreen(
                             onNotificationsEnabledChange = viewModel::setNotificationsEnabled,
                             onShowMessage = viewModel::showMessage,
                         )
+                        SettingsCategory.DISCOVER -> DiscoverSettingsSection(
+                            state = state,
+                            onToggleDualColumn = viewModel::setDiscoverDualColumn,
+                            onToggleAppDiscoverPush = viewModel::setEnableAppDiscoverPush,
+                        )
                     }
                 }
             }
@@ -221,14 +224,13 @@ private fun SettingsCategory.label(): String = when (this) {
     SettingsCategory.PLAYBACK -> "播放设置"
     SettingsCategory.AI -> "AI"
     SettingsCategory.NOTIFICATIONS -> "通知"
+    SettingsCategory.DISCOVER -> "发现与推送"
 }
 
 @Composable
 private fun SettingsCategoryIndex(
     state: SettingsUiState,
     onOpenCategory: (SettingsCategory) -> Unit,
-    onToggleDualColumn: (Boolean) -> Unit,
-    onToggleAppDiscoverPush: (Boolean) -> Unit,
 ) {
     val settings = state.settings
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -269,8 +271,23 @@ private fun SettingsCategoryIndex(
             summary = if (settings.notificationsEnabled) "已开启" else "已关闭",
             onClick = { onOpenCategory(SettingsCategory.NOTIFICATIONS) },
         )
-        SettingsSectionDivider()
-        SettingsSectionLabel("发现与推送")
+        YouTubeCategoryRow(
+            icon = SmdafIcons.Discover,
+            title = SettingsCategory.DISCOVER.label(),
+            summary = if (settings.discoverDualColumn) "双列布局" else "单列布局",
+            onClick = { onOpenCategory(SettingsCategory.DISCOVER) },
+        )
+    }
+}
+
+@Composable
+private fun DiscoverSettingsSection(
+    state: SettingsUiState,
+    onToggleDualColumn: (Boolean) -> Unit,
+    onToggleAppDiscoverPush: (Boolean) -> Unit,
+) {
+    val settings = state.settings
+    Column(modifier = Modifier.fillMaxWidth()) {
         YouTubeSettingsSwitchRow(
             title = "发现页双列布局",
             subtitle = null,

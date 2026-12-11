@@ -222,8 +222,8 @@ fun DiscoverScreen(
             }
             else -> {
                 val pullState = rememberPullToRefreshState()
-                val sidePadding = if (dualColumn) 8.dp else 0.dp
-                val columnGap = 8.dp
+                val columnGap = 5.dp
+                val sidePadding = if (dualColumn) columnGap else 0.dp
                 val coverWidth = if (dualColumn) (maxWidth - sidePadding * 2 - columnGap) / 2 else maxWidth
                 PullToRefreshBox(
                     isRefreshing = state.refreshing,
@@ -249,7 +249,7 @@ fun DiscoverScreen(
                             bottom = contentPadding.calculateBottomPadding() + 18.dp,
                         ),
                         horizontalArrangement = Arrangement.spacedBy(columnGap),
-                        verticalItemSpacing = if (dualColumn) 10.dp else 20.dp,
+                        verticalItemSpacing = if (dualColumn) columnGap else 20.dp,
                     ) {
                         if (state.items.isEmpty()) {
                             items(if (dualColumn) 6 else 3, key = { "discover-skeleton-$it" }) {
