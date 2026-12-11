@@ -65,6 +65,7 @@ fun LibraryScreen(
     onOpenAuthor: (Long, String, String, Boolean) -> Unit,
     onLogin: () -> Unit,
     onSettings: () -> Unit,
+    topBarActions: (@Composable () -> Unit)? = null,
 ) {
     val state by viewModel.libraryState.observeAsState(viewModel.initialState)
     var showCreateCategoryDialog by remember { mutableStateOf(false) }
@@ -112,6 +113,7 @@ fun LibraryScreen(
             onCreateCategory = { showCreateCategoryDialog = true },
             onOpenVideo = onOpenVideo,
             onSettings = onSettings,
+            topBarActions = topBarActions,
         )
     }
 
@@ -136,6 +138,7 @@ private fun LibraryHomeContent(
     onCreateCategory: () -> Unit,
     onOpenVideo: (String, String) -> Unit,
     onSettings: () -> Unit,
+    topBarActions: (@Composable () -> Unit)?,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -152,6 +155,9 @@ private fun LibraryHomeContent(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.End,
             ) {
+                if (topBarActions != null) {
+                    topBarActions()
+                }
                 IconButton(onClick = onSettings) {
                     Icon(SmdafIcons.Settings, contentDescription = "设置")
                 }

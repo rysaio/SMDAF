@@ -103,7 +103,10 @@ import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
 @Composable
-fun SmdafApp(container: AppContainer) {
+fun SmdafApp(
+    container: AppContainer,
+    libraryTopBarActions: (@Composable () -> Unit)? = null,
+) {
     val pages = remember(container) { PageViewModels(container) }
     val rootOwner = checkNotNull(LocalViewModelStoreOwner.current)
     val navigation: NavigationViewModel = viewModel(
@@ -714,6 +717,7 @@ fun SmdafApp(container: AppContainer) {
                         discoverDualColumn = settingsState.settings.discoverDualColumn,
                         settingsViewModel = settingsViewModel,
                         onOpenVideo = openVideoTracked,
+                        libraryTopBarActions = libraryTopBarActions,
                     )
                 }
             }
@@ -886,6 +890,7 @@ private fun RootContent(
     discoverDualColumn: Boolean,
     settingsViewModel: SettingsViewModel,
     onOpenVideo: (String, String) -> Unit,
+    libraryTopBarActions: (@Composable () -> Unit)?,
 ) {
     val openSettings = {
         settingsViewModel.refreshAccount()
@@ -974,6 +979,7 @@ private fun RootContent(
                             onOpenAuthor = navigator::openAuthor,
                             onLogin = navigator::openLogin,
                             onSettings = openSettings,
+                            topBarActions = libraryTopBarActions,
                         )
                     }
                 }

@@ -146,6 +146,7 @@ dependencies {
     implementation(project(":feature:video"))
     implementation(project(":feature:settings"))
     implementation(project(":feature:login"))
+    implementation(project(":feature:update"))
 
     constraints {
         implementation(libs.guava) {

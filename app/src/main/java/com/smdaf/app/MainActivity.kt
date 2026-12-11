@@ -12,6 +12,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.SmdafSettings
+import com.smdaf.app.feature.update.AppUpdateButton
+import com.smdaf.app.feature.update.AppUpdateHost
 import com.smdaf.app.ui.ShaderPrewarmer
 import com.smdaf.app.ui.applyPreferredHighRefreshRate
 import com.smdaf.app.ui.theme.LocalAppBrightness
@@ -36,7 +38,9 @@ class MainActivity : ComponentActivity() {
                 LocalAppBrightnessPreview provides { previewBrightness = it },
             ) {
                 SmdafTheme(fontScale = settings.fontScale) {
-                    SmdafApp(container)
+                    AppUpdateHost(currentVersion = BuildConfig.VERSION_NAME) {
+                        SmdafApp(container, libraryTopBarActions = { AppUpdateButton() })
+                    }
                 }
             }
         }
@@ -52,4 +56,3 @@ class MainActivity : ComponentActivity() {
         applyPreferredHighRefreshRate()
     }
 }
-

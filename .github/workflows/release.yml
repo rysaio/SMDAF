@@ -4,170 +4,78 @@ on:
   push:
     tags:
       - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '已推送的 v* 标签；留空时使用所选 ref 的标签名'
+        required: false
+        type: string
 
 permissions: {}
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
   verify:
     name: Verify tag and CI status
-    if: github.repository == 'rysaio/SMDAF' && github.actor == 'rysaio' && startsWith(github.ref, 'refs/tags/v')
+    if: github.repository == 'rysaio/SMDAF' && github.actor == 'rysaio' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.tag.outputs.tag }}
     permissions:
       contents: read
       actions: read
     steps:
+      - name: Resolve release tag
+        id: tag
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          TRIGGER_REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          tag="${INPUT_TAG:-}"
+          if [ -z "$tag" ]; then
+            case "$TRIGGER_REF" in
+              refs/tags/v*) tag="${TRIGGER_REF#refs/tags/}" ;;
+              *)
+                echo "workflow_dispatch 需通过 tag 输入指定已推送的 v* 标签，或对标签 ref 触发。" >&2
+                exit 1
+                ;;
+            esac
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
       - name: Checkout tag
         uses: actions/checkout@v6
         with:
+          ref: ${{ steps.tag.outputs.tag }}
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Validate tag matches gradle.properties
-        shell: python3 {0}
-        env:
-          TAG_NAME: ${{ github.ref_name }}
-        run: |
-          import os, re
-
-          tag = os.environ["TAG_NAME"].strip()
-          if not re.match(r"^v\d+\.\d+\.\d+(?:-(alpha|beta|rc)(?:\.\d+)?)?$", tag):
-              raise SystemExit(f"非法版本标签格式（需满足 vX.Y.Z 或预发布后缀）：{tag}")
-          version = tag[1:]
-
-          prop_version = None
-          with open("gradle.properties", encoding="utf-8") as f:
-              for raw_line in f:
-                  line = raw_line.strip()
-                  if not line or line.startswith("#") or "=" not in line:
-                      continue
-                  key, val = line.split("=", 1)
-                  if key.strip() == "version":
-                      prop_version = val.strip()
-                      break
-
-          if not prop_version:
-              raise SystemExit("无法从根目录 gradle.properties 解析 version 字段")
-          if prop_version != version:
-              raise SystemExit(f"Tag 版本 ({version}) 与 gradle.properties 中的 version ({prop_version}) 不一致")
-
-      - name: Verify CI passed for target commit
-        shell: python3 {0}
+      - name: Verify release tag, branch, version monotonicity, and CI
+        shell: pwsh
         env:
           GITHUB_TOKEN: ${{ github.token }}
           GITHUB_REPOSITORY: ${{ github.repository }}
-          GITHUB_SHA: ${{ github.sha }}
+          GITHUB_EVENT_NAME: ${{ github.event_name }}
+          TAG_NAME: ${{ steps.tag.outputs.tag }}
         run: |
-          import json, os, re, subprocess, urllib.error, urllib.parse, urllib.request
-
-          repo = os.environ["GITHUB_REPOSITORY"]
-          head_sha = os.environ["GITHUB_SHA"]
-          token = os.environ["GITHUB_TOKEN"]
-
-          def get_parents(sha: str) -> list[str]:
-              out = subprocess.check_output(
-                  ["git", "rev-list", "--parents", "-n", "1", sha],
-                  text=True,
-              ).strip()
-              parts = out.split()
-              return parts[1:]
-
-          def is_version_only_commit(sha: str) -> bool:
-              parents = get_parents(sha)
-              if len(parents) != 1:
-                  return False
-              name_status = [
-                  line.strip()
-                  for line in subprocess.check_output(
-                      ["git", "diff-tree", "--no-commit-id", "--name-status", "-r", sha],
-                      text=True,
-                  ).splitlines()
-                  if line.strip()
-              ]
-              if name_status != ["M\tgradle.properties"]:
-                  return False
-              diff_lines = subprocess.check_output(
-                  ["git", "diff", "--unified=0", parents[0], sha, "--", "gradle.properties"],
-                  text=True,
-              ).splitlines()
-              changed_lines = [
-                  line
-                  for line in diff_lines
-                  if (line.startswith("+") or line.startswith("-"))
-                  and not line.startswith("+++ ")
-                  and not line.startswith("--- ")
-              ]
-              if not changed_lines:
-                  return False
-              return all(re.match(r"^[+-]\s*version\s*=", line) for line in changed_lines)
-
-          def find_passed_ci(sha: str):
-              query = urllib.parse.urlencode({
-                  "head_sha": sha,
-                  "event": "push",
-                  "status": "completed",
-                  "per_page": "20",
-              })
-              url = f"https://api.github.com/repos/{repo}/actions/workflows/ci.yml/runs?{query}"
-              req = urllib.request.Request(
-                  url,
-                  headers={
-                      "Accept": "application/vnd.github+json",
-                      "Authorization": f"Bearer {token}",
-                      "X-GitHub-Api-Version": "2022-11-28",
-                      "User-Agent": "smdaf-release-workflow",
-                  },
-              )
-              try:
-                  with urllib.request.urlopen(req, timeout=20) as resp:
-                      payload = json.loads(resp.read().decode("utf-8"))
-              except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-                  raise SystemExit(f"查询 ci.yml 状态失败（{exc}），无法确认提交 {sha[:7]} 是否已通过 CI。")
-
-              for run in payload.get("workflow_runs", []):
-                  if run.get("head_branch") == "main" and run.get("conclusion") == "success":
-                      return run
-              return None
-
-          current = head_sha
-          for _ in range(50):
-              passed_run = find_passed_ci(current)
-              if passed_run is not None:
-                  if current == head_sha:
-                      print(f"目标提交 {current[:7]} 已通过 main 分支 CI：#{passed_run.get('id')} ({passed_run.get('html_url')})")
-                  else:
-                      print(
-                          f"目标提交 {head_sha[:7]} 仅包含 gradle.properties 版本号变更，"
-                          f"已校验最近非纯版本变更提交 {current[:7]} 通过 main 分支 CI："
-                          f"#{passed_run.get('id')} ({passed_run.get('html_url')})"
-                      )
-                  raise SystemExit(0)
-
-              if is_version_only_commit(current):
-                  parent = get_parents(current)[0]
-                  print(f"提交 {current[:7]} 仅包含 gradle.properties 版本号变更且未直接运行 CI，继续检查父提交 {parent[:7]}...")
-                  current = parent
-                  continue
-
-              if current == head_sha:
-                  raise SystemExit(
-                      f"提交 {current[:7]} 未在 main 分支通过 ci.yml，拒绝发布。"
-                      "请先推送至 main 并等待 CI 通过后再触发 Release。"
-                  )
-              raise SystemExit(
-                  f"目标提交 {head_sha[:7]} 对应的最近非纯版本变更提交 {current[:7]} 未在 main 分支通过 ci.yml，拒绝发布。"
-                  "请先推送代码至 main 并等待 CI 通过后再触发 Release。"
-              )
-
-          raise SystemExit(f"从 {head_sha[:7]} 连续回溯超过 50 个纯版本变更提交仍未找到已通过 CI 的提交，拒绝发布。")
+          ./scripts/release/verify-release-tag.ps1 `
+            -Tag "$env:TAG_NAME" `
+            -Remote "origin" `
+            -Branch "main" `
+            -RepoSlug "$env:GITHUB_REPOSITORY" `
+            -EventName "$env:GITHUB_EVENT_NAME" `
+            -AllowExistingRemoteTag `
+            -VerifyCi
 
   release:
     name: Sign and publish GitHub Release
     needs: verify
-    if: github.repository == 'rysaio/SMDAF' && github.actor == 'rysaio' && startsWith(github.ref, 'refs/tags/v')
+    if: github.repository == 'rysaio/SMDAF' && github.actor == 'rysaio' && (github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v'))
     runs-on: ubuntu-latest
     environment: release
     permissions:
@@ -176,107 +84,24 @@ jobs:
       - name: Checkout tag
         uses: actions/checkout@v6
         with:
+          ref: ${{ needs.verify.outputs.tag }}
           fetch-depth: 0
           persist-credentials: false
 
       - name: Generate release notes metadata
         id: meta
-        shell: python3 {0}
+        shell: pwsh
         env:
-          TAG_NAME: ${{ github.ref_name }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          TAG_NAME: ${{ needs.verify.outputs.tag }}
         run: |
-          import os, re, subprocess
-
-          tag = os.environ["TAG_NAME"].strip()
-          if not tag.startswith("v"):
-              raise SystemExit(f"Tag 必须以 'v' 开头：{tag}")
-          version = tag[1:]
-
-          prev_tag = ""
-          desc = subprocess.run(
-              ["git", "describe", "--tags", "--abbrev=0", f"{tag}^"],
-              capture_output=True,
-              text=True,
-          )
-          if desc.returncode == 0:
-              prev_tag = desc.stdout.strip()
-
-          tag_body = subprocess.run(
-              ["git", "tag", "-l", "--format=%(contents:body)", tag],
-              capture_output=True,
-              text=True,
-          ).stdout.strip()
-
-          def has_leading_emoji(text: str) -> bool:
-              return bool(re.match(r"^(:[a-z0-9_+-]+:|[\U0001F300-\U0001FAFF\u2600-\u27BF])", text))
-
-          emoji_map = {
-              "feat": "✨",
-              "fix": "🐛",
-              "perf": "⚡",
-              "refactor": "♻️",
-              "docs": "📝",
-              "build": "🔧",
-              "ci": "🔧",
-              "test": "✅",
-              "style": "🎨",
-              "chore": "📦",
-          }
-
-          def format_commit_item(subject: str) -> str:
-              text = subject.strip()
-              pr_match = re.search(r"\s*\(#(\d+)\)\s*$", text)
-              if pr_match:
-                  text = text[:pr_match.start()].strip()
-
-              if not has_leading_emoji(text):
-                  conv = re.match(r"^([a-zA-Z]+)(?:\(([^)]+)\))?!?:\s*(.+)$", text)
-                  if conv:
-                      kind = conv.group(1).lower()
-                      scope = conv.group(2)
-                      desc_text = conv.group(3).strip()
-                      emoji = emoji_map.get(kind, "🔹")
-                      prefix = f"[{scope}] " if scope else ""
-                      text = f"{emoji} {prefix}{desc_text}"
-                  else:
-                      text = f"🔹 {text}"
-
-              return f"* {text}"
-
-          if tag_body:
-              if re.match(r"^##\s+", tag_body):
-                  changes_md = tag_body
-              else:
-                  changes_md = f"## 更新内容\n\n{tag_body}"
-          else:
-              rev_range = f"{prev_tag}..{tag}" if prev_tag else tag
-              log_output = subprocess.check_output(
-                  ["git", "log", "--no-merges", "--format=%s", rev_range],
-                  text=True,
-              ).splitlines()
-              items = []
-              for raw_subject in log_output:
-                  subject = raw_subject.strip()
-                  if not subject:
-                      continue
-                  if re.match(r"^(🔖\s*Release Version\b|release:\s*v)", subject, re.IGNORECASE):
-                      continue
-                  items.append(format_commit_item(subject))
-              if items:
-                  changes_md = "## 更新内容\n\n" + "\n".join(items)
-              else:
-                  changes_md = f"## 更新内容\n\n* 🔖 发布版本 {tag}"
-
-          os.makedirs("build/release-dist", exist_ok=True)
-          with open("build/release-dist/changes.md", "w", encoding="utf-8") as f:
-              f.write(changes_md.strip() + "\n")
-
-          prerelease = "true" if re.search(r"-(alpha|beta|rc)(\.\d+)?$", version) else "false"
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as out:
-              out.write(f"tag={tag}\n")
-              out.write(f"version={version}\n")
-              out.write(f"prev_tag={prev_tag}\n")
-              out.write(f"prerelease={prerelease}\n")
+          ./scripts/release/generate-release-notes.ps1 `
+            -Tag "$env:TAG_NAME" `
+            -TargetRef "$env:TAG_NAME" `
+            -RepoSlug "$env:GITHUB_REPOSITORY" `
+            -ChangesOutPath "build/release-dist/changes.md" `
+            -GitHubOutputPath "$env:GITHUB_OUTPUT"
 
       - name: Set up JDK 17
         uses: actions/setup-java@v5
@@ -360,8 +185,7 @@ jobs:
         env:
           TAG: ${{ steps.meta.outputs.tag }}
           VERSION: ${{ steps.meta.outputs.version }}
-          PREV_TAG: ${{ steps.meta.outputs.prev_tag }}
-          REPO: ${{ github.repository }}
+          COMPARE_LINE: ${{ steps.meta.outputs.compare_line }}
         run: |
           set -euo pipefail
           RELEASE_DIR="app/build/outputs/apk/release"
@@ -404,11 +228,6 @@ jobs:
           cp "$APK_SRC" "${OUT_DIR}/${APK_NAME}"
           (cd "$OUT_DIR" && sha256sum "$APK_NAME" > SHA256SUMS.txt)
           SIZE_MB="$(python3 -c 'import os, sys; print(f"{os.path.getsize(sys.argv[1]) / (1024 * 1024):.2f}")' "${OUT_DIR}/${APK_NAME}")"
-          if [ -n "${PREV_TAG:-}" ]; then
-            COMPARE_LINE="**完整变更日志**：https://github.com/${REPO}/compare/${PREV_TAG}...${TAG}"
-          else
-            COMPARE_LINE="**发布标签**：https://github.com/${REPO}/releases/tag/${TAG}"
-          fi
           {
             cat "${OUT_DIR}/changes.md"
             echo ""

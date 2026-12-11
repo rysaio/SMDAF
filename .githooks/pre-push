@@ -1,0 +1,47 @@
+#!/bin/sh
+# 推送 v* 标签前校验版本号与 gradle.properties 一致，避免远端 release 工作流才发现标签无法发布。
+# 启用：git config --local core.hooksPath .githooks
+
+branch=main
+remote=${1:-origin}
+branch_pushed=0
+tags=""
+
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ -z "$remote_ref" ] && continue
+    case "$local_sha" in
+        0000000000000000000000000000000000000000) continue ;;
+    esac
+    case "$remote_ref" in
+        "refs/heads/$branch") branch_pushed=1 ;;
+        refs/tags/v*)
+            tags="$tags ${remote_ref#refs/tags/}:$local_sha"
+            ;;
+    esac
+done
+
+[ -z "$tags" ] && exit 0
+
+root=$(git rev-parse --show-toplevel)
+ps=$(command -v pwsh || command -v powershell || true)
+if [ -z "$ps" ]; then
+    echo "[pre-push] 未找到 pwsh/powershell，无法校验发布标签。" >&2
+    exit 1
+fi
+
+for item in $tags; do
+    tag=${item%%:*}
+    sha=${item#*:}
+    if [ "$branch_pushed" = "1" ]; then
+        "$ps" -NoProfile -ExecutionPolicy Bypass -File "$root/scripts/release/verify-release-tag.ps1" -Tag "$tag" -Commit "$sha" -Remote "$remote" -Branch "$branch" -BranchPushed
+    else
+        "$ps" -NoProfile -ExecutionPolicy Bypass -File "$root/scripts/release/verify-release-tag.ps1" -Tag "$tag" -Commit "$sha" -Remote "$remote" -Branch "$branch"
+    fi
+    status=$?
+    if [ "$status" -ne 0 ]; then
+        echo "[pre-push] 已阻止推送标签 $tag（远端未变更，可修改后重新打标签）。" >&2
+        exit "$status"
+    fi
+done
+
+exit 0

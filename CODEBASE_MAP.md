@@ -20,6 +20,7 @@ feature/library/ | library | 历史、收藏与点赞
 feature/video/ | video | 视频详情、队列与评论/AI 总结
 feature/settings/ | settings | 全局、播放、账号与 AI 设置
 feature/login/ | login | WebView 登录与 URL 策略
+feature/update/ | update | 应用更新检查、下载与安装
 agent/ | agent | 休眠独立 Agent（严禁接入生产）
 integrations/agent-bridge/ | - | 休眠 Python MCP 桥接与单测
 scripts/ | - | 单域测试、全量门禁、发布脚本
@@ -31,6 +32,7 @@ FLOWS (跨模块主链路 + 高中心度锚点符号，rg 直达)
 - 设置下发: SmdafSettings(core/model) -> SettingsStore(core/data) -> AppContainer(app) -> ActivePlaybackHost(core/playback) / SettingsViewModel
 - 播流链路: BilibiliApi/PlaybackResolver(core/data) -> VideoDeviceCapabilities/StreamSelection -> PlaybackEngine/{media3,mpv}(core/playback) -> VideoViewModel(feature/video)
 - 硬解上报: VideoDeviceCapabilities(core/playback) -> DeviceCodecReport(core/model) -> AppContainer(app) -> SettingsViewModel(feature/settings)
+- 应用更新: AppUpdateHost(feature/update) -> GitHubAppUpdates -> LibraryEntry(topBarActions 插槽)
 
 RULES
 - 依赖单向：app -> feature -> core/{playback,ui,data,navigation,model}；core 禁反向依赖 feature/app。

@@ -31,6 +31,6 @@ include(
     ":app", ":agent",
     ":core:model", ":core:data", ":core:navigation", ":core:ui", ":core:playback",
     ":feature:home", ":feature:author", ":feature:search", ":feature:library",
-    ":feature:video", ":feature:settings", ":feature:login",
+    ":feature:video", ":feature:settings", ":feature:login", ":feature:update",
 )
 

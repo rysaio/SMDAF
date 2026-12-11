@@ -1,4 +1,4 @@
-﻿[CmdletBinding()]
+[CmdletBinding()]
 param(
     [Parameter(Position = 0)]
     [string[]]$Scope = @(),
@@ -53,6 +53,11 @@ $scopeMap = [ordered]@{
         Area    = 'feature/login'
         Tests   = [ordered]@{ 'feature:login' = 'com.smdaf.app.feature.login.*' }
         Summary = 'WebView 登录 URL 白名单策略'
+    }
+    update = @{
+        Area    = 'feature/update'
+        Tests   = [ordered]@{ 'feature:update' = 'com.smdaf.app.feature.update.*' }
+        Summary = '应用更新检查、下载与安装'
     }
     bilibili = @{
         Area    = 'data/bilibili'
@@ -117,6 +122,7 @@ function Resolve-ChangedScopes([string]$root) {
         elseif ($file -like 'feature/video/*' -or $file -like 'core/playback/*') { $detected.Add('video') }
         elseif ($file -like 'feature/settings/*') { $detected.Add('settings') }
         elseif ($file -like 'feature/login/*') { $detected.Add('login') }
+        elseif ($file -like 'feature/update/*') { $detected.Add('update') }
         elseif ($file -like 'core/data/*/feed/*' -or $file -like 'core/data/*feed*') { $detected.Add('home') }
         elseif ($file -like 'core/data/*/recommend/*' -or $file -like 'core/data/*recommend*') { $detected.Add('search') }
         elseif ($file -like 'core/data/*/library/*' -or $file -like 'core/data/*library*') { $detected.Add('library') }
