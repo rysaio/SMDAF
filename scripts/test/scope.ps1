@@ -6,6 +6,7 @@ param(
     [switch]$Compile,
     [switch]$Lint,
     [switch]$Apk,
+    [switch]$Clean,
     [switch]$SkipTests,
     [switch]$Offline,
     [switch]$Raw,
@@ -241,6 +242,11 @@ if ($Lint) {
 if ($Apk) {
     $buildArguments.Add(':app:assembleRelease')
     $buildArguments.Add('-PrequireReleaseSigning=true')
+    if ($Clean) {
+        # 与 CI 干净构建对齐：连本地构建缓存一起绕过
+        $buildArguments.Add('--no-build-cache')
+        $buildArguments.Add('--rerun-tasks')
+    }
 }
 
 if (-not $SkipTests -and $testsByModule.Count -gt 0) {
@@ -272,6 +278,35 @@ if ($SkipTests -or $testsByModule.Count -eq 0) {
 } else {
     foreach ($entry in $testsByModule.GetEnumerator()) {
         Write-Output "[scope.ps1] $($entry.Key): $($entry.Value -join ', ')"
+    }
+}
+
+if ($Apk -and -not $Clean) {
+    Write-Output '[scope.ps1] 提示：本次为增量构建，可能复用旧中间产物；需与 CI 干净构建对齐时加 -Clean。'
+}
+if ($Apk -and $Clean) {
+    # 停掉常驻 daemon，避免它持有 R8/dex 中间产物导致删除失败
+    & $GradlePath -p $projectRoot --stop 2>$null | Out-Null
+    Start-Sleep -Milliseconds 800
+    $moduleBuildDirs = @('build', 'app/build', 'agent/build') | ForEach-Object { Join-Path $projectRoot $_ }
+    foreach ($group in @('core', 'feature')) {
+        $moduleBuildDirs += Get-ChildItem (Join-Path $projectRoot $group) -Directory -ErrorAction SilentlyContinue |
+            ForEach-Object { Join-Path $_.FullName 'build' }
+    }
+    foreach ($dir in $moduleBuildDirs) {
+        if (-not (Test-Path -LiteralPath $dir)) { continue }
+        try {
+            Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction Stop
+        } catch {
+            Start-Sleep -Milliseconds 600
+            Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue
+        }
+    }
+    $leftover = @($moduleBuildDirs | Where-Object { Test-Path -LiteralPath $_ })
+    if ($leftover.Count -eq 0) {
+        Write-Output '[scope.ps1] 已清空各模块 build 目录，按干净构建重建。'
+    } else {
+        Write-Output "[scope.ps1] 部分 build 目录残留（$(($leftover | ForEach-Object { Split-Path $_ -Parent | Split-Path -Leaf }) -join ', ')），已强制重跑全部任务，不影响产物一致性。"
     }
 }
 
@@ -310,5 +345,7 @@ if ($Apk) {
     Copy-Item -LiteralPath $sourceApk -Destination $devApk -Force
     $sizeMb = [Math]::Round((Get-Item -LiteralPath $devApk).Length / 1MB, 2)
     $sha256 = (Get-FileHash -LiteralPath $devApk -Algorithm SHA256).Hash.ToLowerInvariant()
+    $buildMode = if ($Clean) { '全量重建' } else { '增量构建' }
     Write-Output "[scope.ps1] 测试包已就绪：$devApk (${sizeMb} MB, SHA256: $sha256)"
+    Write-Output "[scope.ps1] 版本：$($element.versionName) ($($element.versionCode)) | $buildMode"
 }

@@ -109,6 +109,7 @@ import com.smdaf.app.ui.theme.VideoDetailTextPrimaryDark
 import com.smdaf.app.ui.theme.VideoDetailTextPrimaryLight
 import com.smdaf.app.ui.theme.VideoDetailTextSecondaryDark
 import com.smdaf.app.ui.theme.VideoDetailTextSecondaryLight
+import com.smdaf.app.ui.theme.VideoDetailTitleDark
 import kotlin.math.roundToInt
 
 internal val VIDEO_DETAIL_HEADER_TOP_PADDING = 18.dp
@@ -622,6 +623,7 @@ private fun YouTubeVideoDetailFeed(
             val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
             val followPillShape = CircleShape
             val primaryTextColor = videoDetailPrimaryContentColor()
+            val titleTextColor = videoDetailTitleColor()
             val secondaryTextColor = videoDetailSecondaryContentColor()
             val descTransition = updateTransition(targetState = descriptionExpanded, label = "desc-expand")
             val chevronRotation by animateFloatAsState(
@@ -664,14 +666,14 @@ private fun YouTubeVideoDetailFeed(
                                     fontWeight = VIDEO_DETAIL_TITLE_FONT_WEIGHT,
                                     letterSpacing = 0.sp,
                                 ),
-                                color = primaryTextColor,
+                                color = titleTextColor,
                                 maxLines = if (descriptionExpanded) Int.MAX_VALUE else 1,
                                 modifier = Modifier.weight(1f),
                             )
                             Icon(
                                 imageVector = SmdafIcons.ChevronDown,
                                 contentDescription = if (descriptionExpanded) "收起简介" else "展开简介",
-                                tint = primaryTextColor,
+                                tint = titleTextColor,
                                 modifier = Modifier
                                     .padding(top = 4.dp)
                                     .size(18.dp)
@@ -683,7 +685,7 @@ private fun YouTubeVideoDetailFeed(
                             creatorName = displayCreatorName,
                             viewCount = displayViewCount,
                             publishedAtEpochSeconds = displayPublishedAt,
-                            creatorColor = primaryTextColor,
+                            creatorColor = titleTextColor,
                             metaColor = secondaryTextColor,
                         )
                         Text(
@@ -956,6 +958,10 @@ internal fun videoDetailChipColor(): androidx.compose.ui.graphics.Color =
 @Composable
 internal fun videoDetailPrimaryContentColor(): androidx.compose.ui.graphics.Color =
     if (MaterialTheme.colorScheme.background.luminance() < 0.5f) VideoDetailTextPrimaryDark else VideoDetailTextPrimaryLight
+
+@Composable
+internal fun videoDetailTitleColor(): androidx.compose.ui.graphics.Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) VideoDetailTitleDark else VideoDetailTextPrimaryLight
 
 @Composable
 internal fun videoDetailSecondaryContentColor(): androidx.compose.ui.graphics.Color =

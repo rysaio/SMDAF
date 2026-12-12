@@ -65,6 +65,7 @@ import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
 import com.smdaf.app.ui.theme.VideoCardTitleBarDark
 import com.smdaf.app.ui.theme.VideoCardTitleBarLight
+import com.smdaf.app.ui.theme.VideoCardTitleDark
 import com.valentinilk.shimmer.ShimmerBounds
 import com.valentinilk.shimmer.rememberShimmer
 import kotlinx.coroutines.flow.flowOf
@@ -104,6 +105,13 @@ fun lighterVideoCardContainerColor(): Color {
     return if (isDark) Color(0xFF161616) else Color(0xFFFEFEFE)
 }
 
+/** 视频卡片标题字色：深色模式比正文近白收一档，避免大字号标题在纯黑画布上过亮。 */
+@Composable
+fun videoCardTitleColor(): Color {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    return if (isDark) VideoCardTitleDark else MaterialTheme.colorScheme.onSurface
+}
+
 /**
  * 统一全宽 YouTube 风格视频卡片：
  * - 上部：全宽紧贴两侧的标准 `16:9` 封面（不裁切宽缩略图 + `ContentScale.Fit` + 纯黑底，与播放页默认适应模式 1:1 平移到位）；
@@ -129,8 +137,8 @@ fun YouTubeVideoCard(
     containerColor: Color = youTubeVideoCardContainerColor(),
     shape: Shape = YouTubeCardShape,
     showCreatorAvatar: Boolean = true,
-    infoTopPadding: Dp = if (showCreatorAvatar) 5.dp else 6.dp,
-    infoBottomPadding: Dp = if (showCreatorAvatar) 9.dp else 10.dp,
+    infoTopPadding: Dp = if (showCreatorAvatar) 5.5.dp else 6.dp,
+    infoBottomPadding: Dp = if (showCreatorAvatar) 10.5.dp else 10.dp,
 ) {
     val containerWidthPx = videoCoverContainerWidthPx()
     val screenWidth = videoCardCoverWidth()
@@ -239,7 +247,7 @@ fun YouTubeVideoCard(
                     FadingTitle(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = videoCardTitleColor(),
                         maxLines = 2,
                     )
                     val cleanCreator = creatorName.trim()

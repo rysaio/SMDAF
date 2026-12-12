@@ -29,7 +29,9 @@ import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.feature.video.player.engine.EngineTransitionReason
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
+import com.smdaf.app.feature.video.player.engine.STREAM_REFRESH_RETRY_BACKOFFS_MS
 import com.smdaf.app.feature.video.player.engine.VideoAspectSessionState
+import com.smdaf.app.feature.video.player.engine.computeProactiveRefreshDelayMs
 import com.smdaf.app.feature.video.player.engine.media3.Media3PlaybackEngine
 import com.smdaf.app.feature.video.player.engine.mpv.MpvPlaybackEngine
 import com.smdaf.app.feature.video.player.engine.playOnSourceLoad
@@ -38,6 +40,7 @@ import com.smdaf.app.feature.video.player.host.PlaybackPositions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -104,6 +107,9 @@ class ActivePlaybackHost(
     )
     private var miniItem: PlaylistItem? by mutableStateOf(null)
     private var miniLoad: Job? = null
+    private var streamRefreshJob: Job? = null
+    private var refreshingBvid: String? = null
+    private var proactiveRefreshJob: Job? = null
     private var loadedSource: PlaybackSource? = null
     private var loadedRevision: Int? = null
     private var latestQueueItems: List<PlaylistItem> = emptyList()
@@ -192,6 +198,7 @@ class ActivePlaybackHost(
         created.callbacks.onMediaItemTransitioned = ::handleMediaItemTransition
         created.callbacks.onSavePositionRequested = ::savePosition
         created.callbacks.onStateChanged = ::syncSnapshotFromEngineState
+        created.callbacks.onExpiredUrlRefresh = ::refreshActiveStream
         return created
     }
 
@@ -234,7 +241,6 @@ class ActivePlaybackHost(
         val prevState = previous.state.value
         val savedPosition = prevState.positionMs.coerceAtLeast(0L)
         val shouldResume = prevState.playWhenReady && !prevState.isEnded && (!inBackground || backgroundPlaybackEnabled)
-        val savedRefreshCallback = previous.callbacks.onExpiredUrlRefresh
         if (currentBvid.isNotEmpty()) {
             savePosition()
         }
@@ -243,7 +249,6 @@ class ActivePlaybackHost(
         engineInstance = null
 
         val next = obtainEngine()
-        next.callbacks.onExpiredUrlRefresh = savedRefreshCallback
         if (currentBvid.isNotEmpty() && currentSource != null) {
             loadedBvid = currentBvid
             loadedCid = currentCid
@@ -314,6 +319,7 @@ class ActivePlaybackHost(
         loadedSource = source
         loadedRevision = 1
         engineInstance?.attachResolvedSource(bvid, source)
+        scheduleProactiveRefresh(bvid, source)
         mutableSnapshot.update { current ->
             val base = if (current.bvid == bvid) current else ActivePlaybackSnapshot(bvid = bvid)
             base.copy(
@@ -348,6 +354,7 @@ class ActivePlaybackHost(
             }
         }
         leaveMiniQueue()
+        cancelStreamRefreshJobs()
         val resolved = resolvedCache[nextBvid]
         loadedBvid = nextBvid
         loadedCid = resolved?.first?.cid ?: 0L
@@ -387,18 +394,6 @@ class ActivePlaybackHost(
             durationMs = engineState?.durationMs?.coerceAtLeast(0L) ?: 0L,
             error = null,
         )
-        engineInstance?.callbacks?.onExpiredUrlRefresh = {
-            val targetItem = latestQueueItems.firstOrNull { it.bvid == nextBvid }
-                ?: PlaylistItem(
-                    bvid = nextBvid,
-                    title = mutableSnapshot.value.title,
-                    creatorName = mutableSnapshot.value.creatorName,
-                    creatorId = mutableSnapshot.value.creatorId,
-                    coverUrl = mutableSnapshot.value.coverUrl,
-                    publishedAtEpochSeconds = mutableSnapshot.value.publishedAtEpochSeconds,
-                )
-            loadMiniItem(targetItem, refresh = true)
-        }
         val activeEngine = engineInstance
         if (activeEngine != null && !activeEngine.canReuseDeferredItem(nextBvid)) {
             if (resolved != null) {
@@ -415,6 +410,10 @@ class ActivePlaybackHost(
                 loadMiniItem(queueItem, refresh = false)
             }
         }
+        if (resolved != null) {
+            scheduleProactiveRefresh(nextBvid, resolved.second)
+        }
+        engineInstance?.let(::applyAudioPreferences)
         syncProgressFromPlayer()
         suppressQueueSync = true
         try {
@@ -441,6 +440,12 @@ class ActivePlaybackHost(
         if (!mutedForTransition) {
             engineInstance?.setPlayerVolume(playerVolume)
         }
+    }
+
+    /** 新视频或队列新条目接管时重新下发全局音量与均衡设置，保证设置穿透到每一集。 */
+    private fun applyAudioPreferences(engine: PlaybackEngine) {
+        engine.setPlayerVolume(if (mutedForTransition) 0f else playerVolume)
+        engine.setVolumeEqualizerEnabled(volumeEqualizerEnabled)
     }
 
     /** 跳转新视频展开期间先静音旧视频，保留画面持续播放直到新画布完全覆盖。 */
@@ -509,7 +514,15 @@ class ActivePlaybackHost(
     }
 
     private fun ensureServiceConnected() {
-        if (serviceConnection != null) return
+        val existing = serviceConnection
+        if (existing != null) {
+            if (!existing.isDone) return
+            val stillConnected = runCatching {
+                !existing.isCancelled && existing.get().isConnected
+            }.getOrDefault(false)
+            if (stillConnected) return
+            releaseServiceConnection()
+        }
         val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
         serviceConnection = MediaController.Builder(appContext, token).buildAsync()
     }
@@ -605,6 +618,7 @@ class ActivePlaybackHost(
             if (autoPlay && canStartNow && !engine.state.value.playWhenReady) {
                 engine.play()
             }
+            scheduleProactiveRefresh(bvid, source)
             syncQueueToEngine()
             syncProgressFromPlayer()
             return
@@ -624,19 +638,31 @@ class ActivePlaybackHost(
             if (autoPlay && canStartNow && !currentState.hasStartedPlayback) {
                 engine.play()
             }
+            if (proactiveRefreshJob?.isActive != true) {
+                scheduleProactiveRefresh(bvid, loadedSource ?: source)
+            }
             syncQueueToEngine()
             syncProgressFromPlayer()
             return
         }
-        val position = if (sameVideo) engine.refreshPositionSnapshot().positionMs else {
+        val position = if (sameVideo) {
+            val livePos = engine.refreshPositionSnapshot().positionMs
+            if (livePos > 0L) livePos else resumePositionMs
+        } else {
             prepareForSourceSwitch(bvid)
             resumePositionMs
         }
+        val isRefreshRecovery = sameVideo && (currentState.failure != null || (revision > 1 && revision != loadedRevision))
         loadedBvid = bvid
         loadedCid = cid
         loadedSource = source
         loadedRevision = revision
-        val shouldPlay = playOnSourceLoad(sameVideo, currentState.playWhenReady, autoPlay) && canStartNow
+        val shouldPlay = if (isRefreshRecovery) {
+            (autoPlay || currentState.playWhenReady) && canStartNow
+        } else {
+            playOnSourceLoad(sameVideo, currentState.playWhenReady, autoPlay) && canStartNow
+        }
+        applyAudioPreferences(engine)
         engine.open(
             source = source,
             startPositionMs = position,
@@ -646,6 +672,7 @@ class ActivePlaybackHost(
             mediaId = bvid,
         )
         if (!canStartNow) engine.background()
+        scheduleProactiveRefresh(bvid, source)
         syncQueueToEngine()
         syncProgressFromPlayer()
     }
@@ -671,10 +698,10 @@ class ActivePlaybackHost(
 
     fun openMiniItem(item: PlaylistItem, autoPlay: Boolean) {
         leaveMiniQueue()
+        cancelStreamRefreshJobs()
         if (loadedBvid.isNotEmpty() && loadedBvid != item.bvid) {
             savePosition()
         }
-        engineInstance?.callbacks?.onExpiredUrlRefresh = null
         miniItem = item
         if (mutablePinnedMiniBvid.value != null) {
             mutablePinnedMiniBvid.value = item.bvid
@@ -715,10 +742,10 @@ class ActivePlaybackHost(
             return
         }
         leaveMiniQueue()
+        cancelStreamRefreshJobs()
         if (loadedBvid.isNotEmpty() && loadedBvid != targetBvid) {
             savePosition()
         }
-        engineInstance?.callbacks?.onExpiredUrlRefresh = null
         if (mutablePinnedMiniBvid.value == null) {
             pendingRouteSyncBvid = targetBvid
         }
@@ -808,7 +835,6 @@ class ActivePlaybackHost(
                     revision = if (refresh) (loadedRevision ?: 1) + 1 else 1,
                     autoPlay = snapshot.value.playWhenReady,
                 )
-                obtainEngine().callbacks.onExpiredUrlRefresh = { loadMiniItem(item, refresh = true) }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
@@ -823,7 +849,115 @@ class ActivePlaybackHost(
         miniLoad = null
         miniItem = null
         loadedRevision = null
-        engineInstance?.callbacks?.onExpiredUrlRefresh = null
+    }
+
+    /**
+     * 应用级流刷新（脱离 Activity / Compose 生命周期）：
+     * 后台期间 `VideoScreen` 的 `collectAsStateWithLifecycle` 与 Compose 重组处于暂停态，
+     * 由宿主直接拉取最新签名流并原位续播，防止后台播放因 URL 过期或切网断流而卡死。
+     */
+    private fun refreshActiveStream() {
+        val targetBvid = loadedBvid.takeIf { it.isNotBlank() }
+            ?: mutableSnapshot.value.bvid.trim()
+        if (targetBvid.isBlank()) return
+        if (streamRefreshJob?.isActive == true && refreshingBvid == targetBvid) return
+
+        val savedPositionMs = maxOf(
+            engineInstance?.refreshPositionSnapshot()?.positionMs ?: 0L,
+            mutableSnapshot.value.positionMs,
+        )
+        val engineState = engineInstance?.state?.value
+        val shouldResume = (!inBackground || backgroundPlaybackEnabled) && (
+            engineState?.let { it.playWhenReady || it.isPlaying || it.failure != null }
+                ?: mutableSnapshot.value.playWhenReady
+            )
+
+        streamRefreshJob?.cancel()
+        refreshingBvid = targetBvid
+        streamRefreshJob = scope.launch {
+            var lastError: Exception? = null
+            val maxAttempts = 1 + STREAM_REFRESH_RETRY_BACKOFFS_MS.size
+            try {
+                for (attempt in 0 until maxAttempts) {
+                    if (attempt > 0) {
+                        delay(STREAM_REFRESH_RETRY_BACKOFFS_MS[attempt - 1])
+                    }
+                    if (loadedBvid.isNotEmpty() && loadedBvid != targetBvid) return@launch
+                    if (inBackground && !backgroundPlaybackEnabled) return@launch
+                    try {
+                        val (detail, source) = loadMiniMedia(targetBvid, true)
+                        if (loadedBvid.isNotEmpty() && loadedBvid != targetBvid) return@launch
+                        resolvedCache[targetBvid] = detail to source
+                        mutableSnapshot.update { current ->
+                            if (current.bvid != targetBvid) current else current.copy(
+                                title = detail.title.ifBlank { current.title },
+                                creatorName = detail.creatorName.ifBlank { current.creatorName },
+                                creatorId = detail.creatorId.takeIf { it > 0L } ?: current.creatorId,
+                                creatorAvatar = detail.creatorAvatar.ifBlank { current.creatorAvatar },
+                                coverUrl = detail.coverUrl.ifBlank { current.coverUrl },
+                                viewCount = detail.stat.view.takeIf { it > 0L } ?: current.viewCount,
+                                publishedAtEpochSeconds = detail.publishedAtEpochSeconds.takeIf { it > 0L }
+                                    ?: current.publishedAtEpochSeconds,
+                                error = null,
+                            )
+                        }
+                        val resumePos = maxOf(
+                            engineInstance?.refreshPositionSnapshot()?.positionMs ?: 0L,
+                            savedPositionMs,
+                        )
+                        ensureSourceLoaded(
+                            bvid = detail.bvid,
+                            cid = detail.cid,
+                            resumePositionMs = resumePos,
+                            source = source,
+                            revision = (loadedRevision ?: 1) + 1,
+                            autoPlay = shouldResume,
+                        )
+                        return@launch
+                    } catch (cancelled: CancellationException) {
+                        throw cancelled
+                    } catch (error: Exception) {
+                        lastError = error
+                    }
+                }
+                if (loadedBvid == targetBvid) {
+                    mutableSnapshot.update { current ->
+                        if (current.bvid != targetBvid) current else current.copy(
+                            error = lastError?.message ?: current.error ?: "播放地址刷新失败，请重试",
+                        )
+                    }
+                }
+            } finally {
+                if (refreshingBvid == targetBvid) {
+                    refreshingBvid = null
+                }
+            }
+        }
+    }
+
+    /** 在流 URL 签名到期前提前调度静默续期，避免后台长视频播到一半突然 HTTP 403 中断。 */
+    private fun scheduleProactiveRefresh(bvid: String, source: PlaybackSource) {
+        proactiveRefreshJob?.cancel()
+        proactiveRefreshJob = null
+        if (bvid.isBlank()) return
+        val delayMs = computeProactiveRefreshDelayMs(source, System.currentTimeMillis()) ?: return
+        proactiveRefreshJob = scope.launch {
+            delay(delayMs)
+            if (loadedBvid != bvid) return@launch
+            val state = engineInstance?.state?.value ?: return@launch
+            val active = !state.isEnded && (state.isPlaying || state.playWhenReady)
+            if (active && (!inBackground || backgroundPlaybackEnabled)) {
+                refreshActiveStream()
+            }
+        }
+    }
+
+    private fun cancelStreamRefreshJobs() {
+        streamRefreshJob?.cancel()
+        streamRefreshJob = null
+        refreshingBvid = null
+        proactiveRefreshJob?.cancel()
+        proactiveRefreshJob = null
     }
 
     fun togglePlayPause() {
@@ -877,6 +1011,9 @@ class ActivePlaybackHost(
     fun background() {
         inBackground = true
         savePosition()
+        if (backgroundPlaybackEnabled && loadedBvid.isNotEmpty()) {
+            ensureServiceConnected()
+        }
         engineInstance?.background()
         syncProgressFromPlayer()
     }
@@ -933,6 +1070,7 @@ class ActivePlaybackHost(
 
     /** 切换新视频源前的轻量收尾：保存进度并解除过渡静音，但不先停机清空媒体项，避免后台前台服务掉活。 */
     private fun prepareForSourceSwitch(nextBvid: String = "") {
+        cancelStreamRefreshJobs()
         aspectSession = aspectSession.clearIfNotMatching(nextBvid)
         if (loadedBvid.isEmpty()) return
         savePosition()
@@ -947,6 +1085,7 @@ class ActivePlaybackHost(
     }
 
     private fun clearLoadedSource() {
+        cancelStreamRefreshJobs()
         if (loadedBvid.isEmpty()) return
         savePosition()
         pendingRouteSyncBvid = null
@@ -968,7 +1107,6 @@ class ActivePlaybackHost(
         leaveMiniQueue()
         clearLoadedSource()
         restoreTransitionMute()
-        engineInstance?.callbacks?.onExpiredUrlRefresh = null
         releaseServiceConnection()
         mutableSnapshot.value = ActivePlaybackSnapshot()
     }

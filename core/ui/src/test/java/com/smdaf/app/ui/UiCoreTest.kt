@@ -66,8 +66,10 @@ import com.smdaf.app.ui.theme.SettingsBackgroundLight
 import com.smdaf.app.ui.theme.SmdafTypography
 import com.smdaf.app.ui.theme.VideoCardTitleBarDark
 import com.smdaf.app.ui.theme.VideoCardTitleBarLight
+import com.smdaf.app.ui.theme.VideoCardTitleDark
 import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
 import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
+import com.smdaf.app.ui.theme.VideoDetailTitleDark
 import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
 import com.smdaf.app.ui.theme.smdafColorScheme
 import org.junit.Assert.assertEquals
@@ -352,6 +354,9 @@ class UiCoreTest {
         assertTrue(VideoDetailChipDark.luminance() > NightLow.luminance())
         assertTrue(VideoDetailChipLight.luminance() < VideoDetailBackgroundLight.luminance())
         assertTrue(VideoDetailTextPrimaryDark.luminance() > NightText.luminance())
+        // 深色模式标题字色比正文近白与详情页胶囊字色各收一档，避免大字号标题发亮刺眼
+        assertTrue(VideoCardTitleDark.luminance() < NightText.luminance())
+        assertTrue(VideoDetailTitleDark.luminance() < VideoDetailTextPrimaryDark.luminance())
         assertTrue(VideoDetailTextSecondaryDark.luminance() > NightMuted.luminance())
         assertTrue(VideoDetailTextPrimaryLight.luminance() < VideoDetailTextSecondaryLight.luminance())
         assertTrue(FollowPillContainerDark.luminance() > 0.65f)

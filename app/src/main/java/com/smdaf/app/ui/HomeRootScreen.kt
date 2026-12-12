@@ -47,8 +47,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
@@ -299,32 +297,20 @@ private fun HomeTopTab(
     } else {
         Color.Black.copy(alpha = 0.07f * selectedProgress)
     }
-    val pillBorderBrush = if (isDark) {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.White.copy(alpha = 0.24f * selectedProgress),
-                Color.White.copy(alpha = 0.08f * selectedProgress),
-                Color.White.copy(alpha = 0.15f * selectedProgress),
-            ),
-        )
+    // 单色细描边替代渐变描边：描边与填充各自只做一次圆角裁切，药丸边缘不再叠出暗色硬边
+    val pillBorderColor = if (isDark) {
+        Color.White.copy(alpha = 0.16f * selectedProgress)
     } else {
-        Brush.verticalGradient(
-            colors = listOf(
-                Color.Black.copy(alpha = 0.14f * selectedProgress),
-                Color.Black.copy(alpha = 0.06f * selectedProgress),
-                Color.Black.copy(alpha = 0.10f * selectedProgress),
-            ),
-        )
+        Color(0xFF0F0F0F).copy(alpha = 0.10f * selectedProgress)
     }
     val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
-            .height(36.dp)
-            .clip(pillShape)
+            .height(33.dp)
             .background(pillContainer, pillShape)
             .then(
                 if (selectedProgress > 0.01f) {
-                    Modifier.border(width = 0.8.dp, brush = pillBorderBrush, shape = pillShape)
+                    Modifier.border(width = 0.7.dp, color = pillBorderColor, shape = pillShape)
                 } else {
                     Modifier
                 },
@@ -334,7 +320,7 @@ private fun HomeTopTab(
                 indication = null,
                 onClick = onClick,
             )
-            .padding(horizontal = 15.dp),
+            .padding(horizontal = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center,
     ) {

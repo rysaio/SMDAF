@@ -9,6 +9,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.util.Log
 import android.view.Surface
 import androidx.compose.runtime.Composable
@@ -29,6 +30,8 @@ import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.feature.video.player.engine.EngineTransitionReason
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
+import com.smdaf.app.feature.video.player.engine.StreamRecoveryPolicy
+import com.smdaf.app.feature.video.player.engine.isRecoverableStreamHttpStatus
 import com.smdaf.app.feature.video.player.engine.resolveLongPressPlaybackSpeed
 import com.smdaf.app.feature.video.player.engine.shouldSelfHealRenderedFirstFrame
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
@@ -67,6 +70,11 @@ internal class MpvPlaybackEngine(
     private val deviceCapabilities: VideoDeviceCapabilities =
         runtime?.deviceCapabilities ?: VideoDeviceCapabilities.detect(appContext)
     private val audioManager = appContext.getSystemService(AudioManager::class.java)
+    private val wakeLock: PowerManager.WakeLock? = runCatching {
+        appContext.getSystemService(PowerManager::class.java)
+            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "smdaf:mpv_playback")
+            ?.apply { setReferenceCounted(false) }
+    }.getOrNull()
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val loudnessProbe = MpvLoudnessProbe(runtime?.mediaHttpClient)
     private var loudnessProbeJob: Job? = null
@@ -112,7 +120,7 @@ internal class MpvPlaybackEngine(
     private var hasStartedPlayback: Boolean = false
     private var fileLoadedForCurrentPlan: Boolean = false
     private var resumeOnStart: Boolean = false
-    private var expiredRefreshAttempted: Boolean = false
+    private val streamRecoveryPolicy = StreamRecoveryPolicy()
     private var endedNotified: Boolean = false
     private var videoWidth: Int = 0
     private var videoHeight: Int = 0
@@ -229,7 +237,7 @@ internal class MpvPlaybackEngine(
             setLongPressBoost(false)
             selectPlaybackSpeed(defaultPlaybackSpeed)
             resumeOnStart = false
-            expiredRefreshAttempted = false
+            streamRecoveryPolicy.reset()
             qualities = emptyList()
             preferredQuality = null
             hasStartedPlayback = false
@@ -416,12 +424,10 @@ internal class MpvPlaybackEngine(
     }
 
     override fun setVolumeEqualizerEnabled(enabled: Boolean) {
+        val reconfigured = volumeEqualizerEnabled != enabled
         volumeEqualizerEnabled = enabled
-        mpv?.let { engine ->
-            engine.setPropertyString("replaygain", MpvConfig.replayGainMode(enabled))
-            engine.setPropertyDouble("volume-gain", if (enabled) activeLoudnessGainDb else 0.0)
-        }
-        if (enabled) {
+        applyAudioPreferences()
+        if (enabled && reconfigured) {
             val plan = activePlan
             if (plan != null && loudnessMeasuredForLoadToken != pendingLoadToken) {
                 startLoudnessProbe(plan, pendingLoadToken)
@@ -478,7 +484,7 @@ internal class MpvPlaybackEngine(
         setLongPressBoost(false)
         selectPlaybackSpeed(defaultPlaybackSpeed)
         resumeOnStart = false
-        expiredRefreshAttempted = false
+        streamRecoveryPolicy.reset()
         endedNotified = false
         source = null
         planner = null
@@ -511,6 +517,7 @@ internal class MpvPlaybackEngine(
         activeLoudnessGainDb = 0.0
         loudnessMeasuredForLoadToken = -1L
         abandonAudioFocus()
+        releaseWakeLock()
         mpv?.let { engine ->
             if (hasActiveMpvFile) {
                 ignoredEndFileCount += 1
@@ -532,6 +539,7 @@ internal class MpvPlaybackEngine(
         ioScope.cancel()
         mainHandler.removeCallbacksAndMessages(null)
         abandonAudioFocus()
+        releaseWakeLock()
         unregisterNoisyReceiver()
         surfaceHost.detachAll()
         mpv?.let { engine ->
@@ -555,16 +563,29 @@ internal class MpvPlaybackEngine(
             instance.addLogObserver(this)
             observeMpvProperties(instance)
             instance.setPropertyBoolean("mute", false)
-            instance.setPropertyDouble("volume", MpvConfig.volumePercentDouble(playerVolume))
-            instance.setPropertyDouble("volume-gain", if (volumeEqualizerEnabled) activeLoudnessGainDb else 0.0)
-            instance.setPropertyString("replaygain", MpvConfig.replayGainMode(volumeEqualizerEnabled))
             instance.setPropertyString("loop-file", if (singleLoop) "inf" else "no")
             instance.setPropertyDouble("speed", preferredPlaybackSpeed.toDouble())
             mpv = instance
+            applyAudioPreferences()
             applyAspectMode()
             registerNoisyReceiver()
             instance
         }.getOrNull()
+    }
+
+    /**
+     * 逐视频重新下发全局音量与均衡增益：mpv 的 `replaygain` 与 `volume-gain` 按当前文件重新求值，
+     * 新视频加载完成后必须再下发一次才能持续生效（与 `applyAspectMode` 同理）。
+     */
+    private fun applyAudioPreferences() {
+        val engine = mpv ?: return
+        engine.setPropertyDouble("volume", MpvConfig.volumePercentDouble(playerVolume))
+        engine.setPropertyString("replaygain", MpvConfig.replayGainMode(volumeEqualizerEnabled))
+        applyVolumeEqualizerGain()
+    }
+
+    private fun applyVolumeEqualizerGain() {
+        mpv?.setPropertyDouble("volume-gain", if (volumeEqualizerEnabled) activeLoudnessGainDb else 0.0)
     }
 
     private fun observeMpvProperties(instance: MPVLib) {
@@ -623,8 +644,7 @@ internal class MpvPlaybackEngine(
         engine.setPropertyString("start", if (startPositionMs > 0L) "+${startPositionMs / 1_000.0}" else "none")
         engine.setPropertyString("aid", "auto")
         engine.setPropertyBoolean("mute", false)
-        engine.setPropertyDouble("volume", MpvConfig.volumePercentDouble(playerVolume))
-        engine.setPropertyDouble("volume-gain", if (volumeEqualizerEnabled) activeLoudnessGainDb else 0.0)
+        applyAudioPreferences()
         MpvConfig.buildAudioFilesCommands(plan.audioUrl).forEach { cmd ->
             engine.command(cmd.toTypedArray())
         }
@@ -760,7 +780,6 @@ internal class MpvPlaybackEngine(
                 "vo-configured" -> {
                     if (value && fileLoadedForCurrentPlan) {
                         hasRenderedFirstFrame = true
-                        expiredRefreshAttempted = false
                         if (awaitingSurfaceFrame) {
                             awaitingSurfaceFrame = false
                             surfaceRenderEpoch += 1
@@ -773,6 +792,7 @@ internal class MpvPlaybackEngine(
                         isBuffering = false
                         playWhenReady = false
                         abandonAudioFocus()
+                        releaseWakeLock()
                         callbacks.onSavePositionRequested?.invoke()
                         if (!endedNotified) {
                             endedNotified = true
@@ -819,6 +839,7 @@ internal class MpvPlaybackEngine(
                         durationMs = (sec * 1_000.0).roundToLong()
                     }
                     applyAspectMode()
+                    applyAudioPreferences()
                     ensureExternalAudioAttachedIfMissing()
                     publishState()
                 }
@@ -829,7 +850,6 @@ internal class MpvPlaybackEngine(
                         syncLivePositionFromMpv()
                         isBuffering = false
                         hasRenderedFirstFrame = true
-                        expiredRefreshAttempted = false
                         applyAspectMode()
                     }
                     publishState()
@@ -840,7 +860,11 @@ internal class MpvPlaybackEngine(
                         return@post
                     }
                     hasActiveMpvFile = false
-                    if (!fileLoadedForCurrentPlan && activePlan != null) {
+                    val prematureEnd = fileLoadedForCurrentPlan &&
+                        !isEnded &&
+                        playWhenReady &&
+                        (lastHttpErrorCode != null || (durationMs > 0L && positionMs < durationMs - 3_000L))
+                    if ((!fileLoadedForCurrentPlan || prematureEnd) && activePlan != null) {
                         handleLoadFailure()
                     }
                 }
@@ -886,9 +910,7 @@ internal class MpvPlaybackEngine(
                 if (released || loadToken != pendingLoadToken) return@post
                 activeLoudnessGainDb = gainDb
                 loudnessMeasuredForLoadToken = loadToken
-                if (volumeEqualizerEnabled) {
-                    mpv?.setPropertyDouble("volume-gain", gainDb)
-                }
+                applyVolumeEqualizerGain()
             }
         }
     }
@@ -930,8 +952,12 @@ internal class MpvPlaybackEngine(
             return
         }
         val refresh = callbacks.onExpiredUrlRefresh
-        if (statusCode in setOf(403, 404, 410) && !expiredRefreshAttempted && refresh != null) {
-            expiredRefreshAttempted = true
+        val recoverable = isRecoverableStreamHttpStatus(statusCode) ||
+            (fileLoadedForCurrentPlan && playWhenReady)
+        if (recoverable &&
+            refresh != null &&
+            streamRecoveryPolicy.tryConsumeAttempt(System.currentTimeMillis())
+        ) {
             refresh()
             return
         }
@@ -983,9 +1009,31 @@ internal class MpvPlaybackEngine(
         runCatching { appContext.unregisterReceiver(noisyReceiver) }
     }
 
+    private fun updateWakeLock(keepAwake: Boolean) {
+        val lock = wakeLock ?: return
+        runCatching {
+            if (keepAwake) {
+                if (!lock.isHeld) lock.acquire(WAKE_LOCK_TIMEOUT_MS)
+            } else if (lock.isHeld) {
+                lock.release()
+            }
+        }
+    }
+
+    private fun releaseWakeLock() {
+        val lock = wakeLock ?: return
+        runCatching {
+            if (lock.isHeld) lock.release()
+        }
+    }
+
     private fun publishState(): EnginePlaybackState {
         val plan = activePlan
         val isPlayingNow = playWhenReady && !pausedByMpv && !isBuffering && !isEnded && failure == null
+        if (isPlayingNow) {
+            streamRecoveryPolicy.onPlaybackHealthy(System.currentTimeMillis())
+        }
+        updateWakeLock(playWhenReady && !isEnded && failure == null && !released)
         val next = EnginePlaybackState(
             engineType = PlayerEngineType.LIBMPV,
             positionMs = positionMs.coerceAtLeast(0L),
@@ -1022,6 +1070,7 @@ internal class MpvPlaybackEngine(
     companion object {
         private const val TAG = "MpvPlaybackEngine"
         private const val MAX_AUDIO_FALLBACK_ATTEMPTS = 3
+        private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1_000L
         private val HTTP_STATUS_REGEX = Regex("\\b(403|404|410|429|50[0-4])\\b")
     }
 }

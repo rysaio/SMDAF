@@ -16,11 +16,12 @@
 .\scripts\test\scope.ps1 -Changed                  # 根据 git 改动自动识别域并跑局部单测
 .\scripts\test\scope.ps1 -Changed -Compile -Lint    # 自动识别改动域并跑编译、单测与 Lint
 .\scripts\test\scope.ps1 -Changed -Apk              # 自动识别改动域并产出测试Apk
+.\scripts\test\scope.ps1 -Changed -Apk -Clean       # 同前，但清空 build 并绕过增量与构建缓存（与 CI 干净构建对齐）
 # .\scripts\test\scope.ps1 -List 查看脚本命令参数用法
 ```
 
 - 默认仅作用于命中模块（`-Compile` / `-Lint` 不拉起 `:app` 全量构建）；完整 Gradle 日志静默落盘 `.tmp/test-logs/`，终端通过 `com.adarshr.test-logger` + `rg` + AGP Lint 报告（本机有 `sarif-tools` 时自动调 `sarif summary`）输出精简结果与 warn/error 摘要，需要实时全量日志加 `-Raw`。
-- `-Apk` 执行 `:app:assembleRelease -PrequireReleaseSigning=true`（启用 R8 压缩混淆、资源压缩与正式签名），自动同步至 `artifacts/dev/smdaf-dev.apk` 并打印体积与 SHA-256（本地崩溃还原映射见 `app/build/outputs/mapping/release/mapping.txt`）；**严禁用 `assembleDebug` 替代 `artifacts/dev/smdaf-dev.apk`**。
+- `-Apk` 执行 `:app:assembleRelease -PrequireReleaseSigning=true`（启用 R8 压缩混淆、资源压缩与正式签名），自动同步至 `artifacts/dev/smdaf-dev.apk` 并打印体积、SHA-256、版本号与构建模式（本地崩溃还原映射见 `app/build/outputs/mapping/release/mapping.txt`）；默认增量构建，`-Clean` 会清空各模块 `build` 目录并追加 `--no-build-cache --rerun-tasks`，用于排除旧中间产物与缓存导致的产物偏差；**严禁用 `assembleDebug` 替代 `artifacts/dev/smdaf-dev.apk`**。
 
 ### 2. 本地全量门禁校验（可选，仅限本地排查/大改验证，较少用）
 
@@ -45,11 +46,11 @@ git config --local core.hooksPath .githooks
 .\scripts\release\release.ps1 0.2.4 -DryRun
 ```
 
-- **两条自动远端流转路径（不再分两阶段运行）**：
-  - **代码已推送且通过 `ci.yml`**：`release.ps1` 自动生成纯 `gradle.properties` 版本提交并与附注 Tag 一并推送；推送 `main` 因 `paths-ignore: ['gradle.properties']` 不重复触发 `ci.yml`，`release.yml` 回溯确认对应代码提交已通过 `main` 分支 CI 后**跳过重复测试，直接构建签名 APK 并发布 Release**。
-  - **尚有未推送代码提交**：`release.ps1` 先自动修改版本号并生成版本提交，再把所有未推送代码提交与版本提交、附注 Tag 一并推送；`release.yml` 检测到目标提交尚未有通过记录后，会在工作流内**先执行 `ci.yml` 测试（`workflow_call`），通过后再直接构建签名 APK 并发布 Release**。
+- **两条自动远端流转路径（`ci.yml` 改为手动触发后，不因 `push` 重复运行）**：
+  - **对应代码提交已通过 `ci.yml`**（例如此前已在 Actions 页面或通过 `gh workflow run ci.yml` 手动触发并通过）：`release.ps1` 自动生成纯 `gradle.properties` 版本提交并与附注 Tag 一并推送；`release.yml` 回溯确认最新非纯版本变更提交已通过 `main` 分支 `ci.yml`（支持 `workflow_dispatch` 与历史 `push` 记录）后，**跳过重复测试，直接构建签名 APK 并发布 Release**。
+  - **对应代码提交尚未通过 `ci.yml`**（包含未推送代码提交，或已推送但未手动触发 CI）：`release.ps1` 自动修改版本号并生成版本提交，再与未推送代码及附注 Tag 一并推送；`release.yml` 检测到未有通过记录后，会在工作流内**先执行 `ci.yml` 测试（`workflow_call`），通过后再构建签名 APK 并发布 Release**（仅此一份 CI 运行，不再因 `push` 另起一套）。
 - 可手动 `git push origin main` 后执行 `git tag -a v<version> -m "🔖 Release Version <version>" && git push origin refs/tags/v<version>`；推送标签时 `.githooks/pre-push` 会调用 `verify-release-tag.ps1`，当标签格式或 Android `versionCode` 范围非法、非附注标签、与 `gradle.properties` 不一致、提交未包含在真实远端 `main`（通过 `git ls-remote` 判断，不依赖本地缓存分支）、或版本号低于/等于线上已有版本时直接拒绝，远端不会产生脏标签。GitHub 网页创建的标签不经过本地钩子，由 `release.yml` 兜底。
-- 远端 `release.yml` 调用共享 `verify-release-tag.ps1` 完成标签、分支、单调性及 CI 路由判断后，调用 `generate-release-notes.ps1` 生成中文 Release Notes（仅以远端存在的 `v*` 语义化标签作为对比基线），发布 `smdaf-v<version>.apk` 与 `SHA256SUMS.txt` 至 GitHub Release。
+- 远端 `release.yml` 调用共享 `verify-release-tag.ps1` 完成标签、分支、单调性及 CI 路由判断后，调用 `generate-release-notes.ps1` 生成中文 Release Notes（仅以远端存在的 `v*` 语义化标签作为对比基线），发布 `smdaf-v<version>.apk` 至 GitHub Release。
 - 需要更换同版本号对应的提交（或撤销已发布的同版本 Release 重发）：先删除远端 Release（若已生成）与远端/本地 Tag，再重新运行 `release.ps1`：
 
   ```powershell

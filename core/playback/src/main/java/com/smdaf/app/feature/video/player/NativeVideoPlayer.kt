@@ -236,10 +236,12 @@ fun NativeVideoPlayer(
             engine.allowBackgroundPlayback = backgroundPlayback
         }
     }
-    DisposableEffect(engine, onRetry, canControlSession) {
-        if (canControlSession) engine.callbacks.onExpiredUrlRefresh = onRetry
+    DisposableEffect(engine, activePlayback, onRetry, canControlSession) {
+        if (activePlayback == null && canControlSession) {
+            engine.callbacks.onExpiredUrlRefresh = onRetry
+        }
         onDispose {
-            if (canControlSession && engine.callbacks.onExpiredUrlRefresh === onRetry) {
+            if (activePlayback == null && canControlSession && engine.callbacks.onExpiredUrlRefresh === onRetry) {
                 engine.callbacks.onExpiredUrlRefresh = null
             }
         }

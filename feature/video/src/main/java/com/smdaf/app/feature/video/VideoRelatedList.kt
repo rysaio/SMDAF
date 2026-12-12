@@ -22,7 +22,7 @@ import com.smdaf.app.ui.relativePublishedTime
 import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
 import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
 
-internal val VIDEO_DETAIL_RELATED_INFO_TOP_PADDING = 5.dp
+internal val VIDEO_DETAIL_RELATED_INFO_TOP_PADDING = 5.5.dp
 internal val VIDEO_DETAIL_RELATED_INFO_BOTTOM_PADDING = 16.dp
 internal val VIDEO_DETAIL_RELATED_ITEM_EXTRA_SPACING = 12.dp
 

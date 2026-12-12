@@ -162,9 +162,9 @@ Write-Output $notesSummary.CompareLine
 Write-Output '----------------------------------------'
 
 if ($hasPendingCodeChanges) {
-    Write-Output '[release.ps1] 远端预期流程：检测到未推送的代码改动，推送后 release.yml 将自动先运行 CI 测试，通过后再构建发布 APK（单次触发完成）。'
+    Write-Output '[release.ps1] 远端预期流程：检测到未推送的代码改动，推送后 release.yml 将在工作流内先执行 CI 测试，通过后再构建发布 APK。'
 } else {
-    Write-Output '[release.ps1] 远端预期流程：代码改动已推送（仅含版本变更或分支已同步），release.yml 校验历史 CI 通过后将直接构建发布 APK，跳过重复测试。'
+    Write-Output '[release.ps1] 远端预期流程：代码改动已推送（仅含版本变更或分支已同步）；若对应非版本提交已通过 ci.yml 将直接构建 APK，否则将在 release.yml 内先执行 CI 测试再构建发布 APK。'
 }
 
 if ($DryRun) {

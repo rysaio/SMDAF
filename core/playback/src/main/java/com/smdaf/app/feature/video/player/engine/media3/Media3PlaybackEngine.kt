@@ -52,6 +52,7 @@ import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.feature.video.player.engine.EngineTransitionReason
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
+import com.smdaf.app.feature.video.player.engine.StreamRecoveryPolicy
 import com.smdaf.app.feature.video.player.engine.computeVideoSurfaceSize
 import com.smdaf.app.feature.video.player.engine.resolveLongPressPlaybackSpeed
 import com.smdaf.app.feature.video.player.engine.shouldSelfHealRenderedFirstFrame
@@ -183,7 +184,8 @@ internal class Media3PlaybackEngine(
     private val excludedAudioCodecs = mutableSetOf<String>()
     private val excludedDynamicRanges = mutableSetOf<VideoDynamicRange>()
     private var resumeOnStart = false
-    private var expiredRefreshAttempted = false
+    private var videoTrackDisabledForBackground = false
+    private val streamRecoveryPolicy = StreamRecoveryPolicy()
     private var endedNotified = false
     private var isInternalPlaylistMutation = false
 
@@ -322,7 +324,7 @@ internal class Media3PlaybackEngine(
             setLongPressBoost(false)
             selectPlaybackSpeed(defaultPlaybackSpeed)
             resumeOnStart = false
-            expiredRefreshAttempted = false
+            streamRecoveryPolicy.reset()
             qualities = emptyList()
             preferredQuality = null
             hasStartedPlayback = false
@@ -607,6 +609,8 @@ internal class Media3PlaybackEngine(
         setLongPressBoost(false)
         if (allowBackgroundPlayback) {
             resumeOnStart = false
+            // 后台纯音频播放：禁用视频轨避免无 Surface 解码异常并大幅降低后台流量与功耗
+            setVideoTrackDisabledForBackground(true)
             return
         }
         resumeOnStart = player.playWhenReady && player.playbackState != Player.STATE_ENDED
@@ -615,9 +619,22 @@ internal class Media3PlaybackEngine(
     }
 
     override fun foreground() {
+        setVideoTrackDisabledForBackground(false)
         if (resumeOnStart) player.play()
         resumeOnStart = false
         publishState()
+    }
+
+    private fun setVideoTrackDisabledForBackground(disabled: Boolean) {
+        if (videoTrackDisabledForBackground == disabled) return
+        videoTrackDisabledForBackground = disabled
+        val parameters = player.trackSelectionParameters
+        val updated = parameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, disabled)
+            .build()
+        if (updated != parameters) {
+            player.trackSelectionParameters = updated
+        }
     }
 
     override fun pauseForCover() {
@@ -645,7 +662,8 @@ internal class Media3PlaybackEngine(
             setLongPressBoost(false)
             selectPlaybackSpeed(defaultPlaybackSpeed)
             resumeOnStart = false
-            expiredRefreshAttempted = false
+            streamRecoveryPolicy.reset()
+            setVideoTrackDisabledForBackground(false)
             endedNotified = false
             source = null
             sourceFactory = null
@@ -693,7 +711,6 @@ internal class Media3PlaybackEngine(
         hasRenderedFirstFrame = true
         surfaceRenderEpoch += 1
         isTransitioningMediaItem = false
-        expiredRefreshAttempted = false
         publishState()
     }
 
@@ -716,7 +733,7 @@ internal class Media3PlaybackEngine(
         isLongPressBoosting = false
         preferredPlaybackSpeed = defaultPlaybackSpeed
         resumeOnStart = false
-        expiredRefreshAttempted = false
+        streamRecoveryPolicy.reset()
         endedNotified = false
         excludedVideoCodecs.clear()
         excludedAudioCodecs.clear()
@@ -764,6 +781,9 @@ internal class Media3PlaybackEngine(
             hasRenderedFirstFrame = true
             surfaceRenderEpoch += 1
             isTransitioningMediaItem = false
+        }
+        if (this.player.playbackState == Player.STATE_READY && this.player.isPlaying) {
+            streamRecoveryPolicy.onPlaybackHealthy(System.currentTimeMillis())
         }
         publishState()
         if ((!player.isPlaying && events.contains(Player.EVENT_IS_PLAYING_CHANGED)) ||
@@ -826,8 +846,10 @@ internal class Media3PlaybackEngine(
             }
         }
         val refresh = callbacks.onExpiredUrlRefresh
-        if (error.isExpiredMediaUrlError && !expiredRefreshAttempted && refresh != null) {
-            expiredRefreshAttempted = true
+        if (error.isRecoverableStreamError &&
+            refresh != null &&
+            streamRecoveryPolicy.tryConsumeAttempt(System.currentTimeMillis())
+        ) {
             refresh()
             return
         }
@@ -837,7 +859,7 @@ internal class Media3PlaybackEngine(
 
     override fun onTracksChanged(tracks: Tracks) {
         val video = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
-        if (video.isNotEmpty() && video.none { it.isSupported(true) }) {
+        if (!videoTrackDisabledForBackground && video.isNotEmpty() && video.none { it.isSupported(true) }) {
             failure = "当前设备无法解码此播放流"
             player.stop()
             publishState()

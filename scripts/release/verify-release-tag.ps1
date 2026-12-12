@@ -31,14 +31,20 @@ function Get-CiRunsForCommit {
         [Parameter(Mandatory = $true)][string]$Token
     )
 
-    $uri = "https://api.github.com/repos/$RepoSlug/actions/workflows/ci.yml/runs?head_sha=$Sha&event=push&per_page=20"
+    $uri = "https://api.github.com/repos/$RepoSlug/actions/workflows/ci.yml/runs?head_sha=$Sha&per_page=20"
     try {
         $payload = Invoke-GitHubRestApi -Uri $uri -Token $Token
     } catch {
         Fail "查询 ci.yml 状态失败（$($_.Exception.Message)），无法确认提交 $($Sha.Substring(0, 7)) 是否已通过 CI。"
     }
 
-    return @($payload.workflow_runs | Where-Object { $null -ne $_ -and [string]$_.head_branch -eq $BranchName })
+    return @(
+        $payload.workflow_runs | Where-Object {
+            $null -ne $_ -and
+            [string]$_.head_branch -eq $BranchName -and
+            ([string]$_.event -eq 'push' -or [string]$_.event -eq 'workflow_dispatch')
+        }
+    )
 }
 
 try {

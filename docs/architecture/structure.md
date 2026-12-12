@@ -75,7 +75,7 @@
 共享测试工具使用 Gradle 原生测试夹具，仅进入测试依赖。
 按功能选择单测并构建 APK 的命令见 [脚本说明](../../scripts/README.md)。
 
-APK 由 Gradle 输出至 `app/build/outputs/apk/release/app-release.apk`；本地仅在不发布的临时测试时同步至 `artifacts/dev/smdaf-dev.apk`（`artifacts/` 不存正式发版副本），正式版本产物（`smdaf-v<version>.apk`、`SHA256SUMS.txt`、`release-notes.md` 与私有留存的 `mapping.txt`）统一由 `.github/workflows/release.yml` 在 GitHub Actions 中构建与托管。
+APK 由 Gradle 输出至 `app/build/outputs/apk/release/app-release.apk`；本地仅在不发布的临时测试时同步至 `artifacts/dev/smdaf-dev.apk`（`artifacts/` 不存正式发版副本），正式版本产物（`smdaf-v<version>.apk`、`release-notes.md` 与私有留存的 `mapping.txt`）统一由 `.github/workflows/release.yml` 在 GitHub Actions 中构建与托管。
 
 新增功能优先归入现有业务模块；共享能力按实际复用提取。
 Agent 恢复仍需按 [ADR-0007](../adr/0007-suspend-and-isolate-agent.md) 评估宿主接口与权限。

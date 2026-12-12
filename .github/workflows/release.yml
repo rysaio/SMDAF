@@ -240,7 +240,6 @@ jobs:
           OUT_DIR="build/release-dist"
           APK_NAME="smdaf-${TAG}.apk"
           cp "$APK_SRC" "${OUT_DIR}/${APK_NAME}"
-          (cd "$OUT_DIR" && sha256sum "$APK_NAME" > SHA256SUMS.txt)
           SIZE_MB="$(python3 -c 'import os, sys; print(f"{os.path.getsize(sys.argv[1]) / (1024 * 1024):.2f}")' "${OUT_DIR}/${APK_NAME}")"
           {
             cat "${OUT_DIR}/changes.md"
@@ -271,4 +270,3 @@ jobs:
           fail_on_unmatched_files: true
           files: |
             build/release-dist/smdaf-${{ steps.meta.outputs.tag }}.apk
-            build/release-dist/SHA256SUMS.txt

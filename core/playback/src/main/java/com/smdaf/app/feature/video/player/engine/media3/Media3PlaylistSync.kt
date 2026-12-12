@@ -16,6 +16,7 @@ import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
+import com.smdaf.app.feature.video.player.engine.isRecoverableStreamHttpStatus
 import com.smdaf.app.feature.video.player.stream.VideoTrackCandidate
 import com.smdaf.app.feature.video.player.stream.parseTrackFormatMeta
 
@@ -179,6 +180,25 @@ internal val PlaybackException.isExpiredMediaUrlError: Boolean
         .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
         .firstOrNull()
         ?.responseCode in setOf(403, 404, 410)
+
+internal val PlaybackException.isRecoverableStreamError: Boolean
+    @OptIn(UnstableApi::class)
+    get() {
+        val httpStatus = generateSequence(cause) { it.cause }
+            .filterIsInstance<HttpDataSource.InvalidResponseCodeException>()
+            .firstOrNull()
+            ?.responseCode
+        if (isRecoverableStreamHttpStatus(httpStatus)) return true
+        return when (errorCode) {
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED,
+            PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT,
+            PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS,
+            PlaybackException.ERROR_CODE_IO_READ_POSITION_OUT_OF_RANGE,
+            PlaybackException.ERROR_CODE_IO_UNSPECIFIED,
+            -> true
+            else -> false
+        }
+    }
 
 internal val PlaybackException.isDecoderFailure: Boolean
     get() = when (errorCode) {
