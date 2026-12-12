@@ -123,6 +123,7 @@ class ActivePlaybackHost(
     val isInBackground: Boolean
         get() = inBackground
     private var backgroundPlaybackEnabled: Boolean = false
+    private var backgroundKeepVideoStreamEnabled: Boolean = false
     private var singleLoopEnabled: Boolean = false
     private var listLoopEnabled: Boolean = false
     private var playerVolume: Float = 1f
@@ -188,6 +189,7 @@ class ActivePlaybackHost(
             PlayerEngineType.LIBMPV -> MpvPlaybackEngine(appContext, runtime)
         }
         created.allowBackgroundPlayback = backgroundPlaybackEnabled
+        created.backgroundKeepVideoStream = backgroundKeepVideoStreamEnabled
         created.setLoopMode(singleLoop = singleLoopEnabled, listLoop = listLoopEnabled)
         created.setPlayerVolume(if (mutedForTransition) 0f else playerVolume)
         created.setVolumeEqualizerEnabled(volumeEqualizerEnabled)
@@ -510,6 +512,16 @@ class ActivePlaybackHost(
             releaseServiceConnection()
         } else if (engineInstance != null) {
             ensureServiceConnected()
+        }
+    }
+
+    /** 后台播放期间是否维持轻量视频流（默认关闭 = 仅音频；开启后回到前台零加载无缝衔接画面）。 */
+    fun setBackgroundKeepVideoStream(enabled: Boolean) {
+        if (backgroundKeepVideoStreamEnabled == enabled) return
+        backgroundKeepVideoStreamEnabled = enabled
+        engineInstance?.backgroundKeepVideoStream = enabled
+        if (inBackground && backgroundPlaybackEnabled) {
+            engineInstance?.background()
         }
     }
 
@@ -935,7 +947,12 @@ class ActivePlaybackHost(
         }
     }
 
-    /** 在流 URL 签名到期前提前调度静默续期，避免后台长视频播到一半突然 HTTP 403 中断。 */
+    /**
+     * 在流 URL 签名到期前提前静默续期：
+     * - 优先走 `engine.refreshStreamUrlsInPlace` 零中断原位热替换签名 URL（不重建 MediaSource、不中断音频/视频缓冲），
+     *   并立即串联调度下一周期续期，保障后台/熄屏下长时间持续稳定拉流；
+     * - 若当前内核不支持原位热替换（如 libmpv）或轨道结构变化，再兜底走 `refreshActiveStream`。
+     */
     private fun scheduleProactiveRefresh(bvid: String, source: PlaybackSource) {
         proactiveRefreshJob?.cancel()
         proactiveRefreshJob = null
@@ -944,10 +961,36 @@ class ActivePlaybackHost(
         proactiveRefreshJob = scope.launch {
             delay(delayMs)
             if (loadedBvid != bvid) return@launch
-            val state = engineInstance?.state?.value ?: return@launch
+            val engine = engineInstance ?: return@launch
+            val state = engine.state.value
             val active = !state.isEnded && (state.isPlaying || state.playWhenReady)
-            if (active && (!inBackground || backgroundPlaybackEnabled)) {
-                refreshActiveStream()
+            if (!active || (inBackground && !backgroundPlaybackEnabled)) return@launch
+
+            try {
+                val (detail, freshSource) = loadMiniMedia(bvid, true)
+                if (loadedBvid != bvid) return@launch
+                resolvedCache[bvid] = detail to freshSource
+                if (engine.refreshStreamUrlsInPlace(bvid, freshSource)) {
+                    loadedSource = freshSource
+                    scheduleProactiveRefresh(bvid, freshSource)
+                    return@launch
+                }
+                val resumePos = maxOf(
+                    engine.refreshPositionSnapshot().positionMs,
+                    mutableSnapshot.value.positionMs,
+                )
+                ensureSourceLoaded(
+                    bvid = detail.bvid,
+                    cid = detail.cid,
+                    resumePositionMs = resumePos,
+                    source = freshSource,
+                    revision = (loadedRevision ?: 1) + 1,
+                    autoPlay = true,
+                )
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                // 静默续期失败不打断当前仍在播放的缓冲，交由下一次错误兜底恢复
             }
         }
     }

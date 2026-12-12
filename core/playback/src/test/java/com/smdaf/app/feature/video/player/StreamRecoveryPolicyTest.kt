@@ -9,7 +9,9 @@ import com.smdaf.app.feature.video.player.engine.computeProactiveRefreshDelayMs
 import com.smdaf.app.feature.video.player.engine.extractEarliestStreamDeadlineMs
 import com.smdaf.app.feature.video.player.engine.extractStreamDeadlineEpochMs
 import com.smdaf.app.feature.video.player.engine.isRecoverableStreamHttpStatus
+import com.smdaf.app.feature.video.player.engine.media3.canonicalMediaCacheKey
 import com.smdaf.app.feature.video.player.engine.media3.isRecoverableStreamError
+import com.smdaf.app.feature.video.player.stream.CdnRoutes
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -158,6 +160,30 @@ class StreamRecoveryPolicyTest {
             PlaybackException.ERROR_CODE_DECODING_FAILED,
         )
         assertFalse(decoderError.isRecoverableStreamError)
+    }
+
+    @Test
+    fun `cdn routes hot swap replaces signed urls in place by canonical stream key and clears degraded hosts`() {
+        val oldPrimary = "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12/34/12345678-1-30280.m4s?deadline=1800000100&sign=old1"
+        val oldBackup = "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12/34/12345678-1-30280.m4s?deadline=1800000100&sign=old2"
+        val freshPrimary = "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12/34/12345678-1-30280.m4s?deadline=1800007200&sign=new1"
+        val freshBackup = "https://upos-sz-mirrorhw.bilivideo.com/upgcxcode/12/34/12345678-1-30280.m4s?deadline=1800007200&sign=new2"
+
+        val routes = CdnRoutes(groups = listOf(listOf(oldPrimary, oldBackup)))
+        assertEquals(oldPrimary, routes.current(oldPrimary))
+
+        // 模拟主节点失效切到备用节点
+        assertTrue(routes.advance(oldPrimary, oldPrimary, statusCode = 403))
+        assertEquals(oldBackup, routes.current(oldPrimary))
+
+        // 原位热替换新签名 URL：无需重建 MediaSource，后续分片自动走新签名主节点且清空历史降级黑名单
+        val updatedCount = routes.replaceGroupsByStreamKey(
+            freshGroups = listOf(listOf(freshPrimary, freshBackup)),
+            keyOf = ::canonicalMediaCacheKey,
+        )
+        assertEquals(1, updatedCount)
+        assertEquals(freshPrimary, routes.current(oldPrimary))
+        assertTrue(routes.hasBackup(oldPrimary))
     }
 
     private fun sampleTrack(url: String) = PlaybackTrack(

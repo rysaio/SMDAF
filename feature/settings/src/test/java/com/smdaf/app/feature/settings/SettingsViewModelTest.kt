@@ -176,6 +176,7 @@ class SettingsViewModelTest {
         viewModel.setAutoCollapseBars(true)
         viewModel.setNotificationsEnabled(false)
         viewModel.setBackgroundPlayback(true)
+        viewModel.setBackgroundKeepVideoStream(true)
         viewModel.setAutoPlayOnOpen(false)
         viewModel.setMiniPlayerOnExit(false)
         viewModel.setKeepMiniPlayerOnNewVideo(false)
@@ -200,6 +201,7 @@ class SettingsViewModelTest {
         assertTrue(updated.autoCollapseBars)
         assertFalse(updated.notificationsEnabled)
         assertTrue(updated.backgroundPlayback)
+        assertTrue(updated.backgroundKeepVideoStream)
         assertFalse(updated.autoPlayOnOpen)
         assertFalse(updated.miniPlayerOnExit)
         assertFalse(updated.keepMiniPlayerOnNewVideo)
@@ -314,6 +316,10 @@ class SettingsViewModelTest {
 
         override suspend fun setBackgroundPlayback(enabled: Boolean) {
             this.settings.value = this.settings.value.copy(backgroundPlayback = enabled)
+        }
+
+        override suspend fun setBackgroundKeepVideoStream(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(backgroundKeepVideoStream = enabled)
         }
 
         override suspend fun setAutoPlayOnOpen(enabled: Boolean) {

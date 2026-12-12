@@ -64,6 +64,7 @@ internal class MpvPlaybackEngine(
     override val engineType: PlayerEngineType = PlayerEngineType.LIBMPV
     override val callbacks = EngineCallbacks()
     override var allowBackgroundPlayback: Boolean = false
+    override var backgroundKeepVideoStream: Boolean = false
 
     private val appContext = context.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -88,6 +89,7 @@ internal class MpvPlaybackEngine(
     private var released = false
     private var activeVo: String = MpvConfig.PRIMARY_VO
     private var videoOutputDisabledForBackground = false
+    private var videoTrackDisabledForBackground = false
 
     private var codecPreference: VideoCodecPreference = VideoCodecPreference.AUTO
     private var aspectMode: PlayerAspectMode = PlayerAspectMode.FIT
@@ -439,11 +441,13 @@ internal class MpvPlaybackEngine(
         setLongPressBoost(false)
         if (allowBackgroundPlayback) {
             resumeOnStart = false
-            // 后台纯音频播放：关闭视频输出与解码以大幅省电
+            // 后台释放视频窗口输出避免 Surface 销毁异常；默认关闭视频轨仅播音频，开启「后台维持视频流」时保留 vid=auto 以便回前台零加载无缝出画
             videoOutputDisabledForBackground = true
+            val disableVideoTrack = !backgroundKeepVideoStream
+            videoTrackDisabledForBackground = disableVideoTrack
             mpv?.let { engine ->
                 engine.setPropertyString("vo", "null")
-                engine.setPropertyString("vid", "no")
+                engine.setPropertyString("vid", if (disableVideoTrack) "no" else "auto")
             }
             return
         }
@@ -452,11 +456,16 @@ internal class MpvPlaybackEngine(
     }
 
     override fun foreground() {
-        if (videoOutputDisabledForBackground) {
-            videoOutputDisabledForBackground = false
+        val restoreTrack = videoTrackDisabledForBackground
+        val restoreOutput = videoOutputDisabledForBackground
+        videoTrackDisabledForBackground = false
+        videoOutputDisabledForBackground = false
+        if (restoreTrack || restoreOutput) {
             mpv?.let { engine ->
-                engine.setPropertyString("vid", "auto")
-                if (surfaceHost.hasAttachedSurface) {
+                if (restoreTrack) {
+                    engine.setPropertyString("vid", "auto")
+                }
+                if (restoreOutput && surfaceHost.hasAttachedSurface) {
                     engine.setPropertyString("vo", activeVo)
                     applyAspectMode()
                 }

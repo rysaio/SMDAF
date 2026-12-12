@@ -197,6 +197,7 @@ data class SmdafSettings(
     val autoCollapseBars: Boolean = false,
     val notificationsEnabled: Boolean = true,
     val backgroundPlayback: Boolean = false,
+    val backgroundKeepVideoStream: Boolean = false,
     val autoPlayOnOpen: Boolean = true,
     val miniPlayerOnExit: Boolean = true,
     val keepMiniPlayerOnNewVideo: Boolean = true,

@@ -38,6 +38,7 @@ internal interface SettingsGateway {
     suspend fun setAutoCollapseBars(enabled: Boolean)
     suspend fun setNotificationsEnabled(enabled: Boolean)
     suspend fun setBackgroundPlayback(enabled: Boolean)
+    suspend fun setBackgroundKeepVideoStream(enabled: Boolean)
     suspend fun setAutoPlayOnOpen(enabled: Boolean)
     suspend fun setMiniPlayerOnExit(enabled: Boolean)
     suspend fun setKeepMiniPlayerOnNewVideo(enabled: Boolean)
@@ -87,6 +88,10 @@ private class StoreSettingsGateway(
 
     override suspend fun setBackgroundPlayback(enabled: Boolean) {
         store.setBackgroundPlayback(enabled)
+    }
+
+    override suspend fun setBackgroundKeepVideoStream(enabled: Boolean) {
+        store.setBackgroundKeepVideoStream(enabled)
     }
 
     override suspend fun setAutoPlayOnOpen(enabled: Boolean) {
@@ -243,6 +248,15 @@ class SettingsViewModel internal constructor(
             optimistic = { it.copy(backgroundPlayback = enabled) },
         ) {
             gateway.setBackgroundPlayback(enabled)
+        }
+    }
+
+    fun setBackgroundKeepVideoStream(enabled: Boolean) {
+        updateSetting(
+            fallbackError = "后台维持视频流设置保存失败",
+            optimistic = { it.copy(backgroundKeepVideoStream = enabled) },
+        ) {
+            gateway.setBackgroundKeepVideoStream(enabled)
         }
     }
 

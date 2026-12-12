@@ -656,10 +656,19 @@ private fun PlaybackSettingsSection(
         }
         YouTubeSettingsSwitchRow(
             title = "后台播放",
-            subtitle = "切出应用或熄屏时继续播放音频",
+            subtitle = "切出应用或熄屏时继续播放（默认仅音频）",
             checked = settings.backgroundPlayback,
             onCheckedChange = viewModel::setBackgroundPlayback,
         )
+        AnimatedVisibility(visible = settings.backgroundPlayback) {
+            YouTubeSettingsSwitchRow(
+                title = "后台维持视频流",
+                subtitle = "后台与熄屏期间保留轻量视频流，回到前台无缝衔接画面无加载感",
+                checked = settings.backgroundKeepVideoStream,
+                onCheckedChange = viewModel::setBackgroundKeepVideoStream,
+                indentLevel = 1,
+            )
+        }
 
         SettingsSectionDivider()
         SettingsSectionLabel("循环与画面")

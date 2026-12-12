@@ -6,12 +6,45 @@ internal class CdnRoutes(
     groups: List<List<String>>,
     private val onHostFailed: (host: String, statusCode: Int?) -> Unit = { _, _ -> },
 ) {
-    private class Route(val urls: List<String>, var index: Int = 0)
+    private class Route(var urls: List<String>, var index: Int = 0)
 
     private val routes = groups
         .filter { it.isNotEmpty() }
         .associate { it.first() to Route(it) }
     private val degradedHosts = HashSet<String>()
+
+    /**
+     * 零中断原位热替换签名 URL：
+     * 按稳定流标识 [keyOf]（如 B 站 `.m4s` 文件名）匹配新旧轨道，直接更新 `Route.urls` 并重置索引与降级黑名单，
+     * 使 ExoPlayer 后续分片 Range 请求自动切到最新签名地址，无需重建 `MediaSource` 或中断播放。
+     */
+    @Synchronized
+    fun replaceGroupsByStreamKey(
+        freshGroups: List<List<String>>,
+        keyOf: (String) -> String,
+    ): Int {
+        val freshByKey = LinkedHashMap<String, List<String>>()
+        for (group in freshGroups) {
+            val first = group.firstOrNull()?.takeIf { it.isNotBlank() } ?: continue
+            val key = keyOf(first)
+            if (key.isNotBlank() && key !in freshByKey) {
+                freshByKey[key] = group
+            }
+        }
+        if (freshByKey.isEmpty()) return 0
+        var updated = 0
+        for ((primary, route) in routes) {
+            val key = keyOf(primary)
+            val replacement = freshByKey[key] ?: continue
+            route.urls = replacement
+            route.index = 0
+            updated += 1
+        }
+        if (updated > 0) {
+            degradedHosts.clear()
+        }
+        return updated
+    }
 
     @Synchronized
     fun current(primary: String): String {

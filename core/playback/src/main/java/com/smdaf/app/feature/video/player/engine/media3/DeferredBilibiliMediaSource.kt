@@ -38,6 +38,7 @@ internal class DeferredBilibiliMediaSource(
     private val resolveScope: CoroutineScope,
     private val resolveMedia: suspend (String) -> Pair<VideoDetail, PlaybackSource>,
     private val onResolved: (String, VideoDetail, PlaybackSource) -> Unit,
+    private val onSourceFactoryCreated: (String, Media3SourceFactory) -> Unit = { _, _ -> },
 ) : CompositeMediaSource<Void>() {
     @Volatile
     private var currentMediaItem: MediaItem = initialMediaItem
@@ -70,13 +71,15 @@ internal class DeferredBilibiliMediaSource(
             try {
                 val (detail, source) = resolveMedia(bvid)
                 val fullMetadata = detail.toMedia3Metadata()
-                val child = Media3SourceFactory(source, runtime).create(
+                val factory = Media3SourceFactory(source, runtime)
+                val child = factory.create(
                     excludedVideoMimeTypes = emptySet(),
                     codecPreference = codecPreferenceProvider(),
                     mediaMetadata = fullMetadata,
                     mediaId = bvid,
                 )
                 resolveScope.launch(Dispatchers.Main.immediate) {
+                    onSourceFactoryCreated(bvid, factory)
                     onResolved(bvid, detail, source)
                 }
                 playbackHandler.post {

@@ -74,14 +74,18 @@ internal class Media3SourceFactory(
     private val source: PlaybackSource,
     private val runtime: PlaybackRuntime? = null,
 ) {
-    private val urlGroups = when (source) {
-        is PlaybackSource.Dash -> (source.video + source.audio).map { it.urls }
-        is PlaybackSource.Progressive -> source.parts.map { it.urls }
-    }
+    private val urlGroups = extractUrlGroups(source)
     private val routes = CdnRoutes(
         groups = urlGroups,
         onHostFailed = { host, status -> runtime?.cdnHealth?.recordFailure(host, status) },
     )
+
+    /** 在不重建 MediaSource、不中断当前播放缓冲的前提下，将活跃轨道的签名 URL 热更新为最新拉取的地址。 */
+    fun hotSwapUrls(freshSource: PlaybackSource): Boolean {
+        val freshGroups = extractUrlGroups(freshSource)
+        if (freshGroups.isEmpty()) return false
+        return routes.replaceGroupsByStreamKey(freshGroups, ::canonicalMediaCacheKey) > 0
+    }
     private val http: DataSource.Factory = if (runtime != null) {
         OkHttpMediaDataSource.Factory(
             callFactory = runtime.mediaHttpClient,
@@ -297,5 +301,10 @@ internal class Media3SourceFactory(
         private const val VIDEO_ADAPTATION_SET_ID_BASE = 100L
         private const val AUDIO_ADAPTATION_SET_ID_BASE = 200L
         private val REROUTABLE_HTTP_STATUSES = setOf(403, 404, 408, 410, 416, 429)
+
+        private fun extractUrlGroups(source: PlaybackSource): List<List<String>> = when (source) {
+            is PlaybackSource.Dash -> (source.video + source.audio).map { it.urls }
+            is PlaybackSource.Progressive -> source.parts.map { it.urls }
+        }
     }
 }

@@ -207,6 +207,7 @@ class AppContainer(context: Context) {
                     playbackResolver.clearCache()
                 }
                 activePlayback.setBackgroundPlayback(next.backgroundPlayback)
+                activePlayback.setBackgroundKeepVideoStream(next.backgroundKeepVideoStream)
                 activePlayback.setLoopMode(
                     singleLoop = next.playerSingleLoop,
                     listLoop = next.playerListLoop,

@@ -167,6 +167,7 @@ internal class Media3PlaybackEngine(
         .also { it.addListener(this) }
 
     override var allowBackgroundPlayback: Boolean = false
+    override var backgroundKeepVideoStream: Boolean = false
 
     private val mutableState = MutableStateFlow(EnginePlaybackState(engineType = PlayerEngineType.MEDIA3))
     override val state: StateFlow<EnginePlaybackState> = mutableState.asStateFlow()
@@ -180,11 +181,16 @@ internal class Media3PlaybackEngine(
     private var activeMediaId: String = ""
     private var currentMetadata: MediaMetadata = MediaMetadata.EMPTY
     private var sourceFactory: Media3SourceFactory? = null
+    private val deferredSourceFactories = object : LinkedHashMap<String, Media3SourceFactory>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Media3SourceFactory>?): Boolean =
+            size > MAX_DEFERRED_FACTORIES
+    }
     private val excludedVideoCodecs = mutableSetOf<String>()
     private val excludedAudioCodecs = mutableSetOf<String>()
     private val excludedDynamicRanges = mutableSetOf<VideoDynamicRange>()
     private var resumeOnStart = false
     private var videoTrackDisabledForBackground = false
+    private var backgroundLightweightVideoActive = false
     private val streamRecoveryPolicy = StreamRecoveryPolicy()
     private var endedNotified = false
     private var isInternalPlaylistMutation = false
@@ -362,12 +368,20 @@ internal class Media3PlaybackEngine(
         if (activeMediaId.isNotEmpty() && activeMediaId != mediaId) return
         activeMediaId = mediaId
         this.source = source
-        sourceFactory = Media3SourceFactory(source, runtime)
+        sourceFactory = deferredSourceFactories[mediaId] ?: Media3SourceFactory(source, runtime)
         excludedVideoCodecs.clear()
         excludedAudioCodecs.clear()
         excludedDynamicRanges.clear()
         failure = null
         publishState()
+    }
+
+    override fun refreshStreamUrlsInPlace(mediaId: String, source: PlaybackSource): Boolean {
+        if (mediaId.isBlank() || activeMediaId != mediaId) return false
+        val factory = sourceFactory ?: deferredSourceFactories[mediaId] ?: return false
+        if (!factory.hotSwapUrls(source)) return false
+        this.source = source
+        return true
     }
 
     override fun updateMediaMetadata(metadata: EngineMediaMetadata, mediaId: String) {
@@ -439,6 +453,12 @@ internal class Media3PlaybackEngine(
             resolveScope = scope,
             resolveMedia = resolveMedia,
             onResolved = onDeferredResolved,
+            onSourceFactoryCreated = { resolvedBvid, factory ->
+                deferredSourceFactories[resolvedBvid] = factory
+                if (activeMediaId == resolvedBvid) {
+                    sourceFactory = factory
+                }
+            },
         )
 
         if (plan.hasStructuralChanges) {
@@ -609,8 +629,19 @@ internal class Media3PlaybackEngine(
         setLongPressBoost(false)
         if (allowBackgroundPlayback) {
             resumeOnStart = false
-            // 后台纯音频播放：禁用视频轨避免无 Surface 解码异常并大幅降低后台流量与功耗
-            setVideoTrackDisabledForBackground(true)
+            if (backgroundKeepVideoStream) {
+                // 后台维持轻量视频流：保持视频轨持续拉流缓冲（多轨 DASH 自动降至轻量档位，不重建源），回前台零加载无缝出画
+                applyBackgroundVideoPolicy(
+                    disableVideo = false,
+                    lightweightVideo = !isDirectDashMergeSource(),
+                )
+            } else {
+                // 默认后台仅音频：禁用视频轨，大幅降低后台流量与功耗
+                applyBackgroundVideoPolicy(
+                    disableVideo = true,
+                    lightweightVideo = false,
+                )
+            }
             return
         }
         resumeOnStart = player.playWhenReady && player.playbackState != Player.STATE_ENDED
@@ -619,19 +650,38 @@ internal class Media3PlaybackEngine(
     }
 
     override fun foreground() {
-        setVideoTrackDisabledForBackground(false)
+        val wasLightweight = backgroundLightweightVideoActive
+        applyBackgroundVideoPolicy(disableVideo = false, lightweightVideo = false)
+        if (wasLightweight && !isDirectDashMergeSource()) {
+            applyQuality(player.currentTracks.videoOptions())
+        }
         if (resumeOnStart) player.play()
         resumeOnStart = false
         publishState()
     }
 
-    private fun setVideoTrackDisabledForBackground(disabled: Boolean) {
-        if (videoTrackDisabledForBackground == disabled) return
-        videoTrackDisabledForBackground = disabled
+    private fun applyBackgroundVideoPolicy(disableVideo: Boolean, lightweightVideo: Boolean) {
+        if (videoTrackDisabledForBackground == disableVideo &&
+            backgroundLightweightVideoActive == lightweightVideo
+        ) {
+            return
+        }
+        videoTrackDisabledForBackground = disableVideo
+        backgroundLightweightVideoActive = lightweightVideo
         val parameters = player.trackSelectionParameters
-        val updated = parameters.buildUpon()
-            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, disabled)
-            .build()
+        val builder = parameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, disableVideo)
+        if (lightweightVideo) {
+            builder
+                .clearOverridesOfType(C.TRACK_TYPE_VIDEO)
+                .setMaxVideoSize(BACKGROUND_LIGHTWEIGHT_MAX_WIDTH, BACKGROUND_LIGHTWEIGHT_MAX_HEIGHT)
+                .setMaxVideoBitrate(BACKGROUND_LIGHTWEIGHT_MAX_BITRATE_BPS)
+        } else {
+            builder
+                .setMaxVideoSize(Int.MAX_VALUE, Int.MAX_VALUE)
+                .setMaxVideoBitrate(Int.MAX_VALUE)
+        }
+        val updated = builder.build()
         if (updated != parameters) {
             player.trackSelectionParameters = updated
         }
@@ -663,7 +713,8 @@ internal class Media3PlaybackEngine(
             selectPlaybackSpeed(defaultPlaybackSpeed)
             resumeOnStart = false
             streamRecoveryPolicy.reset()
-            setVideoTrackDisabledForBackground(false)
+            applyBackgroundVideoPolicy(disableVideo = false, lightweightVideo = false)
+            deferredSourceFactories.clear()
             endedNotified = false
             source = null
             sourceFactory = null
@@ -694,6 +745,7 @@ internal class Media3PlaybackEngine(
     override fun release() {
         pendingTransitionToken += 1
         appHandler.removeCallbacksAndMessages(null)
+        deferredSourceFactories.clear()
         attachedSurfaceView?.let(player::clearVideoSurfaceView)
         attachedTexture?.let(player::clearVideoTextureView)
         attachedSurfaceView = null
@@ -942,7 +994,7 @@ internal class Media3PlaybackEngine(
     }
 
     private fun applyQuality(options: List<VideoOption>) {
-        if (options.isEmpty()) return
+        if (options.isEmpty() || videoTrackDisabledForBackground || backgroundLightweightVideoActive) return
         val parameters = player.trackSelectionParameters
         val target = if (preferredQuality != null) {
             options.firstOrNull { it.label == preferredQuality }
@@ -1048,5 +1100,9 @@ internal class Media3PlaybackEngine(
         private const val ADAPTIVE_MAX_DURATION_FOR_QUALITY_DECREASE_MS = 25_000
         private const val ADAPTIVE_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS = 25_000
         private const val ADAPTIVE_BANDWIDTH_FRACTION = 0.85f
+        private const val BACKGROUND_LIGHTWEIGHT_MAX_WIDTH = 854
+        private const val BACKGROUND_LIGHTWEIGHT_MAX_HEIGHT = 480
+        private const val BACKGROUND_LIGHTWEIGHT_MAX_BITRATE_BPS = 1_500_000
+        private const val MAX_DEFERRED_FACTORIES = 8
     }
 }

@@ -134,6 +134,9 @@ fun SmdafApp(
     LaunchedEffect(settingsState.settings.backgroundPlayback) {
         container.activePlayback.setBackgroundPlayback(settingsState.settings.backgroundPlayback)
     }
+    LaunchedEffect(settingsState.settings.backgroundKeepVideoStream) {
+        container.activePlayback.setBackgroundKeepVideoStream(settingsState.settings.backgroundKeepVideoStream)
+    }
     LaunchedEffect(settingsState.settings.playerSingleLoop, settingsState.settings.playerListLoop) {
         container.activePlayback.setLoopMode(
             singleLoop = settingsState.settings.playerSingleLoop,

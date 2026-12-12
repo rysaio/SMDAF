@@ -218,6 +218,7 @@ internal interface PlaybackEngine {
     val currentSource: PlaybackSource?
     val currentMediaId: String
     var allowBackgroundPlayback: Boolean
+    var backgroundKeepVideoStream: Boolean
     val callbacks: EngineCallbacks
 
     fun open(
@@ -230,6 +231,10 @@ internal interface PlaybackEngine {
     )
 
     fun attachResolvedSource(mediaId: String, source: PlaybackSource)
+
+    /** 零中断原位热替换当前活跃流的签名 URL；返回 true 表示已完成无感续期，无需重建或重载播放器。 */
+    fun refreshStreamUrlsInPlace(mediaId: String, source: PlaybackSource): Boolean = false
+
     fun updateMediaMetadata(metadata: EngineMediaMetadata, mediaId: String = currentMediaId)
 
     fun syncQueue(
