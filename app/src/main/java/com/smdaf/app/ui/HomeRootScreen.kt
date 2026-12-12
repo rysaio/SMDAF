@@ -6,7 +6,7 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -292,29 +292,17 @@ private fun HomeTopTab(
     } else {
         if (selected) Color(0xFF0F0F0F) else Color(0xFF0F0F0F).copy(alpha = 0.86f)
     }
-    val pillContainer = if (isDark) {
-        Color.White.copy(alpha = 0.11f * selectedProgress)
-    } else {
-        Color.Black.copy(alpha = 0.07f * selectedProgress)
-    }
-    // 单色细描边替代渐变描边：描边与填充各自只做一次圆角裁切，药丸边缘不再叠出暗色硬边
-    val pillBorderColor = if (isDark) {
-        Color.White.copy(alpha = 0.16f * selectedProgress)
-    } else {
-        Color(0xFF0F0F0F).copy(alpha = 0.10f * selectedProgress)
-    }
+    val glass = if (isDark) Color.White else Color(0xFF53617A)
+    val pillContainer = Brush.verticalGradient(
+        0f to Color.White.copy(alpha = (if (isDark) 0.19f else 0.72f) * selectedProgress),
+        0.42f to glass.copy(alpha = 0.105f * selectedProgress),
+        1f to glass.copy(alpha = 0.145f * selectedProgress),
+    )
     val interactionSource = remember { MutableInteractionSource() }
     Row(
         modifier = Modifier
             .height(33.dp)
             .background(pillContainer, pillShape)
-            .then(
-                if (selectedProgress > 0.01f) {
-                    Modifier.border(width = 0.7.dp, color = pillBorderColor, shape = pillShape)
-                } else {
-                    Modifier
-                },
-            )
             .clickable(
                 interactionSource = interactionSource,
                 indication = null,

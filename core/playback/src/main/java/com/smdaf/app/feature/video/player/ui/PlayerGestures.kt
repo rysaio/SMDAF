@@ -51,7 +51,7 @@ import androidx.compose.ui.unit.sp
 import com.smdaf.app.ui.designsystem.SmdafIcons
 
 /** 长按 2.0x 倍速的触发阈值（短于系统默认 400~500ms 长按延迟，按住即刻响应）。 */
-internal const val LONG_PRESS_SPEED_TIMEOUT_MS = 200L
+internal const val LONG_PRESS_SPEED_TIMEOUT_MS = 150L
 
 private enum class PressOutcome {
     UP,
@@ -311,7 +311,7 @@ internal fun PlayerGestures(
                 .clipToBounds().padding(top = 6.dp),
             contentAlignment = Alignment.TopCenter,
         ) {
-            AnimatedVisibility(speedBoosting && !zooming, enter = fadeIn(tween(65)), exit = fadeOut(tween(110))) {
+            AnimatedVisibility(speedBoosting && !zooming, enter = fadeIn(tween(35)), exit = fadeOut(tween(30))) {
                 Row(
                     modifier = Modifier
                         .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(16.dp))

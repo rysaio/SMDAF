@@ -40,7 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
@@ -135,9 +134,9 @@ private val DiscoverCreatorTextStyle = TextStyle(
 )
 
 private val CompactTitleTextStyle = DiscoverTitleTextStyle.copy(
-    fontSize = 14.5.sp,
-    lineHeight = 20.sp,
-    fontWeight = FontWeight.Normal,
+    fontSize = 13.5.sp,
+    lineHeight = 18.sp,
+    fontWeight = FontWeight.Medium,
 )
 private val CompactCreatorTextStyle = DiscoverCreatorTextStyle.copy(fontSize = 12.sp, lineHeight = 16.sp)
 
@@ -233,7 +232,7 @@ fun DiscoverVideoCard(
         )
     }
     var coverReady by remember(coverSpec.url) {
-        mutableStateOf(cachedRawAmbientArgb != null)
+        mutableStateOf(false)
     }
     LaunchedEffect(coverSpec.url, coverReady) {
         val url = coverSpec.url
@@ -266,11 +265,6 @@ fun DiscoverVideoCard(
     val typeScale = if (compact) (coverWidth / 172.dp).coerceIn(0.92f, 1.12f) else 1f
     val titleStyle = if (compact) CompactTitleTextStyle else DiscoverTitleTextStyle
     val creatorStyle = if (compact) CompactCreatorTextStyle else DiscoverCreatorTextStyle
-    val cardRimColor = if (isDark) {
-        Color.White.copy(alpha = 0.04f)
-    } else {
-        Color.White.copy(alpha = 0.45f)
-    }
     val cardInteraction = remember { MutableInteractionSource() }
 
     Surface(
@@ -295,6 +289,7 @@ fun DiscoverVideoCard(
                 imageSpecOverride = coverSpec,
                 onImageSuccess = { coverReady = true },
                 overlayContent = {
+                    if (coverReady) Spacer(Modifier.matchParentSize().background(Color.Black.copy(alpha = 0.055f)))
                     if (compact && (formattedViews.isNotEmpty() || durationText.isNotBlank())) {
                         Spacer(
                             Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(30.dp)
@@ -327,55 +322,18 @@ fun DiscoverVideoCard(
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .background(containerColor.copy(alpha = if (isDark) 0.88f else 0.90f))
-                    .drawWithCache {
-                        val verticalGradient = discoverInfoGradient(animatedAmbientColor, isDark)
-                        val rPx = cardShape.bottomStart.toPx(size, this)
-                        val strokePx = 0.7.dp.toPx()
-                        val halfStroke = strokePx * 0.5f
-                        val w = size.width
-                        val h = size.height
-                        val safeR = minOf(rPx, w * 0.5f, h.coerceAtLeast(1f))
-                        val uRimPath = Path().apply {
-                            moveTo(halfStroke, 0f)
-                            lineTo(halfStroke, (h - safeR).coerceAtLeast(0f))
-                            arcTo(
-                                rect = Rect(
-                                    left = halfStroke,
-                                    top = (h - 2f * safeR + halfStroke).coerceAtLeast(0f),
-                                    right = (2f * safeR - halfStroke).coerceAtLeast(halfStroke + 1f),
-                                    bottom = (h - halfStroke).coerceAtLeast(halfStroke + 1f),
-                                ),
-                                startAngleDegrees = 180f,
-                                sweepAngleDegrees = -90f,
-                                forceMoveTo = false,
-                            )
-                            lineTo((w - safeR).coerceAtLeast(safeR), (h - halfStroke).coerceAtLeast(halfStroke + 1f))
-                            arcTo(
-                                rect = Rect(
-                                    left = (w - 2f * safeR + halfStroke).coerceAtLeast(0f),
-                                    top = (h - 2f * safeR + halfStroke).coerceAtLeast(0f),
-                                    right = (w - halfStroke).coerceAtLeast(1f),
-                                    bottom = (h - halfStroke).coerceAtLeast(halfStroke + 1f),
-                                ),
-                                startAngleDegrees = 90f,
-                                sweepAngleDegrees = -90f,
-                                forceMoveTo = false,
-                            )
-                            lineTo((w - halfStroke).coerceAtLeast(0f), 0f)
-                        }
-                        val rimStroke = Stroke(width = strokePx)
-                        onDrawBehind {
-                            drawRect(verticalGradient)
-                            drawPath(path = uRimPath, color = cardRimColor, style = rimStroke)
-                        }
-                    }
+                    .background(containerColor)
+                    .then(
+                        if (coverReady && cachedRawAmbientArgb != null) {
+                            Modifier.background(discoverInfoGradient(animatedAmbientColor, isDark))
+                        } else Modifier,
+                    )
                     .indication(cardInteraction, LocalIndication.current)
                     .padding(
                         start = if (compact) 9.dp else DISCOVER_HORIZONTAL_PADDING,
                         end = if (compact) 4.dp else DISCOVER_HORIZONTAL_PADDING,
-                        top = if (compact) 7.dp else DISCOVER_COVER_TO_TITLE_SPACING,
-                        bottom = if (compact) 8.dp else DISCOVER_BOTTOM_PADDING,
+                        top = if (compact) 6.dp else DISCOVER_COVER_TO_TITLE_SPACING,
+                        bottom = if (compact) 5.dp else DISCOVER_BOTTOM_PADDING,
                     ),
             ) {
                 FadingTitle(
@@ -388,7 +346,7 @@ fun DiscoverVideoCard(
                     modifier = Modifier.fillMaxWidth().padding(end = if (compact) 5.dp else 0.dp),
                 )
 
-                Spacer(Modifier.height(if (compact) 6.dp else DISCOVER_TITLE_TO_META_SPACING))
+                Spacer(Modifier.height(if (compact) 3.dp else DISCOVER_TITLE_TO_META_SPACING))
 
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -471,8 +429,9 @@ private fun discoverInfoGradient(ambient: Color, isDark: Boolean): Brush {
     val footerBase = if (isDark) Color(0xFF242426) else Color(0xFFF5F5F7)
     return Brush.verticalGradient(
         0f to titleBase,
-        0.48f to lerp(titleBase, ambient, if (isDark) 0.06f else 0.12f),
-        1f to lerp(footerBase, ambient, if (isDark) 0.22f else 0.18f),
+        0.28f to lerp(titleBase, ambient, 0.025f),
+        0.62f to lerp(lerp(titleBase, footerBase, 0.42f), ambient, if (isDark) 0.12f else 0.09f),
+        1f to lerp(footerBase, ambient, if (isDark) 0.26f else 0.18f),
     )
 }
 
@@ -597,12 +556,12 @@ fun DiscoverVideoCardSkeleton(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .background(discoverInfoGradient(containerColor, isDark))
+                        .background(containerColor)
                         .padding(
                             start = if (compact) 9.dp else DISCOVER_HORIZONTAL_PADDING,
                             end = if (compact) 9.dp else DISCOVER_HORIZONTAL_PADDING,
-                            top = if (compact) 7.dp else DISCOVER_COVER_TO_TITLE_SPACING,
-                            bottom = if (compact) 8.dp else DISCOVER_BOTTOM_PADDING,
+                            top = if (compact) 6.dp else DISCOVER_COVER_TO_TITLE_SPACING,
+                            bottom = if (compact) 5.dp else DISCOVER_BOTTOM_PADDING,
                         ),
                 ) {
                     SmdafShimmerBox(
@@ -611,7 +570,7 @@ fun DiscoverVideoCardSkeleton(
                             .fillMaxWidth(0.84f)
                             .height(if (compact) 13.5.dp else 16.5.dp),
                     )
-                    Spacer(Modifier.height(if (compact) 6.dp else DISCOVER_TITLE_TO_META_SPACING))
+                    Spacer(Modifier.height(if (compact) 3.dp else DISCOVER_TITLE_TO_META_SPACING))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,

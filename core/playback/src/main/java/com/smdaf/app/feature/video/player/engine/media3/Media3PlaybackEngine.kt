@@ -133,6 +133,7 @@ internal class Media3PlaybackEngine(
                     enableAudioTrackPlaybackParams: Boolean,
                 ): AudioSink = DefaultAudioSink.Builder(context)
                     .setEnableFloatOutput(true)
+                    .setEnableAudioTrackPlaybackParams(true)
                     .setAudioProcessors(arrayOf(volumeEqualizer))
                     .build()
             }.setEnableDecoderFallback(true),
