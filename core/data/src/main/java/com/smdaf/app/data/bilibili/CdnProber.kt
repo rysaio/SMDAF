@@ -147,6 +147,10 @@ class CdnRouteOptimizer(
     private fun selectProbeTargets(source: PlaybackSource): List<Pair<String, String>> {
         val byHost = LinkedHashMap<String, String>()
         allUrlGroups(source).forEach { group ->
+            // 该轨已有近期可用的优选线路，播放无需等待备用节点测速。
+            if (group.any { CdnClassifier.classify(it) == CdnTier.PREFERRED && health.isFresh(CdnClassifier.hostOf(it)) }) {
+                return@forEach
+            }
             group.forEach { url ->
                 val host = CdnClassifier.hostOf(url)
                 if (host.isNotEmpty() && !byHost.containsKey(host)) {
@@ -159,7 +163,7 @@ class CdnRouteOptimizer(
         val allEntries = byHost.entries.toList()
         val nonPcdn = allEntries.filter { CdnClassifier.classify(it.value) != CdnTier.PCDN }
         val pool = nonPcdn.ifEmpty { allEntries }
-        val activePool = pool.filterNot { health.isCoolingDown(it.key) }.ifEmpty { pool }
+        val activePool = pool.filterNot { health.isCoolingDown(it.key) }
         val stale = activePool.filterNot { health.isFresh(it.key) }
         return stale
             .sortedBy { CdnClassifier.classify(it.value).rank }

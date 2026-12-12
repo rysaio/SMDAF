@@ -75,6 +75,7 @@ internal interface LibraryGateway {
     suspend fun removeLiked(bvid: String)
     suspend fun clearLiked()
     suspend fun loadAccount(): NavData = NavData(isLogin = false)
+    suspend fun cachedAccount(): NavData? = null
     suspend fun loadFollowings(vmid: Long, page: Int, pageSize: Int): FollowingsPage =
         FollowingsPage(emptyList(), page, 0, false)
 }
@@ -99,6 +100,7 @@ private class StoreLibraryGateway(
     override suspend fun removeLiked(bvid: String) = store.removeLiked(bvid)
     override suspend fun clearLiked() = store.clearLiked()
     override suspend fun loadAccount(): NavData = api.nav()
+    override suspend fun cachedAccount(): NavData? = api.cachedAccount()
     override suspend fun loadFollowings(vmid: Long, page: Int, pageSize: Int): FollowingsPage =
         api.followings(vmid = vmid, page = page, pageSize = pageSize)
 }
@@ -149,6 +151,7 @@ class LibraryViewModel internal constructor(
         }
         viewModelScope.launch {
             gateway.sessionCleared.collect {
+                accountJob?.cancel()
                 followingsJob?.cancel()
                 nextFollowingsPage = 1
                 mutableState.update {
@@ -171,16 +174,21 @@ class LibraryViewModel internal constructor(
     fun refreshAccount() {
         if (accountJob?.isActive == true) return
         accountJob = viewModelScope.launch {
+            gateway.cachedAccount()?.let(::showAccount)
             val nav = runCatching { gateway.loadAccount() }.getOrNull() ?: return@launch
-            val mid = if (nav.isLogin) nav.mid else 0L
-            mutableState.update {
-                it.copy(
-                    loggedIn = nav.isLogin,
-                    currentUserMid = mid,
-                    accountName = nav.uname,
-                    accountAvatar = nav.face,
-                )
-            }
+            showAccount(nav)
+        }
+    }
+
+    private fun showAccount(nav: NavData) {
+        val mid = if (nav.isLogin) nav.mid else 0L
+        if (mid != mutableState.value.currentUserMid) {
+            followingsJob?.cancel()
+            nextFollowingsPage = 1
+            mutableState.update { it.copy(followingCreators = emptyList(), followingsHasMore = false, followingsLoading = false, followingsError = null) }
+        }
+        mutableState.update {
+            it.copy(loggedIn = nav.isLogin, currentUserMid = mid, accountName = nav.uname, accountAvatar = nav.face)
         }
     }
 

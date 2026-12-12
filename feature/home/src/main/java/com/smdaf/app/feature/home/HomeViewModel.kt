@@ -120,6 +120,7 @@ class HomeViewModel(
     private val refreshForUserWithMode: (suspend (Long, Boolean) -> Unit)? = null,
     private val restoreFollowingSnapshot: (suspend (Long) -> Boolean)? = null,
     private val clearFollowingPersistedCache: (suspend () -> Unit)? = null,
+    private val readCachedAccount: (suspend () -> NavData?)? = null,
 ) : ViewModel() {
     constructor(
         readAccount: suspend () -> NavData,
@@ -197,8 +198,22 @@ class HomeViewModel(
     fun refresh(forceRefresh: Boolean = true) {
         if (refreshJob?.isActive == true) return
         val generation = ++refreshGeneration
-        val cachedMid = if (mutableState.value.loggedIn) mutableState.value.currentUserMid else 0L
         refreshJob = viewModelScope.launch {
+            val previousMid = mutableState.value.currentUserMid
+            val hint = readCachedAccount?.invoke()
+            if (previousMid > 0 && hint != null && previousMid != hint.mid) {
+                clearAuthorMemory()
+                clearFollowing()
+                mutableState.value = HomeUiState(creatorGroups = latestCreatorGroups)
+            }
+            if (hint != null && previousMid != hint.mid) {
+                restoreFollowingSnapshot?.invoke(hint.mid)
+                mutableState.update {
+                    it.copy(loggedIn = true, currentUserMid = hint.mid, accountName = hint.uname, accountAvatar = hint.face)
+                }
+                applyFeed(followingState.value)
+            }
+            val cachedMid = mutableState.value.currentUserMid
             mutableState.update {
                 it.copy(checkingAccount = it.videos.isEmpty() && it.followedCreators.isEmpty(), error = null)
             }
@@ -214,7 +229,7 @@ class HomeViewModel(
                 else -> null
             }
             val nav = navDeferred.await().getOrElse { error ->
-                speculativeFeedDeferred?.cancel()
+                if (cachedMid == 0L) speculativeFeedDeferred?.cancel()
                 if (generation != refreshGeneration) return@launch
                 mutableState.update {
                     it.copy(
@@ -230,7 +245,10 @@ class HomeViewModel(
             }
             val resolvedMid = if (nav.isLogin) nav.mid else 0L
             if (cachedMid > 0L && resolvedMid != cachedMid) {
+                speculativeFeedDeferred?.cancel()
+                speculativeFeedDeferred?.join()
                 clearAuthorMemory()
+                clearFollowing()
             }
             if (nav.isLogin && resolvedMid > 0L && followingState.value.videos.isEmpty()) {
                 restoreFollowingSnapshot?.invoke(resolvedMid)
@@ -262,6 +280,8 @@ class HomeViewModel(
     }
 
     fun onLoginCompleted() {
+        resetSessionState()
+        clearFollowing()
         refresh(forceRefresh = true)
     }
 

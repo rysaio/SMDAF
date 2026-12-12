@@ -20,6 +20,14 @@ class BilibiliProtocolTest {
     private val json = Json { ignoreUnknownKeys = true }
 
     @Test
+    fun `only a confirmed guest response signs out the account`() = runTest {
+        assertFalse(apiReturning("""{"code":-101,"data":null}""").nav().isLogin)
+        for (body in listOf("""{"code":-412}""", """{"code":0,"data":{}}""")) {
+            assertTrue(runCatching { apiReturning(body).nav() }.exceptionOrNull() is BilibiliApiException)
+        }
+    }
+
+    @Test
     fun `login required response has dedicated error`() = runTest {
         val api = apiReturning(
             """{"code":-101,"message":"账号未登录","data":null}""",

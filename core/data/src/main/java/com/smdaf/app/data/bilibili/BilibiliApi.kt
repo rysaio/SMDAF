@@ -39,6 +39,8 @@ class BilibiliApi(
     private val json: Json,
     private val wbiSigner: WbiSigner = WbiSigner(),
     nowMs: () -> Long = System::currentTimeMillis,
+    private val readAccountHint: () -> String? = { null },
+    private val writeAccountHint: (String?) -> Unit = {},
 ) {
     @Volatile
     private var buvidChecked = false
@@ -60,7 +62,9 @@ class BilibiliApi(
         maxEntries = VIDEO_DETAIL_CACHE_MAX_ENTRIES,
         nowMs = nowMs,
     )
+    private var sessionGeneration = 0L
 
+    @Synchronized
     fun clearSessionHints() {
         wbiSigner.clear()
         buvidChecked = false
@@ -68,6 +72,8 @@ class BilibiliApi(
         relatedVideosCache.clear()
         videoTagsCache.clear()
         followHintCache.clear()
+        sessionGeneration++
+        writeAccountHint(null)
     }
 
     /** 读取最近一次 `view/detail` 聚合响应顺带返回的 UP 关注态提示，避免进视频页再额外请求一次 `x/relation`。 */
@@ -79,11 +85,33 @@ class BilibiliApi(
             .any { it.name == "SESSDATA" && it.value.isNotBlank() }
     }.getOrDefault(false)
 
+    /** 仅用于显示上次确认的账号，按当前 WebView 会话匹配。 */
+    suspend fun cachedAccount(): NavData? = withContext(Dispatchers.IO) {
+        val cookies = client.cookieJar.loadForRequest(BILIBILI_API_BASE)
+        if (cookies.none { it.name == "SESSDATA" && it.value.isNotBlank() }) return@withContext null
+        val mid = cookies.firstOrNull { it.name == "DedeUserID" }?.value?.toLongOrNull()
+        val saved = readAccountHint() ?: return@withContext null
+        runCatching { json.decodeFromString<NavData>(saved) }.getOrNull()
+            ?.takeIf { it.isLogin && it.mid > 0 && it.mid == mid }
+    }
+
     suspend fun nav(): NavData = withContext(Dispatchers.IO) {
+        val generation = synchronized(this@BilibiliApi) { sessionGeneration }
         val payload = execute("x/web-interface/nav")
-        mapNav(payload["data"]?.jsonObject ?: JsonObject(emptyMap())).also { navData ->
-            wbiSigner.updateFromNav(navData)
+        val code = payload["code"]?.jsonPrimitive?.intOrNull
+        val data = payload["data"] as? JsonObject
+        val account = when {
+            code == -101 -> mapNav(data ?: JsonObject(emptyMap())).copy(isLogin = false)
+            code == 0 && data?.get("isLogin")?.jsonPrimitive?.booleanOrNull != null -> mapNav(data)
+            else -> throw BilibiliApiException("暂时无法确认登录状态", code)
         }
+        synchronized(this@BilibiliApi) {
+            if (generation != sessionGeneration) throw kotlinx.coroutines.CancellationException("账号已切换")
+            wbiSigner.updateFromNav(account)
+            val profile = account.takeIf { it.isLogin && it.mid > 0 }?.copy(wbiImgUrl = "", wbiSubUrl = "")
+            writeAccountHint(profile?.let { json.encodeToString(NavData.serializer(), it) })
+        }
+        account
     }
 
     suspend fun searchVideos(

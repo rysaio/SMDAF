@@ -386,11 +386,11 @@ class PlaybackSelectorTest {
         assertFalse(health.isCoolingDown("upos-sz-mirrorhw.bilivideo.com"))
         assertFalse(probedHosts.any { it.contains("mcdn") })
 
-        // Fresh hosts (cos, ali) are not re-probed on immediate second optimize; only unmeasured hw is probed
+        // Both tracks already have a fresh preferred route.
         probedHosts.clear()
         now += 1_000L
         optimizer.optimize(source)
-        assertEquals(listOf("upos-sz-mirrorhw.bilivideo.com"), probedHosts)
+        assertTrue(probedHosts.isEmpty())
     }
 
     @Test

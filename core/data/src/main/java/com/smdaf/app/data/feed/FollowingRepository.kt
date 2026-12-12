@@ -154,7 +154,7 @@ class FollowingRepository(
                 val feedResult = feedDeferred.await()
                 val refreshTimestamp = nowMs()
                 // 若动态流先于关注总表返回，先立即推送首屏活跃视频，避免首次进入干等全部接口
-                if (!followingsDeferred.isCompleted) {
+                if (!followingsDeferred.isCompleted || !whispersDeferred.isCompleted) {
                     mutableState.value = mutableState.value.copy(
                         videos = feedResult.videos.take(maxVideosInMemory),
                         loading = false,
@@ -253,6 +253,7 @@ class FollowingRepository(
                 persistCurrentSnapshot(refreshTimestamp)
             }
             .onFailure { error ->
+                if (error is kotlinx.coroutines.CancellationException) throw error
                 mutableState.value = mutableState.value.copy(
                     loading = false,
                     error = error.message ?: "关注更新加载失败",
@@ -577,7 +578,7 @@ class FollowingRepository(
         private const val PRIVACY_BLOCKED_CODE = 22115
         const val DEFAULT_DYNAMIC_BATCH_TARGET = 30
         const val DEFAULT_FRESH_TTL_MS = 3L * 60L * 1000L
-        const val DEFAULT_SNAPSHOT_TTL_MS = 24L * 60L * 60L * 1000L
+        const val DEFAULT_SNAPSHOT_TTL_MS = 7L * 24L * 60L * 60L * 1000L
         const val DEFAULT_MAX_MEMORY_VIDEOS = 300
     }
 }

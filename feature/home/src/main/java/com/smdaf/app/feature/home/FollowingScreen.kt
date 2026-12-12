@@ -393,7 +393,7 @@ private fun HomeFeedContent(
                         CircularProgressIndicator(strokeWidth = 2.5.dp)
                     }
                 }
-                !state.loggedIn -> {
+                !state.loggedIn && state.error == null -> {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()

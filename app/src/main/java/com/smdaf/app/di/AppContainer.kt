@@ -104,6 +104,7 @@ class AppContainer(context: Context) {
         .writeTimeout(30, TimeUnit.SECONDS)
         .callTimeout(45, TimeUnit.SECONDS)
         .build()
+
     private fun readWebBuvid3(): String =
         cookieManager.getCookie("https://www.bilibili.com")
             .orEmpty()
@@ -113,7 +114,12 @@ class AppContainer(context: Context) {
             ?.trim()
             .orEmpty()
 
-    val bilibiliApi = BilibiliApi(httpClient, json)
+    private val accountPreferences = context.getSharedPreferences("account_display", Context.MODE_PRIVATE)
+    val bilibiliApi = BilibiliApi(
+        httpClient, json,
+        readAccountHint = { accountPreferences.getString("profile", null) },
+        writeAccountHint = { accountPreferences.edit().putString("profile", it).apply() },
+    )
     val bilibiliAppAuth = BilibiliAppAuth(httpClient, json, appSessionStore)
     val appSearch = BilibiliAppSearchClient(
         client = httpClient,

@@ -341,6 +341,9 @@ class BilibiliAppSearchTest {
         assertTrue(callTrace.none { it.startsWith("gRPC:") || it.startsWith("REST:") })
 
         callTrace.clear()
+        val cachedUsers = repo.searchUsers("星穹铁道")
+        assertEquals(webAll.inlineCreators, cachedUsers.creators.take(3))
+        assertTrue(callTrace.isEmpty())
         val webUsers = repo.searchUsers("星穹铁道", sort = SearchUserSort.FANS_DESC)
         assertEquals(SearchChannel.WEB_WBI, webUsers.channel)
         assertEquals(listOf("Web:bili_user"), callTrace)

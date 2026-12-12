@@ -150,6 +150,32 @@ class HomeViewModelTest {
     }
 
     @Test
+    fun `cold start shows cached feed before account check and retains it offline`() = runTest {
+        val account = CompletableDeferred<NavData>()
+        val feed = MutableStateFlow(FollowingState())
+        val model = HomeViewModel(
+            readAccount = { account.await() },
+            followingState = feed,
+            refreshFollowing = {},
+            clearFollowing = { feed.value = FollowingState() },
+            sessionCleared = MutableSharedFlow(),
+            readCachedAccount = { NavData(isLogin = true, mid = 7, uname = "上次登录") },
+            restoreFollowingSnapshot = { mid ->
+                assertEquals(7L, mid)
+                feed.value = FollowingState(videos = listOf(video("BV1CACHE")))
+                true
+            },
+        )
+        runCurrent()
+        assertEquals("BV1CACHE", model.state.value.selectedVideos.single().bvid)
+        assertFalse(model.state.value.checkingAccount)
+        account.completeExceptionally(IOException("offline"))
+        advanceUntilIdle()
+        assertTrue(model.state.value.loggedIn)
+        assertEquals("BV1CACHE", model.state.value.selectedVideos.single().bvid)
+    }
+
+    @Test
     fun `failed account refresh keeps existing videos`() = runTest {
         var accountCalls = 0
         val feed = MutableStateFlow(

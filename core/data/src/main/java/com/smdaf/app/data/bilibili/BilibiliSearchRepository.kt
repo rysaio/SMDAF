@@ -79,7 +79,7 @@ class BilibiliSearchRepository(
         val keyword = query.trim()
         if (keyword.isEmpty()) return SearchUsersPage(creators = emptyList())
         val safePage = page.coerceAtLeast(1)
-        val key = "usr|$keyword|$safePage|$cursor|${sort.ordinal}"
+        val key = usersKey(keyword, safePage, cursor, sort)
         usersCache.get(key)?.let { return it }
         return coalesce(inFlightUsers, key) {
             fetchSearchUsers(keyword, safePage, cursor, sort).also {
@@ -260,7 +260,14 @@ class BilibiliSearchRepository(
 
     private suspend fun searchAllViaWeb(keyword: String, page: Int, sort: SearchVideoSort): SearchAllPage = coroutineScope {
         val creatorsDeferred = if (page == 1 && sort == SearchVideoSort.DEFAULT) {
-            async { runCatching { webApi.searchCreators(keyword, 1) }.getOrElse { if (it is CancellationException) throw it else emptyList() } }
+            async {
+                val key = usersKey(keyword, 1, "", SearchUserSort.DEFAULT)
+                runCatching {
+                    usersCache.get(key) ?: searchUsersViaWeb(keyword, 1, SearchUserSort.DEFAULT).also {
+                        if (cacheTtlMs > 0L) usersCache.put(key, it, cacheTtlMs)
+                    }
+                }.getOrElse { if (it is CancellationException) throw it else null }?.creators.orEmpty()
+            }
         } else {
             null
         }
@@ -282,6 +289,9 @@ class BilibiliSearchRepository(
             channel = SearchChannel.WEB_WBI,
         )
     }
+
+    private fun usersKey(keyword: String, page: Int, cursor: String, sort: SearchUserSort) =
+        "usr|$keyword|$page|$cursor|${sort.ordinal}"
 
     private suspend fun <T> coalesce(
         inFlight: ConcurrentHashMap<String, CompletableDeferred<T>>,

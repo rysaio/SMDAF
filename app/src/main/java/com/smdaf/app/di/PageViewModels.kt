@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.flowOn
 
 internal class PageViewModels(private val container: AppContainer) {
     fun home() = HomeViewModel(
+        readCachedAccount = container.bilibiliApi::cachedAccount,
         readAccount = container.bilibiliApi::nav,
         followingState = container.following.state,
         refreshFollowing = {},
@@ -190,6 +191,7 @@ internal class PageViewModels(private val container: AppContainer) {
     )
 
     fun settings() = SettingsViewModel(
+        readCachedAccount = container.bilibiliApi::cachedAccount,
         settings = container.settings,
         secrets = container.secrets,
         readAccount = container.bilibiliApi::nav,

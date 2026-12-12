@@ -167,6 +167,7 @@ class SettingsViewModel internal constructor(
     private val clearSession: () -> Unit,
     deviceCodecReport: DeviceCodecReport = DeviceCodecReport.Fallback,
     private val readHasAppSession: () -> Boolean = { false },
+    private val readCachedAccount: suspend () -> NavData? = { null },
 ) : ViewModel() {
     constructor(
         settings: SettingsStore,
@@ -175,12 +176,14 @@ class SettingsViewModel internal constructor(
         clearSession: () -> Unit,
         deviceCodecReport: DeviceCodecReport = DeviceCodecReport.Fallback,
         readHasAppSession: () -> Boolean = { false },
+        readCachedAccount: suspend () -> NavData? = { null },
     ) : this(
         StoreSettingsGateway(settings, secrets),
         readAccount,
         clearSession,
         deviceCodecReport,
         readHasAppSession,
+        readCachedAccount,
     )
 
     private val mutableState = MutableStateFlow(
@@ -191,6 +194,8 @@ class SettingsViewModel internal constructor(
         ),
     )
     val state: StateFlow<SettingsUiState> = mutableState.asStateFlow()
+
+    private var accountJob: kotlinx.coroutines.Job? = null
 
     init {
         viewModelScope.launch {
@@ -480,8 +485,12 @@ class SettingsViewModel internal constructor(
     }
 
     fun refreshAccount() {
+        accountJob?.cancel()
         mutableState.update { it.copy(hasAppSession = readHasAppSession()) }
-        viewModelScope.launch {
+        accountJob = viewModelScope.launch {
+            readCachedAccount()?.let { cached ->
+                mutableState.update { it.copy(loggedIn = true, accountName = cached.uname) }
+            }
             runCatching { readAccount() }
                 .onSuccess { nav ->
                     mutableState.update {
@@ -496,6 +505,7 @@ class SettingsViewModel internal constructor(
     }
 
     fun logout() {
+        accountJob?.cancel()
         clearSession()
         mutableState.update {
             it.copy(
