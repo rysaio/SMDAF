@@ -6,9 +6,11 @@ param(
     [string]$Branch = 'main',
     [string]$RepoSlug = 'rysaio/SMDAF',
     [string]$EventName = '',
+    [string]$GitHubOutputPath = '',
     [switch]$BranchPushed,
     [switch]$AllowExistingRemoteTag,
     [switch]$VerifyCi,
+    [switch]$DeferCiToWorkflow,
     [switch]$CheckGitHubReleases
 )
 
@@ -164,14 +166,15 @@ try {
     if ($VerifyCi) {
         $current = $tagCommit
         $found = $false
+        $deferredReason = ''
         for ($i = 0; $i -lt $script:MaxVersionOnlyBacktrack; $i++) {
             $runs = @(Get-CiRunsForCommit -RepoSlug $RepoSlug -Sha $current -BranchName $Branch -Token $token)
             $passedRun = $runs | Where-Object { [string]$_.status -eq 'completed' -and [string]$_.conclusion -eq 'success' } | Select-Object -First 1
             if ($null -ne $passedRun) {
                 if ($current -eq $tagCommit) {
-                    Write-Output "[verify-release-tag] 目标提交 $($current.Substring(0, 7)) 已通过 $Branch 分支 CI：#$($passedRun.id) ($($passedRun.html_url))"
+                    Write-Output "[verify-release-tag] 目标提交 $($current.Substring(0, 7)) 已通过 $Branch 分支 CI：#$($passedRun.id) ($($passedRun.html_url))，将跳过重复测试直接构建 APK。"
                 } else {
-                    Write-Output "[verify-release-tag] 目标提交 $($tagCommit.Substring(0, 7)) 仅包含 gradle.properties 版本号变更，已校验最近非纯版本变更提交 $($current.Substring(0, 7)) 通过 $Branch 分支 CI：#$($passedRun.id) ($($passedRun.html_url))"
+                    Write-Output "[verify-release-tag] 目标提交 $($tagCommit.Substring(0, 7)) 仅包含 gradle.properties 版本号变更，已校验最近非纯版本变更提交 $($current.Substring(0, 7)) 通过 $Branch 分支 CI：#$($passedRun.id) ($($passedRun.html_url))，将跳过重复测试直接构建 APK。"
                 }
                 $found = $true
                 break
@@ -187,21 +190,45 @@ try {
 
             $pendingRun = $runs | Where-Object { [string]$_.status -ne 'completed' } | Select-Object -First 1
             if ($null -ne $pendingRun) {
-                Fail "提交 $($current.Substring(0, 7)) 的 ci.yml 仍在运行中（status=$($pendingRun.status)）：$($pendingRun.html_url)。请等待 CI 通过后重新运行本工作流。"
+                $deferredReason = "提交 $($current.Substring(0, 7)) 的 ci.yml 仍在运行中（status=$($pendingRun.status)）：$($pendingRun.html_url)"
+                if ($DeferCiToWorkflow) { break }
+                Fail "${deferredReason}。请等待 CI 通过后重新运行本工作流。"
             }
             $failedRun = $runs | Sort-Object -Property created_at -Descending | Select-Object -First 1
             if ($null -ne $failedRun) {
-                Fail "提交 $($current.Substring(0, 7)) 的 ci.yml 未通过（conclusion=$($failedRun.conclusion)）：$($failedRun.html_url)，拒绝发布。"
+                $deferredReason = "提交 $($current.Substring(0, 7)) 的历史 ci.yml 未通过（conclusion=$($failedRun.conclusion)）：$($failedRun.html_url)"
+                if ($DeferCiToWorkflow) { break }
+                Fail "${deferredReason}，拒绝发布。"
             }
 
             if ($current -eq $tagCommit) {
-                Fail "提交 $($current.Substring(0, 7)) 未在 $Branch 分支通过 ci.yml，拒绝发布。请先推送至 $Branch 并等待 CI 通过后再触发 Release。"
+                $deferredReason = "提交 $($current.Substring(0, 7)) 尚未在 $Branch 分支完成 ci.yml"
+            } else {
+                $deferredReason = "目标提交 $($tagCommit.Substring(0, 7)) 对应的最近非纯版本变更提交 $($current.Substring(0, 7)) 尚未在 $Branch 分支完成 ci.yml"
             }
-            Fail "目标提交 $($tagCommit.Substring(0, 7)) 对应的最近非纯版本变更提交 $($current.Substring(0, 7)) 未在 $Branch 分支通过 ci.yml，拒绝发布。请先推送代码至 $Branch 并等待 CI 通过后再触发 Release。"
+            if ($DeferCiToWorkflow) { break }
+            Fail "${deferredReason}，拒绝发布。请先推送至 $Branch 并等待 CI 通过后再触发 Release。"
         }
 
-        if (-not $found) {
-            Fail "从 $($tagCommit.Substring(0, 7)) 连续回溯超过 $($script:MaxVersionOnlyBacktrack) 个纯版本变更提交仍未找到已通过 CI 的提交，拒绝发布。"
+        if (-not $found -and -not $deferredReason) {
+            $deferredReason = "从 $($tagCommit.Substring(0, 7)) 连续回溯超过 $($script:MaxVersionOnlyBacktrack) 个纯版本变更提交仍未找到已通过 CI 的提交"
+            if (-not $DeferCiToWorkflow) {
+                Fail "${deferredReason}，拒绝发布。"
+            }
+        }
+
+        if (-not $found -and $DeferCiToWorkflow) {
+            Write-Output "[verify-release-tag] ${deferredReason}；将在当前 Release 工作流中先执行 CI 测试再构建并发布 APK。"
+        }
+
+        if ($GitHubOutputPath) {
+            $ciPassedVal = if ($found) { 'true' } else { 'false' }
+            $existingOut = if (Test-Path -LiteralPath $GitHubOutputPath) {
+                [System.IO.File]::ReadAllText($GitHubOutputPath, $script:ReleaseUtf8NoBom)
+            } else {
+                ''
+            }
+            Write-Utf8NoBomFile -Path $GitHubOutputPath -Content ($existingOut + "ci_passed=$ciPassedVal`n")
         }
     }
 

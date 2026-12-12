@@ -9,13 +9,19 @@ on:
   pull_request:
     branches:
       - main
+  workflow_call:
+    inputs:
+      ref:
+        description: '可选：被 release.yml 调用时检出的标签或提交引用'
+        required: false
+        type: string
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.workflow }}-${{ inputs.ref || github.ref }}
+  cancel-in-progress: ${{ !inputs.ref }}
 
 jobs:
   debug-check:
@@ -25,6 +31,7 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v6
         with:
+          ref: ${{ inputs.ref }}
           persist-credentials: false
 
       - name: Set up JDK 17

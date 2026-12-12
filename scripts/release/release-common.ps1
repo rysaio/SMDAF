@@ -144,6 +144,46 @@ function Read-ProjectVersion {
     throw '无法从根目录 gradle.properties 解析 version 字段（例如 version=0.2.3-rc）。'
 }
 
+function Set-ProjectVersion {
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][string]$Version
+    )
+
+    $parsed = ConvertFrom-ReleaseVersion -InputVersion $Version
+    $propsPath = Join-Path $Root 'gradle.properties'
+    if (-not (Test-Path -LiteralPath $propsPath)) {
+        throw "未找到根目录 gradle.properties：$propsPath"
+    }
+
+    $raw = [System.IO.File]::ReadAllText($propsPath, $script:ReleaseUtf8NoBom)
+    $eol = if ($raw.Contains("`r`n")) { "`r`n" } else { "`n" }
+    $hasTrailingNewline = $raw.EndsWith("`n")
+    $lines = [regex]::Split($raw, '\r?\n')
+    if ($hasTrailingNewline -and $lines.Length -gt 0 -and $lines[$lines.Length - 1] -eq '') {
+        $lines = $lines[0..($lines.Length - 2)]
+    }
+
+    $updated = $false
+    for ($i = 0; $i -lt $lines.Length; $i++) {
+        $trimmed = $lines[$i].Trim()
+        if (-not $trimmed -or $trimmed.StartsWith('#') -or -not $trimmed.Contains('=')) { continue }
+        $pair = $lines[$i].Split('=', 2)
+        if ($pair[0].Trim() -eq 'version') {
+            $lines[$i] = "version=$($parsed.Version)"
+            $updated = $true
+            break
+        }
+    }
+    if (-not $updated) {
+        throw '未在根目录 gradle.properties 中找到 version= 配置行。'
+    }
+
+    $newContent = ($lines -join $eol) + $(if ($hasTrailingNewline) { $eol } else { '' })
+    Write-Utf8NoBomFile -Path $propsPath -Content $newContent
+    return $parsed.Version
+}
+
 function Test-GitCommitExists([string]$Root, [string]$Sha) {
     if ([string]::IsNullOrWhiteSpace($Sha)) { return $false }
     $res = Invoke-GitCommand -Root $Root -Arguments @('cat-file', '-e', "${Sha}^{commit}")
