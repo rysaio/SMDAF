@@ -31,6 +31,13 @@ fun AppUpdateHost(currentVersion: String, content: @Composable () -> Unit) {
     }
 }
 
+/** 在应用运行期间（例如回到首页）静默触发更新检查；发现新版本且未跳过/稍后时自动弹窗。 */
+@Composable
+fun rememberAppUpdateChecker(): () -> Unit {
+    val updater = LocalAppUpdate.current
+    return remember(updater) { { updater?.checkForUpdate() } }
+}
+
 /** 我的页右上角更新入口；无更新或已跳过时不显示。 */
 @Composable
 fun AppUpdateButton() {

@@ -106,6 +106,7 @@ import dev.chrisbanes.haze.rememberHazeState
 fun SmdafApp(
     container: AppContainer,
     libraryTopBarActions: (@Composable () -> Unit)? = null,
+    onReturnHome: () -> Unit = {},
 ) {
     val pages = remember(container) { PageViewModels(container) }
     val rootOwner = checkNotNull(LocalViewModelStoreOwner.current)
@@ -116,6 +117,7 @@ fun SmdafApp(
     val routes by navigator.routes.collectAsStateWithLifecycle()
     val current = routes.last()
     val latestCurrent by rememberUpdatedState(current)
+    val latestOnReturnHome by rememberUpdatedState(onReturnHome)
     val homeViewModel: HomeViewModel = viewModel { pages.home() }
     val discoverViewModel: DiscoverViewModel = viewModel { pages.discover() }
     val settingsViewModel: SettingsViewModel = viewModel { pages.settings() }
@@ -198,6 +200,9 @@ fun SmdafApp(
                         if (latestCurrent.tab != null) {
                             feedChromeState.revealBottomBarFromReturn()
                         }
+                        if (latestCurrent == AppRoute.Following) {
+                            latestOnReturnHome()
+                        }
                     }
                 }
                 else -> Unit
@@ -216,6 +221,9 @@ fun SmdafApp(
     ) {
         if (sessionTracker.previousRoute.tab == null && current.tab != null) {
             feedChromeState.revealBottomBarFromReturn()
+        }
+        if (sessionTracker.previousRoute != AppRoute.Following && current == AppRoute.Following) {
+            latestOnReturnHome()
         }
         sessionTracker.previousRoute = current
         if (current.isSettings) settingsViewModel.refreshAccount()

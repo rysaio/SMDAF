@@ -14,6 +14,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.feature.update.AppUpdateButton
 import com.smdaf.app.feature.update.AppUpdateHost
+import com.smdaf.app.feature.update.rememberAppUpdateChecker
 import com.smdaf.app.ui.ShaderPrewarmer
 import com.smdaf.app.ui.applyPreferredHighRefreshRate
 import com.smdaf.app.ui.theme.LocalAppBrightness
@@ -39,7 +40,12 @@ class MainActivity : ComponentActivity() {
             ) {
                 SmdafTheme(fontScale = settings.fontScale) {
                     AppUpdateHost(currentVersion = BuildConfig.VERSION_NAME) {
-                        SmdafApp(container, libraryTopBarActions = { AppUpdateButton() })
+                        val checkForUpdate = rememberAppUpdateChecker()
+                        SmdafApp(
+                            container = container,
+                            libraryTopBarActions = { AppUpdateButton() },
+                            onReturnHome = checkForUpdate,
+                        )
                     }
                 }
             }

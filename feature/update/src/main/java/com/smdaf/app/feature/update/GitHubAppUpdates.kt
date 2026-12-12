@@ -106,7 +106,7 @@ internal class GitHubAppUpdates(private val application: Context) {
 private fun Response.requireSuccess() =
     body?.takeIf { isSuccessful } ?: throw IOException("GitHub returned HTTP $code")
 
-private fun readLatestRelease(parser: XmlPullParser): AppRelease? {
+internal fun readLatestRelease(parser: XmlPullParser): AppRelease? {
     while (parser.next() != XmlPullParser.END_DOCUMENT) {
         if (parser.eventType == XmlPullParser.START_TAG && parser.depth == 2 && parser.name == "entry") {
             parser.readRelease()?.let { return it }
@@ -118,7 +118,8 @@ private fun readLatestRelease(parser: XmlPullParser): AppRelease? {
 private fun XmlPullParser.readRelease(): AppRelease? {
     var tag: String? = null
     var notes = ""
-    while (next() != XmlPullParser.END_DOCUMENT && depth > 2) {
+    while (next() != XmlPullParser.END_DOCUMENT) {
+        if (eventType == XmlPullParser.END_TAG && depth == 2) break
         if (eventType != XmlPullParser.START_TAG || depth != 3) continue
         when (name) {
             "link" -> if (getAttributeValue(null, "rel") == "alternate") {
