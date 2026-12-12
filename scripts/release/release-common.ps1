@@ -390,12 +390,27 @@ function Test-GitHubAncestor([string]$RepoSlug, [string]$BaseSha, [string]$HeadS
     return ($status -eq 'ahead' -or $status -eq 'identical')
 }
 
+function Expand-JsonArray($Value) {
+    $list = New-Object System.Collections.Generic.List[object]
+    if ($null -eq $Value) { return $list.ToArray() }
+    foreach ($entry in @($Value)) {
+        if ($entry -is [System.Array] -or $entry -is [System.Collections.IList]) {
+            foreach ($sub in $entry) {
+                if ($null -ne $sub) { $list.Add($sub) }
+            }
+        } elseif ($null -ne $entry) {
+            $list.Add($entry)
+        }
+    }
+    return $list.ToArray()
+}
+
 function Get-GitHubRemoteReleaseTags([string]$RepoSlug, [string]$Token) {
     $results = New-Object System.Collections.Generic.List[object]
     $page = 1
     while ($true) {
         $uri = "https://api.github.com/repos/$RepoSlug/tags?per_page=100&page=$page"
-        $items = @(Invoke-GitHubRestApi -Uri $uri -Token $Token)
+        $items = @(Expand-JsonArray (Invoke-GitHubRestApi -Uri $uri -Token $Token))
         if ($items.Count -eq 0) { break }
         foreach ($item in $items) {
             $tagName = [string]$item.name
@@ -420,7 +435,7 @@ function Get-GitHubPublishedReleases([string]$RepoSlug, [string]$Token) {
     $page = 1
     while ($true) {
         $uri = "https://api.github.com/repos/$RepoSlug/releases?per_page=100&page=$page"
-        $items = @(Invoke-GitHubRestApi -Uri $uri -Token $Token)
+        $items = @(Expand-JsonArray (Invoke-GitHubRestApi -Uri $uri -Token $Token))
         if ($items.Count -eq 0) { break }
         foreach ($item in $items) {
             if ($item.draft) { continue }

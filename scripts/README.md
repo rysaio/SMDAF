@@ -50,16 +50,19 @@ git config --local core.hooksPath .githooks
   - **尚有未推送代码提交**：`release.ps1` 先自动修改版本号并生成版本提交，再把所有未推送代码提交与版本提交、附注 Tag 一并推送；`release.yml` 检测到目标提交尚未有通过记录后，会在工作流内**先执行 `ci.yml` 测试（`workflow_call`），通过后再直接构建签名 APK 并发布 Release**。
 - 可手动 `git push origin main` 后执行 `git tag -a v<version> -m "🔖 Release Version <version>" && git push origin refs/tags/v<version>`；推送标签时 `.githooks/pre-push` 会调用 `verify-release-tag.ps1`，当标签格式或 Android `versionCode` 范围非法、非附注标签、与 `gradle.properties` 不一致、提交未包含在真实远端 `main`（通过 `git ls-remote` 判断，不依赖本地缓存分支）、或版本号低于/等于线上已有版本时直接拒绝，远端不会产生脏标签。GitHub 网页创建的标签不经过本地钩子，由 `release.yml` 兜底。
 - 远端 `release.yml` 调用共享 `verify-release-tag.ps1` 完成标签、分支、单调性及 CI 路由判断后，调用 `generate-release-notes.ps1` 生成中文 Release Notes（仅以远端存在的 `v*` 语义化标签作为对比基线），发布 `smdaf-v<version>.apk` 与 `SHA256SUMS.txt` 至 GitHub Release。
-- 标签推送后发现版本不一致等问题：远端标签无法覆盖推送，先删除再重建：
+- 需要更换同版本号对应的提交（或撤销已发布的同版本 Release 重发）：先删除远端 Release（若已生成）与远端/本地 Tag，再重新运行 `release.ps1`：
 
   ```powershell
+  # 若 GitHub Release 已存在则先删除（不存在可跳过）
+  gh release delete v<version> --yes
   git push origin :refs/tags/v<version>
   git tag -d v<version>
-  # 修正 gradle.properties 并提交、推送 main，待 ci.yml 通过后重新打标签
+  # 提交需要包含的修改后，重新执行发布脚本（若 gradle.properties 已是 <version> 不会重复生成版本提交）
+  .\scripts\release\release.ps1 <version>
   ```
 
 - 工作流已创建但失败：在 Actions 页面 Re-run（`gh run rerun <run-id>`），无需改动标签。
-- 工作流未触发或需要重新发布已存在的标签：`gh workflow run release.yml -f tag=v<version>`（使用 `main` 上的工作流，检出该标签），不要删除重推标签。
+- 标签指向提交无误、仅需对同一标签重新触发发布：`gh workflow run release.yml -f tag=v<version>`（使用 `main` 上的工作流，检出该标签执行），不要删除重推标签。
 
 ## 脚本与产物目录
 
