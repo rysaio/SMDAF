@@ -29,7 +29,7 @@
 .\scripts\test\check.ps1
 ```
 
-依次执行全模块 `testDebugUnitTest`、`:agent:test`、`:core:model:test`、`:app:lintDebug`、`:app:assembleRelease -PrequireReleaseSigning=true`、`apksigner verify` 正式签名校验。
+依次执行全模块 `testDebugUnitTest`、`:core:model:test`、`:app:lintDebug`、`:app:assembleRelease -PrequireReleaseSigning=true`、`apksigner verify` 正式签名校验。
 
 ### 3. 确认版本并发布（一站式自动改版本号 + GitHub Release，无本地构建）
 
@@ -69,7 +69,7 @@ git config --local core.hooksPath .githooks
 | 路径 | 职责 |
 | --- | --- |
 | `scripts/test/scope.ps1` | `-Changed` 自动识别改动域跑局部编译/单测/Lint 与本地正式签名测试包构建 |
-| `scripts/test/check.ps1` | 本地可选全模块单测、Lint、Release 构建与签名校验、Agent Bridge 测试 |
+| `scripts/test/check.ps1` | 本地可选全模块单测、Lint、Release 构建与签名校验 |
 | `scripts/test/gradle-summary.ps1` | Gradle 日志落盘（`.tmp/test-logs/`）并借助 `test-logger` / `rg` / `sarif-tools` 提取 warn 与报错摘要 |
 | `scripts/release/release-common.ps1` | 发布共享基础库：SemVer 解析/单调性比较、`gradle.properties` 读写、纯版本提交判定、`ls-remote`/GitHub API 状态查询与 Release Notes 格式化 |
 | `scripts/release/verify-release-tag.ps1` | 共享发布校验脚本（`.githooks/pre-push`、`release.ps1` 与 `release.yml` 共用）：校验标签格式、`versionCode` 范围、附注标签、`gradle.properties` 一致性、真实远端 `main` 归属、版本单调性及 CI 路由判定 |

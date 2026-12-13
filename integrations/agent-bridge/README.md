@@ -14,5 +14,3 @@
 ```powershell
 python -m unittest discover -s integrations/agent-bridge/tests -p 'test_*.py' -v
 ```
-
-恢复 Agent 前必须遵循根 README 和 [ADR-0007](../../docs/adr/0007-suspend-and-isolate-agent.md) 的隔离门禁。

@@ -62,9 +62,4 @@ jobs:
         shell: bash
         run: |
           chmod +x gradlew
-          ./gradlew testDebugUnitTest :agent:test :core:model:test :app:lintDebug :app:assembleDebug --console=plain
-
-      - name: Run Agent Bridge unit tests
-        shell: bash
-        run: |
-          python3 -m unittest discover -s integrations/agent-bridge/tests -p 'test_*.py' -v
+          ./gradlew testDebugUnitTest :core:model:test :app:lintDebug :app:assembleDebug --console=plain

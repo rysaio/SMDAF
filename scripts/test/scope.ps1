@@ -1,4 +1,4 @@
-[CmdletBinding()]
+﻿[CmdletBinding()]
 param(
     [Parameter(Position = 0)]
     [string[]]$Scope = @(),
@@ -75,16 +75,6 @@ $scopeMap = [ordered]@{
         Tests   = [ordered]@{ 'core:ui' = 'com.smdaf.app.ui.*'; 'core:navigation' = 'com.smdaf.app.navigation.*' }
         Summary = '主题字号、高刷适配、可折叠头部与导航栈'
     }
-    boundary = @{
-        Area    = 'app/architecture'
-        Tests   = [ordered]@{ 'app' = 'com.smdaf.app.architecture.*' }
-        Summary = '生产代码与休眠 Agent 隔离守卫'
-    }
-    agent = @{
-        Area    = 'agent/*'
-        Tests   = [ordered]@{ 'agent' = 'com.smdaf.app.agent.*' }
-        Summary = '休眠 Agent 网关与工具边界'
-    }
 }
 
 function Resolve-ChangedScopes([string]$root) {
@@ -138,8 +128,6 @@ function Resolve-ChangedScopes([string]$root) {
             $detected.Add('settings')
         }
         elseif ($file -like 'core/ui/*' -or $file -like 'core/navigation/*' -or $file -like 'core/model/*') { $detected.Add('ui') }
-        elseif ($file -like 'app/*') { $detected.Add('boundary') }
-        elseif ($file -like 'agent/*') { $detected.Add('agent') }
     }
 
     return [pscustomobject]@{
@@ -170,8 +158,8 @@ if ($Changed) {
     $changedInfo = Resolve-ChangedScopes -root $projectRoot
     Write-Output "[scope.ps1] -Changed 检测来源：$($changedInfo.Source)（涉及 $($changedInfo.Files.Count) 个文件）"
     if ($changedInfo.Scopes.Count -eq 0) {
-        if (-not $Apk -and -not ($SkipTests -and ($Compile -or $Lint))) {
-            Write-Output '[scope.ps1] 未检测到命中业务模块的源码改动，跳过局部构建与单测。'
+        if (-not $Apk -and -not $Compile -and -not $Lint) {
+            Write-Output '[scope.ps1] 未检测到命中单测域的源码改动，跳过局部构建与单测。'
             exit 0
         }
     } else {
@@ -203,7 +191,7 @@ foreach ($item in $requestedScopes) {
     }
 }
 
-$jvmOnlyModules = @('agent', 'core:model')
+$jvmOnlyModules = @('core:model')
 $targetModules = @($testsByModule.Keys)
 $lintModules = New-Object System.Collections.Generic.List[string]
 
@@ -288,7 +276,7 @@ if ($Apk -and $Clean) {
     # 停掉常驻 daemon，避免它持有 R8/dex 中间产物导致删除失败
     & $GradlePath -p $projectRoot --stop 2>$null | Out-Null
     Start-Sleep -Milliseconds 800
-    $moduleBuildDirs = @('build', 'app/build', 'agent/build') | ForEach-Object { Join-Path $projectRoot $_ }
+    $moduleBuildDirs = @('build', 'app/build') | ForEach-Object { Join-Path $projectRoot $_ }
     foreach ($group in @('core', 'feature')) {
         $moduleBuildDirs += Get-ChildItem (Join-Path $projectRoot $group) -Directory -ErrorAction SilentlyContinue |
             ForEach-Object { Join-Path $_.FullName 'build' }

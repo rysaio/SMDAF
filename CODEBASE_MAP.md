@@ -1,7 +1,7 @@
 # SMDAF CODEBASE MAP
 
 ENTRIES (dir | scope | summary)
-app/ | boundary | 入口与装配：`SmdafApplication`(Coil `image_cache`)、`MainActivity`、`SmdafApp`(路由/小窗/播放舞台)、`AppContainer`、`ui/HomeRootScreen`
+app/ | - | 入口与装配：`SmdafApplication`(Coil `image_cache`)、`MainActivity`、`SmdafApp`(路由/小窗/播放舞台)、`AppContainer`、`ui/HomeRootScreen`
 core/model/ | ui | 领域模型、`SmdafSettings`、搜索分页排序契约、协程 testFixtures
 core/navigation/ | ui | `AppRoute`、返回栈、播放转场状态
 core/data/ | bilibili,home,library,discussion,settings | Web/App 协议、业务仓库、Room、DataStore、Keystore [map]
@@ -16,8 +16,6 @@ feature/video/ | video | 视频详情、队列续播策略、评论/AI 总结
 feature/settings/ | settings | 全局、播放、账号与 AI 设置
 feature/login/ | login | WebView 登录与 URL 策略
 feature/update/ | update | GitHub 更新检查、下载(`cacheDir/app-updates`)与安装
-agent/ | agent | 休眠独立 Agent
-integrations/agent-bridge/ | - | 休眠 Python MCP 桥接与单测
 scripts/ | - | 单域测试(`test/scope.ps1`)、全量门禁(`test/check.ps1`)、发版(`release/`)
 docs/ | - | 架构与 ADR 文档
 
