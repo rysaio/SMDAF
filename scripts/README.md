@@ -29,7 +29,7 @@
 .\scripts\test\check.ps1
 ```
 
-依次执行全模块 `testDebugUnitTest`、`:agent:test`、`:core:model:test`、`:app:lintDebug`、`:app:assembleRelease -PrequireReleaseSigning=true`、`apksigner verify` 正式签名校验及 Agent Bridge 测试。
+依次执行全模块 `testDebugUnitTest`、`:agent:test`、`:core:model:test`、`:app:lintDebug`、`:app:assembleRelease -PrequireReleaseSigning=true`、`apksigner verify` 正式签名校验。
 
 ### 3. 确认版本并发布（一站式自动改版本号 + GitHub Release，无本地构建）
 
@@ -41,14 +41,13 @@ git config --local core.hooksPath .githooks
 
 # 1. 确保业务代码已提交（工作区干净），直接传入新版本号运行 release.ps1：
 #    脚本会自动更新 gradle.properties、提交 "🔖 Release Version <version>"、创建附注 tag，并推送 main 与 tag
-.\scripts\release\release.ps1 0.2.4
-# 或先预览 Release Notes 与远端将走的流程（不改文件、不提交、不推送）
-.\scripts\release\release.ps1 0.2.4 -DryRun
+.\scripts\release\release.ps1 x.x.x
 ```
 
-- **两条自动远端流转路径（`ci.yml` 改为手动触发后，不因 `push` 重复运行）**：
-  - **对应代码提交已通过 `ci.yml`**（例如此前已在 Actions 页面或通过 `gh workflow run ci.yml` 手动触发并通过）：`release.ps1` 自动生成纯 `gradle.properties` 版本提交并与附注 Tag 一并推送；`release.yml` 回溯确认最新非纯版本变更提交已通过 `main` 分支 `ci.yml`（支持 `workflow_dispatch` 与历史 `push` 记录）后，**跳过重复测试，直接构建签名 APK 并发布 Release**。
-  - **对应代码提交尚未通过 `ci.yml`**（包含未推送代码提交，或已推送但未手动触发 CI）：`release.ps1` 自动修改版本号并生成版本提交，再与未推送代码及附注 Tag 一并推送；`release.yml` 检测到未有通过记录后，会在工作流内**先执行 `ci.yml` 测试（`workflow_call`），通过后再构建签名 APK 并发布 Release**（仅此一份 CI 运行，不再因 `push` 另起一套）。
+- **自动远端流转路径**：
+  - **对应代码提交已通过 `ci.yml`**（例如此前已在 Actions 页面或通过 `gh workflow run ci.yml` 手动触发并通过）：`release.ps1` 自动生成纯 `gradle.properties` 版本提交并与附注 Tag 一并推送；`release.yml` 回溯确认最新非纯版本变更提交已通过 `main` 分支 `ci.yml`后，跳过测试，并构建签名 APK 发布 Release.
+  - **对应代码提交尚未通过 `ci.yml`**（包含未推送代码提交，或已推送但未手动触发 CI）：`release.ps1` 自动修改版本号并生成版本提交，再与未推送代码及附注 Tag 一并推送；`release.yml` 检测到未有通过记录后，会在工作流内部完成 `ci.yml` 测试，通过后再构建 APK 并发布 Release.
+
 - 可手动 `git push origin main` 后执行 `git tag -a v<version> -m "🔖 Release Version <version>" && git push origin refs/tags/v<version>`；推送标签时 `.githooks/pre-push` 会调用 `verify-release-tag.ps1`，当标签格式或 Android `versionCode` 范围非法、非附注标签、与 `gradle.properties` 不一致、提交未包含在真实远端 `main`（通过 `git ls-remote` 判断，不依赖本地缓存分支）、或版本号低于/等于线上已有版本时直接拒绝，远端不会产生脏标签。GitHub 网页创建的标签不经过本地钩子，由 `release.yml` 兜底。
 - 远端 `release.yml` 调用共享 `verify-release-tag.ps1` 完成标签、分支、单调性及 CI 路由判断后，调用 `generate-release-notes.ps1` 生成中文 Release Notes（仅以远端存在的 `v*` 语义化标签作为对比基线），发布 `smdaf-v<version>.apk` 至 GitHub Release。
 - 需要更换同版本号对应的提交（或撤销已发布的同版本 Release 重发）：先删除远端 Release（若已生成）与远端/本地 Tag，再重新运行 `release.ps1`：
@@ -77,4 +76,3 @@ git config --local core.hooksPath .githooks
 | `scripts/release/generate-release-notes.ps1` | 共享 Release Notes 生成脚本（`release.ps1` 预览与 `release.yml` 发布共用）：过滤未推送本地标签后确定远端上一版本基线，生成更新内容与 `compare` 链接 |
 | `.githooks/pre-push` | 本地推送 `v*` 标签前调用 `verify-release-tag.ps1`；需 `git config --local core.hooksPath .githooks` 启用 |
 | `scripts/release/release.ps1` | 自动更新并提交 `gradle.properties` 版本号、预览 Release Notes、创建附注 Tag 并推送 `main` 与 Tag（无本地构建，也不在本地校验或阻塞等待 CI） |
-| `artifacts/dev/smdaf-dev.apk` | 日常小阶段临时测试包（覆盖更新，Git 忽略；不存正式发版副本） |

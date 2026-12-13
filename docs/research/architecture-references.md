@@ -1,9 +1,6 @@
-# Android 架构参考与 SMDAF 适配
+# Android 开发架构参考
 
 访问日期：2026-12-01。
-
-本文只记录可核验的一手资料，以及它们对 SMDAF 结构推进的直接启发。当前工程事实以仓库代码和现有架构文档为准；建议项属于后续承载方案。
-
 ## 参考项目
 
 ### Now in Android
@@ -34,12 +31,6 @@
 3. 把 Navigation 作为应用组合入口，页面之间传递稳定 ID 与事件，数据读取仍回到仓库。
 4. 在构建变体成为实际需求时引入 `demo`/`prod` 或 `mock`/`prod`，让设备验证与接口变动拥有可重复的本地路径。
 
-## 对照当前工程
-
-工程已按应用壳、五个共享模块、七个业务功能和休眠 Agent 分为 14 个 Gradle 模块，
-具体依赖见 [项目结构](../architecture/structure.md)。
-页面依赖由应用壳注入；收藏弹层与公共布局计算从视频功能提取到公共界面。
-播放器模块通过宿主契约与应用联动，保留 Media3 媒体服务。
 
 ## 页面状态与观察
 
@@ -50,15 +41,3 @@
 | [Navigation 3 保存状态](https://developer.android.google.cn/guide/navigation/navigation-3/save-state) | 组合保存状态装饰器与 ViewModel 条目装饰器，导航栈和轻量条件由系统状态恢复 |
 | [LiveData](https://developer.android.google.cn/topic/libraries/architecture/livedata) | Room 查询保留 Flow，在 ViewModel 转为 LiveData，由界面按生命周期观察 |
 | [应用模块化](https://developer.android.google.cn/topic/modularization) | 按职责独立构建，应用壳装配功能模块，公共模块保持单向依赖 |
-
-返回栈保存稳定路由信息，排除临时视频过渡坐标；搜索输入、已提交条件与片库筛选使用 SavedStateHandle。
-历史、收藏、分类与播放进度继续保存在 Room，页面恢复时从仓库重新读取。
-
-## 本轮验证范围
-
-生产源码、资源与单测按模块归属组织，跨模块架构检查留在应用。
-共享测试工具使用 [Gradle 原生测试夹具](https://docs.gradle.org/8.14.8/userguide/java_testing.html#sec:java_test_fixtures)。
-按域测试与构建入口见 [构建说明](../../scripts/README.md)。
-
-本次决策见 [ADR-0008](../adr/0008-multi-module-build-and-state-ownership.md)；
-Agent 恢复仍遵循 [ADR-0007](../adr/0007-suspend-and-isolate-agent.md)。

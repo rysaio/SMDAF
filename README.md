@@ -19,57 +19,16 @@ SMDAF 不展示热搜、排行榜、直播、分区或。视频使用原生 Medi
 
 ## 环境与构建
 
-安装 JDK 17、Android SDK Platform 36 和 Build Tools 36.0.0。项目自带正式签名链路，日常代码验证可直接构建可覆盖正式版的Apk安装包并进行装机实测。
-
-```powershell
-# 小阶段自动识别修改域跑测试并构建正式签名测试 APK
-.\scripts\test\scope.ps1 -Changed -Apk
-
-# 或直接构建正式签名 Release APK
-.\gradlew.bat :app:assembleRelease -PrequireReleaseSigning=true
-```
-
-日常测试包同步输出至 `artifacts/dev/smdaf-dev.apk`（`app/build/outputs/apk/release/app-release.apk`），测试与发布流程见 [工程脚本与构建说明](scripts/README.md)。
-
-## 项目布局
-
-| 目录 | 职责 |
-| --- | --- |
-| `app/src/main` | Android 入口、应用装配、Baseline Profile 与打包规则 |
-| `core` | 共享模型、数据、导航、界面与播放器模块 |
-| `feature` | 首页、作者、搜索、片库、视频、设置与登录模块 |
-| `agent` | 独立构建的休眠实现，未接入应用 |
-| 各模块 `src/test` | 所属业务的 JVM 测试；应用保留跨模块架构检查 |
-| `core/model/src/testFixtures` | 共享协程测试工具 |
-| `integrations` | 外部适配器及其专属测试 |
-| `scripts` | 单域测试、本地可选全量校验与 CI 先行发版打 Tag 脚本 |
-| `.github/workflows` | GitHub Actions 隔离 Debug CI（`ci.yml`）与受保护正式 Release 工作流（`release.yml`） |
-| `docs` | 架构、设计、调研与决策 |
-| `artifacts/dev` | 本机不发布的日常临时测试包（Git 忽略，不存正式发版副本） |
-| `tools`、`.tmp` | 本机工具链与按用途组织的临时文件 |
-
-包职责和依赖方向见 [项目结构](docs/architecture/structure.md)。
-
-## Agent 功能状态(目前弃置不管)
-
-Agent 代码仅作为隔离的休眠实现保留，不属于当前生产功能：
-
-- 不进入 `AppContainer`，没有可启动入口或设置界面。
-- 不启动 HTTP/MCP 端口，不生成或读取 Agent Token。
-- Agent 模块独立编译，应用及功能模块的生产依赖图不包含它。
-- `docs/agent` 与 `integrations/agent-bridge` 仅保留设计记录，不代表当前可用能力。
+见 [工程脚本与构建说明](scripts/README.md)。
 
 ## 文档
 
-文档入口与架构、设计、工程标准见 [docs/README.md](docs/README.md)。
-版本发布与构建规范见 [工程脚本与构建说明](scripts/README.md)。
+文档入口见 [docs/README.md](docs/README.md)。
 
-## 限制
+## 声明
 
-- 哔哩哔哩接口没有面向本客户端的稳定公开合同，升级、风控或版权策略变化可能导致功能失效。
-- 应用不注入、拦截或移除视频画面中的创作者商业植入；它只保证不渲染平台广告组件。
-- 评论规则筛选能移除明显垃圾、攻击和重复内容，无法可靠识别反讽、规避写法和所有低质量讨论。
-- Agent Gateway 当前暂停，不会在应用中提供任何监听端口或跨模块操作能力。
+- 哔哩哔哩没有面向本客户端的稳定合同或协议，升级、风控或版权策略等变化可能导致功能失效。
+- 内容来源于哔哩哔哩官方公开网站，不提供破解内容。
 
-本项目用于个人学习与个人客户端实验。使用前应自行核对哔哩哔哩最新用户协议、开发者规则和内容版权要求。
+本项目用于个人学习实验。用于学习用途，请于下载后24小时内删除。使用前应自行遵守哔哩哔哩最新用户协议、开发者规则和内容版权要求。
 
