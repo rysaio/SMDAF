@@ -111,7 +111,7 @@ fun HomeRootScreen(
     val topBarVisible = !chromeState.autoCollapseBars ||
         !chromeState.topBarCollapsed ||
         chromeState.bottomBarVisible ||
-        (pagerState.currentPage == FOLLOWING_PAGE && chromeState.followingStripManualExpanded)
+        (pagerState.currentPage == FOLLOWING_PAGE && chromeState.followingStripVisible)
     val topBarOffset by animateDpAsState(
         targetValue = if (topBarVisible) 0.dp else -topContentPadding,
         animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
@@ -121,12 +121,11 @@ fun HomeRootScreen(
     val selectPage: (Int) -> Unit = { page ->
         chromeState.showBottomBar()
         if (pagerState.currentPage != page) {
-            chromeState.collapseFollowingStripManual()
             scope.launch { pagerState.animateScrollToPage(page) }
         } else if (page == DISCOVER_PAGE) {
             discoverScrollToTopNonce += 1
         } else if (page == FOLLOWING_PAGE) {
-            chromeState.toggleFollowingStripManualExpanded()
+            chromeState.toggleFollowingStrip()
         }
     }
 
@@ -160,7 +159,6 @@ fun HomeRootScreen(
                     topChromeHeight = HOME_TOP_BAR_HEIGHT,
                     isActive = pagerState.currentPage == FOLLOWING_PAGE,
                     horizontalPagerEnabled = true,
-                    compactStripRevealEnabled = false,
                     onOpenVideo = onOpenVideo,
                     onOpenAuthor = onOpenAuthor,
                     onLogin = onLogin,
@@ -180,11 +178,7 @@ fun HomeRootScreen(
     }
 
     LaunchedEffect(pagerState.currentPage) {
-        val page = pagerState.currentPage
-        chromeState.updateHomePage(page)
-        if (page == DISCOVER_PAGE) {
-            chromeState.collapseFollowingStripManual()
-        }
+        chromeState.updateHomePage(pagerState.currentPage)
     }
 
     LaunchedEffect(chromeState.homeReselectNonce) {

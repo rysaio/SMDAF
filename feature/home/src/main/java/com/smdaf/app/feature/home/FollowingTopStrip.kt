@@ -18,7 +18,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
-import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyListState
@@ -53,7 +52,6 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -79,41 +77,12 @@ private val TOP_STRIP_RING_GAP: Dp = 2.dp
 private val TOP_STRIP_RING_OUTER_SIZE: Dp =
     TOP_STRIP_AVATAR_DECODE_SIZE + (TOP_STRIP_RING_GAP + TOP_STRIP_RING_WIDTH) * 2
 private val TOP_STRIP_ITEM_WIDTH: Dp = 65.dp
-private val TOP_STRIP_COMPACT_ITEM_WIDTH: Dp = 43.dp
-private val TOP_STRIP_AVATAR_SHIFT: Dp = 18.dp
-private val TOP_STRIP_ALL_LABEL_SHIFT: Dp = 15.dp
-private const val TOP_STRIP_AVATAR_COMPACT_SCALE: Float = 0.62f
 private const val TOP_STRIP_MODE_MILLIS: Int = 200
 private const val TOP_STRIP_RING_FADE_MILLIS: Int = 220
 
-/** 关注页顶部头像栏三态：顶部展开 / 越过首个视频后隐藏 / 回滑弹出的紧凑版。 */
-internal enum class TopStripMode {
-    EXPANDED,
-    HIDDEN,
-    COMPACT,
-}
-
-/**
- * 依据「首个视频顶部是否越过屏幕顶部」、手动展开开关与回滑显隐信号解析头像栏形态：
- * - 未越过或手动点击「关注」展开时呈初始展开态；
- * - 越过后且未手动展开时，若允许紧凑弹出则随回滑信号在隐藏与紧凑间切换，否则直接隐藏。
- */
-internal fun resolveTopStripMode(
-    pastFirstVideo: Boolean,
-    revealed: Boolean,
-    compactRevealEnabled: Boolean = true,
-    manualExpanded: Boolean = false,
-): TopStripMode = when {
-    !pastFirstVideo || manualExpanded -> TopStripMode.EXPANDED
-    revealed && compactRevealEnabled -> TopStripMode.COMPACT
-    else -> TopStripMode.HIDDEN
-}
-
 /**
  * 关注页顶部微透模糊头像栏（对照 YouTube 参考图）：
- * - 布局高度恒定（`statusBars + 86.dp`），三态切换仅在离散 `mode` 翻转时触发一次动画；
- *   槽位按目标形态测量，横移由列表位置动画处理，上移、缩放与淡出由图层处理；
- * - 隐藏态整体上移至仅保留状态栏模糊带，紧凑态收窄头像间距以展示更多右侧头像；
+ * - 布局高度恒定（`statusBars + 86.dp`），隐藏时整体上移至仅保留状态栏模糊带；
  * - 选中圈在深色模式为柔白圆环，浅色模式为微透毛玻璃磨砂圈，环与头像间留出透明缝隙透出底层磨砂，选中切换时渐隐渐显；
  * - 右侧渐变遮罩承接 YouTube 风格「全部」入口，单击当前头像回顶，双击其他头像切换并回顶。
  */
@@ -123,7 +92,7 @@ internal fun FollowingTopStrip(
     selectedKey: String?,
     listState: LazyListState,
     loadingMore: Boolean,
-    mode: TopStripMode,
+    visible: Boolean,
     hazeState: HazeState?,
     topChromeHeight: Dp = 0.dp,
     onSelect: (FollowingAuthorSection) -> Unit,
@@ -131,37 +100,24 @@ internal fun FollowingTopStrip(
     onOpenAllSubscriptions: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val modeSpec = remember { tween<Float>(durationMillis = TOP_STRIP_MODE_MILLIS, easing = FastOutSlowInEasing) }
-    val compactState = animateFloatAsState(
-        targetValue = if (mode == TopStripMode.EXPANDED) 0f else 1f,
-        animationSpec = modeSpec,
-        label = "top-strip-compact",
-    )
     val hiddenState = animateFloatAsState(
-        targetValue = if (mode == TopStripMode.HIDDEN) 1f else 0f,
-        animationSpec = modeSpec,
+        targetValue = if (visible) 0f else 1f,
+        animationSpec = tween(durationMillis = TOP_STRIP_MODE_MILLIS, easing = FastOutSlowInEasing),
         label = "top-strip-hidden",
     )
-    val compactProgress: () -> Float = remember(compactState) { { compactState.value } }
-    val slotWidth = if (mode == TopStripMode.EXPANDED) TOP_STRIP_ITEM_WIDTH else TOP_STRIP_COMPACT_ITEM_WIDTH
     val placementSpec = remember { tween<IntOffset>(TOP_STRIP_MODE_MILLIS, easing = FastOutSlowInEasing) }
-    val density = LocalDensity.current
-    val avatarShiftPx = remember(density) { with(density) { TOP_STRIP_AVATAR_SHIFT.toPx() } }
-    val allShiftPx = remember(density) { with(density) { TOP_STRIP_ALL_LABEL_SHIFT.toPx() } }
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val ringColor = Color.White.copy(alpha = 0.94f)
-    val interactive = mode != TopStripMode.HIDDEN
     val doubleTapTracker = remember { DoubleTapTracker() }
     var lastTapSwitched by remember { mutableStateOf(false) }
 
-    FollowSelectedAuthor(authors, selectedKey, listState, mode, compactProgress)
+    FollowSelectedAuthor(authors, selectedKey, listState, visible)
 
     FollowingTopStripFrame(
         hazeState = hazeState,
-        compactProgress = compactProgress,
         hiddenProgress = { hiddenState.value },
         topOffset = topChromeHeight,
-        interactive = interactive,
+        interactive = visible,
         modifier = modifier,
     ) {
         LazyRow(
@@ -188,7 +144,7 @@ internal fun FollowingTopStrip(
             contentPadding = PaddingValues(start = 8.dp, end = TOP_STRIP_ALL_WIDTH),
             horizontalArrangement = Arrangement.Start,
             verticalAlignment = Alignment.CenterVertically,
-            userScrollEnabled = interactive,
+            userScrollEnabled = visible,
         ) {
             itemsIndexed(
                 items = authors,
@@ -199,14 +155,11 @@ internal fun FollowingTopStrip(
                 FollowingAvatarItem(
                     section = author,
                     selected = selected,
-                    enabled = interactive,
+                    enabled = visible,
                     isDark = isDark,
                     hazeState = hazeState,
                     ringColor = ringColor,
-                    slotWidth = slotWidth,
                     modifier = Modifier.animateItem(fadeInSpec = null, placementSpec = placementSpec, fadeOutSpec = null),
-                    compactProgress = compactProgress,
-                    avatarShiftPx = avatarShiftPx,
                     onClick = {
                         val now = SystemClock.uptimeMillis()
                         val isDoubleTap = doubleTapTracker.registerTap(author.sectionKey, now)
@@ -225,10 +178,7 @@ internal fun FollowingTopStrip(
                         modifier = Modifier
                             .animateItem(fadeInSpec = null, placementSpec = placementSpec, fadeOutSpec = null)
                             .size(TOP_STRIP_AVATAR_OUTER_SIZE)
-                            .padding(horizontal = 8.dp)
-                            .graphicsLayer {
-                                translationY = allShiftPx * compactProgress()
-                            },
+                            .padding(horizontal = 8.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         CircularProgressIndicator(
@@ -247,7 +197,7 @@ internal fun FollowingTopStrip(
                 .fillMaxHeight()
                 .width(TOP_STRIP_ALL_WIDTH)
                 .clickable(
-                    enabled = interactive,
+                    enabled = visible,
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = onOpenAllSubscriptions,
@@ -260,11 +210,7 @@ internal fun FollowingTopStrip(
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
-                modifier = Modifier
-                    .padding(end = 13.dp)
-                    .graphicsLayer {
-                        translationY = allShiftPx * compactProgress()
-                    },
+                modifier = Modifier.padding(end = 13.dp),
             )
         }
     }
@@ -278,10 +224,7 @@ private fun FollowingAvatarItem(
     isDark: Boolean,
     hazeState: HazeState?,
     ringColor: Color,
-    slotWidth: Dp,
     modifier: Modifier,
-    compactProgress: () -> Float,
-    avatarShiftPx: Float,
     onClick: () -> Unit,
 ) {
     val selectionProgress = animateFloatAsState(
@@ -293,18 +236,14 @@ private fun FollowingAvatarItem(
     Column(
         modifier = modifier
             .fillMaxHeight()
-            .width(slotWidth)
+            .width(TOP_STRIP_ITEM_WIDTH)
             .clickable(
                 enabled = enabled,
                 interactionSource = remember { MutableInteractionSource() },
                 indication = null,
                 onClick = onClick,
             )
-            .requiredWidth(TOP_STRIP_ITEM_WIDTH)
             .graphicsLayer {
-                val widthDelta = TOP_STRIP_ITEM_WIDTH.toPx() - TOP_STRIP_COMPACT_ITEM_WIDTH.toPx()
-                val targetDelta = TOP_STRIP_ITEM_WIDTH.toPx() - slotWidth.toPx()
-                translationX = (targetDelta - widthDelta * compactProgress()) / 2f
                 alpha = UNSELECTED_AUTHOR_ALPHA + (1f - UNSELECTED_AUTHOR_ALPHA) * selectionProgress.value
                 val scale = 1f + 0.015f * selectionProgress.value
                 scaleX = scale
@@ -317,13 +256,6 @@ private fun FollowingAvatarItem(
         Box(
             modifier = Modifier
                 .size(TOP_STRIP_AVATAR_OUTER_SIZE)
-                .graphicsLayer {
-                    val progress = compactProgress()
-                    val avatarScale = 1f - (1f - TOP_STRIP_AVATAR_COMPACT_SCALE) * progress
-                    scaleX = avatarScale
-                    scaleY = avatarScale
-                    translationY = avatarShiftPx * progress
-                }
                 .drawBehind {
                     if (isDark) {
                         val ringAlpha = selectionProgress.value
@@ -383,11 +315,7 @@ private fun FollowingAvatarItem(
             }
         }
         Box(
-            modifier = Modifier
-                .height(16.dp)
-                .graphicsLayer {
-                    alpha = (1f - compactProgress() * 2f).coerceIn(0f, 1f)
-                },
+            modifier = Modifier.height(16.dp),
             contentAlignment = Alignment.BottomCenter,
         ) {
             Text(

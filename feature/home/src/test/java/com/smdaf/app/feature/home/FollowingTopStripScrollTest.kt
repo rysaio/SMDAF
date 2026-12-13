@@ -17,18 +17,6 @@ class FollowingTopStripScrollTest {
     }
 
     @Test
-    fun `compact includes selected avatar in four avatar threshold`() {
-        assertEquals(StripRevealMode.NONE, action(previous = 2, selected = 4, offset = 250, compact = true).mode)
-        assertEquals(StripRevealMode.NONE, action(previous = 4, selected = 2, offset = 20, compact = true).mode)
-        val forward = action(previous = 1, selected = 4, offset = 250, compact = true)
-        assertEquals(StripRevealMode.ANIMATE_BY, forward.mode)
-        assertTrue(forward.deltaPx > 0f)
-        val backward = action(previous = 4, selected = 1, offset = 20, compact = true)
-        assertEquals(StripRevealMode.ANIMATE_BY, backward.mode)
-        assertTrue(backward.deltaPx < 0f)
-    }
-
-    @Test
     fun `following does not reverse when selected avatar is already past viewport center`() {
         assertEquals(StripRevealMode.NONE, action(previous = 2, selected = 4, offset = 20).mode)
         assertEquals(StripRevealMode.NONE, action(previous = 4, selected = 2, offset = 250).mode)
@@ -43,14 +31,13 @@ class FollowingTopStripScrollTest {
         assertEquals(StripRevealMode.ANIMATE_TO_ITEM, action(previous = 12, selected = 2, offset = null).mode)
     }
 
-    private fun action(previous: Int, selected: Int, offset: Int?, compact: Boolean = false) =
+    private fun action(previous: Int, selected: Int, offset: Int?) =
         computeStripRevealAction(
             itemOffset = offset,
-            itemSize = if (compact) 43 else 65,
+            itemSize = 65,
             viewportStart = 0,
             viewportEnd = 400 - 62,
             previousIndex = previous,
             selectedIndex = selected,
-            compact = compact,
         )
 }

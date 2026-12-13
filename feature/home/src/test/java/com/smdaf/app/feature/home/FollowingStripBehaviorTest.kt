@@ -1,6 +1,11 @@
 package com.smdaf.app.feature.home
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import com.smdaf.app.ui.components.FeedChromeState
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class FollowingStripBehaviorTest {
@@ -35,33 +40,58 @@ class FollowingStripBehaviorTest {
     }
 
     @Test
-    fun `following top strip expands until the first video and then reveals compactly`() {
-        assertEquals(TopStripMode.EXPANDED, resolveTopStripMode(pastFirstVideo = false, revealed = true))
-        assertEquals(TopStripMode.EXPANDED, resolveTopStripMode(pastFirstVideo = false, revealed = false))
-        assertEquals(TopStripMode.HIDDEN, resolveTopStripMode(pastFirstVideo = true, revealed = false))
-        assertEquals(TopStripMode.COMPACT, resolveTopStripMode(pastFirstVideo = true, revealed = true))
-        assertEquals(
-            TopStripMode.HIDDEN,
-            resolveTopStripMode(pastFirstVideo = true, revealed = true, compactRevealEnabled = false),
-        )
-        assertEquals(
-            TopStripMode.EXPANDED,
-            resolveTopStripMode(
-                pastFirstVideo = true,
-                revealed = false,
-                compactRevealEnabled = false,
-                manualExpanded = true,
-            ),
-        )
-        assertEquals(
-            TopStripMode.HIDDEN,
-            resolveTopStripMode(
-                pastFirstVideo = true,
-                revealed = true,
-                compactRevealEnabled = false,
-                manualExpanded = false,
-            ),
-        )
+    fun `only a touch from the top crossing the threshold hides the strip`() {
+        scroll.startTouch(atTop = true)
+        move(-30f, past = false)
+        assertTrue(chrome.followingStripVisible)
+        move(-5f, past = true)
+        assertFalse(chrome.followingStripVisible)
+        scroll.endTouch()
+        move(10f, past = false, source = NestedScrollSource.SideEffect)
+        assertTrue(chrome.followingStripVisible)
+        scroll.startTouch(atTop = false)
+        move(-10f, past = true)
+        assertTrue(chrome.followingStripVisible)
+    }
+
+    @Test
+    fun `restoring a lower position and scrolling there preserve the strip`() {
+        pastThreshold = true
+        chrome.updateTopBarCollapsed(true)
+        scroll.startTouch(atTop = false)
+        move(-50f, past = true)
+        assertTrue(chrome.followingStripVisible)
+        chrome.toggleFollowingStrip()
+        val restored = FollowingStripScroll({ pastThreshold }, chrome::updateFollowingStripVisible)
+        assertFalse(chrome.followingStripVisible)
+        chrome.toggleFollowingStrip()
+        restored.startTouch(atTop = false)
+        restored.onPreScroll(Offset(0f, -50f), NestedScrollSource.UserInput)
+        restored.onPostScroll(Offset(0f, -50f), Offset.Zero, NestedScrollSource.UserInput)
+        assertTrue(chrome.followingStripVisible)
+    }
+
+    @Test
+    fun `fling release and repositioning cannot collapse the strip`() {
+        scroll.startTouch(atTop = true)
+        move(-40f, past = true, source = NestedScrollSource.SideEffect)
+        move(-10f, past = true)
+        assertTrue(chrome.followingStripVisible)
+        scroll.endTouch()
+        pastThreshold = false
+        move(-40f, past = true)
+        assertTrue(chrome.followingStripVisible)
+    }
+
+    private val chrome = FeedChromeState()
+    private var pastThreshold = false
+    private val scroll = FollowingStripScroll({ pastThreshold }, chrome::updateFollowingStripVisible)
+
+    private fun move(delta: Float, past: Boolean, source: NestedScrollSource = NestedScrollSource.UserInput) {
+        val offset = Offset(0f, delta)
+        assertEquals(Offset.Zero, scroll.onPreScroll(offset, source))
+        pastThreshold = past
+        assertEquals(Offset.Zero, scroll.onPostScroll(offset, Offset.Zero, source))
     }
 
     @Test

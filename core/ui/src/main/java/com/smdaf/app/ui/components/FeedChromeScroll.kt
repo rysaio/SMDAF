@@ -103,12 +103,7 @@ class FeedChromeState {
     var bottomBarVisible: Boolean by mutableStateOf(true)
         private set
 
-    /** 关注页列表是否已下滑越过首个视频顶部（独立于上下边栏自动收回开关）。 */
-    var followingPastFirstVideo: Boolean by mutableStateOf(false)
-        private set
-
-    /** 关注页下滑收回 UP 栏后，通过单击顶栏「关注」键手动切换初始态弹出/缩回。 */
-    var followingStripManualExpanded: Boolean by mutableStateOf(false)
+    var followingStripVisible: Boolean by mutableStateOf(true)
         private set
 
     /** 首页横向二级页：0 = 发现，1 = 关注。 */
@@ -142,29 +137,12 @@ class FeedChromeState {
         }
     }
 
-    fun updateFollowingPastFirstVideo(pastFirstVideo: Boolean) {
-        if (followingPastFirstVideo != pastFirstVideo) {
-            followingPastFirstVideo = pastFirstVideo
-        }
-        if (!pastFirstVideo && followingStripManualExpanded) {
-            followingStripManualExpanded = false
-        }
+    fun updateFollowingStripVisible(visible: Boolean) {
+        followingStripVisible = visible
     }
 
-    fun toggleFollowingStripManualExpanded() {
-        if (!followingPastFirstVideo) {
-            followingStripManualExpanded = false
-            return
-        }
-        val next = !followingStripManualExpanded
-        followingStripManualExpanded = next
-        if (next) {
-            showBottomBar()
-        }
-    }
-
-    fun collapseFollowingStripManual() {
-        followingStripManualExpanded = false
+    fun toggleFollowingStrip() {
+        if (topBarCollapsed || !followingStripVisible) followingStripVisible = !followingStripVisible
     }
 
     fun onVerticalScrollDelta(
@@ -172,9 +150,6 @@ class FeedChromeState {
         isAtTop: Boolean,
         thresholdPx: Float,
     ) {
-        if (followingStripManualExpanded && isAtTop) {
-            followingStripManualExpanded = false
-        }
         if (!autoCollapseBars) {
             bottomBarVisible = true
             accumulatedDeltaPx = 0f
@@ -207,7 +182,6 @@ class FeedChromeState {
     fun requestHomeReselect() {
         topBarCollapsed = false
         bottomBarVisible = true
-        followingStripManualExpanded = false
         accumulatedDeltaPx = 0f
         homeReselectNonce += 1
     }

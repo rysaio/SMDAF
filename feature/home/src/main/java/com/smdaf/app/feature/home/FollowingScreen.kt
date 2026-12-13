@@ -10,6 +10,8 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,7 +45,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.PointerType
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -99,7 +107,6 @@ fun FollowingScreen(
     topChromeHeight: Dp = 0.dp,
     isActive: Boolean = true,
     horizontalPagerEnabled: Boolean = false,
-    compactStripRevealEnabled: Boolean = true,
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
     onLogin: () -> Unit,
@@ -113,7 +120,6 @@ fun FollowingScreen(
         topChromeHeight = topChromeHeight,
         isActive = isActive,
         horizontalPagerEnabled = horizontalPagerEnabled,
-        compactStripRevealEnabled = compactStripRevealEnabled,
         onRefresh = { viewModel.refresh(forceRefresh = true) },
         onRefreshAuthor = viewModel::refreshAuthor,
         onRefreshCurrentSection = viewModel::refreshCurrentSection,
@@ -189,7 +195,6 @@ internal fun FollowingScreenContent(
     topChromeHeight: Dp = 0.dp,
     isActive: Boolean = true,
     horizontalPagerEnabled: Boolean = false,
-    compactStripRevealEnabled: Boolean = true,
     onRefresh: () -> Unit,
     onRefreshAuthor: (Long) -> Unit = { _ -> onRefresh() },
     onRefreshCurrentSection: () -> Unit = onRefresh,
@@ -267,7 +272,6 @@ internal fun FollowingScreenContent(
         topChromeHeight = topChromeHeight,
         isActive = isActive,
         horizontalPagerEnabled = horizontalPagerEnabled,
-        compactStripRevealEnabled = compactStripRevealEnabled,
         onRefresh = {
             lastTriggeredAuthorCount = -1
             onRefresh()
@@ -295,7 +299,6 @@ private fun HomeFeedContent(
     topChromeHeight: Dp,
     isActive: Boolean,
     horizontalPagerEnabled: Boolean,
-    compactStripRevealEnabled: Boolean,
     onRefresh: () -> Unit,
     onRefreshAuthor: (Long) -> Unit,
     onRefreshCurrentSection: () -> Unit,
@@ -312,19 +315,7 @@ private fun HomeFeedContent(
     val showAuthorStrip = state.loggedIn && state.authorSections.isNotEmpty()
     val activeAuthorKey = activeAuthor?.sectionKey
 
-    var fallbackPastFirstVideo by rememberSaveable { mutableStateOf(false) }
-    val pastFirstVideo = chromeState?.followingPastFirstVideo ?: fallbackPastFirstVideo
-    val manualStripExpanded = chromeState?.followingStripManualExpanded ?: false
-    val setPastFirstVideo: (Boolean) -> Unit = { collapsed ->
-        if (chromeState != null) {
-            chromeState.updateFollowingPastFirstVideo(collapsed)
-            if (isActive) {
-                chromeState.updateTopBarCollapsed(collapsed)
-            }
-        } else {
-            fallbackPastFirstVideo = collapsed
-        }
-    }
+    val stripState = chromeState ?: remember { FeedChromeState() }
     var scrollToTopKey by remember { mutableStateOf("") }
     var scrollToTopNonce by rememberSaveable { mutableIntStateOf(0) }
     var lastHandledBottomNonce by remember { mutableIntStateOf(chromeState?.homeReselectNonce ?: 0) }
@@ -333,7 +324,7 @@ private fun HomeFeedContent(
         if (target != null) {
             scrollToTopKey = target.sectionKey
             scrollToTopNonce += 1
-            setPastFirstVideo(false)
+            stripState.updateFollowingStripVisible(true)
             chromeState?.showBottomBar()
             if (target.kind == FollowingTabKind.AUTHOR && target.mid > 0L) {
                 onRefreshAuthor(target.mid)
@@ -361,13 +352,6 @@ private fun HomeFeedContent(
         if (showAuthorStrip) TOP_STRIP_EXPANDED_HEIGHT else 0.dp
     val feedTopPadding = if (showAuthorStrip) expandedTopOverlayHeight + TOP_STRIP_CONTENT_GAP else expandedTopOverlayHeight
     val bottomPadding = contentPadding.calculateBottomPadding() + 18.dp
-    // 关注页 UP 栏独立于上下边栏自动收回开关：顶部保持初始展开，下滑收回，单击「关注」可切换初始态弹出/缩回
-    val topStripMode = resolveTopStripMode(
-        pastFirstVideo = pastFirstVideo,
-        revealed = chromeState?.bottomBarVisible ?: true,
-        compactRevealEnabled = compactStripRevealEnabled,
-        manualExpanded = manualStripExpanded,
-    )
 
     Box(
         modifier = Modifier
@@ -489,13 +473,8 @@ private fun HomeFeedContent(
                                 topPadding = feedTopPadding,
                                 refreshIndicatorTopPadding = expandedTopOverlayHeight,
                                 bottomPadding = bottomPadding,
-                                chromeState = chromeState,
+                                chromeState = stripState,
                                 scrollToTopNonce = if (scrollToTopKey == target.sectionKey) scrollToTopNonce else 0,
-                                onTopBarCollapsedChanged = { collapsed ->
-                                    if (isTargetActive) {
-                                        setPastFirstVideo(collapsed)
-                                    }
-                                },
                                 onRefresh = {
                                     if (section.kind == FollowingTabKind.AUTHOR && section.mid > 0L) {
                                         onRefreshAuthor(section.mid)
@@ -522,7 +501,7 @@ private fun HomeFeedContent(
                 selectedKey = activeAuthorKey,
                 listState = authorRowState,
                 loadingMore = state.loadingMoreFollowing,
-                mode = topStripMode,
+                visible = stripState.followingStripVisible,
                 hazeState = feedHazeState,
                 topChromeHeight = topChromeHeight,
                 onSelect = { section ->
@@ -539,6 +518,54 @@ private fun HomeFeedContent(
     }
 }
 
+internal class FollowingStripScroll(
+    private val pastThreshold: () -> Boolean,
+    private val setVisible: (Boolean) -> Unit,
+) : NestedScrollConnection {
+    private var startedAtTop = false
+    private var wasPastThreshold = false
+
+    fun startTouch(atTop: Boolean) {
+        startedAtTop = atTop
+    }
+
+    fun endTouch() {
+        startedAtTop = false
+    }
+
+    override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+        wasPastThreshold = pastThreshold()
+        return Offset.Zero
+    }
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        if (consumed.y < 0f && startedAtTop && source == NestedScrollSource.UserInput &&
+            !wasPastThreshold && pastThreshold()
+        ) {
+            setVisible(false)
+            startedAtTop = false
+        } else if (consumed.y > 0f && !pastThreshold()) {
+            setVisible(true)
+        }
+        return Offset.Zero
+    }
+}
+
+private fun Modifier.followingStripScroll(scroll: FollowingStripScroll, isAtTop: () -> Boolean): Modifier =
+    nestedScroll(scroll).pointerInput(scroll) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            scroll.startTouch(down.type == PointerType.Touch && isAtTop())
+            try {
+                do {
+                    val event = awaitPointerEvent(PointerEventPass.Final)
+                } while (event.changes.any { it.pressed })
+            } finally {
+                scroll.endTouch()
+            }
+        }
+    }
+
 @Composable
 private fun AuthorVideosPage(
     section: FollowingAuthorSection,
@@ -550,9 +577,8 @@ private fun AuthorVideosPage(
     topPadding: Dp,
     refreshIndicatorTopPadding: Dp,
     bottomPadding: Dp,
-    chromeState: FeedChromeState?,
+    chromeState: FeedChromeState,
     scrollToTopNonce: Int,
-    onTopBarCollapsedChanged: (Boolean) -> Unit,
     onRefresh: () -> Unit,
     onLoadMoreDynamicFeed: () -> Unit,
     onLoadMoreAuthorVideos: (Long) -> Unit,
@@ -564,8 +590,7 @@ private fun AuthorVideosPage(
     val density = LocalDensity.current
     // 首个视频顶部位于 topPadding 处，滚动量超过 topPadding 即越过屏幕顶部
     val collapseThresholdPx = remember(density, topPadding) { with(density) { topPadding.toPx() } }
-    val latestOnCollapsedChanged by rememberUpdatedState(onTopBarCollapsedChanged)
-    val latestChromeState by rememberUpdatedState(chromeState)
+    val active = isActivePage && chromeActive
 
     // 仅跨过首个视频顶部时触发一次布尔翻转，常规滑动期间保持零重组
     val shouldCollapse by remember(videoListState, collapseThresholdPx) {
@@ -583,16 +608,12 @@ private fun AuthorVideosPage(
         }
     }
 
-    LaunchedEffect(isActivePage, chromeActive, shouldCollapse) {
-        if (isActivePage) {
-            latestOnCollapsedChanged(shouldCollapse)
-        }
+    LaunchedEffect(active, chromeState, shouldCollapse) {
+        if (active) chromeState.updateTopBarCollapsed(shouldCollapse)
     }
 
-    LaunchedEffect(isActivePage, chromeActive, isAtTop) {
-        if (isActivePage && chromeActive && isAtTop) {
-            latestChromeState?.showBottomBar()
-        }
+    LaunchedEffect(active, chromeState, isAtTop) {
+        if (active && isAtTop) chromeState.showBottomBar()
     }
 
     var handledScrollRequest by rememberSaveable { mutableIntStateOf(0) }
@@ -604,11 +625,12 @@ private fun AuthorVideosPage(
     }
 
     val chromeNestedScroll = rememberFeedChromeNestedScroll(
-        chromeState = if (isActivePage && chromeActive) chromeState else null,
-        isAtTopProvider = {
-            videoListState.firstVisibleItemIndex == 0 && videoListState.firstVisibleItemScrollOffset <= 4
-        },
+        chromeState = if (active) chromeState else null,
+        isAtTopProvider = { isAtTop },
     )
+    val stripScroll = remember(videoListState, collapseThresholdPx, chromeState, active) {
+        FollowingStripScroll({ shouldCollapse }, chromeState::updateFollowingStripVisible)
+    }
 
     val titleBackground = youTubeVideoCardContainerColor()
     val isSingleAuthor = section.kind == FollowingTabKind.AUTHOR
@@ -638,7 +660,8 @@ private fun AuthorVideosPage(
         state = videoListState,
         modifier = Modifier
             .fillMaxSize()
-            .nestedScroll(chromeNestedScroll),
+            .nestedScroll(chromeNestedScroll)
+            .then(if (active) Modifier.followingStripScroll(stripScroll) { isAtTop } else Modifier),
         contentPadding = PaddingValues(
             top = topPadding,
             bottom = bottomPadding,

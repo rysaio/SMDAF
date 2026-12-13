@@ -34,38 +34,31 @@ import kotlin.math.abs
 private val TOP_STRIP_CONTENT_HEIGHT = 82.dp
 private val TOP_STRIP_EXPANDED_BOTTOM_SPACE = 4.dp
 internal val TOP_STRIP_EXPANDED_HEIGHT = TOP_STRIP_CONTENT_HEIGHT + TOP_STRIP_EXPANDED_BOTTOM_SPACE
-internal val TOP_STRIP_COMPACT_HEIGHT = 52.dp
 internal val TOP_STRIP_CONTENT_GAP = 32.dp
 internal val TOP_STRIP_ALL_WIDTH = 62.dp
 
-/** 展开态背景额外延伸 4dp，紧凑态背景和头像内容各自回到原有位置。 */
 @Composable
 internal fun FollowingTopStripFrame(
     hazeState: HazeState?,
-    compactProgress: () -> Float,
     hiddenProgress: () -> Float,
     topOffset: Dp = 0.dp,
     interactive: Boolean = true,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit,
 ) {
-    Box(modifier = modifier.fillMaxWidth()) {
+    Box(
+        modifier = modifier.fillMaxWidth().graphicsLayer {
+            translationY = -(TOP_STRIP_EXPANDED_HEIGHT + topOffset).toPx() * hiddenProgress()
+        },
+    ) {
         Box(
             modifier = Modifier
                 .matchParentSize()
-                .graphicsLayer {
-                    translationY = -((TOP_STRIP_EXPANDED_HEIGHT - TOP_STRIP_COMPACT_HEIGHT).toPx() *
-                        compactProgress() + (TOP_STRIP_COMPACT_HEIGHT + topOffset).toPx() * hiddenProgress())
-                }
                 .smdafFrostedTopBar(hazeState),
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .graphicsLayer {
-                    translationY = -((TOP_STRIP_CONTENT_HEIGHT - TOP_STRIP_COMPACT_HEIGHT).toPx() *
-                        compactProgress() + (TOP_STRIP_COMPACT_HEIGHT + topOffset).toPx() * hiddenProgress())
-                }
                 .then(
                     if (interactive) {
                         Modifier.pointerInput(Unit) { detectTapGestures { } }
@@ -96,12 +89,10 @@ internal fun computeStripRevealAction(
     viewportEnd: Int,
     previousIndex: Int = -1,
     selectedIndex: Int = -1,
-    compact: Boolean = false,
 ): StripRevealAction {
     if (itemOffset == null) return StripRevealAction(StripRevealMode.ANIMATE_TO_ITEM)
     val indexDelta = selectedIndex - previousIndex
-    val threshold = if (compact) 3 else 2
-    if (previousIndex >= 0 && abs(indexDelta) >= threshold) {
+    if (previousIndex >= 0 && abs(indexDelta) >= 2) {
         val centerDelta = itemOffset + itemSize / 2f - (viewportStart + viewportEnd) / 2f
         val delta = if (indexDelta > 0) centerDelta.coerceAtLeast(0f) else centerDelta.coerceAtMost(0f)
         return StripRevealAction(
@@ -125,24 +116,20 @@ internal fun FollowSelectedAuthor(
     authors: List<FollowingAuthorSection>,
     selectedKey: String?,
     listState: LazyListState,
-    mode: TopStripMode,
-    compactProgress: () -> Float,
+    visible: Boolean,
 ) {
     val currentAuthors by rememberUpdatedState(authors)
     val currentKey by rememberUpdatedState(selectedKey)
-    val currentMode by rememberUpdatedState(mode)
+    val isVisible by rememberUpdatedState(visible)
     val endInsetPx = with(LocalDensity.current) { TOP_STRIP_ALL_WIDTH.roundToPx() }
     LaunchedEffect(listState, endInsetPx) {
         var previousKey: String? = null
         snapshotFlow { currentKey }.collectLatest { key ->
             val fromKey = previousKey
-            val selectionWasCompact = currentMode == TopStripMode.COMPACT
             previousKey = key
             if (key == null) return@collectLatest
             snapshotFlow {
-                currentMode != TopStripMode.HIDDEN &&
-                    compactProgress() == (if (currentMode == TopStripMode.EXPANDED) 0f else 1f) &&
-                    !listState.isScrollInProgress && listState.layoutInfo.visibleItemsInfo.isNotEmpty()
+                isVisible && !listState.isScrollInProgress && listState.layoutInfo.visibleItemsInfo.isNotEmpty()
             }.first { it }
 
             val selectedIndex = currentAuthors.indexOfFirst { it.sectionKey == key }
@@ -158,7 +145,6 @@ internal fun FollowSelectedAuthor(
                 viewportEnd = end,
                 previousIndex = currentAuthors.indexOfFirst { it.sectionKey == fromKey },
                 selectedIndex = selectedIndex,
-                compact = selectionWasCompact,
             )
             when (action.mode) {
                 StripRevealMode.NONE -> Unit
