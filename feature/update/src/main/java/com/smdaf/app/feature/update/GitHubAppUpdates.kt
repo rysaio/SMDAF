@@ -36,10 +36,25 @@ internal data class AppRelease(
         .build()
 }
 
+internal fun pruneUpdateCache(directory: File, currentVersion: String, readVersion: (File) -> String?) {
+    val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
+    directory.listFiles()?.filter { it.isFile }?.forEach { file ->
+        when {
+            file.name == "update.apk" -> {
+                val version = readVersion(file)
+                if (version == null || !isNewerVersion(version, currentVersion)) file.delete()
+            }
+            file.name.startsWith("download-") && file.extension == "apk" && file.lastModified() < cutoff -> file.delete()
+        }
+    }
+}
+
 internal class GitHubAppUpdates(private val application: Context) {
     private val client = OkHttpClient.Builder().followSslRedirects(false).build()
+    private val directory = application.cacheDir.resolve("app-updates")
 
     suspend fun findUpdate(currentVersion: String): AppRelease? {
+        withContext(Dispatchers.IO) { pruneUpdateCache(directory, currentVersion, ::archiveVersion) }
         val feed = Request.Builder().url("$RELEASES_PAGE.atom").build()
         val latest = execute(feed) { response ->
             val parser = Xml.newPullParser()
@@ -58,7 +73,6 @@ internal class GitHubAppUpdates(private val application: Context) {
     }
 
     suspend fun download(release: AppRelease): File = withContext(Dispatchers.IO) {
-        val directory = application.cacheDir.resolve("app-updates")
         val apk = directory.resolve("update.apk")
         if (apk.isFile && matchesRelease(apk, release)) return@withContext apk
 
@@ -80,12 +94,11 @@ internal class GitHubAppUpdates(private val application: Context) {
         }
     }
 
+    private fun matchesRelease(apk: File, release: AppRelease): Boolean = archiveVersion(apk) == release.versionName
+
     @Suppress("DEPRECATION")
-    private fun matchesRelease(apk: File, release: AppRelease): Boolean {
-        val info = application.packageManager.getPackageArchiveInfo(apk.absolutePath, 0) ?: return false
-        return info.packageName == application.packageName &&
-            info.versionName == release.versionName
-    }
+    private fun archiveVersion(apk: File): String? = application.packageManager.getPackageArchiveInfo(apk.absolutePath, 0)
+        ?.takeIf { it.packageName == application.packageName }?.versionName
 
     private suspend fun <T> execute(request: Request, read: (Response) -> T): T =
         suspendCancellableCoroutine { continuation ->

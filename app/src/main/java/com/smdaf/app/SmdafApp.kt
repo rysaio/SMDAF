@@ -133,32 +133,37 @@ fun SmdafApp(
     val configuration = LocalConfiguration.current
     val sessionTracker = remember { AppSessionTracker(current) }
 
-    LaunchedEffect(settingsState.settings.backgroundPlayback) {
-        container.activePlayback.setBackgroundPlayback(settingsState.settings.backgroundPlayback)
-    }
-    LaunchedEffect(settingsState.settings.backgroundKeepVideoStream) {
-        container.activePlayback.setBackgroundKeepVideoStream(settingsState.settings.backgroundKeepVideoStream)
-    }
-    LaunchedEffect(settingsState.settings.playerSingleLoop, settingsState.settings.playerListLoop) {
-        container.activePlayback.setLoopMode(
-            singleLoop = settingsState.settings.playerSingleLoop,
-            listLoop = settingsState.settings.playerListLoop,
-        )
-    }
-    LaunchedEffect(settingsState.settings.playerVolume) {
-        container.activePlayback.setPlayerVolume(settingsState.settings.playerVolume)
-    }
-    LaunchedEffect(settingsState.settings.volumeEqualizerEnabled) {
-        container.activePlayback.setVolumeEqualizerEnabled(settingsState.settings.volumeEqualizerEnabled)
-    }
-    LaunchedEffect(settingsState.settings.playerPlaybackSpeed) {
-        container.activePlayback.setDefaultPlaybackSpeed(settingsState.settings.playerPlaybackSpeed)
-    }
-    LaunchedEffect(settingsState.settings.playerAspectMode) {
-        container.activePlayback.setDefaultAspectMode(settingsState.settings.playerAspectMode)
-    }
     LaunchedEffect(settingsState.settings.autoCollapseBars) {
         feedChromeState.updateAutoCollapseBars(settingsState.settings.autoCollapseBars)
+    }
+
+    fun syncPendingVideoRoute(): Boolean {
+        val activeSnap = container.activePlayback.snapshot.value
+        if (shouldReplaceVideoRouteOnQueueTransition(
+                currentRoute = latestCurrent,
+                pinnedMiniBvid = container.activePlayback.pinnedMiniBvid.value,
+                nextBvid = activeSnap.bvid,
+                inFullscreen = fullscreenController.isFullscreen,
+            ) && container.activePlayback.hasPendingRouteSyncFor(activeSnap.bvid) &&
+            (container.activePlayback.ownsSource(activeSnap.bvid) || activeSnap.isMiniItem)
+        ) {
+            navigator.replaceTopVideo(
+                bvid = activeSnap.bvid,
+                coverUrl = activeSnap.coverUrl,
+                autoPlay = activeSnap.playWhenReady,
+                transitionSeed = VideoTransitionSeed(
+                    title = activeSnap.title,
+                    creatorName = activeSnap.creatorName,
+                    creatorId = activeSnap.creatorId,
+                    creatorAvatar = activeSnap.creatorAvatar,
+                    publishedAtEpochSeconds = activeSnap.publishedAtEpochSeconds,
+                    viewCount = activeSnap.viewCount,
+                    skipExpandAnimation = true,
+                ),
+            )
+            return true
+        }
+        return false
     }
 
     val lifecycle = LocalLifecycleOwner.current.lifecycle
@@ -171,30 +176,7 @@ fun SmdafApp(
                 }
                 Lifecycle.Event.ON_START -> {
                     container.activePlayback.foreground()
-                    val activeSnap = container.activePlayback.snapshot.value
-                    if (shouldReplaceVideoRouteOnQueueTransition(
-                            currentRoute = latestCurrent,
-                            pinnedMiniBvid = container.activePlayback.pinnedMiniBvid.value,
-                            nextBvid = activeSnap.bvid,
-                            inFullscreen = fullscreenController.isFullscreen,
-                        ) && container.activePlayback.hasPendingRouteSyncFor(activeSnap.bvid) &&
-                        container.activePlayback.ownsSource(activeSnap.bvid)
-                    ) {
-                        navigator.replaceTopVideo(
-                            bvid = activeSnap.bvid,
-                            coverUrl = activeSnap.coverUrl,
-                            autoPlay = activeSnap.playWhenReady,
-                            transitionSeed = VideoTransitionSeed(
-                                title = activeSnap.title,
-                                creatorName = activeSnap.creatorName,
-                                creatorId = activeSnap.creatorId,
-                                creatorAvatar = activeSnap.creatorAvatar,
-                                publishedAtEpochSeconds = activeSnap.publishedAtEpochSeconds,
-                                viewCount = activeSnap.viewCount,
-                                skipExpandAnimation = true,
-                            ),
-                        )
-                    }
+                    syncPendingVideoRoute()
                     if (sessionTracker.hadBackgrounded) {
                         sessionTracker.hadBackgrounded = false
                         if (latestCurrent.tab != null) {
@@ -225,10 +207,12 @@ fun SmdafApp(
         if (sessionTracker.previousRoute != AppRoute.Following && current == AppRoute.Following) {
             latestOnReturnHome()
         }
+        val returningFromSettings = sessionTracker.previousRoute.isSettings && !current.isSettings
         sessionTracker.previousRoute = current
         if (current.isSettings) settingsViewModel.refreshAccount()
         val playback = container.activePlayback
         if (current is AppRoute.Video) {
+            if (returningFromSettings && syncPendingVideoRoute()) return@LaunchedEffect
             if (pinnedMiniBvid == current.bvid) {
                 playback.unpinMiniPlayer()
             } else if (!settingsState.settings.keepMiniPlayerOnNewVideo && pinnedMiniBvid != null) {
@@ -241,7 +225,10 @@ fun SmdafApp(
                 playback.canShowMini(activeBvid),
             )
             when {
-                current == AppRoute.Login || current.isSettings -> playback.pauseForCover()
+                current == AppRoute.Login -> playback.pauseForCover()
+                current.isSettings -> {
+                    if (!settingsState.settings.miniPlayerOnExit) playback.unpinMiniPlayer()
+                }
                 keepMini -> {
                     if (pinnedMiniBvid == null && activeBvid.isNotBlank()) {
                         playback.pinMiniPlayer(activeBvid)
@@ -275,7 +262,7 @@ fun SmdafApp(
             routes.any { it is AppRoute.Video && it.visit == handoff.fromVisit }
     }
     val activeCoveredFreeze = coveredVideoFreeze?.takeIf { freeze ->
-        !(current is AppRoute.Video && current.visit == freeze.visit) &&
+        !current.isSettings && !(current is AppRoute.Video && current.visit == freeze.visit) &&
             routes.any { it is AppRoute.Video && it.visit == freeze.visit }
     }
     LaunchedEffect(activeCoveredFreeze) {
@@ -630,7 +617,6 @@ fun SmdafApp(
                                 navigator.openAuthor(mid, name, avatar)
                             },
                             onOpenSettings = {
-                                captureCoverFreeze(route)
                                 navigator.push(AppRoute.SettingsPage(SettingsCategory.PLAYBACK))
                             },
                             onLogin = {
@@ -745,7 +731,6 @@ fun SmdafApp(
                     )
                 }
                 val latestExitFullscreenAndSync by rememberUpdatedState(exitFullscreenAndSync)
-                val latestCaptureCoverFreeze by rememberUpdatedState(captureCoverFreeze)
                 val fullscreenSettingsCallbacks = remember(settingsViewModel, navigator) {
                     PlayerSettingsCallbacks(
                         onSingleLoopChange = settingsViewModel::setPlayerSingleLoop,
@@ -753,7 +738,6 @@ fun SmdafApp(
                         onBackgroundPlaybackChange = settingsViewModel::setBackgroundPlayback,
                         onOpenMorePlaybackSettings = {
                             latestExitFullscreenAndSync()
-                            (navigator.current as? AppRoute.Video)?.let(latestCaptureCoverFreeze)
                             navigator.push(AppRoute.SettingsPage(SettingsCategory.PLAYBACK))
                         },
                     )

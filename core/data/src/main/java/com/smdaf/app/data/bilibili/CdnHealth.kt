@@ -171,7 +171,9 @@ class CdnHealthTracker(
         var cooldownUntilMs: Long = 0L,
     )
 
-    private val statsByHost = HashMap<String, HostStats>()
+    private val statsByHost = object : LinkedHashMap<String, HostStats>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, HostStats>?): Boolean = size > 256
+    }
 
     @Synchronized
     fun recordSuccess(host: String, latencyMs: Long) {

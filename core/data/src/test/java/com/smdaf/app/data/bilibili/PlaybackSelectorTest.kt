@@ -3,7 +3,10 @@
  */
 package com.smdaf.app.data.bilibili
 
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -419,6 +422,64 @@ class PlaybackSelectorTest {
 
         assertTrue(result is CdnProbeResult.Success)
         assertEquals(listOf("HEAD" to null, "GET" to "bytes=0-0"), methods)
+    }
+
+    @Test
+    fun `earliest signed backup determines expiry and expired entries replace nothing`() {
+        val now = 1_700_000_000_000L
+        val urls = listOf("https://example.test/v?deadline=1700000700", "https://example.test/b?deadline=1700000180")
+        val source = PlaybackSource.Progressive(listOf(PlaybackPart(urls, 60_000)), "720P")
+        val expiry = PlaybackResolver.computeExpiryMs(source, now)
+        assertEquals(now + 60_000L, expiry)
+        val cache = TtlLruCache<String, PlaybackSource>(2) { now }
+        cache.putUntil("A", source, expiry)
+        cache.putUntil("A", source, now)
+        assertNull(cache.get("A"))
+    }
+
+    @Test
+    fun `route changes retry pending playback but logout discards late responses`() = runTest {
+        for (logout in listOf(false, true)) {
+            val started = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val calls = AtomicInteger()
+            val client = OkHttpClient.Builder().addInterceptor { chain ->
+                val path = chain.request().url.encodedPath
+                val payload = when {
+                    path.endsWith("/playurl") -> {
+                        val call = calls.incrementAndGet()
+                        if (call == 1) {
+                            started.countDown()
+                            check(release.await(10, TimeUnit.SECONDS))
+                        }
+                        """{"code":0,"data":{"durl":[{"url":"https://example.test/$call.mp4","length":60000}]}}"""
+                    }
+                    path.endsWith("/nav") -> javaClass.getResource("/fixtures/bilibili/nav-logged-in.json")!!.readText()
+                    else -> """{"code":0,"data":{"b_3":"TEST-B3"}}"""
+                }
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200)
+                    .message("OK").body(payload.toResponseBody("application/json".toMediaType())).build()
+            }.build()
+            val api = BilibiliApi(client, Json { ignoreUnknownKeys = true })
+            val resolver = PlaybackResolver(api)
+            val pending = async(Dispatchers.IO) { runCatching { resolver.resolve("BV1SF", 777L) } }
+            val fresh = try {
+                assertTrue(started.await(10, TimeUnit.SECONDS))
+                if (logout) {
+                    api.clearSessionHints()
+                    resolver.clearCache()
+                } else {
+                    resolver.clearSources()
+                }
+                resolver.resolve("BV1SF", 777L)
+            } finally {
+                release.countDown()
+            }
+            val late = pending.await()
+            if (logout) assertTrue(late.exceptionOrNull() is CancellationException) else assertEquals(fresh, late.getOrThrow())
+            assertEquals(fresh, resolver.resolve("BV1SF", 777L))
+            assertEquals(2, calls.get())
+        }
     }
 
     @Test

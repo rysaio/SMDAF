@@ -21,6 +21,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 面向 Media3 原生播放列表的懒解析 B 站 `MediaSource`（标准 `CompositeMediaSource`）：
@@ -37,8 +38,7 @@ internal class DeferredBilibiliMediaSource(
     private val codecPreferenceProvider: () -> VideoCodecPreference,
     private val resolveScope: CoroutineScope,
     private val resolveMedia: suspend (String) -> Pair<VideoDetail, PlaybackSource>,
-    private val onResolved: (String, VideoDetail, PlaybackSource) -> Unit,
-    private val onSourceFactoryCreated: (String, Media3SourceFactory) -> Unit = { _, _ -> },
+    private val onResolved: (String, VideoDetail, PlaybackSource, Media3SourceFactory) -> Unit,
 ) : CompositeMediaSource<Void>() {
     @Volatile
     private var currentMediaItem: MediaItem = initialMediaItem
@@ -78,9 +78,8 @@ internal class DeferredBilibiliMediaSource(
                     mediaMetadata = fullMetadata,
                     mediaId = bvid,
                 )
-                resolveScope.launch(Dispatchers.Main.immediate) {
-                    onSourceFactoryCreated(bvid, factory)
-                    onResolved(bvid, detail, source)
+                withContext(Dispatchers.Main.immediate) {
+                    onResolved(bvid, detail, source, factory)
                 }
                 playbackHandler.post {
                     if (released || childSource != null) return@post

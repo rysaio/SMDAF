@@ -210,20 +210,9 @@ class AppContainer(context: Context) {
                 playbackResolver.enableWebPlayinfoFallback = next.enableWebPlayinfoFallback
                 discover.setUseAppPush(next.enableAppDiscoverPush)
                 if (routeConfigChanged) {
-                    playbackResolver.clearCache()
+                    playbackResolver.clearSources()
                 }
-                activePlayback.setBackgroundPlayback(next.backgroundPlayback)
-                activePlayback.setBackgroundKeepVideoStream(next.backgroundKeepVideoStream)
-                activePlayback.setLoopMode(
-                    singleLoop = next.playerSingleLoop,
-                    listLoop = next.playerListLoop,
-                )
-                activePlayback.setPlayerVolume(next.playerVolume)
-                activePlayback.setVolumeEqualizerEnabled(next.volumeEqualizerEnabled)
-                activePlayback.setDefaultPlaybackSpeed(next.playerPlaybackSpeed)
-                activePlayback.setDefaultAspectMode(next.playerAspectMode)
-                activePlayback.setVideoCodecPreference(next.videoCodecPreference)
-                activePlayback.setPlayerEngine(next.playerEngine)
+                activePlayback.applySettings(next)
             }
         }
         playbackScope.launch {
@@ -241,32 +230,35 @@ class AppContainer(context: Context) {
         cookieManager.removeAllCookies(null)
         cookieManager.flush()
         bilibiliAppAuth.clearAppSession()
+        clearSessionCaches()
+        mutableSessionCleared.tryEmit(Unit)
+    }
+
+    private fun clearSessionCaches() {
         bilibiliApi.clearSessionHints()
         playbackResolver.clearCache()
+        playbackRuntime.cdnHealth.clear()
         following.clear()
         playbackScope.launch { following.clearPersistedCache() }
+        searchRepository.clearCache()
         authors.clear()
         playbackQueue.clear()
         activePlayback.stopAndClear()
         recommendations.clearSession()
         discover.clearSession()
-        searchRepository.clearCache()
-        mutableSessionCleared.tryEmit(Unit)
     }
 
     fun finishLogin() {
         cookieManager.flush()
-        bilibiliApi.clearSessionHints()
-        playbackResolver.clearCache()
-        searchRepository.clearCache()
-        discover.clearSession()
+        clearSessionCaches()
     }
 
     private fun shouldAutoPlayAutoTransition(@Suppress("UNUSED_PARAMETER") nextBvid: String): Boolean {
         if (activePlayback.isInBackground) return latestSettings.backgroundPlayback
         if (isFullscreenPlayback) return true
         val route = playbackRoute
-        if (route == AppRoute.Login || route?.isSettings == true) return false
+        if (route == AppRoute.Login) return false
+        if (route?.isSettings == true) return true
         if (route !is AppRoute.Video) {
             return if (route == null) latestSettings.backgroundPlayback else latestSettings.miniPlayerOnExit
         }
@@ -314,7 +306,9 @@ class AppContainer(context: Context) {
                 openDetailItem = { item, autoPlay ->
                     playbackAdvance.trySend(PlaybackAdvance(item = item, autoPlay = autoPlay, expectedCurrentBvid = bvid))
                 },
-                openMiniItem = activePlayback::openMiniItem,
+                openMiniItem = if (playbackRoute?.isSettings == true && activePlayback.pinnedMiniBvid.value == null) {
+                    activePlayback::switchToQueueItem
+                } else activePlayback::openMiniItem,
                 inBackground = activePlayback.isInBackground,
                 replayCurrent = { activePlayback.replayCurrent(bvid) },
                 inFullscreen = isFullscreenPlayback,

@@ -171,6 +171,7 @@ internal data class EnginePlaybackState(
     val bufferedMs: Long = 0L,
     val isPlaying: Boolean = false,
     val playWhenReady: Boolean = false,
+    val playbackSuppressed: Boolean = false,
     val isBuffering: Boolean = false,
     val isEnded: Boolean = false,
     val isSeekable: Boolean = false,
@@ -244,6 +245,8 @@ internal interface PlaybackEngine {
     )
 
     fun canReuseDeferredItem(mediaId: String): Boolean
+
+    fun invalidateSourceCache()
 
     /** 在引擎原生播放列表中直接定位并切至指定条目（成功时零重建无缝切集）；不支持时返回 false 回退异步加载。 */
     fun seekToQueueItem(mediaId: String, autoPlay: Boolean = true): Boolean = false

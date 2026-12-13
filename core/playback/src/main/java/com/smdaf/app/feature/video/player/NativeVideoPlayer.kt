@@ -230,9 +230,7 @@ fun NativeVideoPlayer(
     }
     LaunchedEffect(engine, backgroundPlayback, canControlSession) {
         if (!canControlSession) return@LaunchedEffect
-        if (activePlayback != null) {
-            activePlayback.setBackgroundPlayback(backgroundPlayback)
-        } else {
+        if (activePlayback == null) {
             engine.allowBackgroundPlayback = backgroundPlayback
         }
     }

@@ -7,6 +7,7 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.util.Log
 import com.smdaf.app.feature.video.player.stream.LoudnessEstimator
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -44,20 +45,29 @@ internal class MpvLoudnessProbe(
         cacheKey: String,
         mediaUrl: String,
         headers: Map<String, String>,
-    ): Double {
+    ): Double? {
         cachedGainDb(cacheKey)?.let { return it }
         return withContext(Dispatchers.IO) {
-            val measured = runCatching {
-                val bytes = downloadPrefixBytes(mediaUrl, headers) ?: return@runCatching 0.0
+            val measured = try {
+                val bytes = downloadPrefixBytes(mediaUrl, headers) ?: return@withContext null
                 currentCoroutineContext().ensureActive()
-                decodeAndEstimateGainDb(bytes)
-            }.onFailure { error ->
-                Log.w(TAG, "Loudness probe skipped for $cacheKey: ${error.message}")
-            }.getOrDefault(0.0)
-            synchronized(cacheLock) { gainCache[cacheKey] = measured }
+                decodeAndEstimateGainDb(bytes) ?: return@withContext null
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                Log.w(TAG, "Loudness probe skipped: ${error.message}")
+                return@withContext null
+            }
+            val context = currentCoroutineContext()
+            synchronized(cacheLock) {
+                context.ensureActive()
+                gainCache[cacheKey] = measured
+            }
             measured
         }
     }
+
+    fun clear() = synchronized(cacheLock) { gainCache.clear() }
 
     private fun downloadPrefixBytes(url: String, headers: Map<String, String>): ByteArray? {
         val builder = Request.Builder()
@@ -86,7 +96,7 @@ internal class MpvLoudnessProbe(
         }
     }
 
-    private suspend fun decodeAndEstimateGainDb(bytes: ByteArray): Double {
+    private suspend fun decodeAndEstimateGainDb(bytes: ByteArray): Double? {
         val extractor = MediaExtractor()
         var codec: MediaCodec? = null
         try {
@@ -102,10 +112,10 @@ internal class MpvLoudnessProbe(
                     break
                 }
             }
-            if (audioTrackIndex < 0 || audioFormat == null) return 0.0
+            if (audioTrackIndex < 0 || audioFormat == null) return null
             extractor.selectTrack(audioTrackIndex)
 
-            val mime = audioFormat.getString(MediaFormat.KEY_MIME) ?: return 0.0
+            val mime = audioFormat.getString(MediaFormat.KEY_MIME) ?: return null
             var sampleRate = audioFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
             var channelCount = audioFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
             var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
@@ -175,7 +185,7 @@ internal class MpvLoudnessProbe(
                     }
                 }
             }
-            return estimator.safeStaticGainDb()
+            return if (estimator.activeBlocks > 0) estimator.safeStaticGainDb() else null
         } finally {
             runCatching { codec?.stop() }
             runCatching { codec?.release() }

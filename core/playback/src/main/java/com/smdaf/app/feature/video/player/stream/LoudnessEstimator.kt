@@ -59,6 +59,19 @@ internal class LoudnessEstimator(
     val targetGain: Float
         get() = computedGain
 
+    fun startupGain(): Float? {
+        if (activeBlockCount > 0) return computedGain
+        if (windowFrameCount < sampleRate / 200) return null
+        val level = energyToLufs(windowEnergySum / windowFrameCount)
+        if (level < ABS_GATE_LUFS) return null
+        return gainForLevel(level)
+    }
+
+    private fun gainForLevel(level: Double): Float {
+        val gainDb = (targetLufs - level).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
+        return dbToLinear(gainDb).coerceIn(minGain, maxGain)
+    }
+
     val peakAmplitude: Float
         get() = measuredPeak
 
@@ -155,9 +168,7 @@ internal class LoudnessEstimator(
         val weight = activeBlockCount.coerceAtMost(MAX_INTEGRATION_BLOCKS)
         integratedEnergy += (blockEnergy - integratedEnergy) / weight
 
-        val nextLufs = energyToLufs(integratedEnergy)
-        val gainDb = (targetLufs - nextLufs).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
-        val candidateGain = dbToLinear(gainDb).coerceIn(minGain, maxGain)
+        val candidateGain = gainForLevel(energyToLufs(integratedEnergy))
         if (activeBlockCount <= CALIBRATION_BLOCKS) {
             computedGain = candidateGain
         } else {

@@ -86,7 +86,7 @@ fun FloatingMiniPlayerOverlay(
     modifier: Modifier = Modifier,
 ) {
     val snapshot by activePlayback.snapshot.collectAsStateWithLifecycle()
-    val shouldShow = visible && snapshot.active && activePlayback.canShowMini(snapshot.bvid)
+    val shouldShow = visible && snapshot.canShowMini
     if (!shouldShow) return
 
     val density = LocalDensity.current
@@ -147,8 +147,8 @@ fun FloatingMiniPlayerOverlay(
             }
         }
 
-        LaunchedEffect(controlsVisible, controlsInteractionId, snapshot.playWhenReady) {
-            if (controlsVisible && snapshot.playWhenReady) {
+        LaunchedEffect(controlsVisible, controlsInteractionId, snapshot.showPause) {
+            if (controlsVisible && snapshot.showPause) {
                 delay(3_000)
                 controlsVisible = false
             }
@@ -165,7 +165,7 @@ fun FloatingMiniPlayerOverlay(
         val shape = RoundedCornerShape(12.dp)
         val appDimAlpha = computeAppDimOverlayAlpha(LocalAppBrightness.current)
         val stage = LocalPlayerSurfaceStage.current
-        val hasStartedVideo = activePlayback.hasStartedVideo(snapshot.bvid)
+        val hasStartedVideo = snapshot.hasStartedPlayback
         val useSharedStage = stage != null && hasStartedVideo
         val miniSlotToken = remember { Any() }
         val readMiniFrame: () -> PlayerSurfaceViewportFrame = {
@@ -250,7 +250,7 @@ fun FloatingMiniPlayerOverlay(
                             aspectMode = PlayerAspectMode.FIT,
                             useTextureView = true,
                         )
-                    } else if (!snapshot.playWhenReady) {
+                    } else if (!snapshot.showPause) {
                         SizedAsyncImage(
                             url = snapshot.coverUrl,
                             widthDp = 228.dp,
@@ -272,7 +272,7 @@ fun FloatingMiniPlayerOverlay(
                 }
 
                 AnimatedVisibility(
-                    visible = controlsVisible || !snapshot.playWhenReady,
+                    visible = controlsVisible || !snapshot.showPause,
                     enter = fadeIn(tween(140)),
                     exit = fadeOut(tween(140)),
                     modifier = Modifier.fillMaxSize(),
@@ -311,8 +311,8 @@ fun FloatingMiniPlayerOverlay(
                                 .size(32.dp),
                         ) {
                             Icon(
-                                imageVector = if (snapshot.playWhenReady) SmdafIcons.Pause else SmdafIcons.Play,
-                                contentDescription = if (snapshot.playWhenReady) "暂停" else "播放",
+                                imageVector = if (snapshot.showPause) SmdafIcons.Pause else SmdafIcons.Play,
+                                contentDescription = if (snapshot.showPause) "暂停" else "播放",
                                 tint = Color.White,
                                 modifier = Modifier.size(18.dp),
                             )

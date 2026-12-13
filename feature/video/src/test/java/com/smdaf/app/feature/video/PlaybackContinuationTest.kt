@@ -189,7 +189,7 @@ class PlaybackContinuationTest {
     }
 
     @Test
-    fun `detail advances only its own video respects non-native autoplay and skips settings subpages`() {
+    fun `detail respects non-native autoplay and settings advance without opening a detail page`() {
         nav.push(AppRoute.Search)
         nav.openVideo("other")
         val onDetail: (PlaylistItem, Boolean) -> Unit = { item, play ->
@@ -218,16 +218,17 @@ class PlaybackContinuationTest {
         assertEquals("B", next.bvid)
         assertEquals(false, next.autoPlay)
 
-        // 停留在二级设置页时不触发自动续播，也不允许视频向设置页收缩为小窗
+        val continued = mutableListOf<Pair<String, Boolean>>()
         continuePlaybackQueue(
             "B",
-            settings.copy(playerListLoop = true),
+            settings.copy(autoPlayOnOpen = false, miniPlayerOnExit = false),
             sessionQueue,
             AppRoute.SettingsPage(SettingsCategory.PLAYBACK),
-            onDetail,
-            unexpectedMini,
+            { _, _ -> error("settings must remain visible") },
+            { item, play -> continued += item.bvid to play },
         )
-        assertEquals("B", sessionQueue.activePlaylist.value?.currentItem()?.bvid)
+        assertEquals(listOf("C" to true), continued)
+        assertEquals("C", sessionQueue.activePlaylist.value?.currentItem()?.bvid)
         assertFalse(
             videoCloseTarget(
                 parent = AppRoute.SettingsPage(SettingsCategory.PLAYBACK),
@@ -352,6 +353,25 @@ class PlaybackContinuationTest {
         assertTrue(meta.startsWith("@UP主  1.2万次观看  "))
         assertEquals("@UP主  500次观看", buildDetailMetaLine("UP主", 500L, 0L))
         assertEquals("@UP主", buildDetailMetaLine("UP主", 0L, 0L))
+    }
+
+    @Test
+    fun `settings use the background switch only after leaving the application`() {
+        for (route in listOf(AppRoute.Settings, AppRoute.SettingsPage(SettingsCategory.PLAYBACK))) {
+            for (background in listOf(true, false)) {
+                for (enabled in listOf(true, false)) {
+                    queue.jumpTo("A")
+                    val played = mutableListOf<String>()
+                    continuePlaybackQueue(
+                        "A", settings.copy(backgroundPlayback = enabled, miniPlayerOnExit = false), queue, route,
+                        openDetailItem = { _, _ -> error("unexpected navigation") },
+                        openMiniItem = { item, play -> if (play) played += item.bvid },
+                        inBackground = background,
+                    )
+                    assertEquals(if (!background || enabled) listOf("B") else emptyList(), played)
+                }
+            }
+        }
     }
 
     @Test

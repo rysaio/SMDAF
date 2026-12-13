@@ -11,7 +11,6 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.feature.update.AppUpdateButton
 import com.smdaf.app.feature.update.AppUpdateHost
 import com.smdaf.app.feature.update.rememberAppUpdateChecker
@@ -29,9 +28,8 @@ class MainActivity : ComponentActivity() {
         ShaderPrewarmer.scheduleOnceOnIdle(this, BuildConfig.VERSION_NAME)
         val container = (application as SmdafApplication).container
         setContent {
-            val settings by container.settings.settings.collectAsStateWithLifecycle(
-                initialValue = SmdafSettings(),
-            )
+            val applied by container.activePlayback.appliedSettings.collectAsStateWithLifecycle()
+            val settings = applied ?: return@setContent
             var previewBrightness by remember { mutableStateOf<Float?>(null) }
             val effectiveBrightness = previewBrightness ?: settings.appBrightness
             CompositionLocalProvider(

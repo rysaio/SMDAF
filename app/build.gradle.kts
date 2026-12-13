@@ -46,7 +46,7 @@ val keystoreProperties = Properties().apply {
 }
 
 fun signingValue(envName: String, propName: String): String? =
-    System.getenv(envName)?.trim()?.takeIf { it.isNotEmpty() }
+    providers.environmentVariable(envName).orNull?.trim()?.takeIf { it.isNotEmpty() }
         ?: keystoreProperties.getProperty(propName)?.trim()?.takeIf { it.isNotEmpty() }
 
 val releaseStoreFilePath = signingValue("SMDAF_KEYSTORE_PATH", "storeFile")

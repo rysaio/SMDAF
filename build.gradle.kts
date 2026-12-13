@@ -21,7 +21,7 @@ subprojects {
     apply(plugin = "com.adarshr.test-logger")
     configure<TestLoggerExtension> {
         theme = ThemeType.PLAIN
-        logLevel = LogLevel.LIFECYCLE
+        logLevel = LogLevel.QUIET
         showExceptions = true
         showStackTraces = true
         showFullStackTraces = false
@@ -44,6 +44,7 @@ subprojects {
             lint {
                 textReport = true
                 sarifReport = true
+                explainIssues = false
                 checkDependencies = false
             }
             compileOptions {
@@ -61,6 +62,7 @@ subprojects {
             lint {
                 textReport = true
                 sarifReport = true
+                explainIssues = false
                 checkDependencies = false
             }
             compileOptions {

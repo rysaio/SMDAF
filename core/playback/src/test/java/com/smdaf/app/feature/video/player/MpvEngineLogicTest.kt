@@ -27,6 +27,8 @@ class MpvEngineLogicTest {
             supportsDolbyVisionHardwareDecode = false,
         )
         val options = MpvConfig.buildInitOptions(av1Device)
+        assertEquals("23.0", MpvConfig.buildInitOptions(av1Device, 0.23f)["volume"])
+        assertEquals("0.0", MpvConfig.buildInitOptions(av1Device, 0f)["volume"])
         assertEquals("null", options["vo"])
         assertEquals("mediacodec,mediacodec-copy", options["hwdec"])
         assertEquals("h264,hevc,av1", options["hwdec-codecs"])

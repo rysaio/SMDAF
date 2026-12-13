@@ -32,6 +32,7 @@ internal class VolumeEqualizerAudioProcessor : BaseAudioProcessor() {
 
     private val estimator = LoudnessEstimator()
     private var appliedGain: Float = 1f
+    private var awaitingFirstSignal = true
 
     internal val currentGain: Float
         get() = appliedGain
@@ -73,11 +74,12 @@ internal class VolumeEqualizerAudioProcessor : BaseAudioProcessor() {
         val dtSec = bufferDurationSec(sampleCountOf(remaining))
 
         if (!enabled) {
+            awaitingFirstSignal = false
             if (abs(appliedGain - 1f) < GAIN_EPSILON) {
                 appliedGain = 1f
                 output.put(inputBuffer)
             } else {
-                val startGain = appliedGain
+                val startGain = computePeakProtectedGain(appliedGain, blockPeak)
                 val endGain = advanceGain(startGain, 1f, dtSec, TOGGLE_OFF_TAU_SEC)
                 appliedGain = if (abs(endGain - 1f) < GAIN_EPSILON) 1f else endGain
                 applyLinearGain(inputBuffer, output, startGain, appliedGain)
@@ -86,10 +88,15 @@ internal class VolumeEqualizerAudioProcessor : BaseAudioProcessor() {
             return
         }
 
-        val desiredGain = computePeakProtectedGain(estimator.targetGain, blockPeak)
-        val startGain = appliedGain
+        val initial = if (estimator.activeBlocks == 0 || awaitingFirstSignal) estimator.startupGain() else null
+        val desiredGain = computePeakProtectedGain(initial ?: estimator.targetGain, blockPeak)
+        val startGain = if (awaitingFirstSignal && initial != null) {
+            awaitingFirstSignal = false
+            desiredGain
+        } else {
+            computePeakProtectedGain(appliedGain, blockPeak)
+        }
         val tauSec = when {
-            desiredGain < startGain && blockPeak * startGain > PEAK_CEILING -> PEAK_ATTACK_TAU_SEC
             estimator.activeBlocks <= LoudnessEstimator.CALIBRATION_BLOCKS -> CALIBRATION_TAU_SEC
             abs(startGain - 1f) < 0.02f && abs(desiredGain - 1f) > 0.08f -> TOGGLE_ON_TAU_SEC
             else -> STEADY_TAU_SEC
@@ -128,6 +135,7 @@ internal class VolumeEqualizerAudioProcessor : BaseAudioProcessor() {
     private fun resetMeasurementState() {
         estimator.reset()
         appliedGain = 1f
+        awaitingFirstSignal = true
     }
 
     private fun sampleCountOf(byteCount: Int): Int = when (inputAudioFormat.encoding) {
@@ -335,10 +343,9 @@ internal class VolumeEqualizerAudioProcessor : BaseAudioProcessor() {
 
         private const val GAIN_EPSILON = 0.0005f
         private const val PEAK_CEILING = 0.96f
-        private const val PEAK_ATTACK_TAU_SEC = 0.015f
         private const val TOGGLE_ON_TAU_SEC = 0.14f
         private const val TOGGLE_OFF_TAU_SEC = 0.05f
-        private const val CALIBRATION_TAU_SEC = 0.65f
+        private const val CALIBRATION_TAU_SEC = 0.12f
         private const val STEADY_TAU_SEC = 6.0f
         private const val SAFETY_CLIP_KNEE = 0.985f
 

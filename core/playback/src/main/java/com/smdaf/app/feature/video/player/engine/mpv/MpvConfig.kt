@@ -30,8 +30,9 @@ internal object MpvConfig {
     const val PRIMARY_VO = "gpu-next"
     const val FALLBACK_VO = "gpu"
 
-    fun buildInitOptions(capabilities: VideoDeviceCapabilities): LinkedHashMap<String, String> =
+    fun buildInitOptions(capabilities: VideoDeviceCapabilities, volume: Float = 1f): LinkedHashMap<String, String> =
         linkedMapOf(
+            "volume" to volumePercentDouble(volume).toString(),
             // 初始无表面时先挂 null，待 SurfaceView/TextureView 就绪后再切换至 gpu-next
             "vo" to "null",
             "force-window" to "no",

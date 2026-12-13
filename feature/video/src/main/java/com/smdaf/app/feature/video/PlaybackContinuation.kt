@@ -168,7 +168,7 @@ fun continuePlaybackQueue(
 ) {
     val playlist = queue.activePlaylist.value ?: return
     if (settings.playerSingleLoop || playlist.currentItem()?.bvid != endedBvid) return
-    val autoPlayNext = inBackground ||
+    val autoPlayNext = inBackground || route?.isSettings == true ||
         inFullscreen ||
         settings.playerListLoop ||
         playlist.sourceType.isNativeCollectionOrSeries ||
@@ -177,7 +177,7 @@ fun continuePlaybackQueue(
         // 退入后台（ON_STOP）时 Compose 路由层停止重组，必须由 ActivePlaybackHost 直接加载并续播下一集，
         // 同时若栈顶为当前视频页则同步推进导航栈，确保回到前台时无缝承接新剧集。
         if (!settings.backgroundPlayback) return
-        if (route == AppRoute.Login || route?.isSettings == true) return
+        if (route == AppRoute.Login) return
         val next = queue.advanceNext(wrapAround = settings.playerListLoop) ?: return
         if (next.bvid == endedBvid) {
             replayCurrent()
@@ -209,9 +209,9 @@ fun continuePlaybackQueue(
                 openDetailItem(next, autoPlayNext)
             }
         }
-        AppRoute.Login, AppRoute.Settings, is AppRoute.SettingsPage -> Unit
+        AppRoute.Login -> Unit
         else -> {
-            val canContinue = if (route == null) settings.backgroundPlayback else settings.miniPlayerOnExit
+            val canContinue = if (route == null) settings.backgroundPlayback else route.isSettings || settings.miniPlayerOnExit
             if (!canContinue) return
             val next = queue.advanceNext(wrapAround = settings.playerListLoop) ?: return
             if (next.bvid == endedBvid) {

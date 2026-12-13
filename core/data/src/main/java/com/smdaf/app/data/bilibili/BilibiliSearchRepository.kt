@@ -44,7 +44,10 @@ class BilibiliSearchRepository(
     private val restHealth = TierCircuit(circuitFailureThreshold, circuitCooldownMs, nowMs)
     private val grpcHealth = TierCircuit(circuitFailureThreshold, circuitCooldownMs, nowMs)
 
+    @Synchronized
     fun clearCache() {
+        inFlightAll.clear()
+        inFlightUsers.clear()
         allCache.clear()
         usersCache.clear()
         webHealth.reset()
@@ -63,10 +66,9 @@ class BilibiliSearchRepository(
         val safePage = page.coerceAtLeast(1)
         val key = "all|$keyword|$safePage|$cursor|${sort.ordinal}"
         allCache.get(key)?.let { return it }
-        return coalesce(inFlightAll, key) {
-            fetchSearchAll(keyword, safePage, cursor, sort).also {
-                if (cacheTtlMs > 0L) allCache.put(key, it, cacheTtlMs)
-            }
+        return coalesce(inFlightAll, key, load = { fetchSearchAll(keyword, safePage, cursor, sort) }) { page ->
+            allCache.put(key, page, cacheTtlMs)
+            publishFollowHints(page.inlineCreators.filter { it.isFollowed }.map { it.mid })
         }
     }
 
@@ -81,10 +83,9 @@ class BilibiliSearchRepository(
         val safePage = page.coerceAtLeast(1)
         val key = usersKey(keyword, safePage, cursor, sort)
         usersCache.get(key)?.let { return it }
-        return coalesce(inFlightUsers, key) {
-            fetchSearchUsers(keyword, safePage, cursor, sort).also {
-                if (cacheTtlMs > 0L) usersCache.put(key, it, cacheTtlMs)
-            }
+        return coalesce(inFlightUsers, key, load = { fetchSearchUsers(keyword, safePage, cursor, sort) }) { page ->
+            usersCache.put(key, page, cacheTtlMs)
+            publishFollowHints(page.creators.filter { it.isFollowed }.map { it.mid })
         }
     }
 
@@ -142,7 +143,6 @@ class BilibiliSearchRepository(
             try {
                 return searchAllViaWeb(keyword, safePage, sort).also {
                     webHealth.onSuccess()
-                    publishFollowHints(it.inlineCreators.filter { c -> c.isFollowed }.map { c -> c.mid })
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -155,7 +155,6 @@ class BilibiliSearchRepository(
             try {
                 return appSearch.searchAllRest(keyword, safePage, sort).also {
                     restHealth.onSuccess()
-                    publishFollowHints(it.inlineCreators.filter { c -> c.isFollowed }.map { c -> c.mid })
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -168,7 +167,6 @@ class BilibiliSearchRepository(
             try {
                 return appSearch.searchAllGrpc(keyword, sort, cursor).copy(nextPage = safePage + 1).also {
                     grpcHealth.onSuccess()
-                    publishFollowHints(it.inlineCreators.filter { c -> c.isFollowed }.map { c -> c.mid })
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -180,7 +178,6 @@ class BilibiliSearchRepository(
         if (!triedWeb) {
             return searchAllViaWeb(keyword, safePage, sort).also {
                 webHealth.onSuccess()
-                publishFollowHints(it.inlineCreators.filter { c -> c.isFollowed }.map { c -> c.mid })
             }
         }
         throw checkNotNull(lastError)
@@ -199,7 +196,6 @@ class BilibiliSearchRepository(
             try {
                 return searchUsersViaWeb(keyword, safePage, sort).also {
                     webHealth.onSuccess()
-                    publishFollowHints(it.creators.filter { c -> c.isFollowed }.map { c -> c.mid })
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -212,7 +208,6 @@ class BilibiliSearchRepository(
             try {
                 return appSearch.searchUsersRest(keyword, safePage, sort).also {
                     restHealth.onSuccess()
-                    publishFollowHints(it.creators.filter { c -> c.isFollowed }.map { c -> c.mid })
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -225,7 +220,6 @@ class BilibiliSearchRepository(
             try {
                 return appSearch.searchUsersGrpc(keyword, sort, cursor).copy(nextPage = safePage + 1).also {
                     grpcHealth.onSuccess()
-                    publishFollowHints(it.creators.filter { c -> c.isFollowed }.map { c -> c.mid })
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -237,7 +231,6 @@ class BilibiliSearchRepository(
         if (!triedWeb) {
             return searchUsersViaWeb(keyword, safePage, sort).also {
                 webHealth.onSuccess()
-                publishFollowHints(it.creators.filter { c -> c.isFollowed }.map { c -> c.mid })
             }
         }
         throw checkNotNull(lastError)
@@ -263,8 +256,10 @@ class BilibiliSearchRepository(
             async {
                 val key = usersKey(keyword, 1, "", SearchUserSort.DEFAULT)
                 runCatching {
-                    usersCache.get(key) ?: searchUsersViaWeb(keyword, 1, SearchUserSort.DEFAULT).also {
-                        if (cacheTtlMs > 0L) usersCache.put(key, it, cacheTtlMs)
+                    usersCache.get(key) ?: coalesce(inFlightUsers, key, load = {
+                        searchUsersViaWeb(keyword, 1, SearchUserSort.DEFAULT)
+                    }) {
+                        usersCache.put(key, it, cacheTtlMs)
                     }
                 }.getOrElse { if (it is CancellationException) throw it else null }?.creators.orEmpty()
             }
@@ -296,13 +291,20 @@ class BilibiliSearchRepository(
     private suspend fun <T> coalesce(
         inFlight: ConcurrentHashMap<String, CompletableDeferred<T>>,
         key: String,
-        loader: suspend () -> T,
+        load: suspend () -> T,
+        publish: (T) -> Unit,
     ): T {
         val created = CompletableDeferred<T>()
         val existing = inFlight.putIfAbsent(key, created)
         if (existing != null) return existing.await()
         return try {
-            loader().also { created.complete(it) }
+            load().also { result ->
+                synchronized(this) {
+                    if (inFlight[key] !== created) throw CancellationException("账号已切换")
+                    publish(result)
+                    created.complete(result)
+                }
+            }
         } catch (t: Throwable) {
             created.completeExceptionally(t)
             throw t
