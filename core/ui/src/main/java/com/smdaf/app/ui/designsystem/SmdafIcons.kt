@@ -20,6 +20,8 @@ import com.composables.icons.lucide.House
 import com.composables.icons.lucide.Layers
 import com.composables.icons.lucide.ListPlus
 import com.composables.icons.lucide.ListVideo
+import com.composables.icons.lucide.Lock
+import com.composables.icons.lucide.LockOpen
 import com.composables.icons.lucide.Lucide
 import com.composables.icons.lucide.Maximize2
 import com.composables.icons.lucide.Menu
@@ -32,6 +34,7 @@ import com.composables.icons.lucide.Repeat
 import com.composables.icons.lucide.Repeat1
 import com.composables.icons.lucide.Search
 import com.composables.icons.lucide.Settings
+import com.composables.icons.lucide.Share2
 import com.composables.icons.lucide.ShieldCheck
 import com.composables.icons.lucide.SkipBack
 import com.composables.icons.lucide.SkipForward
@@ -40,6 +43,7 @@ import com.composables.icons.lucide.Sparkles
 import com.composables.icons.lucide.Star
 import com.composables.icons.lucide.Sun
 import com.composables.icons.lucide.ThumbsUp
+import com.composables.icons.lucide.Timer
 import com.composables.icons.lucide.Trash
 import com.composables.icons.lucide.User
 import com.composables.icons.lucide.Volume2
@@ -92,4 +96,8 @@ object SmdafIcons {
     val Sliders: ImageVector get() = Lucide.SlidersHorizontal
     val Volume: ImageVector get() = Lucide.Volume2
     val Brightness: ImageVector get() = Lucide.Sun
+    val SleepTimer: ImageVector get() = Lucide.Timer
+    val Lock: ImageVector get() = Lucide.Lock
+    val Unlock: ImageVector get() = Lucide.LockOpen
+    val Share: ImageVector get() = Lucide.Share2
 }
