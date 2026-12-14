@@ -61,6 +61,7 @@ fun FullscreenPlayerSession(
     val context = LocalContext.current.applicationContext
     val stage = LocalPlayerSurfaceStage.current ?: return
     val snapshot by activePlayback.snapshot.collectAsStateWithLifecycle()
+    val sleepTimerState by activePlayback.sleepTimer.collectAsStateWithLifecycle()
     val engineVersion = activePlayback.engineVersion
     val engine = remember(activePlayback, engineVersion) { activePlayback.obtainEngine() }
     val engineState by engine.state.collectAsStateWithLifecycle()
@@ -88,6 +89,10 @@ fun FullscreenPlayerSession(
             onSingleLoopChange = { latestSettingsCallbacks.onSingleLoopChange(it) },
             onListLoopChange = { latestSettingsCallbacks.onListLoopChange(it) },
             onBackgroundPlaybackChange = { latestSettingsCallbacks.onBackgroundPlaybackChange(it) },
+            onSetSleepTimerMinutes = activePlayback::setSleepTimerMinutes,
+            onExtendSleepTimer = { activePlayback.extendSleepTimerMinutes() },
+            onSetSleepTimerEndOfVideo = activePlayback::setSleepTimerEndOfVideo,
+            onCancelSleepTimer = activePlayback::cancelSleepTimer,
             onOpenMorePlaybackSettings = { latestSettingsCallbacks.onOpenMorePlaybackSettings() },
         )
     }
@@ -220,6 +225,7 @@ fun FullscreenPlayerSession(
                 zoomState = zoomState,
                 onZoomStateChange = { zoomState = it },
                 onResetZoom = { zoomState = PlayerZoomState.Identity },
+                videoTitle = snapshot.title.ifBlank { fallbackItem?.title.orEmpty() },
                 minimizeOnBack = false,
                 panelVisible = playerSettingsVisible || playbackQueueVisible,
                 modifier = Modifier.fillMaxSize().then(safeControls),
@@ -262,6 +268,8 @@ fun FullscreenPlayerSession(
                 singleLoop = singleLoop,
                 listLoop = listLoop,
                 backgroundPlayback = backgroundPlayback,
+                sleepTimerState = sleepTimerState,
+                showSleepTimer = true,
                 onSelectQuality = engine::selectQuality,
                 callbacks = effectiveSettingsCallbacks,
                 onDismiss = { playerSettingsVisible = false },
@@ -325,6 +333,8 @@ fun FullscreenPlayerSession(
             singleLoop = singleLoop,
             listLoop = listLoop,
             backgroundPlayback = backgroundPlayback,
+            sleepTimerState = sleepTimerState,
+            showSleepTimer = true,
             onSelectQuality = engine::selectQuality,
             onSelectSpeed = engine::selectPlaybackSpeed,
             callbacks = effectiveSettingsCallbacks,

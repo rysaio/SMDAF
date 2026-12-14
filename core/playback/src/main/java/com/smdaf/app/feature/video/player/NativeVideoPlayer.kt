@@ -108,6 +108,7 @@ fun NativeVideoPlayer(
     onToggleFullscreen: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     videoBvid: String = "",
+    videoTitle: String = "",
     coverUrl: String = "",
     coverPlaceholderKey: String = "",
     revealReady: Boolean = true,
@@ -167,6 +168,25 @@ fun NativeVideoPlayer(
         activePlayback?.obtainEngine() ?: checkNotNull(ownedEngine)
     }
     val engineState by engine.state.collectAsStateWithLifecycle()
+    val sleepTimerState = activePlayback?.sleepTimer?.collectAsStateWithLifecycle()?.value ?: SleepTimerState.Off
+    val latestPlayerSettingsCallbacks by rememberUpdatedState(playerSettingsCallbacks)
+    val effectivePlayerSettingsCallbacks = remember(activePlayback) {
+        if (activePlayback == null) {
+            null
+        } else {
+            PlayerSettingsCallbacks(
+                onAspectModeChange = { latestPlayerSettingsCallbacks.onAspectModeChange(it) },
+                onSingleLoopChange = { latestPlayerSettingsCallbacks.onSingleLoopChange(it) },
+                onListLoopChange = { latestPlayerSettingsCallbacks.onListLoopChange(it) },
+                onBackgroundPlaybackChange = { latestPlayerSettingsCallbacks.onBackgroundPlaybackChange(it) },
+                onSetSleepTimerMinutes = activePlayback::setSleepTimerMinutes,
+                onExtendSleepTimer = { activePlayback.extendSleepTimerMinutes() },
+                onSetSleepTimerEndOfVideo = activePlayback::setSleepTimerEndOfVideo,
+                onCancelSleepTimer = activePlayback::cancelSleepTimer,
+                onOpenMorePlaybackSettings = { latestPlayerSettingsCallbacks.onOpenMorePlaybackSettings() },
+            )
+        }
+    } ?: playerSettingsCallbacks
 
     val hasStartedThis = activePlayback != null &&
         videoBvid.isNotBlank() &&
@@ -502,6 +522,7 @@ fun NativeVideoPlayer(
                     zoomState = zoomState,
                     onZoomStateChange = { zoomState = it },
                     onResetZoom = { zoomState = PlayerZoomState.Identity },
+                    videoTitle = videoTitle,
                     minimizeOnBack = minimizeOnBack,
                     panelVisible = playerSettingsVisible || externalPanelVisible,
                     modifier = Modifier.fillMaxSize().then(safeControls),
@@ -543,8 +564,10 @@ fun NativeVideoPlayer(
                 singleLoop = singleLoop,
                 listLoop = listLoop,
                 backgroundPlayback = backgroundPlayback,
+                sleepTimerState = sleepTimerState,
+                showSleepTimer = activePlayback != null,
                 onSelectQuality = engine::selectQuality,
-                callbacks = playerSettingsCallbacks,
+                callbacks = effectivePlayerSettingsCallbacks,
                 onDismiss = { onPlayerSettingsVisibleChange(false) },
             )
             fullscreenSidebarOverlay?.invoke(this)
@@ -613,9 +636,11 @@ fun NativeVideoPlayer(
                     singleLoop = singleLoop,
                     listLoop = listLoop,
                     backgroundPlayback = backgroundPlayback,
+                    sleepTimerState = sleepTimerState,
+                    showSleepTimer = true,
                     onSelectQuality = engine::selectQuality,
                     onSelectSpeed = engine::selectPlaybackSpeed,
-                    callbacks = playerSettingsCallbacks,
+                    callbacks = effectivePlayerSettingsCallbacks,
                     onDismiss = { onPlayerSettingsVisibleChange(false) },
                     anchorTopPx = if (isPortraitFullscreen) null else settingsAnchorTopPx,
                     heightFraction = if (isPortraitFullscreen) 0.5f else null,
@@ -693,9 +718,11 @@ fun NativeVideoPlayer(
                 singleLoop = singleLoop,
                 listLoop = listLoop,
                 backgroundPlayback = backgroundPlayback,
+                sleepTimerState = sleepTimerState,
+                showSleepTimer = activePlayback != null,
                 onSelectQuality = engine::selectQuality,
                 onSelectSpeed = engine::selectPlaybackSpeed,
-                callbacks = playerSettingsCallbacks,
+                callbacks = effectivePlayerSettingsCallbacks,
                 onDismiss = { onPlayerSettingsVisibleChange(false) },
                 anchorTopPx = if (isPortraitFullscreen) null else settingsAnchorTopPx,
                 heightFraction = if (isPortraitFullscreen) 0.5f else null,

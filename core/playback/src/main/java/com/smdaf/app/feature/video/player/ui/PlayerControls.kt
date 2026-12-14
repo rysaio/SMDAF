@@ -1,6 +1,7 @@
 package com.smdaf.app.feature.video.player.ui
 
 import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
@@ -12,6 +13,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -65,6 +68,7 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -100,6 +104,7 @@ internal fun PlayerControls(
     onZoomStateChange: (PlayerZoomState) -> Unit = {},
     onResetZoom: () -> Unit = {},
     modifier: Modifier = Modifier,
+    videoTitle: String = "",
     minimizeOnBack: Boolean = false,
     panelVisible: Boolean = false,
     onOpenPlaybackQueue: () -> Unit = {},
@@ -133,6 +138,7 @@ internal fun PlayerControls(
             onToggleFullscreen = onToggleFullscreen,
             failed = failed,
             onBack = onBack,
+            videoTitle = videoTitle,
             minimizeOnBack = minimizeOnBack,
             panelVisible = panelVisible,
             onOpenPlaybackQueue = onOpenPlaybackQueue,
@@ -159,6 +165,7 @@ private fun PlayerControlsContent(
     onSeek: (Long) -> Unit,
     onSetSpeed: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    videoTitle: String = "",
     onRefreshPosition: () -> Unit = {},
     fullscreen: Boolean = false,
     fullscreenPortrait: Boolean = false,
@@ -180,6 +187,10 @@ private fun PlayerControlsContent(
     var speedMenuExpanded by remember { mutableStateOf(false) }
     var speedBoosting by remember { mutableStateOf(false) }
     var zooming by remember { mutableStateOf(false) }
+    var screenLocked by remember { mutableStateOf(false) }
+    var lockHintVisible by remember { mutableStateOf(false) }
+    var lockHintInteractionId by remember { mutableIntStateOf(0) }
+    var showRemainingTime by remember { mutableStateOf(false) }
     var hideControlsInstantly by remember { mutableStateOf(!initialControlsVisible) }
     var compactProgressReady by remember {
         mutableStateOf(!fullscreen && fullscreenExitNonce == 0 && !isConfigLandscape)
@@ -207,6 +218,8 @@ private fun PlayerControlsContent(
         val exited = lastFullscreen && !fullscreen
         lastFullscreen = fullscreen
         speedMenuExpanded = false
+        screenLocked = false
+        lockHintVisible = false
         hideControlsInstantly = true
         controls = controls.copy(visible = false)
         if (fullscreen || exited) {
@@ -216,11 +229,17 @@ private fun PlayerControlsContent(
     if (fullscreenExitNonce != lastHandledExitNonce) {
         lastHandledExitNonce = fullscreenExitNonce
         speedMenuExpanded = false
+        screenLocked = false
+        lockHintVisible = false
         hideControlsInstantly = true
         controls = controls.copy(visible = false)
         if (!fullscreen) {
             compactProgressReady = false
         }
+    }
+    if (shouldResetTouchLock(fullscreen, failed) && (screenLocked || lockHintVisible)) {
+        screenLocked = false
+        lockHintVisible = false
     }
 
     LaunchedEffect(fullscreen, compactProgressReady, isConfigLandscape) {
@@ -297,14 +316,30 @@ private fun PlayerControlsContent(
     }
 
     val hideForSidebar = fullscreen && panelVisible
+    val lockActive = isPlayerTouchLockActive(
+        fullscreen = fullscreen,
+        screenLocked = screenLocked,
+        failed = failed,
+        hideForSidebar = hideForSidebar,
+    )
+    BackHandler(enabled = lockActive) {
+        lockHintVisible = true
+        lockHintInteractionId += 1
+    }
+    LaunchedEffect(lockActive, lockHintVisible, lockHintInteractionId) {
+        if (lockActive && lockHintVisible) {
+            delay(LOCK_HINT_AUTO_HIDE_MS)
+            lockHintVisible = false
+        }
+    }
     BoxWithConstraints(modifier) {
         val containerHeightPx = constraints.maxHeight
 
         PlayerGestures(
             controlsVisible = controls.visible,
-            enabled = !failed && !hideForSidebar,
+            enabled = !failed && !hideForSidebar && !lockActive,
             seekable = playback.seekable,
-            canBoostSpeed = !failed && !hideForSidebar && playback.playWhenReady && !playback.ended,
+            canBoostSpeed = !failed && !hideForSidebar && !lockActive && playback.playWhenReady && !playback.ended,
             positionMs = playback.positionMs,
             durationMs = playback.durationMs,
             onControls = {
@@ -330,7 +365,7 @@ private fun PlayerControlsContent(
         )
         if (!hideControlsInstantly || failed) {
             AnimatedVisibility(
-                visible = (controls.visible || failed) && !hideForSidebar,
+                visible = (controls.visible || failed) && !hideForSidebar && !lockActive,
                 enter = fadeIn(tween(160)) + slideInVertically(tween(190)) { -it / 8 },
                 exit = fadeOut(tween(130)) + slideOutVertically(tween(150)) { -it / 8 },
                 modifier = Modifier.align(Alignment.TopCenter),
@@ -370,8 +405,42 @@ private fun PlayerControlsContent(
                             minimize = !fullscreen && minimizeOnBack,
                             fullscreen = fullscreen,
                         )
-                        Spacer(Modifier.weight(1f))
+                        if (shouldShowFullscreenTitle(fullscreen, videoTitle)) {
+                            Text(
+                                text = videoTitle,
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .padding(start = 2.dp, end = 10.dp),
+                            )
+                        } else {
+                            Spacer(Modifier.weight(1f))
+                        }
                         if (!failed) {
+                            if (fullscreen) {
+                                IconButton(
+                                    onClick = {
+                                        speedMenuExpanded = false
+                                        controls = controls.copy(visible = false)
+                                        screenLocked = true
+                                        lockHintVisible = true
+                                        lockHintInteractionId += 1
+                                    },
+                                    modifier = Modifier.size(topActionButtonSize),
+                                ) {
+                                    Icon(
+                                        imageVector = SmdafIcons.Lock,
+                                        contentDescription = "锁定屏幕",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(topActionIconSize - 2.dp),
+                                    )
+                                }
+                                Spacer(Modifier.width(topActionGap))
+                            }
                             IconButton(
                                 onClick = {
                                     controls = if (fullscreen) controls.copy(visible = false) else controls.show()
@@ -408,7 +477,7 @@ private fun PlayerControlsContent(
         }
         if (!hideControlsInstantly) {
             AnimatedVisibility(
-                visible = controls.visible && !failed && !hideForSidebar,
+                visible = controls.visible && !failed && !hideForSidebar && !lockActive,
                 enter = fadeIn(tween(160)) + slideInVertically(tween(190)) { it / 8 },
                 exit = fadeOut(tween(130)) + slideOutVertically(tween(150)) { it / 8 },
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -449,10 +518,16 @@ private fun PlayerControlsContent(
                                 .padding(start = 8.dp, bottom = 1.dp)
                                 .clip(CircleShape)
                                 .background(Color.Black.copy(alpha = 0.50f))
+                                .clickable(
+                                    onClickLabel = if (showRemainingTime) "切换为已播时间" else "切换为剩余时间",
+                                ) {
+                                    showRemainingTime = !showRemainingTime
+                                    controls = controls.show()
+                                }
                                 .padding(horizontal = 8.dp, vertical = 2.5.dp),
                         ) {
                             Text(
-                                text = "${playerTime(positionMs)} / ${playerTime(playback.durationMs)}",
+                                text = formatPlayerTimeLabel(positionMs, playback.durationMs, showRemainingTime),
                                 color = Color.White,
                                 fontSize = 11.sp,
                                 lineHeight = 13.sp,
@@ -601,14 +676,24 @@ private fun PlayerControlsContent(
                                 )
                             }
                             Text(
-                                text = "${playerTime(positionMs)} / ${playerTime(playback.durationMs)}",
+                                text = formatPlayerTimeLabel(positionMs, playback.durationMs, showRemainingTime),
                                 color = Color.White,
                                 fontSize = 12.5.sp,
                                 fontFamily = FontFamily.Monospace,
                                 maxLines = 1,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable(
+                                        onClickLabel = if (showRemainingTime) "切换为已播时间" else "切换为剩余时间",
+                                    ) {
+                                        showRemainingTime = !showRemainingTime
+                                        controls = controls.show()
+                                    }
+                                    .padding(horizontal = 4.dp, vertical = 6.dp),
                             )
                             Spacer(Modifier.weight(1f))
                             Box {
+                                val speedButtonLabel = formatPlaybackSpeedLabel(playback.speed, normalLabel = null)
                                 TextButton(
                                     onClick = {
                                         speedMenuExpanded = true
@@ -618,10 +703,10 @@ private fun PlayerControlsContent(
                                     modifier = Modifier.height(buttonRowHeight),
                                 ) {
                                     Text(
-                                        text = "${playback.speed}×",
+                                        text = speedButtonLabel,
                                         color = Color.White,
                                         fontSize = 14.sp,
-                                        modifier = Modifier.semantics { contentDescription = "播放速度 ${playback.speed} 倍" },
+                                        modifier = Modifier.semantics { contentDescription = "播放速度 $speedButtonLabel" },
                                     )
                                 }
                                 DropdownMenu(
@@ -633,7 +718,7 @@ private fun PlayerControlsContent(
                                 ) {
                                     PLAYBACK_SPEED_OPTIONS.forEach { speed ->
                                         DropdownMenuItem(
-                                            text = { Text("${speed}×") },
+                                            text = { Text(formatPlaybackSpeedLabel(speed)) },
                                             onClick = {
                                                 onSetSpeed(speed)
                                                 speedMenuExpanded = false
@@ -665,7 +750,7 @@ private fun PlayerControlsContent(
             }
         }
         }
-        val showResetZoom = !hideControlsInstantly && shouldShowResetZoomButton(
+        val showResetZoom = !hideControlsInstantly && !lockActive && shouldShowResetZoomButton(
             isZoomed = zoomState.isZoomed,
             controlsVisible = controls.visible,
             failed = failed,
@@ -731,6 +816,60 @@ private fun PlayerControlsContent(
                 timeText = playerTime(pillTimeMs),
                 fullscreen = fullscreen,
             )
+        }
+        if (lockActive) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClickLabel = if (lockHintVisible) "隐藏解锁提示" else "显示解锁提示",
+                    ) {
+                        lockHintVisible = !lockHintVisible
+                        lockHintInteractionId += 1
+                    },
+            )
+            AnimatedVisibility(
+                visible = lockHintVisible,
+                enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.94f, animationSpec = tween(150)),
+                exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.96f, animationSpec = tween(140)),
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 26.dp),
+            ) {
+                Surface(
+                    onClick = {
+                        screenLocked = false
+                        lockHintVisible = false
+                        hideControlsInstantly = false
+                        controls = controls.show()
+                    },
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.68f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        Icon(
+                            imageVector = SmdafIcons.Unlock,
+                            contentDescription = "解锁屏幕",
+                            tint = Color.White,
+                            modifier = Modifier.size(16.dp),
+                        )
+                        Text(
+                            text = "屏幕已锁定 · 点按解锁",
+                            color = Color.White,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
         }
         val showCompactProgress = shouldShowCompactBottomProgress(
             controlsVisible = controls.visible,
@@ -810,14 +949,7 @@ private fun EnginePlaybackState.toControlSnapshot() = PlaybackSnapshot(
 
 private const val POSITION_POLL_INTERVAL_MS = 100L
 
-fun playerTime(positionMs: Long): String {
-    val seconds = (positionMs / 1_000.0).roundToLong()
-    return if (seconds >= 3_600) {
-        String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3_600, seconds / 60 % 60, seconds % 60)
-    } else {
-        String.format(Locale.ROOT, "%02d:%02d", seconds / 60, seconds % 60)
-    }
-}
+fun playerTime(positionMs: Long): String = formatClockTimeMs(positionMs)
 
 @Preview(name = "FlatPlayerLight", widthDp = 412, heightDp = 232, showBackground = true, backgroundColor = 0xFF202623)
 @Composable

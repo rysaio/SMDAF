@@ -2,6 +2,7 @@ package com.smdaf.app.feature.video.player
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.SystemClock
 import androidx.annotation.OptIn
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -123,6 +124,7 @@ class ActivePlaybackHost(
     private var proactiveRefreshJob: Job? = null
     private var loadedSource: PlaybackSource? = null
     private var loadedRevision: Int? = null
+    private var pendingSeekTarget: Pair<String, Long>? = null
     private var latestQueueItems: List<PlaylistItem> = emptyList()
     private var pendingRouteSyncBvid: String? = null
     private var suppressQueueSync: Boolean = false
@@ -147,6 +149,10 @@ class ActivePlaybackHost(
     private var defaultPlaybackSpeed: Float = 1f
     private var aspectSession by mutableStateOf(VideoAspectSessionState())
     private var serviceConnection: ListenableFuture<MediaController>? = null
+    internal var sleepTimerClockMs: () -> Long = SystemClock::elapsedRealtime
+    private var sleepTimerJob: Job? = null
+    private val mutableSleepTimer = MutableStateFlow<SleepTimerState>(SleepTimerState.Off)
+    val sleepTimer: StateFlow<SleepTimerState> = mutableSleepTimer.asStateFlow()
 
     private val mutableSnapshot = MutableStateFlow(ActivePlaybackSnapshot())
     val snapshot: StateFlow<ActivePlaybackSnapshot> = mutableSnapshot.asStateFlow()
@@ -205,7 +211,10 @@ class ActivePlaybackHost(
         }
         created.allowBackgroundPlayback = backgroundPlaybackEnabled
         created.backgroundKeepVideoStream = backgroundKeepVideoStreamEnabled
-        created.setLoopMode(singleLoop = singleLoopEnabled, listLoop = listLoopEnabled)
+        created.setLoopMode(
+            singleLoop = effectiveSingleLoopForSleepTimer(singleLoopEnabled, mutableSleepTimer.value),
+            listLoop = effectiveListLoopForSleepTimer(listLoopEnabled, mutableSleepTimer.value),
+        )
         created.setPlayerVolume(if (mutedForTransition) 0f else playerVolume)
         created.setVolumeEqualizerEnabled(volumeEqualizerEnabled)
         created.setDefaultPlaybackSpeed(defaultPlaybackSpeed, applyImmediately = true)
@@ -222,8 +231,15 @@ class ActivePlaybackHost(
         }
         created.callbacks.onPlaybackEnded = {
             if (isCurrent() && created.state.value.isEnded && (!inBackground || backgroundPlaybackEnabled)) {
-                PlaybackDebugTrace.record("Host") { "playbackEnded bvid=$loadedBvid" }
-                onVideoEnded(loadedBvid)
+                if (mutableSleepTimer.value is SleepTimerState.EndOfVideo) {
+                    clearSleepTimerInternal()
+                    created.pause()
+                    syncProgressFromPlayer()
+                    PlaybackDebugTrace.record("Host") { "sleepTimerStoppedEndOfVideo bvid=$loadedBvid" }
+                } else {
+                    PlaybackDebugTrace.record("Host") { "playbackEnded bvid=$loadedBvid" }
+                    onVideoEnded(loadedBvid)
+                }
             }
         }
         created.callbacks.onMediaItemTransitioned = { id, reason ->
@@ -317,13 +333,108 @@ class ActivePlaybackHost(
         return true
     }
 
+    /** 跳转到指定视频的目标时间点（如简介时间戳跳转）；未加载时暂存目标位点待首播接管。 */
+    fun seekVideo(bvid: String, positionMs: Long, autoPlay: Boolean = true): Boolean {
+        val clean = bvid.trim()
+        if (clean.isBlank()) return false
+        val targetMs = positionMs.coerceAtLeast(0L)
+        if (!ownsSource(clean)) {
+            pendingSeekTarget = clean to targetMs
+            return false
+        }
+        pendingSeekTarget = null
+        val engine = engineInstance ?: return false
+        engine.seekTo(targetMs)
+        if (autoPlay && (!inBackground || backgroundPlaybackEnabled)) {
+            engine.play()
+        }
+        syncProgressFromPlayer()
+        return true
+    }
+
     fun setLoopMode(singleLoop: Boolean, listLoop: Boolean) {
         singleLoopEnabled = singleLoop
         listLoopEnabled = listLoop
-        engineInstance?.setLoopMode(singleLoop = singleLoop, listLoop = listLoop)
-        if (listLoop && !singleLoop && loadedBvid.isNotEmpty()) {
+        applyEffectiveLoopMode()
+        if (effectiveListLoopForSleepTimer(listLoop, mutableSleepTimer.value) &&
+            !effectiveSingleLoopForSleepTimer(singleLoop, mutableSleepTimer.value) &&
+            loadedBvid.isNotEmpty()
+        ) {
             scheduleNextItemPrefetch(immediate = false)
         }
+    }
+
+    /** 设置按分钟倒计时的睡眠定时关闭（到点自动暂停，前景/全屏/小窗/后台音频均生效）。 */
+    fun setSleepTimerMinutes(minutes: Int) {
+        if (minutes <= 0) {
+            cancelSleepTimer()
+            return
+        }
+        val (planned, delayMs) = planCountdownSleepTimer(minutes, sleepTimerClockMs())
+        scheduleSleepTimerCountdown(planned, delayMs)
+    }
+
+    /** 在当前倒计时基础上顺延指定分钟数；未开启倒计时时直接按该分钟数启动定时。 */
+    fun extendSleepTimerMinutes(extraMinutes: Int = SLEEP_TIMER_EXTEND_MINUTES) {
+        val (planned, delayMs) = extendCountdownSleepTimer(
+            current = mutableSleepTimer.value,
+            extraMinutes = extraMinutes,
+            nowElapsedMs = sleepTimerClockMs(),
+        )
+        scheduleSleepTimerCountdown(planned, delayMs)
+    }
+
+    /** 设置「播完当前视频后自动暂停」；临时压制单集循环，播完后自动还原。 */
+    fun setSleepTimerEndOfVideo() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        mutableSleepTimer.value = SleepTimerState.EndOfVideo
+        applyEffectiveLoopMode()
+    }
+
+    /** 取消睡眠定时关闭并恢复原有循环设置。 */
+    fun cancelSleepTimer() {
+        clearSleepTimerInternal()
+    }
+
+    private fun scheduleSleepTimerCountdown(state: SleepTimerState.Countdown, delayMs: Long) {
+        sleepTimerJob?.cancel()
+        mutableSleepTimer.value = state
+        applyEffectiveLoopMode()
+        val expectedEndAt = state.endAtElapsedMs
+        sleepTimerJob = scope.launch {
+            delay(delayMs)
+            onSleepTimerExpired(expectedEndAt)
+        }
+    }
+
+    private fun onSleepTimerExpired(expectedEndAtMs: Long) {
+        val current = mutableSleepTimer.value
+        if (current !is SleepTimerState.Countdown || current.endAtElapsedMs != expectedEndAtMs) return
+        clearSleepTimerInternal()
+        if (miniItem != null) {
+            mutableSnapshot.update { it.copy(playWhenReady = false) }
+        }
+        engineInstance?.pause()
+        syncProgressFromPlayer()
+        PlaybackDebugTrace.record("Host") { "sleepTimerExpired bvid=$loadedBvid" }
+    }
+
+    private fun clearSleepTimerInternal() {
+        sleepTimerJob?.cancel()
+        sleepTimerJob = null
+        if (mutableSleepTimer.value != SleepTimerState.Off) {
+            mutableSleepTimer.value = SleepTimerState.Off
+            applyEffectiveLoopMode()
+        }
+    }
+
+    private fun applyEffectiveLoopMode() {
+        val timer = mutableSleepTimer.value
+        engineInstance?.setLoopMode(
+            singleLoop = effectiveSingleLoopForSleepTimer(singleLoopEnabled, timer),
+            listLoop = effectiveListLoopForSleepTimer(listLoopEnabled, timer),
+        )
     }
 
     /** 将最新播放队列同步至当前活跃内核，使系统媒体弹窗、锁屏与后台自动续播顺畅衔接。 */
@@ -389,6 +500,7 @@ class ActivePlaybackHost(
 
     private fun scheduleNextItemPrefetch(immediate: Boolean = false) {
         if (prefetchMedia == null || loadedBvid.isEmpty()) return
+        if (mutableSleepTimer.value is SleepTimerState.EndOfVideo) return
         if (inBackground && !backgroundPlaybackEnabled) return
         val currentIdx = latestQueueItems.indexOfFirst { it.bvid == loadedBvid }
         if (currentIdx < 0) {
@@ -486,7 +598,12 @@ class ActivePlaybackHost(
         val nativeTransition = engine.currentMediaId == nextBvid
         if (!nativeTransition && (engine.engineType != PlayerEngineType.LIBMPV || !ownsSource(engine.currentMediaId))) return
         val engineState = engine.state.value
-        val shouldPlay = engineState.playWhenReady && when {
+        val stoppedBySleepTimer = reason == EngineTransitionReason.AUTO &&
+            mutableSleepTimer.value is SleepTimerState.EndOfVideo
+        if (stoppedBySleepTimer) {
+            clearSleepTimerInternal()
+        }
+        val shouldPlay = !stoppedBySleepTimer && engineState.playWhenReady && when {
             inBackground -> backgroundPlaybackEnabled
             reason == EngineTransitionReason.AUTO -> shouldAutoPlayAutoTransition(nextBvid)
             else -> true
@@ -783,6 +900,11 @@ class ActivePlaybackHost(
             engine.canReuseDeferredItem(bvid) &&
             revision <= 1
         if (activeDeferredSameVideo && !reloadForSettings) {
+            val pendingSeekMs = pendingSeekTarget?.takeIf { it.first == bvid }?.second
+            if (pendingSeekMs != null) {
+                pendingSeekTarget = null
+                engine.seekTo(pendingSeekMs)
+            }
             loadedCid = cid
             loadedSource = source
             loadedRevision = revision
@@ -808,6 +930,11 @@ class ActivePlaybackHost(
             loadedRevision = loadedRevision,
         )
         if (reuseStream && !reloadForSettings) {
+            val pendingSeekMs = pendingSeekTarget?.takeIf { it.first == bvid }?.second
+            if (pendingSeekMs != null) {
+                pendingSeekTarget = null
+                engine.seekTo(pendingSeekMs)
+            }
             loadedRevision = revision
             engine.updateMediaMetadata(currentMeta, mediaId = bvid)
             applyAudioPreferences(engine)
@@ -821,12 +948,23 @@ class ActivePlaybackHost(
             syncProgressFromPlayer()
             return
         }
-        val position = if (sameVideo) {
-            val livePos = engine.refreshPositionSnapshot().positionMs
-            if (reloadForSettings || livePos > 0L) livePos else resumePositionMs
-        } else {
-            prepareForSourceSwitch(bvid)
-            resumePositionMs
+        val pendingSeekMs = pendingSeekTarget?.takeIf { it.first == bvid }?.second
+        if (pendingSeekMs != null) {
+            pendingSeekTarget = null
+        }
+        val position = when {
+            pendingSeekMs != null -> {
+                if (!sameVideo) prepareForSourceSwitch(bvid)
+                pendingSeekMs
+            }
+            sameVideo -> {
+                val livePos = engine.refreshPositionSnapshot().positionMs
+                if (reloadForSettings || livePos > 0L) livePos else resumePositionMs
+            }
+            else -> {
+                prepareForSourceSwitch(bvid)
+                resumePositionMs
+            }
         }
         val isRefreshRecovery = sameVideo && (currentState.failure != null || (revision > 1 && revision != loadedRevision))
         loadedBvid = bvid
@@ -1242,6 +1380,15 @@ class ActivePlaybackHost(
 
     fun foreground() {
         inBackground = false
+        val timer = mutableSleepTimer.value
+        if (timer is SleepTimerState.Countdown) {
+            val remainingMs = timer.remainingMillis(sleepTimerClockMs()) ?: 0L
+            if (remainingMs <= 0L) {
+                onSleepTimerExpired(timer.endAtElapsedMs)
+            } else {
+                scheduleSleepTimerCountdown(timer, remainingMs)
+            }
+        }
         engineInstance?.foreground()
         syncProgressFromPlayer()
     }
@@ -1294,6 +1441,9 @@ class ActivePlaybackHost(
     private fun prepareForSourceSwitch(nextBvid: String = "") {
         sessionEpoch += 1
         cancelStreamRefreshJobs()
+        if (pendingSeekTarget?.first != nextBvid) {
+            pendingSeekTarget = null
+        }
         aspectSession = aspectSession.clearIfNotMatching(nextBvid)
         hasStartedLoadedVideo = false
         if (loadedBvid.isEmpty()) return
@@ -1329,7 +1479,9 @@ class ActivePlaybackHost(
     fun stopAndClear() {
         sessionEpoch += 1
         pendingRouteSyncBvid = null
+        pendingSeekTarget = null
         mutablePinnedMiniBvid.value = null
+        clearSleepTimerInternal()
         aspectSession = aspectSession.clearOverride()
         leaveMiniQueue()
         cancelStreamRefreshJobs()

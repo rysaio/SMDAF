@@ -1,5 +1,6 @@
 package com.smdaf.app.feature.video.player.ui
 
+import android.os.SystemClock
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -44,6 +45,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -59,13 +61,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.feature.video.player.SLEEP_TIMER_EXTEND_MINUTES
+import com.smdaf.app.feature.video.player.SLEEP_TIMER_PRESET_MINUTES
+import com.smdaf.app.feature.video.player.SleepTimerState
+import com.smdaf.app.feature.video.player.formatBadgeText
 import com.smdaf.app.ui.components.SmdafBottomSheet
 import com.smdaf.app.ui.components.SmdafSwitch
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.theme.NightSurfaceContainerLow
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlin.math.abs
 
-internal val PLAYBACK_SPEED_OPTIONS = listOf(0.75f, 1f, 1.25f, 1.5f, 2f)
+internal val PLAYBACK_SPEED_OPTIONS = listOf(0.5f, 0.75f, 1f, 1.25f, 1.5f, 1.75f, 2f, 2.5f, 3f)
 
 private val YouTubeDarkPanel = NightSurfaceContainerLow
 private val YouTubeDarkText = Color(0xFFF1F1F1)
@@ -76,6 +84,7 @@ private enum class PlayerSettingsSubPage(val title: String) {
     ASPECT("画面比例"),
     QUALITY("画质"),
     SPEED("播放速度"),
+    SLEEP_TIMER("定时关闭"),
 }
 
 @Immutable
@@ -84,6 +93,10 @@ data class PlayerSettingsCallbacks(
     val onSingleLoopChange: (Boolean) -> Unit = {},
     val onListLoopChange: (Boolean) -> Unit = {},
     val onBackgroundPlaybackChange: (Boolean) -> Unit = {},
+    val onSetSleepTimerMinutes: (Int) -> Unit = {},
+    val onExtendSleepTimer: () -> Unit = {},
+    val onSetSleepTimerEndOfVideo: () -> Unit = {},
+    val onCancelSleepTimer: () -> Unit = {},
     val onOpenMorePlaybackSettings: () -> Unit = {},
 )
 
@@ -108,6 +121,8 @@ fun PlayerSettingsSheet(
     singleLoop: Boolean,
     listLoop: Boolean,
     backgroundPlayback: Boolean,
+    sleepTimerState: SleepTimerState = SleepTimerState.Off,
+    showSleepTimer: Boolean = false,
     onSelectQuality: (String?) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     callbacks: PlayerSettingsCallbacks,
@@ -136,6 +151,8 @@ fun PlayerSettingsSheet(
             singleLoop = singleLoop,
             listLoop = listLoop,
             backgroundPlayback = backgroundPlayback,
+            sleepTimerState = sleepTimerState,
+            showSleepTimer = showSleepTimer,
             onSelectQuality = onSelectQuality,
             onSelectSpeed = onSelectSpeed,
             callbacks = callbacks,
@@ -224,6 +241,8 @@ internal fun PlayerSettingsSidebar(
     singleLoop: Boolean,
     listLoop: Boolean,
     backgroundPlayback: Boolean,
+    sleepTimerState: SleepTimerState = SleepTimerState.Off,
+    showSleepTimer: Boolean = false,
     onSelectQuality: (String?) -> Unit,
     callbacks: PlayerSettingsCallbacks,
     onDismiss: () -> Unit,
@@ -250,6 +269,8 @@ internal fun PlayerSettingsSidebar(
             singleLoop = singleLoop,
             listLoop = listLoop,
             backgroundPlayback = backgroundPlayback,
+            sleepTimerState = sleepTimerState,
+            showSleepTimer = showSleepTimer,
             onSelectQuality = onSelectQuality,
             onSelectSpeed = {},
             callbacks = callbacks,
@@ -274,6 +295,8 @@ private fun PlayerSettingsMenuContent(
     singleLoop: Boolean,
     listLoop: Boolean,
     backgroundPlayback: Boolean,
+    sleepTimerState: SleepTimerState,
+    showSleepTimer: Boolean,
     onSelectQuality: (String?) -> Unit,
     onSelectSpeed: (Float) -> Unit,
     callbacks: PlayerSettingsCallbacks,
@@ -281,9 +304,22 @@ private fun PlayerSettingsMenuContent(
     modifier: Modifier = Modifier,
 ) {
     var subPage by remember { mutableStateOf<PlayerSettingsSubPage?>(null) }
-    LaunchedEffect(showAspectMode) {
+    var nowElapsedMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
+    LaunchedEffect(showAspectMode, showSleepTimer) {
         if (!showAspectMode && subPage == PlayerSettingsSubPage.ASPECT) {
             subPage = null
+        }
+        if (!showSleepTimer && subPage == PlayerSettingsSubPage.SLEEP_TIMER) {
+            subPage = null
+        }
+    }
+    LaunchedEffect(sleepTimerState) {
+        nowElapsedMs = SystemClock.elapsedRealtime()
+        if (sleepTimerState is SleepTimerState.Countdown) {
+            while (isActive) {
+                delay(1_000L)
+                nowElapsedMs = SystemClock.elapsedRealtime()
+            }
         }
     }
     BackHandler(enabled = subPage != null) { subPage = null }
@@ -383,6 +419,18 @@ private fun PlayerSettingsMenuContent(
                     primaryText = primaryText,
                     darkSurface = darkSurface,
                 )
+                // 4.5 定时关闭
+                if (showSleepTimer) {
+                    YouTubeActionRow(
+                        icon = SmdafIcons.SleepTimer,
+                        title = "定时关闭",
+                        trailingValue = sleepTimerState.formatBadgeText(nowElapsedMs),
+                        showChevron = true,
+                        primaryText = primaryText,
+                        mutedText = mutedText,
+                        onClick = { subPage = PlayerSettingsSubPage.SLEEP_TIMER },
+                    )
+                }
                 // 5. 更多播放设置
                 HorizontalDivider(
                     modifier = Modifier.padding(vertical = 4.dp),
@@ -472,6 +520,60 @@ private fun PlayerSettingsMenuContent(
                         },
                     )
                 }
+            }
+
+            PlayerSettingsSubPage.SLEEP_TIMER -> SubPageContainer(
+                title = page.title,
+                headerColor = mutedText,
+                dividerColor = dividerColor,
+                onBack = { subPage = null },
+            ) {
+                YouTubeRadioOptionRow(
+                    label = "关闭",
+                    selected = sleepTimerState is SleepTimerState.Off,
+                    primaryText = primaryText,
+                    onClick = {
+                        callbacks.onCancelSleepTimer()
+                        subPage = null
+                    },
+                )
+                if (sleepTimerState is SleepTimerState.Countdown) {
+                    YouTubeActionRow(
+                        icon = SmdafIcons.Plus,
+                        title = "延长 $SLEEP_TIMER_EXTEND_MINUTES 分钟",
+                        trailingValue = sleepTimerState.formatBadgeText(nowElapsedMs),
+                        showChevron = false,
+                        primaryText = primaryText,
+                        mutedText = mutedText,
+                        onClick = callbacks.onExtendSleepTimer,
+                    )
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 4.dp),
+                        thickness = 0.5.dp,
+                        color = dividerColor,
+                    )
+                }
+                SLEEP_TIMER_PRESET_MINUTES.forEach { minutes ->
+                    val selected = (sleepTimerState as? SleepTimerState.Countdown)?.durationMinutes == minutes
+                    YouTubeRadioOptionRow(
+                        label = "$minutes 分钟",
+                        selected = selected,
+                        primaryText = primaryText,
+                        onClick = {
+                            callbacks.onSetSleepTimerMinutes(minutes)
+                            subPage = null
+                        },
+                    )
+                }
+                YouTubeRadioOptionRow(
+                    label = "播完当前视频",
+                    selected = sleepTimerState is SleepTimerState.EndOfVideo,
+                    primaryText = primaryText,
+                    onClick = {
+                        callbacks.onSetSleepTimerEndOfVideo()
+                        subPage = null
+                    },
+                )
             }
         }
     }
@@ -644,7 +746,7 @@ private fun YouTubeRadioOptionRow(
 }
 
 private fun formatSpeedDisplay(speed: Float): String =
-    if (abs(speed - 1f) < 0.01f) "正常" else "${speed}×"
+    formatPlaybackSpeedLabel(speed)
 
 private val ATTACHED_FPS_REGEX = Regex("(?<=[PK])(?=(?:60|120)\\b)")
 private val STANDALONE_FPS_REGEX = Regex("\\b(?:60|120)\\b")

@@ -1,11 +1,13 @@
 package com.smdaf.app.feature.video.player.ui
 
+import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 import kotlin.math.roundToLong
 
 internal const val COMPACT_PROGRESS_REVEAL_DELAY_MS = 260L
+internal const val LOCK_HINT_AUTO_HIDE_MS = 2_500L
 internal const val PLAYER_ZOOM_MIN_SCALE = 1f
 internal const val PLAYER_ZOOM_MAX_SCALE = 4f
 internal const val PLAYER_ZOOM_ACTIVE_THRESHOLD = 1.01f
@@ -105,6 +107,64 @@ internal fun applyThreeFingerZoomStep(
 /** 松手后若缩放接近 1x 则自动吸附还原，避免残留极小倍率触发还原按键。 */
 internal fun settleZoomOnGestureEnd(state: PlayerZoomState): PlayerZoomState =
     if (state.scale <= PLAYER_ZOOM_SNAP_RESET_THRESHOLD) PlayerZoomState.Identity else state
+
+/** 判定全屏防误触锁屏是否处于生效态（仅全屏、无报错且未展开侧边栏时生效）。 */
+internal fun isPlayerTouchLockActive(
+    fullscreen: Boolean,
+    screenLocked: Boolean,
+    failed: Boolean,
+    hideForSidebar: Boolean,
+): Boolean = fullscreen && screenLocked && !failed && !hideForSidebar
+
+/** 判定是否应自动解除防误触锁屏（退出全屏或发生播放错误时必解锁，避免困在锁定态）。 */
+internal fun shouldResetTouchLock(
+    fullscreen: Boolean,
+    failed: Boolean,
+): Boolean = !fullscreen || failed
+
+/** 判定全屏顶栏是否应展示当前视频标题。 */
+internal fun shouldShowFullscreenTitle(
+    fullscreen: Boolean,
+    videoTitle: String,
+): Boolean = fullscreen && videoTitle.isNotBlank()
+
+/** 将毫秒时长格式化为 `MM:SS` 或 `H:MM:SS`（四舍五入到整秒，与播放器时间轴一致）。 */
+internal fun formatClockTimeMs(positionMs: Long): String {
+    val seconds = (positionMs.coerceAtLeast(0L) / 1_000.0).roundToLong()
+    return if (seconds >= 3_600L) {
+        String.format(Locale.ROOT, "%d:%02d:%02d", seconds / 3_600L, seconds / 60L % 60L, seconds % 60L)
+    } else {
+        String.format(Locale.ROOT, "%02d:%02d", seconds / 60L, seconds % 60L)
+    }
+}
+
+/** 格式化播放器时间文本：支持在「已播 / 总长」与「-剩余 / 总长」之间切换。 */
+internal fun formatPlayerTimeLabel(
+    positionMs: Long,
+    durationMs: Long,
+    showRemaining: Boolean,
+): String {
+    val safePosition = positionMs.coerceAtLeast(0L)
+    val safeDuration = durationMs.coerceAtLeast(0L)
+    if (!showRemaining || safeDuration <= 0L) {
+        return "${formatClockTimeMs(safePosition)} / ${formatClockTimeMs(safeDuration)}"
+    }
+    val remaining = (safeDuration - safePosition).coerceAtLeast(0L)
+    return "-${formatClockTimeMs(remaining)} / ${formatClockTimeMs(safeDuration)}"
+}
+
+/** 格式化倍速展示文案：整数倍速去 `.0`（如 `2×`、`3×`），1× 在菜单中可显示 `正常`。 */
+internal fun formatPlaybackSpeedLabel(
+    speed: Float,
+    normalLabel: String? = "正常",
+): String {
+    if (!speed.isFinite() || speed <= 0f) return normalLabel ?: "1×"
+    if (normalLabel != null && abs(speed - 1f) < 0.01f) return normalLabel
+    val roundedInt = speed.roundToInt()
+    if (abs(speed - roundedInt) < 0.01f) return "${roundedInt}×"
+    val formatted = String.format(Locale.ROOT, "%.2f", speed).trimEnd('0').trimEnd('.')
+    return "${formatted}×"
+}
 
 /** 判定是否显示中下部「还原大小」方框按键：已放大、控件栏（进度条）可见、无报错且未在侧边栏或缩放手势中。 */
 internal fun shouldShowResetZoomButton(
