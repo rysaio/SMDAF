@@ -12,6 +12,7 @@ import androidx.media3.exoplayer.source.MediaPeriod
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.upstream.Allocator
 import com.smdaf.app.data.bilibili.PlaybackSource
+import com.smdaf.app.domain.PlaybackDebugTrace
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.feature.video.player.PlaybackRuntime
@@ -21,7 +22,6 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 
 /**
  * 面向 Media3 原生播放列表的懒解析 B 站 `MediaSource`（标准 `CompositeMediaSource`）：
@@ -45,6 +45,7 @@ internal class DeferredBilibiliMediaSource(
     private var childSource: MediaSource? = null
     private var resolveJob: Job? = null
     private var resolveError: IOException? = null
+    @Volatile
     private var released: Boolean = false
 
     override fun getMediaItem(): MediaItem = currentMediaItem
@@ -68,6 +69,8 @@ internal class DeferredBilibiliMediaSource(
         val playbackHandler = Handler(checkNotNull(Looper.myLooper()))
         resolveJob?.cancel()
         resolveJob = resolveScope.launch(Dispatchers.IO) {
+            val startMs = System.currentTimeMillis()
+            PlaybackDebugTrace.record("Deferred") { "prepareStart bvid=$bvid" }
             try {
                 val (detail, source) = resolveMedia(bvid)
                 val fullMetadata = detail.toMedia3Metadata()
@@ -78,8 +81,8 @@ internal class DeferredBilibiliMediaSource(
                     mediaMetadata = fullMetadata,
                     mediaId = bvid,
                 )
-                withContext(Dispatchers.Main.immediate) {
-                    onResolved(bvid, detail, source, factory)
+                PlaybackDebugTrace.record("Deferred") {
+                    "prepareResolved bvid=$bvid elapsedMs=${System.currentTimeMillis() - startMs}"
                 }
                 playbackHandler.post {
                     if (released || childSource != null) return@post
@@ -89,9 +92,17 @@ internal class DeferredBilibiliMediaSource(
                     childSource = child
                     prepareChildSource(null, child)
                 }
+                resolveScope.launch(Dispatchers.Main.immediate) {
+                    if (!released) {
+                        onResolved(bvid, detail, source, factory)
+                    }
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                PlaybackDebugTrace.record("Deferred") {
+                    "prepareFailed bvid=$bvid elapsedMs=${System.currentTimeMillis() - startMs} err=${error.message}"
+                }
                 playbackHandler.post {
                     if (released) return@post
                     resolveError = IOException(error.message ?: "下一集加载失败", error)

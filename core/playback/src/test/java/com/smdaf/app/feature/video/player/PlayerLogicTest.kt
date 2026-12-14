@@ -218,11 +218,11 @@ class PlayerLogicTest {
         fun applySync(existing: List<String>, currentIndex: Int, desired: List<String>): Pair<List<String>, Int> {
             val plan = checkNotNull(planQueuePlaylistSync(existing, currentIndex, desired))
             val list = existing.toMutableList()
-            if (plan.removePrefixCount > 0) {
-                list.subList(0, plan.removePrefixCount).clear()
+            if (plan.removePrefixEndExclusive > plan.removePrefixStart) {
+                list.subList(plan.removePrefixStart, plan.removePrefixEndExclusive).clear()
             }
             if (!plan.insertPrefixIndices.isEmpty()) {
-                list.addAll(0, plan.insertPrefixIndices.map { desired[it] })
+                list.addAll(plan.removePrefixStart, plan.insertPrefixIndices.map { desired[it] })
             }
             if (plan.removeSuffixEndExclusive > plan.removeSuffixStart) {
                 list.subList(plan.removeSuffixStart, plan.removeSuffixEndExclusive).clear()
@@ -260,7 +260,22 @@ class PlayerLogicTest {
         assertEquals(listOf("A"), trimmed)
         assertEquals(0, anchor4)
 
-        // 6. 当前条目不在目标队列中时返回 null（不破坏当前播放）
+        // 6. 消费前置插播仅删除被消费条目，保留更早基础条目不重建
+        val consumePlan = checkNotNull(planQueuePlaylistSync(listOf("A1", "X2", "X1"), 2, listOf("A1", "X1")))
+        assertEquals(1, consumePlan.removePrefixStart)
+        assertEquals(2, consumePlan.removePrefixEndExclusive)
+        assertTrue(consumePlan.insertPrefixIndices.isEmpty())
+        assertEquals(1, consumePlan.anchorIndexAfterPrefix)
+        assertEquals(listOf("A1", "X1") to 1, applySync(listOf("A1", "X2", "X1"), 2, listOf("A1", "X1")))
+
+        // 7. 队首插入新插播仅在紧邻当前项后插入，保留已有后继源不销毁重解析
+        val insertNextPlan = checkNotNull(planQueuePlaylistSync(listOf("A1", "X1"), 0, listOf("A1", "X2", "X1")))
+        assertEquals(1, insertNextPlan.removeSuffixStart)
+        assertEquals(1, insertNextPlan.removeSuffixEndExclusive)
+        assertEquals(1..1, insertNextPlan.insertSuffixIndices)
+        assertEquals(listOf("A1", "X2", "X1") to 0, applySync(listOf("A1", "X1"), 0, listOf("A1", "X2", "X1")))
+
+        // 8. 当前条目不在目标队列中时返回 null（不破坏当前播放）
         assertNull(planQueuePlaylistSync(listOf("A"), 0, listOf("B", "C")))
     }
 

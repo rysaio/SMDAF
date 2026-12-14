@@ -86,11 +86,13 @@ class PlaybackQueueStoreTest {
     }
 
     @Test
-    fun `prequeued items keep insertion order and repeated play next promotes one copy`() {
+    fun `prequeued items keep FILO order and repeated play next promotes one copy`() {
         store.enqueueNext(extra)
         store.enqueueNext(another)
+        assertNull(store.basePlaylist)
+        assertEquals(listOf(another, extra), store.activePlaylist.value?.orderedItems())
         store.beginPlayback(first, collection)
-        assertEquals(listOf(first, extra, another, second, last), store.activePlaylist.value?.orderedItems())
+        assertEquals(listOf(first, another, extra, second, last), store.activePlaylist.value?.orderedItems())
         store.enqueueNext(last)
         store.enqueueNext(another)
         store.enqueueNext(last)
@@ -105,6 +107,50 @@ class PlaybackQueueStoreTest {
         assertEquals(second, store.advanceNext())
         assertNull(store.advanceNext())
         assertFalse(store.hasPlayNext)
+    }
+
+    @Test
+    fun `entering a prequeued video plays it immediately and keeps remaining play next in FILO order`() {
+        store.enqueueNext(extra)
+        store.enqueueNext(another)
+        store.enqueueNext(other)
+        assertNull(store.basePlaylist)
+        assertEquals(listOf(other, another, extra), store.activePlaylist.value?.orderedItems())
+
+        store.beginPlayback(another)
+        assertEquals(listOf(another, other, extra), store.activePlaylist.value?.orderedItems())
+        assertEquals(another, store.activePlaylist.value?.currentItem())
+        store.recordVideoPlayed(another)
+        assertEquals(another, store.basePlaylist?.currentItem())
+        assertTrue(store.nextIsPlayNext)
+
+        assertEquals(other, store.advanceNext())
+        store.recordVideoPlayed(other)
+        assertEquals(extra, store.advanceNext())
+        assertEquals(listOf(another, extra), store.activePlaylist.value?.orderedItems())
+        store.recordVideoPlayed(extra)
+        assertNull(store.advanceNext())
+    }
+
+    @Test
+    fun `re-enqueueing while idle promotes one copy to front in FILO order`() {
+        store.enqueueNext(extra)
+        store.enqueueNext(another)
+        store.enqueueNext(other)
+        store.enqueueNext(extra)
+        assertEquals(listOf(extra, other, another), store.activePlaylist.value?.orderedItems())
+
+        store.beginPlayback(first)
+        assertEquals(listOf(first, extra, other, another), store.activePlaylist.value?.orderedItems())
+        assertEquals(extra, store.advanceNext())
+        store.recordVideoPlayed(extra)
+        assertEquals(other, store.advanceNext())
+        assertEquals(listOf(first, other, another), store.activePlaylist.value?.orderedItems())
+        store.recordVideoPlayed(other)
+        assertEquals(another, store.advanceNext())
+        assertEquals(listOf(first, another), store.activePlaylist.value?.orderedItems())
+        store.recordVideoPlayed(another)
+        assertNull(store.advanceNext())
     }
 
     @Test

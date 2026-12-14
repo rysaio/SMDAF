@@ -37,17 +37,21 @@ internal fun resolvePlayerRepeatMode(singleLoop: Boolean, listLoop: Boolean): In
     else -> Player.REPEAT_MODE_OFF
 }
 
-/** 在不中断当前正在播放条目的前提下，计算将 Media3 原生播放列表同步至目标队列所需的最小前后缀增删操作。 */
+/** 在不中断当前正在播放条目的前提下，计算将 Media3 原生播放列表同步至目标队列所需的最小前后缀增删操作（保留未变动的前后缀源）。 */
 internal data class QueuePlaylistSyncPlan(
-    val removePrefixCount: Int,
+    val removePrefixStart: Int,
+    val removePrefixEndExclusive: Int,
     val insertPrefixIndices: IntRange,
     val anchorIndexAfterPrefix: Int,
     val removeSuffixStart: Int,
     val removeSuffixEndExclusive: Int,
     val insertSuffixIndices: IntRange,
 ) {
+    val removePrefixCount: Int
+        get() = (removePrefixEndExclusive - removePrefixStart).coerceAtLeast(0)
+
     val hasStructuralChanges: Boolean
-        get() = removePrefixCount > 0 ||
+        get() = removePrefixEndExclusive > removePrefixStart ||
             !insertPrefixIndices.isEmpty() ||
             removeSuffixEndExclusive > removeSuffixStart ||
             !insertSuffixIndices.isEmpty()
@@ -66,21 +70,44 @@ internal fun planQueuePlaylistSync(
 
     val existingPrefix = existingBvids.subList(0, currentIndex)
     val desiredPrefix = desiredBvids.subList(0, targetIndex)
-    val prefixMatches = existingPrefix == desiredPrefix
-    val removePrefixCount = if (prefixMatches) 0 else currentIndex
-    val insertPrefixIndices = if (prefixMatches) IntRange.EMPTY else 0 until targetIndex
-    val anchorAfterPrefix = if (prefixMatches) currentIndex else targetIndex
+    var prefixHead = 0
+    val prefixMaxHead = minOf(existingPrefix.size, desiredPrefix.size)
+    while (prefixHead < prefixMaxHead && existingPrefix[prefixHead] == desiredPrefix[prefixHead]) {
+        prefixHead += 1
+    }
+    var prefixTail = 0
+    val prefixMaxTail = minOf(existingPrefix.size - prefixHead, desiredPrefix.size - prefixHead)
+    while (prefixTail < prefixMaxTail &&
+        existingPrefix[existingPrefix.size - 1 - prefixTail] == desiredPrefix[desiredPrefix.size - 1 - prefixTail]
+    ) {
+        prefixTail += 1
+    }
+    val removePrefixStart = prefixHead
+    val removePrefixEndExclusive = currentIndex - prefixTail
+    val insertPrefixIndices = prefixHead until (targetIndex - prefixTail)
+    val anchorAfterPrefix = targetIndex
 
     val existingSuffix = existingBvids.subList(currentIndex + 1, existingBvids.size)
     val desiredSuffix = desiredBvids.subList(targetIndex + 1, desiredBvids.size)
-    val suffixMatches = existingSuffix == desiredSuffix
-    val countAfterPrefix = anchorAfterPrefix + 1 + existingSuffix.size
-    val removeSuffixStart = anchorAfterPrefix + 1
-    val removeSuffixEndExclusive = if (suffixMatches) removeSuffixStart else countAfterPrefix
-    val insertSuffixIndices = if (suffixMatches) IntRange.EMPTY else (targetIndex + 1) until desiredBvids.size
+    var suffixHead = 0
+    val suffixMaxHead = minOf(existingSuffix.size, desiredSuffix.size)
+    while (suffixHead < suffixMaxHead && existingSuffix[suffixHead] == desiredSuffix[suffixHead]) {
+        suffixHead += 1
+    }
+    var suffixTail = 0
+    val suffixMaxTail = minOf(existingSuffix.size - suffixHead, desiredSuffix.size - suffixHead)
+    while (suffixTail < suffixMaxTail &&
+        existingSuffix[existingSuffix.size - 1 - suffixTail] == desiredSuffix[desiredSuffix.size - 1 - suffixTail]
+    ) {
+        suffixTail += 1
+    }
+    val removeSuffixStart = anchorAfterPrefix + 1 + suffixHead
+    val removeSuffixEndExclusive = anchorAfterPrefix + 1 + existingSuffix.size - suffixTail
+    val insertSuffixIndices = (targetIndex + 1 + suffixHead) until (desiredBvids.size - suffixTail)
 
     return QueuePlaylistSyncPlan(
-        removePrefixCount = removePrefixCount,
+        removePrefixStart = removePrefixStart,
+        removePrefixEndExclusive = removePrefixEndExclusive,
         insertPrefixIndices = insertPrefixIndices,
         anchorIndexAfterPrefix = anchorAfterPrefix,
         removeSuffixStart = removeSuffixStart,

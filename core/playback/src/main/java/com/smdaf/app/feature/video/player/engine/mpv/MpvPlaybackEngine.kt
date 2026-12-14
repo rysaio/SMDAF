@@ -358,15 +358,23 @@ internal class MpvPlaybackEngine(
     }
 
     override fun seekTo(positionMs: Long) {
-        playbackRestarted = false
         progress.observe(0L, playing = false)
         val clamped = if (durationMs > 0L) positionMs.coerceIn(0L, durationMs) else positionMs.coerceAtLeast(0L)
-        this.positionMs = clamped
-        if (isEnded && clamped < durationMs) {
+        if (durationMs > 0L && (durationMs - clamped) <= 30_000L) {
+            callbacks.onNearEndSeek?.invoke()
+        }
+        val effectiveTarget = if (durationMs > 150L && clamped >= durationMs) {
+            durationMs - 150L
+        } else {
+            clamped
+        }
+        this.positionMs = effectiveTarget
+        if (isEnded && effectiveTarget < durationMs) {
             isEnded = false
             endedNotified = false
+            mpv?.setPropertyBoolean("eof-reached", false)
         }
-        val seconds = clamped / 1_000.0
+        val seconds = effectiveTarget / 1_000.0
         mpv?.command(arrayOf("seek", seconds.toString(), "absolute+exact"))
         publishState()
         callbacks.onSavePositionRequested?.invoke()

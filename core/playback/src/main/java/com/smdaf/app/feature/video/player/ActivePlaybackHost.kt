@@ -20,6 +20,7 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.local.PlaybackProgressDao
 import com.smdaf.app.data.local.PlaybackProgressEntity
+import com.smdaf.app.domain.PlaybackDebugTrace
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
@@ -39,7 +40,10 @@ import com.smdaf.app.feature.video.player.engine.shouldReuseLoadedStream
 import com.smdaf.app.feature.video.player.host.PlaybackPositions
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -92,8 +96,10 @@ class ActivePlaybackHost(
     private val onQueueItemTransition: (previousBvid: String, nextBvid: String, autoPlay: Boolean) -> Unit = { _, _, _ -> },
     private val shouldAutoPlayAutoTransition: (nextBvid: String) -> Boolean = { true },
     private val onPlaybackConfirmed: (ActivePlaybackSnapshot) -> Unit = {},
+    private val prefetchMedia: (suspend (String) -> Pair<VideoDetail, PlaybackSource>)? = null,
 ) {
     private val appContext = context.applicationContext
+    internal var testEngineFactory: ((PlayerEngineType) -> PlaybackEngine)? = null
     private var engineInstance: PlaybackEngine? = null
     private var activeEngineVersion by mutableIntStateOf(0)
     private var activeSurfaceRenderEpoch by mutableIntStateOf(0)
@@ -120,10 +126,14 @@ class ActivePlaybackHost(
     private var latestQueueItems: List<PlaylistItem> = emptyList()
     private var pendingRouteSyncBvid: String? = null
     private var suppressQueueSync: Boolean = false
+    private val resolveCacheLock = Any()
     private val resolvedCache = object : LinkedHashMap<String, Pair<VideoDetail, PlaybackSource>>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<VideoDetail, PlaybackSource>>?): Boolean =
             size > MAX_RESOLVED_CACHE
     }
+    private val inFlightDeferredResolves = HashMap<String, Deferred<Pair<VideoDetail, PlaybackSource>>>()
+    private var nextPrefetchBvid: String? = null
+    private var nextPrefetchJob: Job? = null
     private var inBackground = false
     val isInBackground: Boolean
         get() = inBackground
@@ -189,7 +199,7 @@ class ActivePlaybackHost(
     }
 
     private fun createEngine(type: PlayerEngineType): PlaybackEngine {
-        val created: PlaybackEngine = when (type) {
+        val created: PlaybackEngine = testEngineFactory?.invoke(type) ?: when (type) {
             PlayerEngineType.MEDIA3 -> Media3PlaybackEngine(appContext, runtime, scope)
             PlayerEngineType.LIBMPV -> MpvPlaybackEngine(appContext, runtime)
         }
@@ -206,11 +216,13 @@ class ActivePlaybackHost(
             val current = mutableSnapshot.value
             if (isCurrent() && current.bvid == loadedBvid && current.isPlaying && confirmedEpoch != sessionEpoch) {
                 confirmedEpoch = sessionEpoch
+                PlaybackDebugTrace.record("Host") { "playbackConfirmed bvid=${current.bvid} pos=${current.positionMs}" }
                 onPlaybackConfirmed(current)
             }
         }
         created.callbacks.onPlaybackEnded = {
             if (isCurrent() && created.state.value.isEnded && (!inBackground || backgroundPlaybackEnabled)) {
+                PlaybackDebugTrace.record("Host") { "playbackEnded bvid=$loadedBvid" }
                 onVideoEnded(loadedBvid)
             }
         }
@@ -218,6 +230,7 @@ class ActivePlaybackHost(
             if (created === engineInstance) handleMediaItemTransition(id, reason)
         }
         created.callbacks.onSavePositionRequested = { if (isCurrent()) savePosition() }
+        created.callbacks.onNearEndSeek = { if (isCurrent()) scheduleNextItemPrefetch(immediate = true) }
         created.callbacks.onStateChanged = { state ->
             if (created === engineInstance) syncSnapshotFromEngineState(state)
         }
@@ -308,6 +321,9 @@ class ActivePlaybackHost(
         singleLoopEnabled = singleLoop
         listLoopEnabled = listLoop
         engineInstance?.setLoopMode(singleLoop = singleLoop, listLoop = listLoop)
+        if (listLoop && !singleLoop && loadedBvid.isNotEmpty()) {
+            scheduleNextItemPrefetch(immediate = false)
+        }
     }
 
     /** 将最新播放队列同步至当前活跃内核，使系统媒体弹窗、锁屏与后台自动续播顺畅衔接。 */
@@ -325,16 +341,112 @@ class ActivePlaybackHost(
     fun hasPendingRouteSyncFor(bvid: String): Boolean =
         bvid.isNotBlank() && pendingRouteSyncBvid == bvid
 
+    private fun getCachedResolved(bvid: String): Pair<VideoDetail, PlaybackSource>? =
+        synchronized(resolveCacheLock) { resolvedCache[bvid] }
+
+    private fun putCachedResolved(bvid: String, value: Pair<VideoDetail, PlaybackSource>) {
+        synchronized(resolveCacheLock) { resolvedCache[bvid] = value }
+    }
+
+    private fun clearCachedResolved() {
+        cancelNextItemPrefetch()
+        val activeJobs = synchronized(resolveCacheLock) {
+            resolvedCache.clear()
+            inFlightDeferredResolves.values.toList().also { inFlightDeferredResolves.clear() }
+        }
+        activeJobs.forEach { it.cancel() }
+    }
+
+    private suspend fun resolveDeferredMedia(bvid: String): Pair<VideoDetail, PlaybackSource> {
+        getCachedResolved(bvid)?.let { return it }
+        val deferred = synchronized(resolveCacheLock) {
+            resolvedCache[bvid]?.let { return it }
+            inFlightDeferredResolves[bvid]?.takeIf { it.isActive }
+                ?: scope.async(Dispatchers.IO) {
+                    val loader = prefetchMedia ?: { id -> loadMiniMedia(id, false) }
+                    val result = loader(bvid)
+                    putCachedResolved(bvid, result)
+                    result
+                }.also { job ->
+                    inFlightDeferredResolves[bvid] = job
+                    job.invokeOnCompletion {
+                        synchronized(resolveCacheLock) {
+                            if (inFlightDeferredResolves[bvid] === job) {
+                                inFlightDeferredResolves.remove(bvid)
+                            }
+                        }
+                    }
+                }
+        }
+        return deferred.await()
+    }
+
+    private fun cancelNextItemPrefetch() {
+        nextPrefetchJob?.cancel()
+        nextPrefetchJob = null
+        nextPrefetchBvid = null
+    }
+
+    private fun scheduleNextItemPrefetch(immediate: Boolean = false) {
+        if (prefetchMedia == null || loadedBvid.isEmpty()) return
+        if (inBackground && !backgroundPlaybackEnabled) return
+        val currentIdx = latestQueueItems.indexOfFirst { it.bvid == loadedBvid }
+        if (currentIdx < 0) {
+            cancelNextItemPrefetch()
+            return
+        }
+        val nextItem = latestQueueItems.getOrNull(currentIdx + 1)
+            ?: if (listLoopEnabled && !singleLoopEnabled && latestQueueItems.size > 1) {
+                latestQueueItems.firstOrNull()
+            } else {
+                null
+            }
+        val nextBvid = nextItem?.bvid?.takeIf { it.isNotBlank() && it != loadedBvid }
+        if (nextBvid == null) {
+            cancelNextItemPrefetch()
+            return
+        }
+        if (getCachedResolved(nextBvid) != null) {
+            nextPrefetchBvid = nextBvid
+            return
+        }
+        if (!immediate && nextPrefetchBvid == nextBvid && nextPrefetchJob?.isActive == true) return
+        nextPrefetchJob?.cancel()
+        nextPrefetchBvid = nextBvid
+        val epoch = sessionEpoch
+        nextPrefetchJob = scope.launch {
+            if (!immediate) {
+                delay(NEXT_PREFETCH_DELAY_MS)
+            }
+            if (!isActive || epoch != sessionEpoch || loadedBvid.isEmpty() || nextPrefetchBvid != nextBvid) return@launch
+            if (inBackground && !backgroundPlaybackEnabled) return@launch
+            PlaybackDebugTrace.record("Host") { "prefetchStart next=$nextBvid immediate=$immediate" }
+            val startMs = System.currentTimeMillis()
+            runCatching { resolveDeferredMedia(nextBvid) }
+                .onSuccess {
+                    PlaybackDebugTrace.record("Host") {
+                        "prefetchReady next=$nextBvid elapsedMs=${System.currentTimeMillis() - startMs}"
+                    }
+                }
+                .onFailure { error ->
+                    PlaybackDebugTrace.record("Host") {
+                        "prefetchFailed next=$nextBvid err=${error.message}"
+                    }
+                }
+        }
+    }
+
     private fun syncQueueToEngine() {
         val engine = engineInstance ?: return
         if (!ownsSource(engine.currentMediaId)) return
         engine.syncQueue(
             items = latestQueueItems.takeIf { items -> items.any { it.bvid == loadedBvid } }.orEmpty(),
-            resolveMedia = { bvid -> loadMiniMedia(bvid, false) },
+            resolveMedia = ::resolveDeferredMedia,
             onDeferredResolved = { id, detail, source ->
                 if (engine === engineInstance) handleDeferredResolved(id, detail, source)
             },
         )
+        scheduleNextItemPrefetch(immediate = false)
     }
 
     private fun handleDeferredResolved(
@@ -342,7 +454,7 @@ class ActivePlaybackHost(
         detail: VideoDetail,
         source: PlaybackSource,
     ) {
-        resolvedCache[bvid] = detail to source
+        putCachedResolved(bvid, detail to source)
         if (loadedBvid != bvid) return
         loadedCid = detail.cid
         loadedSource = source
@@ -379,6 +491,10 @@ class ActivePlaybackHost(
             reason == EngineTransitionReason.AUTO -> shouldAutoPlayAutoTransition(nextBvid)
             else -> true
         }
+        PlaybackDebugTrace.record("Host") {
+            "mediaTransition prev=$previousBvid next=$nextBvid reason=$reason native=$nativeTransition " +
+                "shouldPlay=$shouldPlay cached=${getCachedResolved(nextBvid) != null}"
+        }
         leaveMiniQueue()
         if (nativeTransition) {
             sessionEpoch += 1
@@ -399,7 +515,7 @@ class ActivePlaybackHost(
             miniItem = queueItem
         }
         val epoch = sessionEpoch
-        val resolved = resolvedCache[nextBvid]
+        val resolved = getCachedResolved(nextBvid)
         if (nativeTransition) {
             loadedBvid = nextBvid
             loadedCid = resolved?.first?.cid ?: 0L
@@ -532,12 +648,12 @@ class ActivePlaybackHost(
      * 播放期间由 Media3 提升为前台服务保活；关闭时解绑，回到「退后台即暂停」。
      */
     fun clearResolvedCache() {
-        resolvedCache.clear()
+        clearCachedResolved()
     }
 
     /** 路由/补取播放设置变更后清理内存解析缓存，并对当前已加载视频做原位短暂重载（保留播放/暂停态与进度）。 */
     fun reloadForRouteSettingsChange() {
-        resolvedCache.clear()
+        clearCachedResolved()
         proactiveRefreshJob?.cancel()
         proactiveRefreshJob = null
         val pending = miniItem
@@ -942,7 +1058,7 @@ class ActivePlaybackHost(
                         val (detail, source) = loadMiniMedia(targetBvid, true)
                         if (epoch != sessionEpoch) return@launch
                         if (loadedBvid.isNotEmpty() && loadedBvid != targetBvid) return@launch
-                        resolvedCache[targetBvid] = detail to source
+                        putCachedResolved(targetBvid, detail to source)
                         mutableSnapshot.update { current ->
                             if (current.bvid != targetBvid) current else current.copy(
                                 title = detail.title.ifBlank { current.title },
@@ -1014,7 +1130,7 @@ class ActivePlaybackHost(
             try {
                 val (detail, freshSource) = loadMiniMedia(bvid, true)
                 if (epoch != sessionEpoch || loadedBvid != bvid || engine !== engineInstance) return@launch
-                resolvedCache[bvid] = detail to freshSource
+                putCachedResolved(bvid, detail to freshSource)
                 if (engine.refreshStreamUrlsInPlace(bvid, freshSource)) {
                     loadedSource = freshSource
                     scheduleProactiveRefresh(bvid, freshSource)
@@ -1041,6 +1157,7 @@ class ActivePlaybackHost(
     }
 
     private fun cancelStreamRefreshJobs() {
+        cancelNextItemPrefetch()
         streamRefreshJob?.cancel()
         streamRefreshJob = null
         refreshingBvid = null
@@ -1224,15 +1341,37 @@ class ActivePlaybackHost(
         loadedSource = null
         loadedRevision = null
         hasStartedLoadedVideo = false
-        resolvedCache.clear()
+        clearCachedResolved()
         engineInstance?.stopAndReset()
         restoreTransitionMute()
         releaseServiceConnection()
         mutableSnapshot.value = ActivePlaybackSnapshot()
     }
 
+    fun debugSeekNearEnd(offsetMs: Long = 500L): Boolean {
+        val engine = engineInstance ?: return false
+        val state = engine.refreshPositionSnapshot()
+        if (state.durationMs <= 0L) return false
+        val target = (state.durationMs - offsetMs.coerceAtLeast(0L)).coerceAtLeast(0L)
+        engine.seekTo(target)
+        return true
+    }
+
+    fun debugSummary(): String {
+        val snap = mutableSnapshot.value
+        val engine = engineInstance
+        val st = engine?.state?.value
+        val cachedKeys = synchronized(resolveCacheLock) { resolvedCache.keys.toList() }
+        return "engine=${engine?.engineType ?: selectedEngineType} loaded=$loadedBvid(cid=$loadedCid) " +
+            "pinnedMini=${mutablePinnedMiniBvid.value} inBg=$inBackground " +
+            "snap=[bvid=${snap.bvid} playing=${snap.isPlaying} pwr=${snap.playWhenReady} pos=${snap.positionMs}/${snap.durationMs} err=${snap.error}] " +
+            "state=[playing=${st?.isPlaying} buf=${st?.isBuffering} ended=${st?.isEnded} pos=${st?.positionMs}/${st?.durationMs} fail=${st?.failure}] " +
+            "queue=${latestQueueItems.map { it.bvid }} cached=$cachedKeys prefetch=$nextPrefetchBvid"
+    }
+
     companion object {
         private const val MAX_RESOLVED_CACHE = 8
+        private const val NEXT_PREFETCH_DELAY_MS = 1_000L
     }
 }
 

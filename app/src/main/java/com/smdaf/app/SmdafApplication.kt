@@ -1,11 +1,13 @@
 package com.smdaf.app
 
 import android.app.Application
+import android.util.Log
 import coil.ImageLoader
 import coil.ImageLoaderFactory
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.smdaf.app.di.AppContainer
+import com.smdaf.app.domain.PlaybackDebugTrace
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.PlaybackService
 import okhttp3.ConnectionPool
@@ -24,7 +26,34 @@ class SmdafApplication : Application(), ImageLoaderFactory, PlaybackService.Host
 
     override fun onCreate() {
         super.onCreate()
+        if (BuildConfig.DEBUG) {
+            PlaybackDebugTrace.install { tag, message -> Log.d(tag, message) }
+        }
         container = AppContainer(this)
+        if (BuildConfig.DEBUG) {
+            installDebugCrashTraceDump()
+        }
+    }
+
+    private fun installDebugCrashTraceDump() {
+        val previous = Thread.getDefaultUncaughtExceptionHandler()
+        Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+            runCatching {
+                val dump = buildString {
+                    appendLine("=== SMDAF DEBUG CRASH SNAPSHOT (thread=${thread.name}) ===")
+                    appendLine("exception: ${throwable::class.java.name}: ${throwable.message}")
+                    if (::container.isInitialized) {
+                        appendLine("queue: ${container.playbackQueue.debugSummary()}")
+                        appendLine("host: ${container.activePlayback.debugSummary()}")
+                    }
+                    val events = PlaybackDebugTrace.recentEvents(40)
+                    appendLine("recentTrace(${events.size}):")
+                    events.forEach { appendLine("  $it") }
+                }
+                Log.e(PlaybackDebugTrace.TAG, dump)
+            }
+            previous?.uncaughtException(thread, throwable)
+        }
     }
 
     override fun newImageLoader(): ImageLoader {

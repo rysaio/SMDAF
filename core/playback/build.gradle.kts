@@ -6,11 +6,18 @@ plugins {
 
 android {
     namespace = "com.smdaf.app.core.playback"
+    testOptions {
+        unitTests.isIncludeAndroidResources = true
+    }
 }
 
 dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
+    testImplementation(libs.androidx.media3.test.utils)
+    testImplementation(libs.androidx.media3.test.utils.robolectric)
 
     implementation(libs.compose.ui.tooling.preview)
     implementation(project(":core:model"))

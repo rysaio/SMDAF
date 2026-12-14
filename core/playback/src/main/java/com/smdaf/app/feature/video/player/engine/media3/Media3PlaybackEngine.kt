@@ -34,6 +34,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.MediaSource
@@ -41,6 +42,7 @@ import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
+import com.smdaf.app.domain.PlaybackDebugTrace
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
@@ -85,6 +87,7 @@ internal class Media3PlaybackEngine(
     context: Context,
     private val runtime: PlaybackRuntime? = null,
     private val resolveScope: CoroutineScope? = null,
+    exoPlayerBuilderCustomizer: ((ExoPlayer.Builder) -> Unit)? = null,
 ) : PlaybackEngine, Player.Listener {
 
     override val engineType: PlayerEngineType = PlayerEngineType.MEDIA3
@@ -161,10 +164,12 @@ internal class Media3PlaybackEngine(
         )
         .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
         .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
+        .setSeekParameters(SEEK_PARAMETERS)
         .setSeekBackIncrementMs(10_000)
         .setSeekForwardIncrementMs(10_000)
         .setHandleAudioBecomingNoisy(true)
         .setWakeMode(C.WAKE_MODE_NETWORK)
+        .apply { exoPlayerBuilderCustomizer?.invoke(this) }
         .build()
         .also { it.addListener(this) }
 
@@ -209,7 +214,71 @@ internal class Media3PlaybackEngine(
     private var backgroundLightweightVideoActive = false
     private val streamRecoveryPolicy = StreamRecoveryPolicy()
     private var endedNotified = false
+    private var endSeekAutoTransitionMediaId: String? = null
     private var isInternalPlaylistMutation = false
+    private var playerListenerDepth = 0
+
+    private data class PendingQueueSync(
+        val items: List<PlaylistItem>,
+        val resolveMedia: suspend (String) -> Pair<VideoDetail, PlaybackSource>,
+        val onDeferredResolved: (String, VideoDetail, PlaybackSource) -> Unit,
+    )
+
+    private var pendingQueueSync: PendingQueueSync? = null
+    private var pendingMetadataUpdates = LinkedHashMap<String, EngineMediaMetadata>()
+    private var pendingLoopMode: Pair<Boolean, Boolean>? = null
+    private var pendingMutationsScheduled = false
+    private val flushPendingMutationsRunnable = Runnable {
+        pendingMutationsScheduled = false
+        flushPendingMutations()
+    }
+
+    private inline fun inPlayerListener(block: () -> Unit) {
+        playerListenerDepth += 1
+        try {
+            block()
+        } finally {
+            playerListenerDepth -= 1
+        }
+    }
+
+    private fun schedulePendingMutationsFlush() {
+        if (pendingMutationsScheduled) return
+        pendingMutationsScheduled = true
+        appHandler.post(flushPendingMutationsRunnable)
+    }
+
+    private fun clearPendingMutations() {
+        appHandler.removeCallbacks(flushPendingMutationsRunnable)
+        pendingMutationsScheduled = false
+        pendingQueueSync = null
+        pendingMetadataUpdates.clear()
+        pendingLoopMode = null
+    }
+
+    private fun flushPendingMutations() {
+        if (playerListenerDepth > 0) {
+            schedulePendingMutationsFlush()
+            return
+        }
+        val loop = pendingLoopMode
+        if (loop != null) {
+            pendingLoopMode = null
+            setLoopMode(singleLoop = loop.first, listLoop = loop.second)
+        }
+        val queueSync = pendingQueueSync
+        if (queueSync != null) {
+            pendingQueueSync = null
+            syncQueue(queueSync.items, queueSync.resolveMedia, queueSync.onDeferredResolved)
+        }
+        if (pendingMetadataUpdates.isNotEmpty()) {
+            val updates = LinkedHashMap(pendingMetadataUpdates)
+            pendingMetadataUpdates.clear()
+            updates.forEach { (id, meta) ->
+                updateMediaMetadata(meta, mediaId = id)
+            }
+        }
+    }
 
     private var failure: String? = null
     private var qualities: List<String> = emptyList()
@@ -365,6 +434,7 @@ internal class Media3PlaybackEngine(
         excludedDynamicRanges.clear()
         failure = null
         pendingTransitionToken += 1
+        clearPendingMutations()
         appHandler.removeCallbacks(checkProgress)
         progress.reset()
         deferredRequests.clear()
@@ -373,6 +443,7 @@ internal class Media3PlaybackEngine(
         isTransitioningMediaItem = false
         hasStartedPlayback = hasStartedPlayback || autoPlay
         endedNotified = false
+        endSeekAutoTransitionMediaId = null
         if (player.playlistMetadata != MediaMetadata.EMPTY) {
             player.playlistMetadata = MediaMetadata.EMPTY
         }
@@ -406,6 +477,11 @@ internal class Media3PlaybackEngine(
     }
 
     override fun updateMediaMetadata(metadata: EngineMediaMetadata, mediaId: String) {
+        if (playerListenerDepth > 0) {
+            pendingMetadataUpdates[mediaId] = metadata
+            schedulePendingMutationsFlush()
+            return
+        }
         val incoming = metadata.toMedia3Metadata()
         val count = player.mediaItemCount
         if (count == 0) {
@@ -442,6 +518,12 @@ internal class Media3PlaybackEngine(
         resolveMedia: suspend (String) -> Pair<VideoDetail, PlaybackSource>,
         onDeferredResolved: (String, VideoDetail, PlaybackSource) -> Unit,
     ) {
+        if (playerListenerDepth > 0) {
+            pendingQueueSync = PendingQueueSync(items, resolveMedia, onDeferredResolved)
+            PlaybackDebugTrace.record("Media3") { "syncQueue deferred(depth=$playerListenerDepth) desired=${items.map { it.bvid }}" }
+            schedulePendingMutationsFlush()
+            return
+        }
         val scope = resolveScope ?: return
         val count = player.mediaItemCount
         if (count == 0) return
@@ -489,14 +571,19 @@ internal class Media3PlaybackEngine(
         }
 
         if (plan.hasStructuralChanges) {
+            PlaybackDebugTrace.record("Media3") {
+                "syncQueue apply existing=$existingBvids@$currentIdx desired=$desiredBvids " +
+                    "rmPre=[${plan.removePrefixStart},${plan.removePrefixEndExclusive}) addPre=${plan.insertPrefixIndices} " +
+                    "rmSuf=[${plan.removeSuffixStart},${plan.removeSuffixEndExclusive}) addSuf=${plan.insertSuffixIndices}"
+            }
             deferredRequests.keys.retainAll(desiredBvids.toSet())
             isInternalPlaylistMutation = true
             try {
-                if (plan.removePrefixCount > 0) {
-                    player.removeMediaItems(0, plan.removePrefixCount)
+                if (plan.removePrefixEndExclusive > plan.removePrefixStart) {
+                    player.removeMediaItems(plan.removePrefixStart, plan.removePrefixEndExclusive)
                 }
                 if (!plan.insertPrefixIndices.isEmpty()) {
-                    player.addMediaSources(0, plan.insertPrefixIndices.map { createDeferred(items[it]) })
+                    player.addMediaSources(plan.removePrefixStart, plan.insertPrefixIndices.map { createDeferred(items[it]) })
                 }
                 if (plan.removeSuffixEndExclusive > plan.removeSuffixStart) {
                     player.removeMediaItems(plan.removeSuffixStart, plan.removeSuffixEndExclusive)
@@ -572,7 +659,54 @@ internal class Media3PlaybackEngine(
     }
 
     override fun seekTo(positionMs: Long) {
-        player.seekTo(positionMs.coerceAtLeast(0L))
+        val target = positionMs.coerceAtLeast(0L)
+        val durationMs = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
+        if (player.playbackState == Player.STATE_IDLE && player.mediaItemCount > 0) {
+            player.prepare()
+        }
+        if (durationMs > 0L && (durationMs - target) <= NEAR_END_PREFETCH_WINDOW_MS) {
+            callbacks.onNearEndSeek?.invoke()
+        }
+        val nearEnd = durationMs > 0L && target >= (durationMs - END_SEEK_SKIP_THRESHOLD_MS).coerceAtLeast(0L)
+        if (nearEnd && player.playWhenReady) {
+            if (player.repeatMode == Player.REPEAT_MODE_ONE) {
+                endedNotified = false
+                endSeekAutoTransitionMediaId = null
+                player.seekTo(0L)
+                publishState()
+                return
+            }
+            if (player.hasNextMediaItem()) {
+                val nextIndex = player.nextMediaItemIndex
+                val nextId = if (nextIndex in 0 until player.mediaItemCount) {
+                    player.getMediaItemAt(nextIndex).mediaId
+                } else {
+                    ""
+                }
+                if (nextId.isNotBlank() && nextId != activeMediaId) {
+                    PlaybackDebugTrace.record("Media3") { "seekTo end-skip pos=$target/$durationMs -> next=$nextId" }
+                    endSeekAutoTransitionMediaId = nextId
+                    player.seekToNextMediaItem()
+                    publishState()
+                    return
+                }
+            }
+        }
+        val effectiveTarget = if (durationMs > END_SEEK_CLAMP_MARGIN_MS && target >= durationMs) {
+            (durationMs - END_SEEK_CLAMP_MARGIN_MS).coerceAtLeast(0L)
+        } else {
+            target
+        }
+        PlaybackDebugTrace.record("Media3") {
+            "seekTo target=$target effective=$effectiveTarget dur=$durationMs state=${player.playbackState} pwr=${player.playWhenReady}"
+        }
+        if (player.playbackState == Player.STATE_ENDED &&
+            (durationMs <= END_SEEK_CLAMP_MARGIN_MS || effectiveTarget < durationMs - END_SEEK_CLAMP_MARGIN_MS)
+        ) {
+            endedNotified = false
+        }
+        endSeekAutoTransitionMediaId = null
+        player.seekTo(effectiveTarget)
         publishState()
     }
 
@@ -640,6 +774,11 @@ internal class Media3PlaybackEngine(
     }
 
     override fun setLoopMode(singleLoop: Boolean, listLoop: Boolean) {
+        if (playerListenerDepth > 0) {
+            pendingLoopMode = singleLoop to listLoop
+            schedulePendingMutationsFlush()
+            return
+        }
         val target = resolvePlayerRepeatMode(singleLoop = singleLoop, listLoop = listLoop)
         if (player.repeatMode != target) {
             player.repeatMode = target
@@ -740,6 +879,7 @@ internal class Media3PlaybackEngine(
 
     override fun stopAndReset() {
         deferredRequests.clear()
+        clearPendingMutations()
         appHandler.removeCallbacks(checkProgress)
         isInternalPlaylistMutation = true
         try {
@@ -750,6 +890,7 @@ internal class Media3PlaybackEngine(
             applyBackgroundVideoPolicy(disableVideo = false, lightweightVideo = false)
             deferredSourceFactories.clear()
             endedNotified = false
+            endSeekAutoTransitionMediaId = null
             source = null
             sourceFactory = null
             activeMediaId = ""
@@ -778,6 +919,7 @@ internal class Media3PlaybackEngine(
 
     override fun release() {
         pendingTransitionToken += 1
+        clearPendingMutations()
         appHandler.removeCallbacksAndMessages(null)
         deferredRequests.clear()
         deferredSourceFactories.clear()
@@ -789,33 +931,38 @@ internal class Media3PlaybackEngine(
         player.release()
     }
 
-    override fun onVideoSizeChanged(videoSize: VideoSize) {
+    override fun onVideoSizeChanged(videoSize: VideoSize) = inPlayerListener {
         videoAspectRatio = computeDisplayAspectRatio(videoSize)
         publishState()
     }
 
-    override fun onRenderedFirstFrame() {
+    override fun onRenderedFirstFrame() = inPlayerListener {
         hasRenderedFirstFrame = true
         surfaceRenderEpoch += 1
         isTransitioningMediaItem = false
         publishState()
     }
 
-    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-        if (isInternalPlaylistMutation) return
+    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = inPlayerListener {
+        if (isInternalPlaylistMutation) return@inPlayerListener
         if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT) {
             endedNotified = false
-            return
-        }
-        val mappedReason = when (reason) {
-            Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> EngineTransitionReason.AUTO
-            Player.MEDIA_ITEM_TRANSITION_REASON_SEEK -> EngineTransitionReason.SEEK
-            else -> return
+            return@inPlayerListener
         }
         val nextId = mediaItem?.mediaId.orEmpty()
+        val isEndSeekAuto = reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK &&
+            nextId.isNotBlank() &&
+            nextId == endSeekAutoTransitionMediaId
+        endSeekAutoTransitionMediaId = null
+        val mappedReason = when {
+            isEndSeekAuto -> EngineTransitionReason.AUTO
+            reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO -> EngineTransitionReason.AUTO
+            reason == Player.MEDIA_ITEM_TRANSITION_REASON_SEEK -> EngineTransitionReason.SEEK
+            else -> return@inPlayerListener
+        }
         if (isSameMediaItemSeek(activeMediaId, nextId, reason)) {
             endedNotified = false
-            return
+            return@inPlayerListener
         }
         appHandler.removeCallbacks(checkProgress)
         progress.reset()
@@ -840,18 +987,21 @@ internal class Media3PlaybackEngine(
         currentMetadata = mediaItem?.mediaMetadata ?: MediaMetadata.EMPTY
         volumeEqualizer.resetForNewVideo()
         val token = ++pendingTransitionToken
+        PlaybackDebugTrace.record("Media3") {
+            "onMediaItemTransition next=$nextId reason=$reason mapped=$mappedReason idx=${player.currentMediaItemIndex}/${player.mediaItemCount}"
+        }
         publishState()
-        callbacks.onMediaItemTransitioned?.invoke(nextId, mappedReason)
         appHandler.post {
             if (token != pendingTransitionToken || activeMediaId != nextId) return@post
             clearVideoTrackOverrides()
             if (player.playbackParameters.speed != defaultPlaybackSpeed) {
                 player.setPlaybackSpeed(defaultPlaybackSpeed)
             }
+            callbacks.onMediaItemTransitioned?.invoke(nextId, mappedReason)
         }
     }
 
-    override fun onEvents(player: Player, events: Player.Events) {
+    override fun onEvents(player: Player, events: Player.Events) = inPlayerListener {
         if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) ||
             events.contains(Player.EVENT_MEDIA_ITEM_TRANSITION) ||
             events.contains(Player.EVENT_POSITION_DISCONTINUITY)
@@ -893,15 +1043,21 @@ internal class Media3PlaybackEngine(
         }
     }
 
-    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+    override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = inPlayerListener {
         if (!isInternalPlaylistMutation && playWhenReady && (source != null || player.mediaItemCount > 0) && !hasStartedPlayback) {
             hasStartedPlayback = true
+            val startedId = activeMediaId
+            val token = pendingTransitionToken
             publishState()
-            callbacks.onPlaybackStarted?.invoke()
+            appHandler.post {
+                if (token == pendingTransitionToken && activeMediaId == startedId && hasStartedPlayback) {
+                    callbacks.onPlaybackStarted?.invoke()
+                }
+            }
         }
     }
 
-    override fun onPlaybackStateChanged(playbackState: Int) {
+    override fun onPlaybackStateChanged(playbackState: Int) = inPlayerListener {
         if (playbackState == Player.STATE_READY && player.volume != desiredPlayerVolume) {
             player.volume = desiredPlayerVolume
         }
@@ -918,34 +1074,43 @@ internal class Media3PlaybackEngine(
         }
     }
 
-    override fun onPlayerError(error: PlaybackException) {
+    override fun onPlayerError(error: PlaybackException) = inPlayerListener {
         val dash = source as? PlaybackSource.Dash
         val builtMedia = sourceFactory
         val rendererFormat = (error as? ExoPlaybackException)?.rendererFormat
         val mime = rendererFormat?.sampleMimeType
         if (dash != null && builtMedia != null && error.isDecoderFailure && rendererFormat != null && mime != null) {
+            val token = pendingTransitionToken
+            val failingMediaId = activeMediaId
+            fun scheduleReload() {
+                appHandler.post {
+                    if (token == pendingTransitionToken && activeMediaId == failingMediaId && sourceFactory === builtMedia) {
+                        reloadCurrentSource(builtMedia)
+                    }
+                }
+            }
             if (MimeTypes.isVideo(mime)) {
                 val failingDr = resolveFormatDynamicRange(rendererFormat)
                 if (failingDr != VideoDynamicRange.SDR &&
                     excludedDynamicRanges.add(failingDr) &&
                     dash.video.any { it.videoMimeType !in excludedVideoCodecs && it.dynamicRange !in excludedDynamicRanges }
                 ) {
-                    reloadCurrentSource(builtMedia)
-                    return
+                    scheduleReload()
+                    return@inPlayerListener
                 }
                 if (excludedVideoCodecs.add(mime) &&
                     dash.video.any { it.videoMimeType !in excludedVideoCodecs }
                 ) {
-                    reloadCurrentSource(builtMedia)
-                    return
+                    scheduleReload()
+                    return@inPlayerListener
                 }
             }
             if (MimeTypes.isAudio(mime) &&
                 excludedAudioCodecs.add(mime) &&
                 dash.audio.any { it.audioMimeType !in excludedAudioCodecs }
             ) {
-                reloadCurrentSource(builtMedia)
-                return
+                scheduleReload()
+                return@inPlayerListener
             }
         }
         val refresh = callbacks.onExpiredUrlRefresh
@@ -954,25 +1119,28 @@ internal class Media3PlaybackEngine(
             streamRecoveryPolicy.tryConsumeAttempt(System.currentTimeMillis())
         ) {
             refresh()
-            return
+            return@inPlayerListener
         }
         failure = error.playbackMessage()
+        PlaybackDebugTrace.record("Media3") {
+            "onPlayerError media=$activeMediaId code=${error.errorCodeName}(${error.errorCode}) msg=${error.message}"
+        }
         publishState()
     }
 
-    override fun onTracksChanged(tracks: Tracks) {
+    override fun onTracksChanged(tracks: Tracks) = inPlayerListener {
         val video = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
         if (!videoTrackDisabledForBackground && video.isNotEmpty() && video.none { it.isSupported(true) }) {
             failure = "当前设备无法解码此播放流"
             player.stop()
             publishState()
-            return
+            return@inPlayerListener
         }
         if (isDirectDashMergeSource()) {
             qualities = directDashQualityLabels()
             if (preferredQuality !in qualities) preferredQuality = null
             publishState()
-            return
+            return@inPlayerListener
         }
         val options = tracks.videoOptions()
         qualities = options.map { it.label }.distinct()
@@ -1144,9 +1312,16 @@ internal class Media3PlaybackEngine(
     companion object {
         private const val MIN_BUFFER_MS = 25_000
         private const val MAX_BUFFER_MS = 60_000
-        private const val BUFFER_FOR_PLAYBACK_MS = 600
-        private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 2_000
+        private const val BUFFER_FOR_PLAYBACK_MS = 400
+        private const val BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS = 1_000
         private const val BACK_BUFFER_MS = 20_000
+        private const val END_SEEK_SKIP_THRESHOLD_MS = 500L
+        private const val END_SEEK_CLAMP_MARGIN_MS = 150L
+        private const val NEAR_END_PREFETCH_WINDOW_MS = 30_000L
+        private val SEEK_PARAMETERS = SeekParameters(
+            /* toleranceBeforeUs= */ 1_500_000L,
+            /* toleranceAfterUs= */ 500_000L,
+        )
         private const val ADAPTIVE_MIN_DURATION_FOR_QUALITY_INCREASE_MS = 3_000
         private const val ADAPTIVE_MAX_DURATION_FOR_QUALITY_DECREASE_MS = 25_000
         private const val ADAPTIVE_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS = 25_000

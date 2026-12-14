@@ -192,9 +192,20 @@ class AppContainer(context: Context) {
         onPlaybackConfirmed = { snap ->
             playbackQueue.recordVideoPlayed(snap.toPlaylistItem())
             syncLoopMode()
+            playbackScope.launch {
+                runCatching {
+                    val detail = playbackResolver.resolveDetail(snap.bvid, forceRefresh = false)
+                    library.record(detail.toLibraryVideo(System.currentTimeMillis()))
+                }
+            }
         },
         onQueueItemTransition = ::onQueueItemTransition,
         shouldAutoPlayAutoTransition = ::shouldAutoPlayAutoTransition,
+        prefetchMedia = { bvid ->
+            val detail = playbackResolver.resolveDetail(bvid, forceRefresh = false)
+            val source = playbackResolver.resolve(detail.bvid, detail.cid, forceRefresh = false)
+            detail to source
+        },
     )
     val recommendPrefs = PreferenceProfileStore(context, json)
     val discoverSeen = DiscoverSeenStore(context, json)

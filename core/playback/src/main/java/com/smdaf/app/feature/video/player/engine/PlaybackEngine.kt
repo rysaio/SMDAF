@@ -224,6 +224,7 @@ internal class EngineCallbacks {
     var onPlaybackEnded: (() -> Unit)? = null
     var onMediaItemTransitioned: ((mediaId: String, reason: EngineTransitionReason) -> Unit)? = null
     var onSavePositionRequested: (() -> Unit)? = null
+    var onNearEndSeek: (() -> Unit)? = null
     var onStateChanged: ((EnginePlaybackState) -> Unit)? = null
 }
 
