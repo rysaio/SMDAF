@@ -1,0 +1,65 @@
+package com.smdaf.app.feature.video
+
+/** 视频简介中解析出的可点击时间戳片段。 */
+internal data class DescriptionTimestamp(
+    val start: Int,
+    val end: Int,
+    val rawText: String,
+    val positionMs: Long,
+)
+
+private const val MAX_UNKNOWN_DURATION_SECONDS = 36_000L
+
+/**
+ * 匹配 `MM:SS`、`H:MM:SS`、`HH:MM:SS`（同时兼容 ASCII `:` 与中文全角 `：`），
+ * 通过前后零宽断言排除 URL 端口、日期或连续数字粘连等误匹配。
+ */
+private val DESCRIPTION_TIMESTAMP_REGEX = Regex(
+    """(?<![\dA-Za-z:/._])(?:(\d{1,2})[:：])?(\d{1,2})[:：](\d{2})(?![\dA-Za-z:/_])""",
+)
+
+/**
+ * 从视频简介中提取合法时间戳，供详情页渲染高亮跳转链接：
+ * - 秒数严格限定 `0..59`；存在小时位时分钟严格限定 `0..59`；
+ * - 已知视频总时长（`durationSeconds > 0`）时，丢弃超出视频时长的时间点，避免把直播预告（如 `22:30`）误判为章节。
+ */
+internal fun parseDescriptionTimestamps(
+    description: String,
+    durationSeconds: Long = 0L,
+): List<DescriptionTimestamp> {
+    if (description.isBlank()) return emptyList()
+    val maxSeconds = if (durationSeconds > 0L) durationSeconds else MAX_UNKNOWN_DURATION_SECONDS
+    val results = ArrayList<DescriptionTimestamp>()
+    for (match in DESCRIPTION_TIMESTAMP_REGEX.findAll(description)) {
+        val hoursGroup = match.groupValues[1]
+        val minutes = match.groupValues[2].toLongOrNull() ?: continue
+        val seconds = match.groupValues[3].toLongOrNull() ?: continue
+        if (seconds !in 0L..59L) continue
+        val totalSeconds = if (hoursGroup.isNotEmpty()) {
+            val hours = hoursGroup.toLongOrNull() ?: continue
+            if (minutes !in 0L..59L) continue
+            hours * 3_600L + minutes * 60L + seconds
+        } else {
+            minutes * 60L + seconds
+        }
+        if (totalSeconds > maxSeconds) continue
+        results.add(
+            DescriptionTimestamp(
+                start = match.range.first,
+                end = match.range.last + 1,
+                rawText = match.value,
+                positionMs = totalSeconds * 1_000L,
+            ),
+        )
+    }
+    return results
+}
+
+internal fun buildBilibiliVideoUrl(bvid: String): String =
+    "https://www.bilibili.com/video/${bvid.trim()}"
+
+internal fun buildBilibiliShareText(title: String, bvid: String): String {
+    val cleanTitle = title.trim()
+    val url = buildBilibiliVideoUrl(bvid)
+    return if (cleanTitle.isNotEmpty()) "$cleanTitle $url" else url
+}

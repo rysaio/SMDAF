@@ -3,6 +3,7 @@ package com.smdaf.app.feature.video
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -66,7 +67,9 @@ import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -83,6 +86,7 @@ import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.feature.video.player.ui.PlayerFullscreen
 import com.smdaf.app.feature.video.player.ui.PlayerFullscreenMode
 import com.smdaf.app.feature.video.player.ui.PlayerSettingsCallbacks
+import com.smdaf.app.feature.video.player.ui.playerTime
 import com.smdaf.app.navigation.VideoTransitionSeed
 import com.smdaf.app.ui.components.FadingTitle
 import com.smdaf.app.ui.components.AuthorAvatar
@@ -373,6 +377,7 @@ fun VideoScreen(
                     if (fullscreen) exitFullscreenAction() else enterFullscreenAction(portrait)
                 },
                 videoBvid = viewModel.videoBvid,
+                videoTitle = displayTitle,
                 coverUrl = activeCoverUrl,
                 coverPlaceholderKey = effectivePlaceholderKey,
                 revealReady = revealReady,
@@ -496,6 +501,14 @@ fun VideoScreen(
                             onCollapsedHeaderHeightChanged = { heightPx -> collapsedHeaderHeightPx = heightPx },
                             onRetryDetail = viewModel::load,
                             onToggleDescriptionExpanded = { descriptionExpanded = !descriptionExpanded },
+                            onSeekToTimestamp = { targetMs ->
+                                val host = activePlayback ?: return@YouTubeVideoDetailFeed
+                                host.seekVideo(viewModel.videoBvid, targetMs, autoPlay = true)
+                                if (!host.hasStartedVideo(viewModel.videoBvid)) {
+                                    playStartSignal += 1
+                                }
+                                Toast.makeText(context, "已跳转至 ${playerTime(targetMs)}", Toast.LENGTH_SHORT).show()
+                            },
                             onToggleLike = viewModel::toggleLike,
                             onToggleFavorite = viewModel::toggleFavorite,
                             onOpenFavoriteCategories = { categorySheetVisible = true },
@@ -596,6 +609,7 @@ private fun YouTubeVideoDetailFeed(
     onCollapsedHeaderHeightChanged: (Int) -> Unit,
     onRetryDetail: () -> Unit,
     onToggleDescriptionExpanded: () -> Unit,
+    onSeekToTimestamp: (Long) -> Unit,
     onToggleLike: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenFavoriteCategories: () -> Unit,
@@ -715,45 +729,114 @@ private fun YouTubeVideoDetailFeed(
                                 .padding(top = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Surface(
-                                color = videoDetailChipColor(),
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable {
-                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        clipboard?.setPrimaryClip(ClipData.newPlainText("BV号", bvid))
-                                        Toast.makeText(context, "已复制 $bvid", Toast.LENGTH_SHORT).show()
-                                    },
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                Surface(
+                                    color = videoDetailChipColor(),
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                            clipboard?.setPrimaryClip(ClipData.newPlainText("BV号", bvid))
+                                            Toast.makeText(context, "已复制 $bvid", Toast.LENGTH_SHORT).show()
+                                        },
                                 ) {
-                                    Icon(
-                                        imageVector = SmdafIcons.Copy,
-                                        contentDescription = "复制 BV 号",
-                                        tint = secondaryTextColor,
-                                        modifier = Modifier.size(13.dp),
-                                    )
-                                    Text(
-                                        text = bvid,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = secondaryTextColor,
-                                    )
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = SmdafIcons.Copy,
+                                            contentDescription = "复制 BV 号",
+                                            tint = secondaryTextColor,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = bvid,
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = secondaryTextColor,
+                                        )
+                                    }
+                                }
+                                Surface(
+                                    color = videoDetailChipColor(),
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            val shareText = buildBilibiliShareText(displayTitle, bvid)
+                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                                type = "text/plain"
+                                                putExtra(Intent.EXTRA_TEXT, shareText)
+                                                if (displayTitle.isNotBlank()) {
+                                                    putExtra(Intent.EXTRA_SUBJECT, displayTitle)
+                                                }
+                                            }
+                                            runCatching {
+                                                context.startActivity(Intent.createChooser(shareIntent, "分享视频"))
+                                            }.onFailure {
+                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                                clipboard?.setPrimaryClip(ClipData.newPlainText("视频链接", shareText))
+                                                Toast.makeText(context, "已复制视频链接", Toast.LENGTH_SHORT).show()
+                                            }
+                                        },
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                    ) {
+                                        Icon(
+                                            imageVector = SmdafIcons.Share,
+                                            contentDescription = "分享视频链接",
+                                            tint = secondaryTextColor,
+                                            modifier = Modifier.size(13.dp),
+                                        )
+                                        Text(
+                                            text = "分享",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = secondaryTextColor,
+                                        )
+                                    }
                                 }
                             }
                             val desc = state.detail?.description?.trim().orEmpty()
-                            Text(
-                                text = desc.ifBlank { "暂无视频简介" },
-                                style = MaterialTheme.typography.bodyMedium.copy(
-                                    fontSize = VIDEO_DETAIL_DESCRIPTION_FONT_SIZE,
-                                    lineHeight = VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT,
-                                ),
-                                color = primaryTextColor,
-                                modifier = Modifier.fillMaxWidth(),
-                            )
+                            if (desc.isBlank()) {
+                                Text(
+                                    text = "暂无视频简介",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = VIDEO_DETAIL_DESCRIPTION_FONT_SIZE,
+                                        lineHeight = VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT,
+                                    ),
+                                    color = primaryTextColor,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            } else {
+                                val durationSeconds = state.detail?.durationSeconds ?: 0L
+                                val linkColor = MaterialTheme.colorScheme.primary
+                                val latestOnSeek by rememberUpdatedState(onSeekToTimestamp)
+                                val annotatedDesc = remember(desc, durationSeconds, linkColor) {
+                                    buildDescriptionAnnotatedString(
+                                        description = desc,
+                                        durationSeconds = durationSeconds,
+                                        linkColor = linkColor,
+                                        onSeekToTimestamp = { targetMs -> latestOnSeek(targetMs) },
+                                    )
+                                }
+                                Text(
+                                    text = annotatedDesc,
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = VIDEO_DETAIL_DESCRIPTION_FONT_SIZE,
+                                        lineHeight = VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT,
+                                    ),
+                                    color = primaryTextColor,
+                                    modifier = Modifier.fillMaxWidth(),
+                                )
+                            }
                         }
                     }
 
@@ -1009,6 +1092,32 @@ private fun CompactDetailActionPill(
                 maxLines = 1,
             )
         }
+    }
+}
+
+private fun buildDescriptionAnnotatedString(
+    description: String,
+    durationSeconds: Long,
+    linkColor: androidx.compose.ui.graphics.Color,
+    onSeekToTimestamp: (Long) -> Unit,
+): AnnotatedString = buildAnnotatedString {
+    append(description)
+    val linkStyles = TextLinkStyles(
+        style = SpanStyle(
+            color = linkColor,
+            fontWeight = FontWeight.Medium,
+        ),
+    )
+    parseDescriptionTimestamps(description, durationSeconds).forEach { ts ->
+        addLink(
+            clickable = LinkAnnotation.Clickable(
+                tag = "timestamp_${ts.positionMs}",
+                styles = linkStyles,
+                linkInteractionListener = { onSeekToTimestamp(ts.positionMs) },
+            ),
+            start = ts.start,
+            end = ts.end,
+        )
     }
 }
 
