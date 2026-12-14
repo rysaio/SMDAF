@@ -1,6 +1,6 @@
 package com.smdaf.app.data.bilibili
 
-class TtlLruCache<K : Any, V : Any>(
+internal class TtlLruCache<K : Any, V : Any>(
     private val maxEntries: Int,
     private val nowMs: () -> Long = System::currentTimeMillis,
 ) {
@@ -23,13 +23,13 @@ class TtlLruCache<K : Any, V : Any>(
 
     @Synchronized
     fun put(key: K, value: V, ttlMs: Long) {
-        if (ttlMs <= 0L) return remove(key)
+        if (ttlMs <= 0L) return
         store[key] = Entry(value, nowMs() + ttlMs)
     }
 
     @Synchronized
     fun putUntil(key: K, value: V, expiresAtMs: Long) {
-        if (expiresAtMs <= nowMs()) return remove(key)
+        if (expiresAtMs <= nowMs()) return
         store[key] = Entry(value, expiresAtMs)
     }
 

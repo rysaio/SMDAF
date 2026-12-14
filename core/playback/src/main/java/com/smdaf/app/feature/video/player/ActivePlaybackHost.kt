@@ -17,15 +17,12 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
-import com.smdaf.app.data.bilibili.PlaybackResolver
 import com.smdaf.app.data.bilibili.PlaybackSource
-import com.smdaf.app.data.bilibili.TtlLruCache
 import com.smdaf.app.data.local.PlaybackProgressDao
 import com.smdaf.app.data.local.PlaybackProgressEntity
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
-import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
@@ -44,7 +41,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -66,21 +62,12 @@ data class ActivePlaybackSnapshot(
     val viewCount: Long = 0L,
     val isPlaying: Boolean = false,
     val playWhenReady: Boolean = false,
-    val playbackSuppressed: Boolean = false,
-    val hasStartedPlayback: Boolean = false,
-    val isMiniItem: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
     val error: String? = null,
 ) {
     val active: Boolean
         get() = bvid.isNotBlank()
-
-    val canShowMini: Boolean
-        get() = active && (isMiniItem || hasStartedPlayback)
-
-    val showPause: Boolean
-        get() = playWhenReady && !playbackSuppressed && error == null
 
     val progressFraction: Float
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
@@ -93,10 +80,10 @@ data class ActivePlaybackSnapshot(
  * - 开启后台播放时以 `MediaController` 绑定 [PlaybackService]，由 Media3 原生接管前台服务保活与系统媒体弹窗上下集控制。
  */
 @OptIn(UnstableApi::class)
-class ActivePlaybackHost internal constructor(
-    private val positions: PlaybackPositions,
-    private val engineFactory: (PlayerEngineType) -> PlaybackEngine,
-    private val connectService: () -> ListenableFuture<MediaController>,
+class ActivePlaybackHost(
+    context: Context,
+    private val runtime: PlaybackRuntime,
+    progressDao: PlaybackProgressDao,
     private val scope: CoroutineScope,
     private val loadMiniMedia: suspend (String, Boolean) -> Pair<VideoDetail, PlaybackSource>,
     private val onVideoEnded: (String) -> Unit,
@@ -104,37 +91,7 @@ class ActivePlaybackHost internal constructor(
     private val onQueueItemTransition: (previousBvid: String, nextBvid: String, autoPlay: Boolean) -> Unit = { _, _, _ -> },
     private val shouldAutoPlayAutoTransition: (nextBvid: String) -> Boolean = { true },
 ) {
-    constructor(
-        context: Context,
-        runtime: PlaybackRuntime,
-        progressDao: PlaybackProgressDao,
-        scope: CoroutineScope,
-        loadMiniMedia: suspend (String, Boolean) -> Pair<VideoDetail, PlaybackSource>,
-        onVideoEnded: (String) -> Unit,
-        onVideoStarted: (ActivePlaybackSnapshot) -> Unit = {},
-        onQueueItemTransition: (String, String, Boolean) -> Unit = { _, _, _ -> },
-        shouldAutoPlayAutoTransition: (String) -> Boolean = { true },
-    ) : this(
-        positions = PlaybackPositions(scope, read = progressDao::get, write = progressDao::upsert),
-        engineFactory = { type ->
-            when (type) {
-                PlayerEngineType.MEDIA3 -> Media3PlaybackEngine(context.applicationContext, runtime, scope)
-                PlayerEngineType.LIBMPV -> MpvPlaybackEngine(context.applicationContext, runtime)
-            }
-        },
-        connectService = {
-            val app = context.applicationContext
-            val token = SessionToken(app, ComponentName(app, PlaybackService::class.java))
-            MediaController.Builder(app, token).buildAsync()
-        },
-        scope = scope,
-        loadMiniMedia = loadMiniMedia,
-        onVideoEnded = onVideoEnded,
-        onVideoStarted = onVideoStarted,
-        onQueueItemTransition = onQueueItemTransition,
-        shouldAutoPlayAutoTransition = shouldAutoPlayAutoTransition,
-    )
-
+    private val appContext = context.applicationContext
     private var engineInstance: PlaybackEngine? = null
     private var activeEngineVersion by mutableIntStateOf(0)
     private var activeSurfaceRenderEpoch by mutableIntStateOf(0)
@@ -143,6 +100,13 @@ class ActivePlaybackHost internal constructor(
     private val mediaSessionListeners = LinkedHashSet<(Player) -> Unit>()
     private var loadedBvid by mutableStateOf("")
     private var loadedCid = 0L
+    private var hasStartedLoadedVideo by mutableStateOf(false)
+    private var sessionEpoch: Long = 0L
+    private val positions = PlaybackPositions(
+        scope,
+        read = progressDao::get,
+        write = progressDao::upsert,
+    )
     private var miniItem: PlaylistItem? by mutableStateOf(null)
     private var miniLoad: Job? = null
     private var streamRefreshJob: Job? = null
@@ -153,10 +117,10 @@ class ActivePlaybackHost internal constructor(
     private var latestQueueItems: List<PlaylistItem> = emptyList()
     private var pendingRouteSyncBvid: String? = null
     private var suppressQueueSync: Boolean = false
-    private val resolvedCache = TtlLruCache<String, Pair<VideoDetail, PlaybackSource>>(MAX_RESOLVED_CACHE)
-    private var sourceGeneration = 0L
-    private val mutableSettings = MutableStateFlow<SmdafSettings?>(null)
-    val appliedSettings = mutableSettings.asStateFlow()
+    private val resolvedCache = object : LinkedHashMap<String, Pair<VideoDetail, PlaybackSource>>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<VideoDetail, PlaybackSource>>?): Boolean =
+            size > MAX_RESOLVED_CACHE
+    }
     private var inBackground = false
     val isInBackground: Boolean
         get() = inBackground
@@ -216,12 +180,16 @@ class ActivePlaybackHost internal constructor(
         return createEngine(selectedEngineType).also { created ->
             engineInstance = created
             activeEngineVersion += 1
-            mediaSessionListeners.forEach { it(created.mediaSessionPlayer()) }
+            val sessionPlayer = created.mediaSessionPlayer()
+            mediaSessionListeners.forEach { it(sessionPlayer) }
         }
     }
 
     private fun createEngine(type: PlayerEngineType): PlaybackEngine {
-        val created = engineFactory(type)
+        val created: PlaybackEngine = when (type) {
+            PlayerEngineType.MEDIA3 -> Media3PlaybackEngine(appContext, runtime, scope)
+            PlayerEngineType.LIBMPV -> MpvPlaybackEngine(appContext, runtime)
+        }
         created.allowBackgroundPlayback = backgroundPlaybackEnabled
         created.backgroundKeepVideoStream = backgroundKeepVideoStreamEnabled
         created.setLoopMode(singleLoop = singleLoopEnabled, listLoop = listLoopEnabled)
@@ -238,7 +206,7 @@ class ActivePlaybackHost internal constructor(
         }
         created.callbacks.onSavePositionRequested = { if (created === engineInstance) savePosition() }
         created.callbacks.onStateChanged = { state ->
-            if (created === engineInstance && state == created.state.value) syncSnapshotFromEngineState(state)
+            if (created === engineInstance) syncSnapshotFromEngineState(state)
         }
         created.callbacks.onExpiredUrlRefresh = { if (created === engineInstance) refreshActiveStream() }
         return created
@@ -252,43 +220,6 @@ class ActivePlaybackHost internal constructor(
 
     internal fun unregisterMediaSessionListener(listener: (Player) -> Unit) {
         mediaSessionListeners.remove(listener)
-    }
-
-    fun applySettings(next: SmdafSettings) {
-        val previous = mutableSettings.value
-        setBackgroundPlayback(next.backgroundPlayback)
-        setBackgroundKeepVideoStream(next.backgroundKeepVideoStream)
-        setLoopMode(next.playerSingleLoop, next.playerListLoop)
-        setPlayerVolume(next.playerVolume)
-        setVolumeEqualizerEnabled(next.volumeEqualizerEnabled)
-        setDefaultPlaybackSpeed(next.playerPlaybackSpeed)
-        setDefaultAspectMode(next.playerAspectMode)
-        setVideoCodecPreference(next.videoCodecPreference)
-        setPlayerEngine(next.playerEngine)
-        if (previous != null && (previous.preferOfficialUposCdn != next.preferOfficialUposCdn ||
-                previous.enableWebPlayinfoFallback != next.enableWebPlayinfoFallback)
-        ) {
-            invalidateSources()
-            val pending = miniItem
-            if (pending != null && miniLoad?.isActive == true) {
-                loadMiniItem(pending, refresh = true)
-            } else if (loadedBvid.isNotEmpty()) {
-                syncQueueToEngine()
-                refreshActiveStream(forSettings = true)
-            }
-        }
-        mutableSettings.value = next
-    }
-
-    private fun invalidateSources() {
-        sourceGeneration++
-        cancelStreamRefreshJobs()
-        resolvedCache.clear()
-        engineInstance?.invalidateSourceCache()
-    }
-
-    private fun cacheResolved(detail: VideoDetail, source: PlaybackSource) {
-        resolvedCache.putUntil(detail.bvid, detail to source, PlaybackResolver.computeExpiryMs(source, System.currentTimeMillis()))
     }
 
     fun setDefaultAspectMode(mode: PlayerAspectMode) {
@@ -316,7 +247,7 @@ class ActivePlaybackHost internal constructor(
         val previous = engineInstance ?: return
         val currentBvid = loadedBvid
         val currentCid = loadedCid
-        val currentSource = currentSourceFor(currentBvid)
+        val currentSource = loadedSource ?: previous.currentSource
         val prevState = previous.refreshPositionSnapshot()
         val savedPosition = prevState.positionMs.coerceAtLeast(0L)
         val shouldResume = prevState.playWhenReady && !prevState.isEnded && (!inBackground || backgroundPlaybackEnabled)
@@ -334,6 +265,7 @@ class ActivePlaybackHost internal constructor(
             loadedSource = currentSource
             val meta = mutableSnapshot.value.takeIf { it.bvid == currentBvid }?.toEngineMetadata()
                 ?: EngineMediaMetadata.EMPTY
+            applyAudioPreferences(next)
             next.open(
                 source = currentSource,
                 startPositionMs = savedPosition,
@@ -345,12 +277,6 @@ class ActivePlaybackHost internal constructor(
             if (inBackground) next.background()
             syncQueueToEngine()
             syncProgressFromPlayer()
-        } else if (currentBvid.isNotEmpty() && miniLoad?.isActive != true) {
-            latestQueueItems.firstOrNull { it.bvid == currentBvid }?.let { item ->
-                miniItem = item
-                mutableSnapshot.update { it.copy(isMiniItem = true) }
-                loadMiniItem(item, refresh = false)
-            }
         }
     }
 
@@ -387,13 +313,10 @@ class ActivePlaybackHost internal constructor(
     private fun syncQueueToEngine() {
         val engine = engineInstance ?: return
         if (loadedBvid.isBlank()) return
-        val generation = sourceGeneration
         engine.syncQueue(
             items = latestQueueItems,
             resolveMedia = { bvid -> loadMiniMedia(bvid, false) },
-            onDeferredResolved = { id, detail, source ->
-                if (engine === engineInstance && generation == sourceGeneration) handleDeferredResolved(id, detail, source)
-            },
+            onDeferredResolved = ::handleDeferredResolved,
         )
     }
 
@@ -402,7 +325,7 @@ class ActivePlaybackHost internal constructor(
         detail: VideoDetail,
         source: PlaybackSource,
     ) {
-        cacheResolved(detail, source)
+        resolvedCache[bvid] = detail to source
         if (loadedBvid != bvid) return
         loadedCid = detail.cid
         loadedSource = source
@@ -444,7 +367,7 @@ class ActivePlaybackHost internal constructor(
         }
         leaveMiniQueue()
         cancelStreamRefreshJobs()
-        val resolved = resolvedCache.get(nextBvid)
+        val resolved = resolvedCache[nextBvid]
         loadedBvid = nextBvid
         loadedCid = resolved?.first?.cid ?: 0L
         loadedSource = resolved?.second
@@ -460,7 +383,7 @@ class ActivePlaybackHost internal constructor(
             reason == EngineTransitionReason.AUTO -> shouldAutoPlayAutoTransition(nextBvid)
             else -> true
         }
-        val engineState = engineInstance?.takeIf { it.currentMediaId == nextBvid }?.state?.value
+        val engineState = engineInstance?.state?.value
         if (!shouldPlay) {
             engineInstance?.pauseAwaitingManualStart()
         }
@@ -496,8 +419,6 @@ class ActivePlaybackHost internal constructor(
                     mediaId = nextBvid,
                 )
             } else if (queueItem != null) {
-                miniItem = queueItem
-                mutableSnapshot.update { it.copy(isMiniItem = true, playWhenReady = shouldPlay) }
                 loadMiniItem(queueItem, refresh = false)
             }
         }
@@ -594,6 +515,23 @@ class ActivePlaybackHost internal constructor(
      * 开启后台播放时以 `MediaController` 绑定 [PlaybackService]（须在前台调用），
      * 播放期间由 Media3 提升为前台服务保活；关闭时解绑，回到「退后台即暂停」。
      */
+    fun clearResolvedCache() {
+        resolvedCache.clear()
+    }
+
+    /** 路由/补取播放设置变更后清理内存解析缓存，并对当前已加载视频做原位短暂重载（保留播放/暂停态与进度）。 */
+    fun reloadForRouteSettingsChange() {
+        resolvedCache.clear()
+        proactiveRefreshJob?.cancel()
+        proactiveRefreshJob = null
+        val pending = miniItem
+        if (pending != null && miniLoad?.isActive == true) {
+            loadMiniItem(pending, refresh = true)
+        } else if (loadedBvid.isNotEmpty()) {
+            refreshActiveStream(reloadForSettings = true)
+        }
+    }
+
     fun setBackgroundPlayback(enabled: Boolean) {
         if (backgroundPlaybackEnabled == enabled) return
         backgroundPlaybackEnabled = enabled
@@ -626,7 +564,8 @@ class ActivePlaybackHost internal constructor(
             if (stillConnected) return
             releaseServiceConnection()
         }
-        serviceConnection = connectService()
+        val token = SessionToken(appContext, ComponentName(appContext, PlaybackService::class.java))
+        serviceConnection = MediaController.Builder(appContext, token).buildAsync()
     }
 
     private fun releaseServiceConnection() {
@@ -662,7 +601,6 @@ class ActivePlaybackHost internal constructor(
             val current = if (previous.bvid == cleanBvid) previous else ActivePlaybackSnapshot()
             current.copy(
                 bvid = cleanBvid,
-                isMiniItem = false,
                 error = null,
                 title = title.ifBlank { current.title },
                 creatorName = creatorName.ifBlank { current.creatorName },
@@ -719,7 +657,8 @@ class ActivePlaybackHost internal constructor(
             if (pendingRouteSyncBvid == bvid) pendingRouteSyncBvid = null
             engine.attachResolvedSource(bvid, source)
             engine.updateMediaMetadata(currentMeta, mediaId = bvid)
-            if (autoPlay && canStartNow && !hasStartedVideo(bvid) && !engine.state.value.playWhenReady) {
+            applyAudioPreferences(engine)
+            if (autoPlay && canStartNow && !engine.state.value.playWhenReady) {
                 engine.play()
             }
             scheduleProactiveRefresh(bvid, source)
@@ -739,7 +678,8 @@ class ActivePlaybackHost internal constructor(
         if (reuseStream && !reloadForSettings) {
             loadedRevision = revision
             engine.updateMediaMetadata(currentMeta, mediaId = bvid)
-            if (autoPlay && canStartNow && !hasStartedVideo(bvid)) {
+            applyAudioPreferences(engine)
+            if (autoPlay && canStartNow && !currentState.hasStartedPlayback) {
                 engine.play()
             }
             if (proactiveRefreshJob?.isActive != true) {
@@ -761,12 +701,10 @@ class ActivePlaybackHost internal constructor(
         loadedCid = cid
         loadedSource = source
         loadedRevision = revision
-        val shouldPlay = if (reloadForSettings) {
-            currentState.playWhenReady && !currentState.isEnded && canStartNow
-        } else if (isRefreshRecovery) {
-            (autoPlay || currentState.playWhenReady) && canStartNow
-        } else {
-            playOnSourceLoad(sameVideo, currentState.playWhenReady, autoPlay) && canStartNow
+        val shouldPlay = when {
+            reloadForSettings -> currentState.playWhenReady && !currentState.isEnded && canStartNow
+            isRefreshRecovery -> (autoPlay || currentState.playWhenReady) && canStartNow
+            else -> playOnSourceLoad(sameVideo, currentState.playWhenReady, autoPlay) && canStartNow
         }
         applyAudioPreferences(engine)
         engine.open(
@@ -777,22 +715,22 @@ class ActivePlaybackHost internal constructor(
             resetForNewVideo = !sameVideo,
             mediaId = bvid,
         )
-        if (inBackground && (!sameVideo || backgroundPlaybackEnabled)) engine.background()
+        if (!canStartNow) engine.background()
         scheduleProactiveRefresh(bvid, source)
         syncQueueToEngine()
         syncProgressFromPlayer()
     }
 
-    fun ownsSource(bvid: String) = bvid.isNotEmpty() && loadedBvid == bvid && engineInstance?.currentMediaId == bvid
+    fun ownsSource(bvid: String) = bvid.isNotEmpty() && loadedBvid == bvid
 
     internal fun currentSourceFor(bvid: String): PlaybackSource? =
         if (ownsSource(bvid)) loadedSource ?: engineInstance?.currentSource else null
 
     fun hasStartedVideo(bvid: String): Boolean =
-        ownsSource(bvid) && snapshot.value.let { it.bvid == bvid && it.hasStartedPlayback }
+        ownsSource(bvid) && (hasStartedLoadedVideo || engineInstance?.state?.value?.hasStartedPlayback == true)
 
     fun canShowMini(bvid: String) =
-        snapshot.value.let { it.bvid == bvid && it.canShowMini }
+        miniItem?.bvid == bvid || hasStartedVideo(bvid)
 
     fun isAtEnd(bvid: String) =
         ownsSource(bvid) && engineInstance?.state?.value?.isEnded == true
@@ -814,7 +752,6 @@ class ActivePlaybackHost internal constructor(
         }
         mutableSnapshot.value = ActivePlaybackSnapshot(
             bvid = item.bvid, title = item.title, creatorName = item.creatorName, creatorId = item.creatorId,
-            isMiniItem = true,
             publishedAtEpochSeconds = item.publishedAtEpochSeconds, coverUrl = item.coverUrl,
             playWhenReady = autoPlay,
         )
@@ -859,7 +796,6 @@ class ActivePlaybackHost internal constructor(
         miniItem = item
         mutableSnapshot.value = ActivePlaybackSnapshot(
             bvid = targetBvid,
-            isMiniItem = true,
             title = item.title,
             creatorName = item.creatorName,
             creatorId = item.creatorId,
@@ -919,11 +855,13 @@ class ActivePlaybackHost internal constructor(
 
     private fun loadMiniItem(item: PlaylistItem, refresh: Boolean) {
         miniLoad?.cancel()
+        val epoch = sessionEpoch
         miniLoad = scope.launch {
             try {
                 val (detail, source) = loadMiniMedia(item.bvid, refresh)
+                if (epoch != sessionEpoch || miniItem?.bvid != item.bvid) return@launch
                 val position = resumePosition(detail.bvid, detail.cid)
-                ensureActive()
+                if (epoch != sessionEpoch || miniItem?.bvid != item.bvid) return@launch
                 mutableSnapshot.update {
                     it.copy(
                         title = detail.title,
@@ -947,15 +885,16 @@ class ActivePlaybackHost internal constructor(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
+                if (epoch != sessionEpoch || miniItem?.bvid != item.bvid) return@launch
                 mutableSnapshot.update { it.copy(playWhenReady = false, error = error.message ?: "下一集加载失败") }
             }
         }
     }
 
     private fun leaveMiniQueue() {
-        if (miniItem == null) return
         miniLoad?.cancel()
         miniLoad = null
+        if (miniItem == null) return
         miniItem = null
         loadedRevision = null
     }
@@ -965,11 +904,11 @@ class ActivePlaybackHost internal constructor(
      * 后台期间 `VideoScreen` 的 `collectAsStateWithLifecycle` 与 Compose 重组处于暂停态，
      * 由宿主直接拉取最新签名流并原位续播，防止后台播放因 URL 过期或切网断流而卡死。
      */
-    private fun refreshActiveStream(forSettings: Boolean = false) {
+    private fun refreshActiveStream(reloadForSettings: Boolean = false) {
         val targetBvid = loadedBvid.takeIf { it.isNotBlank() }
             ?: mutableSnapshot.value.bvid.trim()
         if (targetBvid.isBlank()) return
-        if (streamRefreshJob?.isActive == true && refreshingBvid == targetBvid) return
+        if (!reloadForSettings && streamRefreshJob?.isActive == true && refreshingBvid == targetBvid) return
 
         val savedPositionMs = maxOf(
             engineInstance?.refreshPositionSnapshot()?.positionMs ?: 0L,
@@ -977,10 +916,13 @@ class ActivePlaybackHost internal constructor(
         )
         val engineState = engineInstance?.state?.value
         val shouldResume = (!inBackground || backgroundPlaybackEnabled) && (
-            engineState?.let { it.playWhenReady || it.isPlaying || it.failure != null }
-                ?: mutableSnapshot.value.playWhenReady
+            engineState?.let {
+                if (reloadForSettings) it.playWhenReady && !it.isEnded
+                else it.playWhenReady || it.isPlaying || it.failure != null
+            } ?: mutableSnapshot.value.playWhenReady
             )
 
+        val epoch = sessionEpoch
         streamRefreshJob?.cancel()
         refreshingBvid = targetBvid
         streamRefreshJob = scope.launch {
@@ -991,13 +933,14 @@ class ActivePlaybackHost internal constructor(
                     if (attempt > 0) {
                         delay(STREAM_REFRESH_RETRY_BACKOFFS_MS[attempt - 1])
                     }
+                    if (epoch != sessionEpoch) return@launch
                     if (loadedBvid.isNotEmpty() && loadedBvid != targetBvid) return@launch
-                    if (!forSettings && inBackground && !backgroundPlaybackEnabled) return@launch
+                    if (!reloadForSettings && inBackground && !backgroundPlaybackEnabled) return@launch
                     try {
                         val (detail, source) = loadMiniMedia(targetBvid, true)
-                        ensureActive()
+                        if (epoch != sessionEpoch) return@launch
                         if (loadedBvid.isNotEmpty() && loadedBvid != targetBvid) return@launch
-                        cacheResolved(detail, source)
+                        resolvedCache[targetBvid] = detail to source
                         mutableSnapshot.update { current ->
                             if (current.bvid != targetBvid) current else current.copy(
                                 title = detail.title.ifBlank { current.title },
@@ -1020,9 +963,9 @@ class ActivePlaybackHost internal constructor(
                             cid = detail.cid,
                             resumePositionMs = resumePos,
                             source = source,
-                            revision = if (forSettings) loadedRevision ?: 1 else (loadedRevision ?: 1) + 1,
+                            revision = if (reloadForSettings) (loadedRevision ?: 1) else (loadedRevision ?: 1) + 1,
                             autoPlay = shouldResume,
-                            reloadForSettings = forSettings,
+                            reloadForSettings = reloadForSettings,
                         )
                         return@launch
                     } catch (cancelled: CancellationException) {
@@ -1031,7 +974,7 @@ class ActivePlaybackHost internal constructor(
                         lastError = error
                     }
                 }
-                if (loadedBvid == targetBvid) {
+                if (epoch == sessionEpoch && loadedBvid == targetBvid) {
                     mutableSnapshot.update { current ->
                         if (current.bvid != targetBvid) current else current.copy(
                             error = lastError?.message ?: current.error ?: "播放地址刷新失败，请重试",
@@ -1057,9 +1000,10 @@ class ActivePlaybackHost internal constructor(
         proactiveRefreshJob = null
         if (bvid.isBlank()) return
         val delayMs = computeProactiveRefreshDelayMs(source, System.currentTimeMillis()) ?: return
+        val epoch = sessionEpoch
         proactiveRefreshJob = scope.launch {
             delay(delayMs)
-            if (loadedBvid != bvid) return@launch
+            if (epoch != sessionEpoch || loadedBvid != bvid) return@launch
             val engine = engineInstance ?: return@launch
             val state = engine.state.value
             val active = !state.isEnded && (state.isPlaying || state.playWhenReady)
@@ -1067,9 +1011,8 @@ class ActivePlaybackHost internal constructor(
 
             try {
                 val (detail, freshSource) = loadMiniMedia(bvid, true)
-                ensureActive()
-                if (loadedBvid != bvid || engine !== engineInstance) return@launch
-                cacheResolved(detail, freshSource)
+                if (epoch != sessionEpoch || loadedBvid != bvid || engine !== engineInstance) return@launch
+                resolvedCache[bvid] = detail to freshSource
                 if (engine.refreshStreamUrlsInPlace(bvid, freshSource)) {
                     loadedSource = freshSource
                     scheduleProactiveRefresh(bvid, freshSource)
@@ -1085,7 +1028,7 @@ class ActivePlaybackHost internal constructor(
                     resumePositionMs = resumePos,
                     source = freshSource,
                     revision = (loadedRevision ?: 1) + 1,
-                    autoPlay = engine.state.value.playWhenReady && !engine.state.value.isEnded,
+                    autoPlay = true,
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
@@ -1105,7 +1048,7 @@ class ActivePlaybackHost internal constructor(
 
     fun togglePlayPause() {
         val item = miniItem
-        if (item != null && (snapshot.value.error != null || (ownsSource(item.bvid) && engineInstance?.state?.value?.failure != null))) {
+        if (item != null && (snapshot.value.error != null || engineInstance?.state?.value?.failure != null)) {
             mutableSnapshot.update { it.copy(playWhenReady = true, error = null) }
             loadMiniItem(item, refresh = true)
             return
@@ -1115,19 +1058,28 @@ class ActivePlaybackHost internal constructor(
             return
         }
         val engine = engineInstance ?: return
-        val current = snapshot.value
-        if (!ownsSource(current.bvid)) return
-        if (engine.state.value.failure != null) {
-            retryActiveVideo()
-        } else if (engine.state.value.isEnded) {
+        val state = engine.state.value
+        if (state.isEnded) {
             engine.seekTo(0L)
             engine.play()
-        } else if (current.showPause) {
+        } else if (state.playWhenReady) {
             engine.pause()
         } else {
             engine.play()
         }
         syncProgressFromPlayer()
+        val updated = engine.state.value
+        val resolvedPlayWhenReady = updated.playWhenReady && !updated.isEnded
+        mutableSnapshot.update { current ->
+            if (current.active && current.playWhenReady != resolvedPlayWhenReady) {
+                current.copy(
+                    isPlaying = updated.isPlaying,
+                    playWhenReady = resolvedPlayWhenReady,
+                )
+            } else {
+                current
+            }
+        }
     }
 
     fun syncProgressFromPlayer() {
@@ -1136,9 +1088,12 @@ class ActivePlaybackHost internal constructor(
     }
 
     private fun syncSnapshotFromEngineState(engineState: EnginePlaybackState) {
-        if (engineInstance?.currentMediaId != loadedBvid) return
         if (activeSurfaceRenderEpoch != engineState.surfaceRenderEpoch) {
             activeSurfaceRenderEpoch = engineState.surfaceRenderEpoch
+        }
+        val startedNow = loadedBvid.isNotEmpty() && engineState.hasStartedPlayback
+        if (hasStartedLoadedVideo != startedNow) {
+            hasStartedLoadedVideo = startedNow
         }
         mutableSnapshot.update { current ->
             if (!ownsSource(current.bvid)) {
@@ -1147,11 +1102,9 @@ class ActivePlaybackHost internal constructor(
                 current.copy(
                     isPlaying = engineState.isPlaying,
                     playWhenReady = engineState.playWhenReady && !engineState.isEnded,
-                    playbackSuppressed = engineState.playbackSuppressed,
-                    hasStartedPlayback = current.hasStartedPlayback || engineState.hasStartedPlayback,
                     positionMs = engineState.positionMs.coerceAtLeast(0L),
                     durationMs = engineState.durationMs.coerceAtLeast(0L),
-                    error = engineState.failure ?: current.error?.takeUnless { engineState.isPlaying },
+                    error = engineState.failure ?: current.error,
                 )
             }
         }
@@ -1219,8 +1172,10 @@ class ActivePlaybackHost internal constructor(
 
     /** 切换新视频源前的轻量收尾：保存进度并解除过渡静音，但不先停机清空媒体项，避免后台前台服务掉活。 */
     private fun prepareForSourceSwitch(nextBvid: String = "") {
+        sessionEpoch += 1
         cancelStreamRefreshJobs()
         aspectSession = aspectSession.clearIfNotMatching(nextBvid)
+        hasStartedLoadedVideo = false
         if (loadedBvid.isEmpty()) return
         savePosition()
         loadedBvid = ""
@@ -1234,7 +1189,9 @@ class ActivePlaybackHost internal constructor(
     }
 
     private fun clearLoadedSource() {
+        sessionEpoch += 1
         cancelStreamRefreshJobs()
+        hasStartedLoadedVideo = false
         if (loadedBvid.isEmpty()) return
         savePosition()
         pendingRouteSyncBvid = null
@@ -1250,12 +1207,22 @@ class ActivePlaybackHost internal constructor(
     }
 
     fun stopAndClear() {
+        sessionEpoch += 1
         pendingRouteSyncBvid = null
         mutablePinnedMiniBvid.value = null
         aspectSession = aspectSession.clearOverride()
         leaveMiniQueue()
-        clearLoadedSource()
-        invalidateSources()
+        cancelStreamRefreshJobs()
+        if (loadedBvid.isNotEmpty()) {
+            savePosition()
+        }
+        loadedBvid = ""
+        loadedCid = 0L
+        loadedSource = null
+        loadedRevision = null
+        hasStartedLoadedVideo = false
+        resolvedCache.clear()
+        engineInstance?.stopAndReset()
         restoreTransitionMute()
         releaseServiceConnection()
         mutableSnapshot.value = ActivePlaybackSnapshot()

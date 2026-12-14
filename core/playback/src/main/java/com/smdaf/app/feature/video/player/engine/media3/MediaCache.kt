@@ -11,8 +11,6 @@ import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheKeyFactory
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
-import java.io.File
-import java.io.IOException
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 private val BILIBILI_STREAM_FILE_REGEX =
@@ -76,8 +74,9 @@ class VideoMediaCache(
 ) {
     private val appContext = context.applicationContext
 
+    @Volatile
+    private var initialized = false
     private var simpleCache: SimpleCache? = null
-    private val database by lazy { StandaloneDatabaseProvider(appContext) }
 
     fun ensureReady() {
         getOrCreate()
@@ -98,21 +97,14 @@ class VideoMediaCache(
 
     @Synchronized
     private fun getOrCreate(): SimpleCache? {
-        simpleCache?.let { return it }
-        val dir = appContext.cacheDir.resolve(CACHE_DIR_NAME)
-        simpleCache = openMediaCache(
-            directory = dir,
-            rebuild = { if (!SimpleCache.isCacheFolderLocked(dir)) SimpleCache.delete(dir, database) },
-        ) {
-            val cache = SimpleCache(dir, LeastRecentlyUsedCacheEvictor(maxCacheBytes), database)
-            try {
-                cache.checkInitialization()
-                cache
-            } catch (error: IOException) {
-                cache.release()
-                throw error
-            }
-        }
+        if (initialized) return simpleCache
+        initialized = true
+        simpleCache = runCatching {
+            val dir = appContext.cacheDir.resolve(CACHE_DIR_NAME).apply { mkdirs() }
+            val evictor = LeastRecentlyUsedCacheEvictor(maxCacheBytes)
+            val database = StandaloneDatabaseProvider(appContext)
+            SimpleCache(dir, evictor, database)
+        }.getOrNull()
         return simpleCache
     }
 
@@ -122,17 +114,4 @@ class VideoMediaCache(
         const val DEFAULT_MAX_CACHE_BYTES = 512L * 1024L * 1024L
         private const val CACHE_FRAGMENT_BYTES = 4L * 1024L * 1024L
     }
-}
-
-internal fun <Result : Any> openMediaCache(directory: File, rebuild: () -> Unit, open: () -> Result): Result? {
-    return runCatching {
-        if (directory.isFile && !directory.delete()) return null
-        if (!directory.isDirectory && !directory.mkdirs()) return null
-        try {
-            open()
-        } catch (_: IOException) {
-            rebuild()
-            open()
-        }
-    }.getOrNull()
 }

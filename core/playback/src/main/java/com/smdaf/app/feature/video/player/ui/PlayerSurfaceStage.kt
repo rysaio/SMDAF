@@ -216,7 +216,7 @@ fun SharedPlayerSurfaceHost(
     val activeDetailSlot = stage.fullscreenSlot ?: stage.detailSlot
     val detail = if (effectiveDetailVisible) activeDetailSlot else null
     val mini = if (effectiveMiniVisible && detail == null) stage.miniSlot else null
-    val hasStartedCurrent = snapshot.active && snapshot.hasStartedPlayback
+    val hasStartedCurrent = snapshot.active && activePlayback.hasStartedVideo(snapshot.bvid)
 
     var mountedOnce by remember { mutableStateOf(false) }
     val shouldMountSurface = shouldMountSharedPlayerSurface(

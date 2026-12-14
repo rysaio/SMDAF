@@ -145,7 +145,7 @@ fun SmdafApp(
                 nextBvid = activeSnap.bvid,
                 inFullscreen = fullscreenController.isFullscreen,
             ) && container.activePlayback.hasPendingRouteSyncFor(activeSnap.bvid) &&
-            (container.activePlayback.ownsSource(activeSnap.bvid) || activeSnap.isMiniItem)
+            container.activePlayback.canShowMini(activeSnap.bvid)
         ) {
             navigator.replaceTopVideo(
                 bvid = activeSnap.bvid,

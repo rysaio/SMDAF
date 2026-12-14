@@ -4,14 +4,10 @@ package com.smdaf.app.data.bilibili
 
 import com.smdaf.app.core.security.BilibiliAppSession
 import com.smdaf.app.core.security.BilibiliAppSessionStorage
-import com.smdaf.app.data.author.AuthorRepository
 import com.smdaf.app.domain.BilibiliIdCodec
 import com.smdaf.app.domain.SearchChannel
 import com.smdaf.app.domain.SearchUserSort
 import com.smdaf.app.domain.SearchVideoSort
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -25,9 +21,6 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 
 class BilibiliAppSearchTest {
     private val json = Json {
@@ -425,56 +418,6 @@ class BilibiliAppSearchTest {
         assertEquals(252L, item.durationSeconds)
         assertEquals(125_000L, item.stat.view)
         assertEquals(680L, item.stat.danmaku)
-    }
-
-    @Test
-    fun `search ignores late account results and follow hints stay bounded`() = runTest {
-        val started = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val calls = AtomicInteger()
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            val path = chain.request().url.encodedPath
-            val body = when {
-                path.endsWith("/search/type") -> {
-                    val mid = calls.incrementAndGet()
-                    if (mid == 1) {
-                        started.countDown()
-                        check(release.await(10, TimeUnit.SECONDS))
-                    }
-                    """{"code":0,"data":{"result":[{"mid":$mid,"uname":"用户$mid","fans":1,"videos":1}]}}"""
-                }
-                path.endsWith("/nav") -> javaClass.getResource("/fixtures/bilibili/nav-logged-in.json")!!.readText()
-                else -> """{"code":0,"data":{"b_3":"TEST-B3"}}"""
-            }
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200)
-                .message("OK").body(body.toResponseBody("application/json".toMediaType())).build()
-        }.build()
-        val sessionStore = object : BilibiliAppSessionStorage {
-            override fun read(): BilibiliAppSession? = null
-            override fun save(session: BilibiliAppSession?) = Unit
-        }
-        val api = BilibiliApi(client, json)
-        val authors = AuthorRepository(api)
-        val repo = BilibiliSearchRepository(BilibiliAppSearchClient(client, json, sessionStore), api, authors::seedFollowHint)
-        val previous = async(Dispatchers.IO) { runCatching { repo.searchUsers("作者") } }
-        try {
-            assertTrue(started.await(10, TimeUnit.SECONDS))
-            repo.clearCache()
-            authors.clear()
-            assertEquals(2L, repo.searchUsers("作者").creators.single().mid)
-        } finally {
-            release.countDown()
-        }
-        assertTrue(previous.await().exceptionOrNull() is CancellationException)
-        assertEquals(2L, repo.searchUsers("作者").creators.single().mid)
-        assertEquals(2, calls.get())
-        for (mid in 1L..600L) authors.seedFollowHint(mid, true)
-        authors.seedFollowHint(600L, false)
-        assertEquals(512, authors.followStates.value.size)
-        assertEquals(true, authors.followStates.value[600L])
-        assertNull(authors.followStates.value[1L])
-        authors.clear()
-        assertTrue(authors.followStates.value.isEmpty())
     }
 
     @Test

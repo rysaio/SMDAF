@@ -72,7 +72,41 @@ class FollowingStripBehaviorTest {
     }
 
     @Test
-    fun `fling release and repositioning cannot collapse the strip`() {
+    fun `fling from top collapses once and manual reveal lasts until another departure from top`() {
+        scroll.startTouch(atTop = true)
+        move(-10f, past = false)
+        scroll.endTouch()
+        move(-30f, past = true, source = NestedScrollSource.SideEffect)
+        assertFalse(chrome.followingStripVisible)
+
+        chrome.toggleFollowingStrip()
+        move(-20f, past = true, source = NestedScrollSource.SideEffect)
+        assertTrue(chrome.followingStripVisible)
+        scroll.startTouch(atTop = false)
+        move(30f, past = false)
+        move(-30f, past = true)
+        assertTrue(chrome.followingStripVisible)
+        move(60f, past = false)
+        scroll.endTouch()
+
+        scroll.startTouch(atTop = true)
+        move(-40f, past = true)
+        assertFalse(chrome.followingStripVisible)
+    }
+
+    @Test
+    fun `a second drag can finish the scroll from top`() {
+        scroll.startTouch(atTop = true)
+        move(-20f, past = false)
+        scroll.endTouch()
+        assertTrue(chrome.followingStripVisible)
+        scroll.startTouch(atTop = false)
+        move(-20f, past = true)
+        assertFalse(chrome.followingStripVisible)
+    }
+
+    @Test
+    fun `repositioning without a drag from top cannot collapse the strip`() {
         scroll.startTouch(atTop = true)
         move(-40f, past = true, source = NestedScrollSource.SideEffect)
         move(-10f, past = true)

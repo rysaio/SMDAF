@@ -168,7 +168,8 @@ fun continuePlaybackQueue(
 ) {
     val playlist = queue.activePlaylist.value ?: return
     if (settings.playerSingleLoop || playlist.currentItem()?.bvid != endedBvid) return
-    val autoPlayNext = inBackground || route?.isSettings == true ||
+    val autoPlayNext = inBackground ||
+        route?.isSettings == true ||
         inFullscreen ||
         settings.playerListLoop ||
         playlist.sourceType.isNativeCollectionOrSeries ||

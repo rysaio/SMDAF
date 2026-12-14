@@ -81,11 +81,6 @@ internal class MpvPlaybackEngine(
     private var loudnessProbeJob: Job? = null
     private var activeLoudnessGainDb: Double = 0.0
     private var loudnessMeasuredForLoadToken: Long = -1L
-    private var waitingForGain = false
-    private val gainTimeout = Runnable {
-        loudnessProbeJob?.cancel()
-        finishGainWait()
-    }
 
     private val mutableState = MutableStateFlow(EnginePlaybackState(engineType = PlayerEngineType.LIBMPV))
     override val state: StateFlow<EnginePlaybackState> = mutableState.asStateFlow()
@@ -154,8 +149,12 @@ internal class MpvPlaybackEngine(
                 AudioManager.AUDIOFOCUS_LOSS,
                 AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
                 -> if (playWhenReady) pause()
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK, AudioManager.AUDIOFOCUS_GAIN -> {
-                    ducked = change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
+                    ducked = true
+                    applyPlayerVolume()
+                }
+                AudioManager.AUDIOFOCUS_GAIN -> {
+                    ducked = false
                     applyPlayerVolume()
                 }
             }
@@ -338,7 +337,8 @@ internal class MpvPlaybackEngine(
         }
         playWhenReady = true
         hasStartedPlayback = true
-        applyPlaybackIntent()
+        requestAudioFocus()
+        engine.setPropertyBoolean("pause", false)
         publishState()
         if (!wasStarted) {
             callbacks.onPlaybackStarted?.invoke()
@@ -347,7 +347,7 @@ internal class MpvPlaybackEngine(
 
     override fun pause() {
         playWhenReady = false
-        applyPlaybackIntent()
+        mpv?.setPropertyBoolean("pause", true)
         syncLivePositionFromMpv()
         abandonAudioFocus()
         publishState()
@@ -440,10 +440,7 @@ internal class MpvPlaybackEngine(
         val reconfigured = volumeEqualizerEnabled != enabled
         volumeEqualizerEnabled = enabled
         applyAudioPreferences()
-        if (!enabled && reconfigured) {
-            loudnessProbeJob?.cancel()
-            finishGainWait()
-        } else if (enabled && reconfigured) {
+        if (enabled && reconfigured) {
             val plan = activePlan
             if (plan != null && loudnessMeasuredForLoadToken != pendingLoadToken) {
                 startLoudnessProbe(plan, pendingLoadToken)
@@ -504,8 +501,6 @@ internal class MpvPlaybackEngine(
     }
 
     override fun stopAndReset() {
-        mainHandler.removeCallbacks(gainTimeout)
-        waitingForGain = false
         setLongPressBoost(false)
         selectPlaybackSpeed(defaultPlaybackSpeed)
         resumeOnStart = false
@@ -658,12 +653,6 @@ internal class MpvPlaybackEngine(
         val cachedDb = loudnessProbe.cachedGainDb(cacheKey)
         activeLoudnessGainDb = cachedDb ?: 0.0
         loudnessMeasuredForLoadToken = if (cachedDb != null) loadToken else -1L
-        mainHandler.removeCallbacks(gainTimeout)
-        waitingForGain = volumeEqualizerEnabled && cachedDb == null
-        playWhenReady = autoPlay
-        pausedByMpv = true
-        engine.setPropertyBoolean("pause", true)
-        if (waitingForGain) startLoudnessProbe(plan, loadToken)
 
         val headerProps = MpvConfig.buildHeaderProperties(plan.headers)
         headerProps.userAgent?.let { engine.setPropertyString("user-agent", it) }
@@ -679,7 +668,8 @@ internal class MpvPlaybackEngine(
         MpvConfig.buildAudioFilesCommands(plan.audioUrl).forEach { cmd ->
             engine.command(cmd.toTypedArray())
         }
-        if (!autoPlay) abandonAudioFocus()
+        engine.setPropertyBoolean("pause", !autoPlay)
+        if (autoPlay) requestAudioFocus() else abandonAudioFocus()
 
         if (hasActiveMpvFile) {
             ignoredEndFileCount += 1
@@ -688,6 +678,9 @@ internal class MpvPlaybackEngine(
         engine.command(arrayOf("loadfile", plan.videoUrl, "replace"))
         plan.extraPartUrls.forEach { extraUrl ->
             engine.command(arrayOf("loadfile", extraUrl, "append"))
+        }
+        if (volumeEqualizerEnabled && cachedDb == null) {
+            startLoudnessProbe(plan, loadToken)
         }
         publishState()
     }
@@ -799,7 +792,7 @@ internal class MpvPlaybackEngine(
             if (released) return@post
             when (property) {
                 "pause" -> {
-                    if (value != pausedByMpv) return@post
+                    pausedByMpv = value
                 }
                 "paused-for-cache" -> isBuffering = value
                 "seekable" -> isSeekable = value
@@ -867,8 +860,6 @@ internal class MpvPlaybackEngine(
                     applyAspectMode()
                     applyAudioPreferences()
                     ensureExternalAudioAttachedIfMissing()
-                    if (waitingForGain) mainHandler.postDelayed(gainTimeout, GAIN_WAIT_MS)
-                    applyPlaybackIntent()
                     publishState()
                 }
                 MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART,
@@ -920,52 +911,26 @@ internal class MpvPlaybackEngine(
         }
     }
 
-    override fun invalidateSourceCache() {
-        loudnessProbeJob?.cancel()
-        loudnessProbe.clear()
-        loudnessMeasuredForLoadToken = -1L
-        finishGainWait()
-    }
-
-    private fun applyPlaybackIntent() {
-        val ready = fileLoadedForCurrentPlan && !waitingForGain && !isEnded && failure == null
-        if (ready && playWhenReady) {
-            requestAudioFocus()
-            if (!hasAudioFocus) playWhenReady = false
-        }
-        pausedByMpv = !ready || !playWhenReady
-        mpv?.setPropertyBoolean("pause", pausedByMpv)
-    }
-
-    private fun finishGainWait() {
-        if (!waitingForGain) return
-        mainHandler.removeCallbacks(gainTimeout)
-        waitingForGain = false
-        applyPlaybackIntent()
-        publishState()
-    }
-
     private fun loudnessCacheKey(plan: MpvPlaybackPlan): String =
-        activeMediaId + ":" + (plan.audioUrl ?: plan.videoUrl).substringBefore('?')
+        activeMediaId.takeIf { it.isNotBlank() } ?: (plan.audioUrl ?: plan.videoUrl)
 
     private fun startLoudnessProbe(plan: MpvPlaybackPlan, loadToken: Long) {
         val probeUrl = plan.audioUrl?.takeIf { it.isNotBlank() } ?: plan.videoUrl
-        if (probeUrl.isBlank()) return finishGainWait()
+        if (probeUrl.isBlank()) return
         val cacheKey = loudnessCacheKey(plan)
         loudnessProbeJob?.cancel()
-        loudnessProbeJob = ioScope.launch(Dispatchers.Main.immediate) {
+        loudnessProbeJob = ioScope.launch {
             val gainDb = loudnessProbe.measureGainDb(
                 cacheKey = cacheKey,
                 mediaUrl = probeUrl,
                 headers = plan.headers,
             )
-            if (released || loadToken != pendingLoadToken) return@launch
-            if (gainDb != null) {
+            mainHandler.post {
+                if (released || loadToken != pendingLoadToken || gainDb == null) return@post
                 activeLoudnessGainDb = gainDb
                 loudnessMeasuredForLoadToken = loadToken
                 applyVolumeEqualizerGain()
             }
-            finishGainWait()
         }
     }
 
@@ -1099,7 +1064,7 @@ internal class MpvPlaybackEngine(
             bufferedMs = bufferedMs.coerceAtLeast(positionMs),
             isPlaying = isPlayingNow,
             playWhenReady = playWhenReady && !isEnded,
-            isBuffering = isBuffering || waitingForGain || (activePlan != null && !fileLoadedForCurrentPlan),
+            isBuffering = isBuffering,
             isEnded = isEnded,
             isSeekable = isSeekable,
             playbackSpeed = preferredPlaybackSpeed,
@@ -1127,7 +1092,6 @@ internal class MpvPlaybackEngine(
 
     companion object {
         private const val TAG = "MpvPlaybackEngine"
-        private const val GAIN_WAIT_MS = 1_500L
         private const val MAX_AUDIO_FALLBACK_ATTEMPTS = 3
         private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1_000L
         private val HTTP_STATUS_REGEX = Regex("\\b(403|404|410|429|50[0-4])\\b")

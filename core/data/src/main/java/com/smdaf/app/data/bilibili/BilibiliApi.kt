@@ -390,7 +390,6 @@ class BilibiliApi(
     }
 
     suspend fun modifyRelation(mid: Long, follow: Boolean) = withContext(Dispatchers.IO) {
-        val generation = synchronized(this@BilibiliApi) { sessionGeneration }
         val csrf = client.cookieJar.loadForRequest(BILIBILI_API_BASE)
             .firstOrNull { it.name == "bili_jct" && it.value.isNotBlank() }
             ?.value
@@ -436,10 +435,7 @@ class BilibiliApi(
                 code,
             )
         }
-        synchronized(this@BilibiliApi) {
-            if (generation != sessionGeneration) throw kotlinx.coroutines.CancellationException("账号已切换")
-            followHintCache.put(mid, follow, FOLLOW_HINT_CACHE_TTL_MS)
-        }
+        followHintCache.put(mid, follow, FOLLOW_HINT_CACHE_TTL_MS)
     }
 
     suspend fun followingFeed(page: Int = 1, offset: String = ""): FeedPage =
@@ -492,7 +488,6 @@ class BilibiliApi(
 
     suspend fun videoDetail(bvid: String): VideoDetail = withContext(Dispatchers.IO) {
         val key = bvid.trim()
-        val generation = synchronized(this@BilibiliApi) { sessionGeneration }
         videoDetailCache.get(key)?.let { return@withContext it }
         val referer = "https://www.bilibili.com/video/$key/"
         // 优先走聚合接口 `view/detail`：单次 RTT 同步预热 View、Related、Tags 与 Card.following；遇风控自动回退 `view`
@@ -508,7 +503,23 @@ class BilibiliApi(
         val detail = if (bundleData != null) {
             val viewObj = bundleData["View"] as? JsonObject
             if (viewObj != null) {
-                mapVideoView(viewObj)
+                val parsed = mapVideoView(viewObj)
+                (bundleData["Tags"] as? JsonArray)?.let { tagsArr ->
+                    val tags = mapVideoTags(tagsArr)
+                    if (tags.isNotEmpty()) videoTagsCache.put(key, tags, VIDEO_DETAIL_CACHE_TTL_MS)
+                }
+                (bundleData["Related"] as? JsonArray)?.let { relatedArr ->
+                    val related = mapRelatedVideos(relatedArr)
+                    if (related.isNotEmpty()) relatedVideosCache.put(key, related, VIDEO_DETAIL_CACHE_TTL_MS)
+                }
+                val following = (bundleData["Card"] as? JsonObject)
+                    ?.get("following")
+                    ?.jsonPrimitive
+                    ?.booleanOrNull
+                if (following != null && parsed.creatorId > 0L) {
+                    followHintCache.put(parsed.creatorId, following, FOLLOW_HINT_CACHE_TTL_MS)
+                }
+                parsed
             } else {
                 mapVideoView(bundleData)
             }
@@ -520,18 +531,7 @@ class BilibiliApi(
             )
             mapVideoView(data)
         }
-        val tags = (bundleData?.get("Tags") as? JsonArray)?.let(::mapVideoTags)
-        val related = (bundleData?.get("Related") as? JsonArray)?.let(::mapRelatedVideos)
-        val following = (bundleData?.get("Card") as? JsonObject)?.get("following")?.jsonPrimitive?.booleanOrNull
-        synchronized(this@BilibiliApi) {
-            if (generation != sessionGeneration) throw kotlinx.coroutines.CancellationException("账号已切换")
-            if (!tags.isNullOrEmpty()) videoTagsCache.put(key, tags, VIDEO_DETAIL_CACHE_TTL_MS)
-            if (!related.isNullOrEmpty()) relatedVideosCache.put(key, related, VIDEO_DETAIL_CACHE_TTL_MS)
-            if (following != null && detail.creatorId > 0L) {
-                followHintCache.put(detail.creatorId, following, FOLLOW_HINT_CACHE_TTL_MS)
-            }
-            videoDetailCache.put(key, detail, VIDEO_DETAIL_CACHE_TTL_MS)
-        }
+        videoDetailCache.put(key, detail, VIDEO_DETAIL_CACHE_TTL_MS)
         detail
     }
 

@@ -201,18 +201,33 @@ class AppContainer(context: Context) {
     init {
         secrets.retainOnly(setOf(SecretVault.AI_API_KEY))
         playbackScope.launch {
+            var initialized = false
             settings.settings.collect { next ->
-                val routeConfigChanged =
+                val routeConfigChanged = initialized && (
                     latestSettings.preferOfficialUposCdn != next.preferOfficialUposCdn ||
                         latestSettings.enableWebPlayinfoFallback != next.enableWebPlayinfoFallback
+                    )
                 latestSettings = next
+                initialized = true
                 playbackRuntime.cdnOptimizer.preferOfficialUposMirrors = next.preferOfficialUposCdn
                 playbackResolver.enableWebPlayinfoFallback = next.enableWebPlayinfoFallback
                 discover.setUseAppPush(next.enableAppDiscoverPush)
+                activePlayback.setBackgroundPlayback(next.backgroundPlayback)
+                activePlayback.setBackgroundKeepVideoStream(next.backgroundKeepVideoStream)
+                activePlayback.setLoopMode(
+                    singleLoop = next.playerSingleLoop,
+                    listLoop = next.playerListLoop,
+                )
+                activePlayback.setPlayerVolume(next.playerVolume)
+                activePlayback.setVolumeEqualizerEnabled(next.volumeEqualizerEnabled)
+                activePlayback.setDefaultPlaybackSpeed(next.playerPlaybackSpeed)
+                activePlayback.setDefaultAspectMode(next.playerAspectMode)
+                activePlayback.setVideoCodecPreference(next.videoCodecPreference)
+                activePlayback.setPlayerEngine(next.playerEngine)
                 if (routeConfigChanged) {
-                    playbackResolver.clearSources()
+                    playbackResolver.clearCache()
+                    activePlayback.reloadForRouteSettingsChange()
                 }
-                activePlayback.applySettings(next)
             }
         }
         playbackScope.launch {
@@ -230,27 +245,26 @@ class AppContainer(context: Context) {
         cookieManager.removeAllCookies(null)
         cookieManager.flush()
         bilibiliAppAuth.clearAppSession()
-        clearSessionCaches()
-        mutableSessionCleared.tryEmit(Unit)
-    }
-
-    private fun clearSessionCaches() {
         bilibiliApi.clearSessionHints()
         playbackResolver.clearCache()
-        playbackRuntime.cdnHealth.clear()
         following.clear()
         playbackScope.launch { following.clearPersistedCache() }
-        searchRepository.clearCache()
         authors.clear()
         playbackQueue.clear()
         activePlayback.stopAndClear()
         recommendations.clearSession()
         discover.clearSession()
+        searchRepository.clearCache()
+        mutableSessionCleared.tryEmit(Unit)
     }
 
     fun finishLogin() {
         cookieManager.flush()
-        clearSessionCaches()
+        bilibiliApi.clearSessionHints()
+        playbackResolver.clearCache()
+        activePlayback.clearResolvedCache()
+        searchRepository.clearCache()
+        discover.clearSession()
     }
 
     private fun shouldAutoPlayAutoTransition(@Suppress("UNUSED_PARAMETER") nextBvid: String): Boolean {
@@ -308,7 +322,9 @@ class AppContainer(context: Context) {
                 },
                 openMiniItem = if (playbackRoute?.isSettings == true && activePlayback.pinnedMiniBvid.value == null) {
                     activePlayback::switchToQueueItem
-                } else activePlayback::openMiniItem,
+                } else {
+                    activePlayback::openMiniItem
+                },
                 inBackground = activePlayback.isInBackground,
                 replayCurrent = { activePlayback.replayCurrent(bvid) },
                 inFullscreen = isFullscreenPlayback,

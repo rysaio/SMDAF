@@ -86,8 +86,17 @@ fun FloatingMiniPlayerOverlay(
     modifier: Modifier = Modifier,
 ) {
     val snapshot by activePlayback.snapshot.collectAsStateWithLifecycle()
-    val shouldShow = visible && snapshot.canShowMini
+    val shouldShow = visible && snapshot.active && activePlayback.canShowMini(snapshot.bvid)
     if (!shouldShow) return
+    val activeEngine = remember(activePlayback, activePlayback.engineVersion) {
+        activePlayback.engineOrNull()
+    }
+    val engineState = activeEngine?.state?.collectAsStateWithLifecycle()?.value
+    val isPlayingControl = if (engineState != null && activePlayback.ownsSource(snapshot.bvid)) {
+        engineState.playWhenReady && !engineState.isEnded
+    } else {
+        snapshot.playWhenReady
+    }
 
     val density = LocalDensity.current
     val statusBarPx = with(density) {
@@ -147,8 +156,8 @@ fun FloatingMiniPlayerOverlay(
             }
         }
 
-        LaunchedEffect(controlsVisible, controlsInteractionId, snapshot.showPause) {
-            if (controlsVisible && snapshot.showPause) {
+        LaunchedEffect(controlsVisible, controlsInteractionId, isPlayingControl) {
+            if (controlsVisible && isPlayingControl) {
                 delay(3_000)
                 controlsVisible = false
             }
@@ -165,7 +174,7 @@ fun FloatingMiniPlayerOverlay(
         val shape = RoundedCornerShape(12.dp)
         val appDimAlpha = computeAppDimOverlayAlpha(LocalAppBrightness.current)
         val stage = LocalPlayerSurfaceStage.current
-        val hasStartedVideo = snapshot.hasStartedPlayback
+        val hasStartedVideo = activePlayback.hasStartedVideo(snapshot.bvid)
         val useSharedStage = stage != null && hasStartedVideo
         val miniSlotToken = remember { Any() }
         val readMiniFrame: () -> PlayerSurfaceViewportFrame = {
@@ -250,7 +259,7 @@ fun FloatingMiniPlayerOverlay(
                             aspectMode = PlayerAspectMode.FIT,
                             useTextureView = true,
                         )
-                    } else if (!snapshot.showPause) {
+                    } else if (!isPlayingControl) {
                         SizedAsyncImage(
                             url = snapshot.coverUrl,
                             widthDp = 228.dp,
@@ -272,7 +281,7 @@ fun FloatingMiniPlayerOverlay(
                 }
 
                 AnimatedVisibility(
-                    visible = controlsVisible || !snapshot.showPause,
+                    visible = controlsVisible || !isPlayingControl,
                     enter = fadeIn(tween(140)),
                     exit = fadeOut(tween(140)),
                     modifier = Modifier.fillMaxSize(),
@@ -284,11 +293,14 @@ fun FloatingMiniPlayerOverlay(
                     ) {
                         // 右上角：关闭迷你播放器（清除唯一小窗占位，允许后续层视频接管小窗）
                         IconButton(
-                            onClick = activePlayback::dismissMiniPlayer,
+                            onClick = {
+                                controlsVisible = false
+                                activePlayback.dismissMiniPlayer()
+                            },
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
                                 .padding(2.dp)
-                                .size(32.dp),
+                                .size(36.dp),
                         ) {
                             Icon(
                                 imageVector = SmdafIcons.Close,
@@ -308,11 +320,11 @@ fun FloatingMiniPlayerOverlay(
                             modifier = Modifier
                                 .align(Alignment.BottomStart)
                                 .padding(2.dp)
-                                .size(32.dp),
+                                .size(36.dp),
                         ) {
                             Icon(
-                                imageVector = if (snapshot.showPause) SmdafIcons.Pause else SmdafIcons.Play,
-                                contentDescription = if (snapshot.showPause) "暂停" else "播放",
+                                imageVector = if (isPlayingControl) SmdafIcons.Pause else SmdafIcons.Play,
+                                contentDescription = if (isPlayingControl) "暂停" else "播放",
                                 tint = Color.White,
                                 modifier = Modifier.size(18.dp),
                             )

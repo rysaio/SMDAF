@@ -39,9 +39,7 @@ import androidx.media3.exoplayer.audio.DefaultAudioSink
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
-import com.smdaf.app.data.bilibili.PlaybackResolver
 import com.smdaf.app.data.bilibili.PlaybackSource
-import com.smdaf.app.data.bilibili.TtlLruCache
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
@@ -134,7 +132,7 @@ internal class Media3PlaybackEngine(
                     enableFloatOutput: Boolean,
                     enableAudioTrackPlaybackParams: Boolean,
                 ): AudioSink = DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(false)
+                    .setEnableFloatOutput(true)
                     .setEnableAudioTrackPlaybackParams(true)
                     .setAudioProcessors(arrayOf(volumeEqualizer))
                     .build()
@@ -180,12 +178,15 @@ internal class Media3PlaybackEngine(
     private var defaultPlaybackSpeed: Float = 1f
     private var preferredPlaybackSpeed: Float = 1f
     private var isLongPressBoosting: Boolean = false
+    private var desiredPlayerVolume: Float = 1f
     private var source: PlaybackSource? = null
     private var activeMediaId: String = ""
     private var currentMetadata: MediaMetadata = MediaMetadata.EMPTY
     private var sourceFactory: Media3SourceFactory? = null
-    private var queueGeneration = 0L
-    private val deferredSourceFactories = TtlLruCache<String, Media3SourceFactory>(MAX_DEFERRED_FACTORIES)
+    private val deferredSourceFactories = object : LinkedHashMap<String, Media3SourceFactory>(8, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Media3SourceFactory>?): Boolean =
+            size > MAX_DEFERRED_FACTORIES
+    }
     private val excludedVideoCodecs = mutableSetOf<String>()
     private val excludedAudioCodecs = mutableSetOf<String>()
     private val excludedDynamicRanges = mutableSetOf<VideoDynamicRange>()
@@ -357,6 +358,7 @@ internal class Media3PlaybackEngine(
         if (player.playlistMetadata != MediaMetadata.EMPTY) {
             player.playlistMetadata = MediaMetadata.EMPTY
         }
+        player.volume = desiredPlayerVolume
         player.playWhenReady = autoPlay
         prepareSingleSourceAt(builtMedia, startPositionMs)
         publishState()
@@ -369,7 +371,7 @@ internal class Media3PlaybackEngine(
         if (activeMediaId.isNotEmpty() && activeMediaId != mediaId) return
         activeMediaId = mediaId
         this.source = source
-        sourceFactory = deferredSourceFactories.get(mediaId) ?: Media3SourceFactory(source, runtime)
+        sourceFactory = deferredSourceFactories[mediaId] ?: Media3SourceFactory(source, runtime)
         excludedVideoCodecs.clear()
         excludedAudioCodecs.clear()
         excludedDynamicRanges.clear()
@@ -379,7 +381,7 @@ internal class Media3PlaybackEngine(
 
     override fun refreshStreamUrlsInPlace(mediaId: String, source: PlaybackSource): Boolean {
         if (mediaId.isBlank() || activeMediaId != mediaId) return false
-        val factory = sourceFactory ?: deferredSourceFactories.get(mediaId) ?: return false
+        val factory = sourceFactory ?: deferredSourceFactories[mediaId] ?: return false
         if (!factory.hotSwapUrls(source)) return false
         this.source = source
         return true
@@ -417,21 +419,6 @@ internal class Media3PlaybackEngine(
         }
     }
 
-    override fun invalidateSourceCache() {
-        queueGeneration++
-        deferredSourceFactories.clear()
-        val current = player.currentMediaItemIndex
-        val count = player.mediaItemCount
-        if (count <= 1 || current !in 0 until count) return
-        isInternalPlaylistMutation = true
-        try {
-            if (current + 1 < count) player.removeMediaItems(current + 1, count)
-            if (current > 0) player.removeMediaItems(0, current)
-        } finally {
-            isInternalPlaylistMutation = false
-        }
-    }
-
     override fun syncQueue(
         items: List<PlaylistItem>,
         resolveMedia: suspend (String) -> Pair<VideoDetail, PlaybackSource>,
@@ -442,14 +429,25 @@ internal class Media3PlaybackEngine(
         if (count == 0) return
         val currentIdx = player.currentMediaItemIndex
         if (items.isEmpty()) {
-            invalidateSourceCache()
+            if (count > 1 && currentIdx in 0 until count) {
+                isInternalPlaylistMutation = true
+                try {
+                    if (currentIdx + 1 < count) {
+                        player.removeMediaItems(currentIdx + 1, count)
+                    }
+                    if (currentIdx > 0) {
+                        player.removeMediaItems(0, currentIdx)
+                    }
+                } finally {
+                    isInternalPlaylistMutation = false
+                }
+            }
             return
         }
         val existingBvids = List(count) { player.getMediaItemAt(it).mediaId }
         val desiredBvids = items.map { it.bvid }
         val plan = planQueuePlaylistSync(existingBvids, currentIdx, desiredBvids) ?: return
 
-        val generation = queueGeneration
         fun createDeferred(item: PlaylistItem): MediaSource = DeferredBilibiliMediaSource(
             bvid = item.bvid,
             initialMediaItem = item.toQueueMediaItem(),
@@ -457,12 +455,11 @@ internal class Media3PlaybackEngine(
             codecPreferenceProvider = { codecPreference },
             resolveScope = scope,
             resolveMedia = resolveMedia,
-            onResolved = { id, detail, source, factory ->
-                if (generation == queueGeneration) {
-                    val expires = PlaybackResolver.computeExpiryMs(source, System.currentTimeMillis())
-                    deferredSourceFactories.putUntil(id, factory, expires)
-                    if (activeMediaId == id) sourceFactory = factory
-                    onDeferredResolved(id, detail, source)
+            onResolved = onDeferredResolved,
+            onSourceFactoryCreated = { resolvedBvid, factory ->
+                deferredSourceFactories[resolvedBvid] = factory
+                if (activeMediaId == resolvedBvid) {
+                    sourceFactory = factory
                 }
             },
         )
@@ -621,9 +618,8 @@ internal class Media3PlaybackEngine(
 
     override fun setPlayerVolume(volume: Float) {
         val target = volume.coerceIn(0f, 1f)
-        if (player.volume != target) {
-            player.volume = target
-        }
+        desiredPlayerVolume = target
+        player.volume = target
     }
 
     override fun setVolumeEqualizerEnabled(enabled: Boolean) {
@@ -720,7 +716,6 @@ internal class Media3PlaybackEngine(
             resumeOnStart = false
             streamRecoveryPolicy.reset()
             applyBackgroundVideoPolicy(disableVideo = false, lightweightVideo = false)
-            queueGeneration++
             deferredSourceFactories.clear()
             endedNotified = false
             source = null
@@ -750,7 +745,6 @@ internal class Media3PlaybackEngine(
     }
 
     override fun release() {
-        queueGeneration++
         pendingTransitionToken += 1
         appHandler.removeCallbacksAndMessages(null)
         deferredSourceFactories.clear()
@@ -863,6 +857,9 @@ internal class Media3PlaybackEngine(
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
+        if (playbackState == Player.STATE_READY && player.volume != desiredPlayerVolume) {
+            player.volume = desiredPlayerVolume
+        }
         if (playbackState == Player.STATE_ENDED &&
             player.repeatMode == Player.REPEAT_MODE_OFF &&
             !endedNotified
@@ -962,8 +959,6 @@ internal class Media3PlaybackEngine(
         )
 
     private fun prepareSingleSourceAt(builtMedia: Media3SourceFactory, position: Long) {
-        queueGeneration++
-        deferredSourceFactories.clear()
         isInternalPlaylistMutation = true
         try {
             player.setMediaSource(buildCurrentMediaSource(builtMedia), position)
@@ -1066,7 +1061,6 @@ internal class Media3PlaybackEngine(
             bufferedMs = player.bufferedPosition.coerceAtLeast(0L),
             isPlaying = player.isPlaying,
             playWhenReady = player.playWhenReady,
-            playbackSuppressed = player.playbackSuppressionReason != Player.PLAYBACK_SUPPRESSION_REASON_NONE,
             isBuffering = player.playbackState == Player.STATE_BUFFERING,
             isEnded = player.playbackState == Player.STATE_ENDED,
             isSeekable = player.isCurrentMediaItemSeekable,

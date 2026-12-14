@@ -524,6 +524,7 @@ internal class FollowingStripScroll(
 ) : NestedScrollConnection {
     private var startedAtTop = false
     private var wasPastThreshold = false
+    private var collapsePending = false
 
     fun startTouch(atTop: Boolean) {
         startedAtTop = atTop
@@ -539,10 +540,12 @@ internal class FollowingStripScroll(
     }
 
     override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-        if (consumed.y < 0f && startedAtTop && source == NestedScrollSource.UserInput &&
-            !wasPastThreshold && pastThreshold()
-        ) {
+        if (consumed.y < 0f && startedAtTop && source == NestedScrollSource.UserInput && !wasPastThreshold) {
+            collapsePending = true
+        }
+        if (consumed.y < 0f && collapsePending && pastThreshold()) {
             setVisible(false)
+            collapsePending = false
             startedAtTop = false
         } else if (consumed.y > 0f && !pastThreshold()) {
             setVisible(true)
