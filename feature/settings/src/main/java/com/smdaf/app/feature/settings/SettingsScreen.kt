@@ -103,7 +103,7 @@ private val BRIGHTNESS_PRESETS = listOf(
     BrightnessPreset("默认", SettingsStore.DEFAULT_APP_BRIGHTNESS),
 )
 
-private val PLAYBACK_SPEED_PRESETS = listOf(0.75f, 1.00f, 1.25f, 1.50f, 2.00f)
+private val PLAYBACK_SPEED_PRESETS = listOf(0.50f, 0.75f, 1.00f, 1.25f, 1.50f, 1.75f, 2.00f, 2.50f, 3.00f)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -753,7 +753,11 @@ private fun PlaybackSettingsSection(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 PLAYBACK_SPEED_PRESETS.forEach { speed ->
-                    val label = if (abs(speed - 1f) < 0.01f) "正常" else "${speed}×"
+                    val label = when {
+                        abs(speed - 1f) < 0.01f -> "正常"
+                        abs(speed - speed.roundToInt()) < 0.01f -> "${speed.roundToInt()}×"
+                        else -> "${speed}×"
+                    }
                     SmdafChoiceChip(
                         label = label,
                         selected = abs(settings.playerPlaybackSpeed - speed) < 0.01f,
