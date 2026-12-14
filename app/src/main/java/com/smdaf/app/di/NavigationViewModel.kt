@@ -21,7 +21,7 @@ internal class NavigationViewModel(
             Bundle().apply { putString("routes", navigator.saveStack()) }
         }
         viewModelScope.launch {
-            navigator.routes.collect { routes -> container.playbackRoute = routes.last() }
+            navigator.routes.collect(container::updatePlaybackRoutes)
         }
         viewModelScope.launch {
             container.playbackAdvances.collect { advance ->

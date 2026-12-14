@@ -20,6 +20,7 @@ scripts/ | - | 单域测试(`test/scope.ps1`)、全量门禁(`test/check.ps1`)�
 docs/ | - | 架构与 ADR 文档
 
 FLOWS (跨模块锚点)
+- 播放顺序：`AppContainer` 按播放入口选择单视频、所属合集或显式列表；`PlaybackQueueStore` 合并一次性插播，`ActivePlaybackHost` 同步内核时间线，确认播放后消费插播。
 - 路由装配: `AppRoute`(core/navigation) -> `*Entry`(feature/*) -> `SmdafApp` / `PageViewModels`(app)
 - 主动搜索: `SearchInputViewModel` / `SearchResultsViewModel`(feature/search) -> `BilibiliSearchRepository`(core/data)；关注态见 `AuthorRepository`
 - 设置下发: `SmdafSettings`(core/model) -> `SettingsStore`(core/data) -> `AppContainer` + `SmdafApp`(app) -> `ActivePlaybackHost`(core/playback) / `MainActivity` / `SettingsViewModel`

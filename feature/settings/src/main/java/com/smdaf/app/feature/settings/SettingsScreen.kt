@@ -629,6 +629,12 @@ private fun PlaybackSettingsSection(
             onCheckedChange = viewModel::setAutoPlayOnOpen,
         )
         YouTubeSettingsSwitchRow(
+            title = "自动连播所属合集",
+            subtitle = "单独打开合集中的视频时，播完后继续播放下一集",
+            checked = settings.autoPlayCollection,
+            onCheckedChange = viewModel::setAutoPlayCollection,
+        )
+        YouTubeSettingsSwitchRow(
             title = "应用内小窗播放",
             subtitle = "返回时收起到小窗继续播放",
             checked = settings.miniPlayerOnExit,

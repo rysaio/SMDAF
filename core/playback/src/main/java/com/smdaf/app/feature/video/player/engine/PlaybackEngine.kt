@@ -198,9 +198,29 @@ internal data class EnginePlaybackState(
         get() = playWhenReady && !isEnded && (isPlaying || isBuffering || hasStartedPlayback)
 }
 
+internal class PlaybackProgress {
+    private var lastPositionMs: Long? = null
+    var confirmed = false
+        private set
+
+    fun reset() {
+        lastPositionMs = null
+        confirmed = false
+    }
+
+    fun observe(positionMs: Long, playing: Boolean): Boolean {
+        if (confirmed) return false
+        val previous = lastPositionMs
+        lastPositionMs = positionMs.takeIf { playing }
+        confirmed = playing && previous != null && positionMs > previous
+        return confirmed
+    }
+}
+
 internal class EngineCallbacks {
     var onExpiredUrlRefresh: (() -> Unit)? = null
     var onPlaybackStarted: (() -> Unit)? = null
+    var onPlaybackConfirmed: (() -> Unit)? = null
     var onPlaybackEnded: (() -> Unit)? = null
     var onMediaItemTransitioned: ((mediaId: String, reason: EngineTransitionReason) -> Unit)? = null
     var onSavePositionRequested: (() -> Unit)? = null

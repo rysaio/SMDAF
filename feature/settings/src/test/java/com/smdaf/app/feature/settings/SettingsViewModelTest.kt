@@ -158,6 +158,7 @@ class SettingsViewModelTest {
         assertEquals(1.00f, saved.playerPlaybackSpeed, 0.001f)
         assertFalse(saved.autoCollapseBars)
         assertTrue(saved.autoPlayOnOpen)
+        assertFalse(saved.autoPlayCollection)
         assertTrue(saved.miniPlayerOnExit)
         assertTrue(saved.keepMiniPlayerOnNewVideo)
         assertFalse(saved.absoluteKeepMiniPlayer)
@@ -178,6 +179,7 @@ class SettingsViewModelTest {
         viewModel.setBackgroundPlayback(true)
         viewModel.setBackgroundKeepVideoStream(true)
         viewModel.setAutoPlayOnOpen(false)
+        viewModel.setAutoPlayCollection(true)
         viewModel.setMiniPlayerOnExit(false)
         viewModel.setKeepMiniPlayerOnNewVideo(false)
         viewModel.setAbsoluteKeepMiniPlayer(true)
@@ -203,6 +205,7 @@ class SettingsViewModelTest {
         assertTrue(updated.backgroundPlayback)
         assertTrue(updated.backgroundKeepVideoStream)
         assertFalse(updated.autoPlayOnOpen)
+        assertTrue(updated.autoPlayCollection)
         assertFalse(updated.miniPlayerOnExit)
         assertFalse(updated.keepMiniPlayerOnNewVideo)
         assertTrue(updated.absoluteKeepMiniPlayer)
@@ -324,6 +327,10 @@ class SettingsViewModelTest {
 
         override suspend fun setAutoPlayOnOpen(enabled: Boolean) {
             this.settings.value = this.settings.value.copy(autoPlayOnOpen = enabled)
+        }
+
+        override suspend fun setAutoPlayCollection(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(autoPlayCollection = enabled)
         }
 
         override suspend fun setMiniPlayerOnExit(enabled: Boolean) {

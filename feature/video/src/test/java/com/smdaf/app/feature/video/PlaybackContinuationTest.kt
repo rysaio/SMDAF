@@ -5,6 +5,7 @@ import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.PlaylistSourceType
 import com.smdaf.app.domain.SmdafSettings
+import com.smdaf.app.domain.VideoSeasonInfo
 import com.smdaf.app.navigation.AppNavigator
 import com.smdaf.app.navigation.AppRoute
 import com.smdaf.app.navigation.SettingsCategory
@@ -317,40 +318,32 @@ class PlaybackContinuationTest {
     }
 
     @Test
-    fun `resolveNextEpisodeTarget prioritizes active queue then falls back to native collection`() {
-        val queuePlaylist = PlaybackPlaylist(
-            id = "queue",
-            title = "队列",
-            sourceType = PlaylistSourceType.SESSION_TRAIL,
-            items = items,
-            currentIndex = 0,
-            reverseOrder = false,
-        )
-        val collection = PlaybackPlaylist(
-            id = "season-1",
-            title = "合集",
-            sourceType = PlaylistSourceType.AUTHOR_COLLECTION,
-            items = items,
-            currentIndex = 0,
-            reverseOrder = false,
-        )
+    fun `ordinary playback follows the displayed season from the selected episode only`() {
+        val season = VideoSeasonInfo(1L, 1L, "合集", episodes = items)
+        assertNull(season.asPlaybackPlaylist("UP", "missing"))
+        val collection = requireNotNull(season.asPlaybackPlaylist("UP", "B"))
+        assertEquals("B", collection.currentItem()?.bvid)
+        val store = PlaybackQueueStore()
+        store.beginPlayback(items[1], collection)
+        assertEquals("A", store.advanceNext()?.bvid)
+        assertNull(store.advanceNext())
+    }
 
-        // 活跃播放队列有下一项时优先返回队列下一项
-        val fromQueue = resolveNextEpisodeTarget("A", queuePlaylist, collection, wrapAround = false)
-        assertEquals(NextEpisodeTarget.QueueItem(items[1]), fromQueue)
-
-        // 活跃队列仅含当前单条时，回退到所属原生合集的下一集
-        val singleQueue = queuePlaylist.copy(items = listOf(items[0]))
-        val fromCollection = resolveNextEpisodeTarget("A", singleQueue, collection, wrapAround = false)
-        assertTrue(fromCollection is NextEpisodeTarget.CollectionItem)
-        assertEquals(1, (fromCollection as NextEpisodeTarget.CollectionItem).nextIndex)
-
-        // 末集未开启列表循环时返回 null；开启列表循环时回绕首集
-        assertNull(resolveNextEpisodeTarget("C", queuePlaylist.jumpTo("C"), collection, wrapAround = false))
-        assertEquals(
-            NextEpisodeTarget.QueueItem(items[0]),
-            resolveNextEpisodeTarget("C", queuePlaylist.jumpTo("C"), collection, wrapAround = true),
+    @Test
+    fun `manual next plays when opening autoplay is off and standalone ends after it`() {
+        val store = PlaybackQueueStore()
+        store.beginPlayback(items[0])
+        store.enqueueNext(items[2])
+        store.beginPlayback(items[1])
+        val opened = mutableListOf<Pair<String, Boolean>>()
+        fun finish(id: String) = continuePlaybackQueue(
+            id, settings.copy(autoPlayOnOpen = false), store, AppRoute.Video(id),
+            { item, play -> opened += item.bvid to play }, { _, _ -> fail() },
         )
+        finish("B")
+        store.recordVideoPlayed(items[2])
+        finish("C")
+        assertEquals(listOf("C" to true), opened)
     }
 
     @Test
@@ -452,6 +445,9 @@ class PlaybackContinuationTest {
     @Test
     fun `list loop on single-item queue loops current video via queue wrap-around in foreground and background`() {
         val singleQueue = PlaybackQueueStore().apply {
+            startPlaylist(
+                PlaybackPlaylist("single", "单集合集", sourceType = PlaylistSourceType.AUTHOR_COLLECTION, items = items.take(1)),
+            )
             recordVideoPlayed(items.first())
         }
         val singleNav = AppNavigator().apply { openVideo("A") }
@@ -496,6 +492,24 @@ class PlaybackContinuationTest {
             replayCurrent = { replayCount += 1 },
         )
         assertEquals(2, replayCount)
+    }
+
+    @Test
+    fun `list loop does not replay a standalone video`() {
+        val standalone = PlaybackQueueStore().apply {
+            beginPlayback(items.first())
+            recordVideoPlayed(items.first())
+        }
+        assertEquals("A", standalone.activePlaylist.value?.currentItem()?.bvid)
+        continuePlaybackQueue(
+            endedBvid = "A",
+            settings = settings.copy(playerListLoop = true),
+            queue = standalone,
+            route = AppRoute.Video("A"),
+            openDetailItem = { _, _ -> fail() },
+            openMiniItem = { _, _ -> fail() },
+            replayCurrent = { fail("List loop requires a playback list") },
+        )
     }
 
     @Test

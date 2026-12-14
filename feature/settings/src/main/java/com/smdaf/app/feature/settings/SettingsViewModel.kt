@@ -40,6 +40,7 @@ internal interface SettingsGateway {
     suspend fun setBackgroundPlayback(enabled: Boolean)
     suspend fun setBackgroundKeepVideoStream(enabled: Boolean)
     suspend fun setAutoPlayOnOpen(enabled: Boolean)
+    suspend fun setAutoPlayCollection(enabled: Boolean)
     suspend fun setMiniPlayerOnExit(enabled: Boolean)
     suspend fun setKeepMiniPlayerOnNewVideo(enabled: Boolean)
     suspend fun setAbsoluteKeepMiniPlayer(enabled: Boolean)
@@ -96,6 +97,10 @@ private class StoreSettingsGateway(
 
     override suspend fun setAutoPlayOnOpen(enabled: Boolean) {
         store.setAutoPlayOnOpen(enabled)
+    }
+
+    override suspend fun setAutoPlayCollection(enabled: Boolean) {
+        store.setAutoPlayCollection(enabled)
     }
 
     override suspend fun setMiniPlayerOnExit(enabled: Boolean) {
@@ -271,6 +276,15 @@ class SettingsViewModel internal constructor(
             optimistic = { it.copy(autoPlayOnOpen = enabled) },
         ) {
             gateway.setAutoPlayOnOpen(enabled)
+        }
+    }
+
+    fun setAutoPlayCollection(enabled: Boolean) {
+        updateSetting(
+            fallbackError = "自动连播所属合集设置保存失败",
+            optimistic = { it.copy(autoPlayCollection = enabled) },
+        ) {
+            gateway.setAutoPlayCollection(enabled)
         }
     }
 

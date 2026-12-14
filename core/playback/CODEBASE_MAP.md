@@ -3,7 +3,7 @@ src: `core/playback/src/main/java/com/smdaf/app/feature/video/player/`（包名 
 
 STRUCTURE
 - 顶层宿主：`ActivePlaybackHost`（单实例状态/队列/小窗/音量/切内核/`resolvedCache`）、`PlaybackRuntime`（OkHttp/CDN/`VideoMediaCache`）、`PlaybackService`（MediaSession 保活）、`NativeVideoPlayer`
-- `engine/`：`PlaybackEngine` 契约、`StreamRecoveryPolicy`
+- `engine/`：`PlaybackEngine` 契约、`PlaybackProgress` 按播放进度确认起播、`StreamRecoveryPolicy`
 - `engine/media3/`：ExoPlayer 实现、`MediaCache`(`SimpleCache`)、`VolumeEqualizerAudioProcessor`、`DeferredBilibiliMediaSource`
 - `engine/mpv/`：libmpv 实现、`MpvLoudnessProbe`、`MpvMediaSessionPlayer`、`MpvConfig`、`MpvTrackPlanner`
 - `stream/`：硬解检测(`VideoDeviceCapabilities`)、选轨、CDN 路由、`LoudnessEstimator`

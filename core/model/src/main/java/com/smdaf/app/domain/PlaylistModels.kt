@@ -64,6 +64,7 @@ data class PlaybackPlaylist(
     val items: List<PlaylistItem>,
     val currentIndex: Int = 0,
     val reverseOrder: Boolean = true,
+    val canWrapAround: Boolean = true,
 ) {
     fun orderedItems(): List<PlaylistItem> =
         if (reverseOrder) items.asReversed() else items
@@ -79,7 +80,7 @@ data class PlaybackPlaylist(
         val candidate = currentIndex + 1
         return when {
             candidate in ordered.indices -> candidate
-            wrapAround -> 0
+            wrapAround && canWrapAround -> 0
             else -> null
         }
     }
@@ -104,15 +105,7 @@ data class PlaybackPlaylist(
         return copy(items = nextItems)
     }
 
-    /**
-     * 将 [item] 插入到当前播放项的下一个位置（若队列中已存在同 `bvid` 则先移出再插入）：
-     * - 若 `item.bvid` 正是当前播放项，仅合并元信息；
-     * - [selectInserted] 为 true 时将当前指针切到新插入项（合集内普通跳转），为 false 时保持原当前项（「下一个播放」）。
-     */
-    fun insertAfterCurrent(
-        item: PlaylistItem,
-        selectInserted: Boolean = false,
-    ): PlaybackPlaylist {
+    fun insertAfterCurrent(item: PlaylistItem): PlaybackPlaylist {
         val ordered = orderedItems().toMutableList()
         if (ordered.isEmpty()) {
             return copy(items = listOf(item), currentIndex = 0)
@@ -136,33 +129,9 @@ data class PlaybackPlaylist(
         }
         val insertPos = (adjustedCurrent + 1).coerceIn(0, ordered.size)
         ordered.add(insertPos, resolvedItem)
-        val nextIndex = if (selectInserted) insertPos else adjustedCurrent
         return copy(
             items = if (reverseOrder) ordered.asReversed() else ordered,
-            currentIndex = nextIndex,
-        )
-    }
-
-    /** 将 [item] 插入到当前播放顺序队首（如返回未播过的根视频并起播，或在预加入队列前起播首视频）。 */
-    fun insertAtHead(
-        item: PlaylistItem,
-        selectInserted: Boolean = true,
-    ): PlaybackPlaylist {
-        val ordered = orderedItems().toMutableList()
-        val existingIdx = ordered.indexOfFirst { it.bvid == item.bvid }
-        var adjustedCurrent = currentIndex.coerceIn(0, (ordered.size - 1).coerceAtLeast(0))
-        val resolvedItem = if (existingIdx >= 0) {
-            val existing = ordered.removeAt(existingIdx)
-            if (existingIdx < adjustedCurrent) adjustedCurrent -= 1
-            mergePlaylistItem(existing, item)
-        } else {
-            item
-        }
-        ordered.add(0, resolvedItem)
-        val nextIndex = if (selectInserted) 0 else (adjustedCurrent + 1).coerceIn(0, ordered.lastIndex)
-        return copy(
-            items = if (reverseOrder) ordered.asReversed() else ordered,
-            currentIndex = nextIndex,
+            currentIndex = adjustedCurrent,
         )
     }
 

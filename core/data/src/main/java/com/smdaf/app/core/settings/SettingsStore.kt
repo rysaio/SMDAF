@@ -35,6 +35,7 @@ class SettingsStore(private val context: Context) {
             backgroundPlayback = values[BACKGROUND_PLAYBACK] ?: false,
             backgroundKeepVideoStream = values[BACKGROUND_KEEP_VIDEO_STREAM] ?: false,
             autoPlayOnOpen = values[AUTO_PLAY_ON_OPEN] ?: true,
+            autoPlayCollection = values[AUTO_PLAY_COLLECTION] ?: false,
             miniPlayerOnExit = values[MINI_PLAYER_ON_EXIT] ?: true,
             keepMiniPlayerOnNewVideo = values[KEEP_MINI_PLAYER_ON_NEW_VIDEO] ?: true,
             absoluteKeepMiniPlayer = values[ABSOLUTE_KEEP_MINI_PLAYER] ?: false,
@@ -110,6 +111,10 @@ class SettingsStore(private val context: Context) {
         context.settingsDataStore.edit {
             it[AUTO_PLAY_ON_OPEN] = enabled
         }
+    }
+
+    suspend fun setAutoPlayCollection(enabled: Boolean) {
+        context.settingsDataStore.edit { it[AUTO_PLAY_COLLECTION] = enabled }
     }
 
     suspend fun setMiniPlayerOnExit(enabled: Boolean) {
@@ -231,6 +236,7 @@ class SettingsStore(private val context: Context) {
         private val BACKGROUND_PLAYBACK = booleanPreferencesKey("background_playback")
         private val BACKGROUND_KEEP_VIDEO_STREAM = booleanPreferencesKey("background_keep_video_stream")
         private val AUTO_PLAY_ON_OPEN = booleanPreferencesKey("auto_play_on_open")
+        private val AUTO_PLAY_COLLECTION = booleanPreferencesKey("auto_play_collection")
         private val MINI_PLAYER_ON_EXIT = booleanPreferencesKey("mini_player_on_exit")
         private val KEEP_MINI_PLAYER_ON_NEW_VIDEO = booleanPreferencesKey("keep_mini_player_on_new_video")
         private val ABSOLUTE_KEEP_MINI_PLAYER = booleanPreferencesKey("absolute_keep_mini_player")

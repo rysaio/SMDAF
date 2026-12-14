@@ -18,7 +18,6 @@ import com.smdaf.app.domain.RecommendationBatch
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
-import com.smdaf.app.domain.normalizeChronologicalOrder
 import com.smdaf.app.feature.video.player.ui.playerTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -112,7 +111,6 @@ class VideoViewModel(
     private val moveQueueItemAction: (Int, Int) -> Unit = { _, _ -> },
     private val removeQueueItemAction: (Int) -> QueueRemoveResult? = { null },
     private val toggleReverseOrderAction: () -> Unit = {},
-    private val syncQueueOnOpen: (String) -> Unit = {},
     private val updatePlaylistMetadata: (PlaylistItem) -> Unit = {},
     private val loadRecommendations: (suspend (VideoDetail, Boolean) -> RecommendationBatch)? = null,
     private val loadRecommendationsProgressive: (
@@ -169,7 +167,6 @@ class VideoViewModel(
     private var lastGlobalAspectMode: PlayerAspectMode? = null
 
     init {
-        syncQueueOnOpen(bvid)
         viewModelScope.launch {
             activePlaylistFlow.collect { playlist ->
                 mutableState.update { it.copy(activePlaylist = playlist) }
@@ -575,10 +572,6 @@ class VideoViewModel(
         toggleReverseOrderAction()
     }
 
-    fun syncActivePlaylistForCurrentVideo() {
-        syncQueueOnOpen(bvid)
-    }
-
     fun activateSeasonPlaylist(reverseOrder: Boolean? = null): PlaybackPlaylist? {
         val collection = resolveNativeCollection(reverseOrder) ?: return null
         return activateNativeCollection(collection)
@@ -640,16 +633,7 @@ class VideoViewModel(
         reverseOrder: Boolean = true,
     ): PlaybackPlaylist? {
         val detail = mutableState.value.detail ?: return null
-        val season = detail.ugcSeason ?: return null
-        if (season.episodes.isEmpty()) return null
-        return PlaybackPlaylist(
-            id = "season-${season.seasonId}",
-            title = season.title,
-            subtitle = detail.creatorName,
-            sourceType = PlaylistSourceType.AUTHOR_COLLECTION,
-            items = season.episodes.normalizeChronologicalOrder(),
-            reverseOrder = reverseOrder,
-        ).jumpTo(startBvid)
+        return detail.ugcSeason?.asPlaybackPlaylist(detail.creatorName, startBvid, reverseOrder)
     }
 
     fun buildRecommendedMixPlaylist(startBvid: String = bvid): PlaybackPlaylist? {

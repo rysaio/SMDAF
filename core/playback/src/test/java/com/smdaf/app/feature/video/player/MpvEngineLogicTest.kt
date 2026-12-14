@@ -7,10 +7,12 @@ import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.feature.video.player.engine.mpv.MpvConfig
+import com.smdaf.app.feature.video.player.engine.mpv.MpvQueueNavigation
 import com.smdaf.app.feature.video.player.engine.mpv.MpvTrackPlanner
 import com.smdaf.app.feature.video.player.stream.StreamMimeTypes
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -18,6 +20,22 @@ import org.junit.Test
 
 /** libmpv 独立高画质内核纯逻辑测试：初始化参数、请求头拆分、DASH 选流与 CDN/编码容错回退。 */
 class MpvEngineLogicTest {
+    @Test
+    fun `system queue commands follow current item and only wrap in list loop`() {
+        val first = MpvQueueNavigation(index = 0, size = 3, repeatAll = false)
+        assertFalse(first.hasPrevious)
+        assertTrue(first.hasNext)
+        val last = first.copy(index = 2)
+        assertTrue(last.hasPrevious)
+        assertFalse(last.hasNext)
+        assertTrue(last.copy(repeatAll = true).hasNext)
+        assertTrue(first.copy(repeatAll = true).hasPrevious)
+        val missing = first.copy(index = -1, repeatAll = true)
+        assertFalse(missing.hasPrevious)
+        assertFalse(missing.hasNext)
+        assertFalse(first.copy(size = 1, repeatAll = true).hasNext)
+    }
+
     @Test
     fun `mpv init options reflect hardware codec allowlist and split headers without comma corruption`() {
         val av1Device = VideoDeviceCapabilities(

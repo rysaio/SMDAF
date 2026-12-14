@@ -136,9 +136,13 @@ internal class PageViewModels(private val container: AppContainer) {
         runProfileTestAction = container.recommendations::runProfileTest,
     )
 
-    fun video(bvid: String) = VideoViewModel(
+    fun video(bvid: String, visit: Long) = VideoViewModel(
         bvid = bvid,
-        loadVideoDetail = container.playbackResolver::resolveDetail,
+        loadVideoDetail = { id ->
+            container.playbackResolver.resolveDetail(id).also { detail ->
+                container.rememberSeason(visit, detail.ugcSeason)
+            }
+        },
         loadPlayback = { detail ->
             container.playbackResolver.resolve(detail.bvid, detail.cid)
         },

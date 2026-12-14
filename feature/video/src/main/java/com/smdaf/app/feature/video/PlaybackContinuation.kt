@@ -5,54 +5,32 @@ import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.PlaylistSourceType
 import com.smdaf.app.domain.SmdafSettings
+import com.smdaf.app.domain.VideoSeasonInfo
+import com.smdaf.app.domain.normalizeChronologicalOrder
 import com.smdaf.app.navigation.AppNavigator
 import com.smdaf.app.navigation.AppRoute
 import com.smdaf.app.navigation.isSettings
 import com.smdaf.app.navigation.tab
 
-internal sealed interface NextEpisodeTarget {
-    data class QueueItem(val item: PlaylistItem) : NextEpisodeTarget
-    data class CollectionItem(val collection: PlaybackPlaylist, val nextIndex: Int) : NextEpisodeTarget
+fun VideoSeasonInfo.asPlaybackPlaylist(
+    creatorName: String,
+    currentBvid: String,
+    reverseOrder: Boolean = true,
+): PlaybackPlaylist? {
+    if (episodes.none { it.bvid == currentBvid }) return null
+    return PlaybackPlaylist(
+        id = "season-$seasonId",
+        title = title,
+        subtitle = creatorName,
+        sourceType = PlaylistSourceType.AUTHOR_COLLECTION,
+        items = episodes.normalizeChronologicalOrder(),
+        reverseOrder = reverseOrder,
+    ).jumpTo(currentBvid)
 }
 
-/**
- * 解析播放器「下一集」按键目标：
- * - 优先从当前播放队列（`activePlaylist`）取下一条（开启列表循环时支持首尾回绕）；
- * - 若播放队列无下一条，再回退到当前视频所属的 B 站原生合集/系列下一集。
- */
-internal fun resolveNextEpisodeTarget(
-    currentBvid: String,
-    activePlaylist: PlaybackPlaylist?,
-    nativeCollection: PlaybackPlaylist?,
-    wrapAround: Boolean,
-): NextEpisodeTarget? {
-    if (activePlaylist != null) {
-        val ordered = activePlaylist.orderedItems()
-        val aligned = if (ordered.any { it.bvid == currentBvid }) {
-            activePlaylist.jumpTo(currentBvid)
-        } else {
-            activePlaylist
-        }
-        val nextIdx = aligned.nextIndex(wrapAround = wrapAround)
-        if (nextIdx != null) {
-            val nextItem = aligned.orderedItems()[nextIdx]
-            if (nextItem.bvid != currentBvid) {
-                return NextEpisodeTarget.QueueItem(nextItem)
-            }
-        }
-    }
-    if (nativeCollection != null) {
-        val aligned = nativeCollection.jumpTo(currentBvid)
-        val nextIdx = aligned.nextIndex(wrapAround = wrapAround)
-        if (nextIdx != null) {
-            val nextItem = aligned.orderedItems()[nextIdx]
-            if (nextItem.bvid != currentBvid) {
-                return NextEpisodeTarget.CollectionItem(aligned, nextIdx)
-            }
-        }
-    }
-    return null
-}
+fun PlaybackQueueStore.shouldPlaySuccessor(settings: SmdafSettings): Boolean =
+    nextIsPlayNext || settings.playerListLoop ||
+        activePlaylist.value?.sourceType?.isNativeCollectionOrSeries == true || settings.autoPlayOnOpen
 
 /**
  * 判定在播放列表/合集内手动切换视频时是否自动起播：
@@ -171,9 +149,7 @@ fun continuePlaybackQueue(
     val autoPlayNext = inBackground ||
         route?.isSettings == true ||
         inFullscreen ||
-        settings.playerListLoop ||
-        playlist.sourceType.isNativeCollectionOrSeries ||
-        settings.autoPlayOnOpen
+        queue.shouldPlaySuccessor(settings)
     if (inBackground) {
         // 退入后台（ON_STOP）时 Compose 路由层停止重组，必须由 ActivePlaybackHost 直接加载并续播下一集，
         // 同时若栈顶为当前视频页则同步推进导航栈，确保回到前台时无缝承接新剧集。

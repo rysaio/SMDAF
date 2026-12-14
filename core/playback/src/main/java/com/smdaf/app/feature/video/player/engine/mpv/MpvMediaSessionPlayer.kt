@@ -16,6 +16,11 @@ import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 
+internal data class MpvQueueNavigation(val index: Int, val size: Int, val repeatAll: Boolean) {
+    val hasPrevious = index in 0 until size && (index > 0 || repeatAll && size > 1)
+    val hasNext = index in 0 until size && (index < size - 1 || repeatAll && size > 1)
+}
+
 /**
  * 面向系统媒体通知与线控（`PlaybackService` / `MediaSession`）的轻量 libmpv 适配层：
  * - 仅依赖 `media3-common` 的 `SimpleBasePlayer` 契约，不触碰 `engine/media3` 或 ExoPlayer；
@@ -52,7 +57,13 @@ internal class MpvMediaSessionPlayer(
             else -> Player.STATE_IDLE
         }
 
-        val items = if (queue.isNotEmpty() && currentId.isNotBlank()) {
+        val repeatMode = readRepeatMode()
+        val navigation = MpvQueueNavigation(
+            index = queue.indexOfFirst { it.bvid == currentId && currentId.isNotBlank() },
+            size = queue.size,
+            repeatAll = repeatMode == Player.REPEAT_MODE_ALL,
+        )
+        val items = if (navigation.index >= 0) {
             queue.map { item ->
                 val isCurrent = item.bvid == currentId
                 MediaItemData.Builder(item.bvid)
@@ -102,9 +113,7 @@ internal class MpvMediaSessionPlayer(
             emptyList()
         }
 
-        val currentIdx = if (items.isEmpty()) C.INDEX_UNSET else {
-            items.indexOfFirst { it.uid == currentId }.takeIf { it >= 0 } ?: 0
-        }
+        val currentIdx = if (items.isEmpty()) C.INDEX_UNSET else navigation.index.coerceAtLeast(0)
 
         val commands = Player.Commands.Builder()
             .addAll(
@@ -117,12 +126,12 @@ internal class MpvMediaSessionPlayer(
                 Player.COMMAND_GET_METADATA,
             )
             .apply {
-                if (items.size > 1) {
-                    add(Player.COMMAND_SEEK_TO_MEDIA_ITEM)
+                if (items.isNotEmpty()) add(Player.COMMAND_SEEK_TO_PREVIOUS)
+                if (items.size > 1) add(Player.COMMAND_SEEK_TO_MEDIA_ITEM)
+                if (navigation.hasPrevious) add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
+                if (navigation.hasNext) {
                     add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
-                    add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
                     add(Player.COMMAND_SEEK_TO_NEXT)
-                    add(Player.COMMAND_SEEK_TO_PREVIOUS)
                 }
             }
             .build()
@@ -131,7 +140,7 @@ internal class MpvMediaSessionPlayer(
             .setAvailableCommands(commands)
             .setPlayWhenReady(s.playWhenReady, Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST)
             .setPlaybackState(playbackState)
-            .setRepeatMode(readRepeatMode())
+            .setRepeatMode(repeatMode)
             .setPlaybackParameters(PlaybackParameters(s.playbackSpeed.coerceIn(0.25f, 3f)))
             .setPlaylist(items)
             .apply {
@@ -156,9 +165,13 @@ internal class MpvMediaSessionPlayer(
     ): ListenableFuture<*> {
         val queue = readQueue()
         val currentId = readCurrentMediaId()
-        val targetItem = queue.getOrNull(mediaItemIndex)
-        if (targetItem != null && targetItem.bvid != currentId) {
-            onJumpToQueueItem(targetItem.bvid)
+        val targetId = if (queue.any { it.bvid == currentId }) {
+            queue.getOrNull(mediaItemIndex)?.bvid
+        } else {
+            currentId.takeIf { it.isNotBlank() && mediaItemIndex == 0 }
+        } ?: return Futures.immediateVoidFuture()
+        if (targetId != currentId) {
+            onJumpToQueueItem(targetId)
         } else {
             val targetPos = if (positionMs == C.TIME_UNSET) 0L else positionMs.coerceAtLeast(0L)
             onSeekTo(targetPos)

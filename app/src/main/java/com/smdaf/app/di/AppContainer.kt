@@ -28,11 +28,16 @@ import com.smdaf.app.data.recommend.DiscoverRepository
 import com.smdaf.app.data.recommend.DiscoverSeenStore
 import com.smdaf.app.data.recommend.PreferenceProfileStore
 import com.smdaf.app.data.recommend.RecommendationRepository
+import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.SmdafSettings
+import com.smdaf.app.domain.VideoSeasonInfo
+import com.smdaf.app.feature.video.asPlaybackPlaylist
 import com.smdaf.app.feature.video.continuePlaybackQueue
+import com.smdaf.app.feature.video.shouldPlaySuccessor
 import com.smdaf.app.feature.video.shouldReplaceVideoRouteOnQueueTransition
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
+import com.smdaf.app.feature.video.player.ActivePlaybackSnapshot
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.feature.video.player.ui.playerTime
 import com.smdaf.app.feature.video.toLibraryVideo
@@ -79,6 +84,31 @@ class AppContainer(context: Context) {
     private val playbackAdvance = Channel<PlaybackAdvance>(Channel.UNLIMITED)
     internal val playbackAdvances = playbackAdvance.receiveAsFlow()
     internal var playbackRoute: AppRoute? = null
+    private val visitPlaylists = mutableMapOf<Long, PlaybackPlaylist>()
+    private val visitSeasons = mutableMapOf<Long, VideoSeasonInfo>()
+
+    internal fun rememberSeason(visit: Long, season: VideoSeasonInfo?) {
+        if (season == null) visitSeasons.remove(visit) else visitSeasons[visit] = season
+    }
+
+    internal fun rememberPlaylist(visit: AppRoute.Video, playlist: PlaybackPlaylist) {
+        visitPlaylists[visit.visit] = playlist
+    }
+
+    internal fun updatePlaybackRoutes(routes: List<AppRoute>) {
+        val previous = playbackRoute as? AppRoute.Video
+        val base = playbackQueue.basePlaylist
+        if (previous != null && base?.currentItem()?.bvid == previous.bvid &&
+            base.id != PlaybackQueueStore.SESSION_TRAIL_ID && previous in routes
+        ) {
+            rememberPlaylist(previous, base)
+        }
+        val visits = routes.filterIsInstance<AppRoute.Video>().mapTo(mutableSetOf()) { it.visit }
+        visitPlaylists.keys.retainAll(visits)
+        visitSeasons.keys.retainAll(visits)
+        playbackRoute = routes.last()
+    }
+
     @Volatile
     internal var isFullscreenPlayback: Boolean = false
     private val mutableSessionCleared = MutableSharedFlow<Unit>(
@@ -158,18 +188,10 @@ class AppContainer(context: Context) {
             detail to source
         },
         onVideoEnded = ::onVideoEnded,
-        onVideoStarted = { snap ->
-            playbackQueue.recordVideoPlayed(
-                PlaylistItem(
-                    bvid = snap.bvid,
-                    title = snap.title,
-                    creatorName = snap.creatorName,
-                    creatorId = snap.creatorId,
-                    coverUrl = snap.coverUrl,
-                    durationText = if (snap.durationMs > 0L) playerTime(snap.durationMs) else "",
-                    publishedAtEpochSeconds = snap.publishedAtEpochSeconds,
-                ),
-            )
+        onVideoStarted = ::beginPlayback,
+        onPlaybackConfirmed = { snap ->
+            playbackQueue.recordVideoPlayed(snap.toPlaylistItem())
+            syncLoopMode()
         },
         onQueueItemTransition = ::onQueueItemTransition,
         shouldAutoPlayAutoTransition = ::shouldAutoPlayAutoTransition,
@@ -214,10 +236,7 @@ class AppContainer(context: Context) {
                 discover.setUseAppPush(next.enableAppDiscoverPush)
                 activePlayback.setBackgroundPlayback(next.backgroundPlayback)
                 activePlayback.setBackgroundKeepVideoStream(next.backgroundKeepVideoStream)
-                activePlayback.setLoopMode(
-                    singleLoop = next.playerSingleLoop,
-                    listLoop = next.playerListLoop,
-                )
+                syncLoopMode()
                 activePlayback.setPlayerVolume(next.playerVolume)
                 activePlayback.setVolumeEqualizerEnabled(next.volumeEqualizerEnabled)
                 activePlayback.setDefaultPlaybackSpeed(next.playerPlaybackSpeed)
@@ -232,6 +251,7 @@ class AppContainer(context: Context) {
         }
         playbackScope.launch {
             playbackQueue.activePlaylist.collect { playlist ->
+                syncLoopMode()
                 activePlayback.syncPlaybackQueue(playlist?.orderedItems().orEmpty())
             }
         }
@@ -250,6 +270,8 @@ class AppContainer(context: Context) {
         following.clear()
         playbackScope.launch { following.clearPersistedCache() }
         authors.clear()
+        visitPlaylists.clear()
+        visitSeasons.clear()
         playbackQueue.clear()
         activePlayback.stopAndClear()
         recommendations.clearSession()
@@ -267,6 +289,36 @@ class AppContainer(context: Context) {
         discover.clearSession()
     }
 
+    private fun ActivePlaybackSnapshot.toPlaylistItem() = PlaylistItem(
+        bvid = bvid,
+        title = title,
+        creatorName = creatorName,
+        creatorId = creatorId,
+        coverUrl = coverUrl,
+        durationText = if (durationMs > 0L) playerTime(durationMs) else "",
+        publishedAtEpochSeconds = publishedAtEpochSeconds,
+    )
+
+    private fun beginPlayback(snap: ActivePlaybackSnapshot) {
+        val item = snap.toPlaylistItem()
+        val visit = (playbackRoute as? AppRoute.Video)?.takeIf { it.bvid == snap.bvid }
+        val saved = visit?.let { visitPlaylists.remove(it.visit) }
+        val collection = saved ?: if (visit != null && latestSettings.autoPlayCollection &&
+            (playbackQueue.basePlaylist == null || playbackQueue.activePlaylist.value?.currentItem()?.bvid != snap.bvid)
+        ) {
+            visitSeasons[visit.visit]?.asPlaybackPlaylist(snap.creatorName, snap.bvid)
+        } else null
+        playbackQueue.beginPlayback(item, collection)
+    }
+
+    private fun syncLoopMode() {
+        val base = playbackQueue.basePlaylist
+        activePlayback.setLoopMode(
+            singleLoop = latestSettings.playerSingleLoop,
+            listLoop = latestSettings.playerListLoop && !playbackQueue.hasPlayNext && base?.canWrapAround == true,
+        )
+    }
+
     private fun shouldAutoPlayAutoTransition(@Suppress("UNUSED_PARAMETER") nextBvid: String): Boolean {
         if (activePlayback.isInBackground) return latestSettings.backgroundPlayback
         if (isFullscreenPlayback) return true
@@ -276,10 +328,7 @@ class AppContainer(context: Context) {
         if (route !is AppRoute.Video) {
             return if (route == null) latestSettings.backgroundPlayback else latestSettings.miniPlayerOnExit
         }
-        val playlist = playbackQueue.activePlaylist.value
-        return latestSettings.playerListLoop ||
-            playlist?.sourceType?.isNativeCollectionOrSeries == true ||
-            latestSettings.autoPlayOnOpen
+        return playbackQueue.shouldPlaySuccessor(latestSettings)
     }
 
     private fun onQueueItemTransition(

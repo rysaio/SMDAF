@@ -30,6 +30,7 @@ import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.feature.video.player.engine.EngineTransitionReason
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
+import com.smdaf.app.feature.video.player.engine.PlaybackProgress
 import com.smdaf.app.feature.video.player.engine.StreamRecoveryPolicy
 import com.smdaf.app.feature.video.player.engine.isRecoverableStreamHttpStatus
 import com.smdaf.app.feature.video.player.engine.resolveLongPressPlaybackSpeed
@@ -121,6 +122,8 @@ internal class MpvPlaybackEngine(
     private var awaitingSurfaceFrame: Boolean = false
     private var hasStartedPlayback: Boolean = false
     private var fileLoadedForCurrentPlan: Boolean = false
+    private var playbackRestarted = false
+    private val progress = PlaybackProgress()
     private var resumeOnStart: Boolean = false
     private val streamRecoveryPolicy = StreamRecoveryPolicy()
     private var endedNotified: Boolean = false
@@ -134,9 +137,8 @@ internal class MpvPlaybackEngine(
     private var failure: String? = null
     private var lastErrorLog: String = ""
     private var lastHttpErrorCode: Int? = null
-    private var pendingLoadToken: Long = 0L
-    private var hasActiveMpvFile: Boolean = false
-    private var ignoredEndFileCount: Int = 0
+    @Volatile private var pendingLoadToken: Long = 0L
+    private var eventLoadToken: Long = 0L
     private var audioFallbackAttempts: Int = 0
 
     private var hasAudioFocus = false
@@ -347,6 +349,7 @@ internal class MpvPlaybackEngine(
 
     override fun pause() {
         playWhenReady = false
+        progress.observe(0L, playing = false)
         mpv?.setPropertyBoolean("pause", true)
         syncLivePositionFromMpv()
         abandonAudioFocus()
@@ -355,6 +358,8 @@ internal class MpvPlaybackEngine(
     }
 
     override fun seekTo(positionMs: Long) {
+        playbackRestarted = false
+        progress.observe(0L, playing = false)
         val clamped = if (durationMs > 0L) positionMs.coerceIn(0L, durationMs) else positionMs.coerceAtLeast(0L)
         this.positionMs = clamped
         if (isEnded && clamped < durationMs) {
@@ -539,10 +544,6 @@ internal class MpvPlaybackEngine(
         abandonAudioFocus()
         releaseWakeLock()
         mpv?.let { engine ->
-            if (hasActiveMpvFile) {
-                ignoredEndFileCount += 1
-                hasActiveMpvFile = false
-            }
             runCatching { engine.setPropertyDouble("volume-gain", 0.0) }
             runCatching { engine.command(arrayOf("stop")) }
             runCatching { engine.command(arrayOf("change-list", "audio-files", "clr", "")) }
@@ -646,6 +647,8 @@ internal class MpvPlaybackEngine(
         lastHttpErrorCode = null
         audioFallbackAttempts = 0
         pendingLoadToken += 1
+        playbackRestarted = false
+        progress.reset()
         val loadToken = pendingLoadToken
         loudnessProbeJob?.cancel()
         loudnessProbeJob = null
@@ -671,10 +674,6 @@ internal class MpvPlaybackEngine(
         engine.setPropertyBoolean("pause", !autoPlay)
         if (autoPlay) requestAudioFocus() else abandonAudioFocus()
 
-        if (hasActiveMpvFile) {
-            ignoredEndFileCount += 1
-        }
-        hasActiveMpvFile = true
         engine.command(arrayOf("loadfile", plan.videoUrl, "replace"))
         plan.extraPartUrls.forEach { extraUrl ->
             engine.command(arrayOf("loadfile", extraUrl, "append"))
@@ -738,15 +737,21 @@ internal class MpvPlaybackEngine(
         engine.setPropertyString("video-aspect-override", props.videoAspectOverride)
     }
 
+    private fun postForLoad(action: () -> Unit) {
+        val token = eventLoadToken
+        mainHandler.post {
+            if (!released && token == pendingLoadToken) action()
+        }
+    }
+
     override fun eventProperty(property: String) = Unit
 
     override fun eventProperty(property: String, value: Long) {
-        mainHandler.post {
-            if (released) return@post
+        postForLoad {
             when (property) {
                 "video-params/w" -> if (value > 0L) videoWidth = value.toInt()
                 "video-params/h" -> if (value > 0L) videoHeight = value.toInt()
-                else -> return@post
+                else -> return@postForLoad
             }
             selfHealFirstFrameIfNeeded()
             publishState()
@@ -754,10 +759,11 @@ internal class MpvPlaybackEngine(
     }
 
     override fun eventProperty(property: String, value: Double) {
-        mainHandler.post {
-            if (released || !value.isFinite()) return@post
+        postForLoad {
+            if (!value.isFinite()) return@postForLoad
             when (property) {
                 "time-pos" -> {
+                    if (!fileLoadedForCurrentPlan || !playbackRestarted) return@postForLoad
                     if (value >= 0.0) {
                         positionMs = (value * 1_000.0).roundToLong()
                         selfHealFirstFrameIfNeeded()
@@ -781,15 +787,17 @@ internal class MpvPlaybackEngine(
                         pixelAspect = (value / rawRatio).toFloat().takeIf { it.isFinite() && it > 0f } ?: 1f
                     }
                 }
-                else -> return@post
+                else -> return@postForLoad
             }
-            publishState()
+            val state = publishState()
+            if (property == "time-pos" && progress.observe(positionMs, state.isPlaying)) {
+                callbacks.onPlaybackConfirmed?.invoke()
+            }
         }
     }
 
     override fun eventProperty(property: String, value: Boolean) {
-        mainHandler.post {
-            if (released) return@post
+        postForLoad {
             when (property) {
                 "pause" -> {
                     pausedByMpv = value
@@ -806,25 +814,22 @@ internal class MpvPlaybackEngine(
                     }
                 }
                 "eof-reached" -> {
-                    if (value && fileLoadedForCurrentPlan && !singleLoop) {
+                    if (value && fileLoadedForCurrentPlan && playWhenReady && !singleLoop &&
+                        !endedNotified && failure == null && mpv?.getPropertyBoolean("eof-reached") == true
+                    ) {
                         isEnded = true
+                        endedNotified = true
                         isBuffering = false
                         playWhenReady = false
                         abandonAudioFocus()
                         releaseWakeLock()
+                        publishState()
                         callbacks.onSavePositionRequested?.invoke()
-                        if (!endedNotified) {
-                            endedNotified = true
-                            publishState()
-                            callbacks.onPlaybackEnded?.invoke()
-                            return@post
-                        }
-                    } else if (!value) {
-                        isEnded = false
-                        endedNotified = false
+                        callbacks.onPlaybackEnded?.invoke()
+                        return@postForLoad
                     }
                 }
-                else -> return@post
+                else -> return@postForLoad
             }
             selfHealFirstFrameIfNeeded()
             publishState()
@@ -832,8 +837,7 @@ internal class MpvPlaybackEngine(
     }
 
     override fun eventProperty(property: String, value: String) {
-        mainHandler.post {
-            if (released) return@post
+        postForLoad {
             if (property == "video-codec" && value.isNotBlank()) {
                 val parsed = shortVideoCodecLabel(null, value.substringBefore(' '))
                 if (parsed != null) detectedCodecLabel = parsed
@@ -843,15 +847,18 @@ internal class MpvPlaybackEngine(
     }
 
     override fun event(eventId: Int) {
-        mainHandler.post {
-            if (released) return@post
+        if (eventId == MPVLib.MpvEvent.MPV_EVENT_START_FILE) eventLoadToken = pendingLoadToken
+        postForLoad {
             when (eventId) {
                 MPVLib.MpvEvent.MPV_EVENT_START_FILE -> {
+                    fileLoadedForCurrentPlan = false
+                    playbackRestarted = false
                     isBuffering = true
                     publishState()
                 }
                 MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
                     fileLoadedForCurrentPlan = true
+                    pausedByMpv = mpv?.getPropertyBoolean("pause") ?: !playWhenReady
                     isBuffering = false
                     isSeekable = mpv?.getPropertyBoolean("seekable") ?: true
                     mpv?.getPropertyDouble("duration")?.takeIf { it.isFinite() && it > 0.0 }?.let { sec ->
@@ -862,10 +869,18 @@ internal class MpvPlaybackEngine(
                     ensureExternalAudioAttachedIfMissing()
                     publishState()
                 }
+                MPVLib.MpvEvent.MPV_EVENT_SEEK -> {
+                    playbackRestarted = false
+                    progress.observe(0L, playing = false)
+                }
                 MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART,
                 MPVLib.MpvEvent.MPV_EVENT_VIDEO_RECONFIG,
                 -> {
                     if (fileLoadedForCurrentPlan) {
+                        if (eventId == MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART) {
+                            playbackRestarted = true
+                            progress.observe(0L, playing = false)
+                        }
                         syncLivePositionFromMpv()
                         isBuffering = false
                         hasRenderedFirstFrame = true
@@ -874,11 +889,6 @@ internal class MpvPlaybackEngine(
                     publishState()
                 }
                 MPVLib.MpvEvent.MPV_EVENT_END_FILE -> {
-                    if (ignoredEndFileCount > 0) {
-                        ignoredEndFileCount -= 1
-                        return@post
-                    }
-                    hasActiveMpvFile = false
                     val prematureEnd = fileLoadedForCurrentPlan &&
                         !isEnded &&
                         playWhenReady &&
