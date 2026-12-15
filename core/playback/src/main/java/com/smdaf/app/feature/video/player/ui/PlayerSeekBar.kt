@@ -49,6 +49,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.smdaf.app.domain.SponsorBlockCategory
+import com.smdaf.app.domain.SponsorSegment
 import com.smdaf.app.domain.VideoChapter
 import kotlin.math.roundToLong
 
@@ -76,6 +78,7 @@ internal fun PlayerSeekBar(
     onScrubCancel: () -> Unit,
     onTapSeek: (Long) -> Unit,
     chapters: List<VideoChapter> = emptyList(),
+    sponsorSegments: List<SponsorSegment> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     val latestPositionMs by rememberUpdatedState(positionMs)
@@ -182,6 +185,7 @@ internal fun PlayerSeekBar(
             trackInsetDp = totalInsetDp,
             dragging = dragging,
             chapters = chapters,
+            sponsorSegments = sponsorSegments,
             durationMs = durationMs,
         )
     }
@@ -339,6 +343,7 @@ internal fun PlayerProgress(
     trackInsetDp: Dp = thumbRadiusDp,
     dragging: Boolean = false,
     chapters: List<VideoChapter> = emptyList(),
+    sponsorSegments: List<SponsorSegment> = emptyList(),
     durationMs: Long = 0L,
 ) {
     val chapterMarkers = remember(chapters, durationMs) {
@@ -355,6 +360,24 @@ internal fun PlayerProgress(
         drawLine(Color.White.copy(alpha = 0.2f), start, end, strokeWidth, StrokeCap.Round)
         drawLine(Color.White.copy(alpha = 0.4f), start, start.copy(x = start.x + trackWidth * buffered), strokeWidth, StrokeCap.Round)
         drawLine(accent, start, progressEnd, strokeWidth, StrokeCap.Round)
+        if (sponsorSegments.isNotEmpty() && durationMs > 0L && trackWidth > 0f) {
+            val centerY = size.height / 2f
+            sponsorSegments.forEach { seg ->
+                val segStartFrac = (seg.startMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
+                val segEndFrac = (seg.endMs.toFloat() / durationMs.toFloat()).coerceIn(segStartFrac, 1f)
+                if (segEndFrac > segStartFrac) {
+                    val segStartX = start.x + trackWidth * segStartFrac
+                    val segEndX = (start.x + trackWidth * segEndFrac).coerceAtLeast(segStartX + 2.dp.toPx())
+                    drawLine(
+                        color = sponsorSegmentColor(seg.category),
+                        start = Offset(segStartX, centerY),
+                        end = Offset(segEndX.coerceAtMost(end.x), centerY),
+                        strokeWidth = strokeWidth,
+                        cap = StrokeCap.Butt,
+                    )
+                }
+            }
+        }
         if (chapterMarkers.isNotEmpty() && trackWidth > 0f) {
             val markerWidth = 1.6.dp.toPx()
             val halfH = (strokeWidth * 0.72f).coerceAtLeast(2.dp.toPx())
@@ -378,4 +401,12 @@ internal fun PlayerProgress(
             drawCircle(accent, thumbRadius, progressEnd)
         }
     }
+}
+
+private fun sponsorSegmentColor(category: SponsorBlockCategory): Color = when (category) {
+    SponsorBlockCategory.SPONSOR -> Color(0xFF22C55E).copy(alpha = 0.88f)
+    SponsorBlockCategory.SELFPROMO -> Color(0xFFEAB308).copy(alpha = 0.88f)
+    SponsorBlockCategory.INTRO, SponsorBlockCategory.OUTRO -> Color(0xFF06B6D4).copy(alpha = 0.86f)
+    SponsorBlockCategory.INTERACTION -> Color(0xFFD946EF).copy(alpha = 0.86f)
+    else -> Color(0xFF34D399).copy(alpha = 0.84f)
 }

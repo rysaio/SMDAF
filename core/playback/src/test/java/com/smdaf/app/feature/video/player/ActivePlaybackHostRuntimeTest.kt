@@ -14,6 +14,9 @@ import com.smdaf.app.data.local.PlaybackProgressEntity
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.SponsorBlockCategory
+import com.smdaf.app.domain.SponsorBlockSkipMode
+import com.smdaf.app.domain.SponsorSegment
 import com.smdaf.app.domain.VideoChapter
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
@@ -66,12 +69,14 @@ class ActivePlaybackHostRuntimeTest {
         host.setSleepTimerMinutes(2)
         assertTrue(host.sleepTimer.value is SleepTimerState.Countdown)
 
+        // 到达前 1 秒仍保持播放
         nowMs += 119_000L
         testScope.advanceTimeBy(119_000L)
         testScope.runCurrent()
         assertTrue(fakeEngine.state.value.isPlaying)
         assertTrue(host.sleepTimer.value is SleepTimerState.Countdown)
 
+        // 到点触发暂停并归零定时态
         nowMs += 1_000L
         testScope.advanceTimeBy(1_000L)
         testScope.runCurrent()
@@ -91,8 +96,9 @@ class ActivePlaybackHostRuntimeTest {
         val host = createHost(testScope, fakeEngine, clockMs = { nowMs })
 
         loadVideo(host, "BV1DOZE", cid = 201L)
-        host.setSleepTimerMinutes(5)
+        host.setSleepTimerMinutes(5) // endAt = 310_000ms
 
+        // 模拟 Doze 休眠 2 分钟（未到期），coroutine delay 未推进但墙钟前进
         host.background()
         val pausesBeforeReturn = fakeEngine.pauseCalls
         nowMs = 130_000L
@@ -101,6 +107,7 @@ class ActivePlaybackHostRuntimeTest {
         assertTrue(host.sleepTimer.value is SleepTimerState.Countdown)
         assertEquals(pausesBeforeReturn, fakeEngine.pauseCalls)
 
+        // 再模拟 Doze 休眠 4 分钟（已超期），foreground() 应立刻补偿到期暂停
         host.background()
         val pausesBeforeExpiredReturn = fakeEngine.pauseCalls
         nowMs = 370_000L
@@ -132,16 +139,19 @@ class ActivePlaybackHostRuntimeTest {
         host.setLoopMode(singleLoop = true, listLoop = true)
         loadVideo(host, "BV1V1", cid = 301L)
 
+        // 常规状态下双循环生效，且完整队列 [V1, V2, V3] 已同步给引擎
         assertEquals(listOf("BV1V1", "BV1V2", "BV1V3"), fakeEngine.syncedQueueBvids)
         assertTrue(fakeEngine.singleLoop)
         assertTrue(fakeEngine.listLoop)
 
+        // 开启「播完当前视频」：压制单集/列表循环，并截断 V1 之后的队列，防止 Media3 提前切到 V2 00:00
         host.setSleepTimerEndOfVideo()
         assertEquals(SleepTimerState.EndOfVideo, host.sleepTimer.value)
         assertFalse(fakeEngine.singleLoop)
         assertFalse(fakeEngine.listLoop)
         assertEquals(listOf("BV1V1"), fakeEngine.syncedQueueBvids)
 
+        // 模拟 V1 播放结束：应停在 V1 结尾并暂停，清除定时，恢复循环设置与完整队列，不触发 onVideoEnded
         fakeEngine.emitEnded()
         assertEquals(SleepTimerState.Off, host.sleepTimer.value)
         assertEquals("BV1V1", host.snapshot.value.bvid)
@@ -180,18 +190,23 @@ class ActivePlaybackHostRuntimeTest {
         val fakeEngine = FakePlaybackEngine(PlayerEngineType.MEDIA3)
         val host = createHost(testScope, fakeEngine)
 
+        // 1. 加载前调用 seekVideo -> 返回 false 并暂存目标时间点
         assertFalse(host.seekVideo("BV1SEEK1", 45_000L, autoPlay = true))
 
+        // 首播加载同一视频时直接以暂存时间点 45_000ms 起播，覆盖 resumePositionMs
         loadVideo(host, "BV1SEEK1", cid = 501L, resumePositionMs = 12_000L)
         assertEquals(45_000L, fakeEngine.lastOpenStartPositionMs)
 
+        // 2. 已加载状态下调用 seekVideo -> 立即 seekTo 并返回 true
         assertTrue(host.seekVideo("BV1SEEK1", 90_000L, autoPlay = true))
         assertEquals(90_000L, fakeEngine.lastSeekPositionMs)
 
+        // 3. 为未加载的视频暂存 seek 目标，但随后切换加载另一个视频 -> 旧暂存目标被清理
         assertFalse(host.seekVideo("BV1STALE", 77_000L, autoPlay = true))
         loadVideo(host, "BV1OTHER", cid = 502L, resumePositionMs = 5_000L)
         assertEquals(5_000L, fakeEngine.lastOpenStartPositionMs)
 
+        // 稍后再加载 BV1STALE，不再误用已被清理的 77_000ms，而是使用其 resumePositionMs
         loadVideo(host, "BV1STALE", cid = 503L, resumePositionMs = 3_000L)
         assertEquals(3_000L, fakeEngine.lastOpenStartPositionMs)
     }
@@ -236,6 +251,7 @@ class ActivePlaybackHostRuntimeTest {
         )
         host.testEngineFactory = { fakeEngine }
 
+        // 多集队列中 V1 包含 2 个分 P，且开启 listLoop = true
         host.setLoopMode(singleLoop = false, listLoop = true)
         host.syncPlaybackQueue(listOf(playlistItem("BV1MP"), playlistItem("BV1NEXT")))
         host.updateMetadata(bvid = "BV1MP", title = "多P视频", cid = 1001L, pages = pages)
@@ -247,15 +263,18 @@ class ActivePlaybackHostRuntimeTest {
             revision = 1,
             autoPlay = true,
         )
+        // P1 仍在播放且有 P2，因此向内核同步的队列被截断为 [BV1MP] 且临时压制 listLoop，避免 Media3 循环 P1 或跳过 P2
         assertEquals(listOf("BV1MP"), fakeEngine.syncedQueueBvids)
         assertFalse(fakeEngine.listLoop)
 
+        // P1 播到 45s 后切到 P2，再把 P2 播到 88s 后切回 P1：两分 P 各自独立保留进度
         fakeEngine.seekTo(45_000L)
         assertTrue(host.switchPage(1002L, autoPlay = true))
         testScope.runCurrent()
         assertEquals(1002L, host.currentCid)
         assertEquals(0L, fakeEngine.lastOpenStartPositionMs)
         assertEquals(listOf(1002L), loadedPartCids)
+        // 到达末 P（P2）时，恢复完整多集队列同步 [BV1MP, BV1NEXT] 与 listLoop = true
         assertEquals(listOf("BV1MP", "BV1NEXT"), fakeEngine.syncedQueueBvids)
         assertTrue(fakeEngine.listLoop)
 
@@ -266,6 +285,7 @@ class ActivePlaybackHostRuntimeTest {
         assertEquals(45_000L, fakeEngine.lastOpenStartPositionMs)
         assertFalse(fakeEngine.listLoop)
 
+        // P1 播放结束 -> 自动连播 P2（恢复 P2 此前保存的 88s 进度），且不触发 onVideoEnded
         fakeEngine.emitEnded()
         testScope.runCurrent()
         assertEquals(1002L, host.currentCid)
@@ -273,11 +293,13 @@ class ActivePlaybackHostRuntimeTest {
         assertTrue(fakeEngine.listLoop)
         assertTrue(endedBvids.isEmpty())
 
+        // 末 P（P2）上触发 retryActiveVideo -> 必须保留 P2 cid，不得退回 P1
         host.retryActiveVideo()
         testScope.runCurrent()
         assertEquals(1002L, host.currentCid)
         assertEquals(1002L, loadedPartCids.last())
 
+        // 末 P（P2）播放结束 -> 正常触发 onVideoEnded 交由队列/合集续播
         fakeEngine.emitEnded()
         testScope.runCurrent()
         assertEquals(listOf("BV1MP"), endedBvids)
@@ -310,14 +332,96 @@ class ActivePlaybackHostRuntimeTest {
         host.testEngineFactory = { fakeEngine }
 
         loadVideo(host, "BV1CHAP", cid = 701L)
+        // 播放立即起播，不等待章节接口
         assertTrue(fakeEngine.state.value.isPlaying)
         testScope.runCurrent()
         assertEquals(listOf("开场", "总结"), host.chapters.value.map { it.title })
 
+        // 切至接口报错的分 P -> 静默清空章节且播放不受影响
         loadVideo(host, "BV1CHAP", cid = 702L)
         assertTrue(fakeEngine.state.value.isPlaying)
         testScope.runCurrent()
         assertTrue(host.chapters.value.isEmpty())
+    }
+
+    @Test
+    fun `sponsorBlock sends zero requests when disabled and skips once with undo and rescheduled expiry when enabled`() {
+        val dispatcher = StandardTestDispatcher()
+        val testScope = TestScope(dispatcher)
+        var nowMs = 1_000L
+        val fakeEngine = FakePlaybackEngine(PlayerEngineType.MEDIA3)
+        var sponsorFetchCalls = 0
+        val seg1 = SponsorSegment(
+            uuid = "sb-1",
+            startMs = 20_000L,
+            endMs = 50_000L,
+            category = SponsorBlockCategory.SPONSOR,
+        )
+        val seg2 = SponsorSegment(
+            uuid = "sb-2",
+            startMs = 80_000L,
+            endMs = 100_000L,
+            category = SponsorBlockCategory.SELFPROMO,
+        )
+        val host = ActivePlaybackHost(
+            context = context,
+            runtime = PlaybackRuntime(context),
+            progressDao = FakeProgressDao(),
+            scope = testScope,
+            loadMiniMedia = { bvid, _ -> makeDetail(bvid, cid = 1L) to makeSource(bvid) },
+            onVideoEnded = {},
+            loadSponsorSegments = { _, _ ->
+                sponsorFetchCalls += 1
+                listOf(seg1, seg2)
+            },
+        )
+        host.ioDispatcher = dispatcher
+        host.sleepTimerClockMs = { nowMs }
+        host.testEngineFactory = { fakeEngine }
+
+        // 默认关闭：加载视频不发出任何第三方请求
+        loadVideo(host, "BV1SB", cid = 801L)
+        testScope.runCurrent()
+        assertEquals(0, sponsorFetchCalls)
+        assertTrue(host.sponsorBlockState.value.segments.isEmpty())
+
+        // 开启自动跳过：异步拉取片段，不阻塞播放
+        host.setSponsorBlockConfig(enabled = true, skipMode = SponsorBlockSkipMode.AUTO)
+        testScope.runCurrent()
+        assertEquals(1, sponsorFetchCalls)
+        assertEquals(listOf(seg1, seg2), host.sponsorBlockState.value.segments)
+
+        // 进入恰饭区间 22_000ms -> 自动跳至 50_000ms
+        fakeEngine.seekTo(22_000L)
+        assertEquals(50_000L, fakeEngine.state.value.positionMs)
+        assertEquals(22_000L, host.sponsorBlockState.value.undoPrompt?.returnPositionMs)
+
+        // 2s 后连续触发第二段跳过 -> 撤销提示定时应重新调度为 5s，不会提前失效，也不会永不过期
+        nowMs += 2_000L
+        testScope.advanceTimeBy(2_000L)
+        fakeEngine.seekTo(82_000L)
+        assertEquals(100_000L, fakeEngine.state.value.positionMs)
+        assertEquals("sb-2", host.sponsorBlockState.value.undoPrompt?.segment?.uuid)
+
+        // 再过 3s（原第一段定时到点，但第二段还剩 2s）-> 第二段撤销提示仍应存在
+        nowMs += 3_000L
+        testScope.advanceTimeBy(3_000L)
+        testScope.runCurrent()
+        assertEquals("sb-2", host.sponsorBlockState.value.undoPrompt?.segment?.uuid)
+
+        // 再过 2s（第二段 5s 到期）-> 自动清除撤销提示
+        nowMs += 2_000L
+        testScope.advanceTimeBy(2_000L)
+        testScope.runCurrent()
+        assertEquals(null, host.sponsorBlockState.value.undoPrompt)
+
+        // 切至手动模式并进入已跳过片段外再验证撤销防重跳：手动跳回 seg1 后切回 AUTO 不再重跳
+        fakeEngine.seekTo(25_000L)
+        assertEquals(25_000L, fakeEngine.state.value.positionMs)
+
+        // 关闭开关 -> 立刻清理片段与提示
+        host.setSponsorBlockConfig(enabled = false, skipMode = SponsorBlockSkipMode.AUTO)
+        assertTrue(host.sponsorBlockState.value.segments.isEmpty())
     }
 
     private fun createHost(

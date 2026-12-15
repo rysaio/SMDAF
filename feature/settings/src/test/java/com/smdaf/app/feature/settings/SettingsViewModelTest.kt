@@ -6,6 +6,7 @@ import com.smdaf.app.domain.DeviceCodecReport
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.SmdafSettings
+import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.testing.MainDispatcherRule
 import java.io.IOException
@@ -104,6 +105,23 @@ class SettingsViewModelTest {
         assertEquals(1, clearCalls)
         assertFalse(viewModel.state.value.loggedIn)
         assertEquals("", viewModel.state.value.accountName)
+    }
+
+    @Test
+    fun `sponsorBlock defaults to disabled and persists toggle and skip mode`() = runTest {
+        val gateway = FakeSettingsGateway()
+        val viewModel = viewModel(gateway)
+        advanceUntilIdle()
+
+        assertFalse(viewModel.state.value.settings.sponsorBlockEnabled)
+        assertEquals(SponsorBlockSkipMode.AUTO, viewModel.state.value.settings.sponsorBlockSkipMode)
+
+        viewModel.setSponsorBlockEnabled(true)
+        viewModel.setSponsorBlockSkipMode(SponsorBlockSkipMode.MANUAL)
+        advanceUntilIdle()
+
+        assertTrue(gateway.settings.value.sponsorBlockEnabled)
+        assertEquals(SponsorBlockSkipMode.MANUAL, gateway.settings.value.sponsorBlockSkipMode)
     }
 
     @Test
@@ -397,6 +415,14 @@ class SettingsViewModelTest {
 
         override suspend fun setEnableAppDiscoverPush(enabled: Boolean) {
             this.settings.value = this.settings.value.copy(enableAppDiscoverPush = enabled)
+        }
+
+        override suspend fun setSponsorBlockEnabled(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(sponsorBlockEnabled = enabled)
+        }
+
+        override suspend fun setSponsorBlockSkipMode(mode: SponsorBlockSkipMode) {
+            this.settings.value = this.settings.value.copy(sponsorBlockSkipMode = mode)
         }
 
         override fun putAiKey(apiKey: String?) {

@@ -63,6 +63,39 @@ data class VideoChapter(
     val coverUrl: String = "",
 )
 
+enum class SponsorBlockSkipMode(val label: String) {
+    AUTO("自动跳过"),
+    MANUAL("手动点按跳过"),
+}
+
+enum class SponsorBlockCategory(
+    val apiName: String,
+    val label: String,
+) {
+    SPONSOR("sponsor", "恰饭广告"),
+    SELFPROMO("selfpromo", "推广片段"),
+    INTRO("intro", "片头"),
+    OUTRO("outro", "片尾"),
+    INTERACTION("interaction", "三连提醒"),
+    FILLER("filler", "闲聊水时长"),
+    PREVIEW("preview", "预告回顾"),
+    MUSIC_OFFTOPIC("music_offtopic", "非音乐部分"),
+    OTHER("other", "空降片段");
+
+    companion object {
+        fun fromApiName(raw: String): SponsorBlockCategory =
+            entries.firstOrNull { it.apiName.equals(raw.trim(), ignoreCase = true) } ?: OTHER
+    }
+}
+
+data class SponsorSegment(
+    val uuid: String,
+    val startMs: Long,
+    val endMs: Long,
+    val category: SponsorBlockCategory,
+    val actionType: String = "skip",
+)
+
 data class VideoDetail(
     val bvid: String,
     val aid: Long,
@@ -242,6 +275,8 @@ data class SmdafSettings(
     val enableWebPlayinfoFallback: Boolean = false,
     val enableAppDiscoverPush: Boolean = false,
     val discoverDualColumn: Boolean = false,
+    val sponsorBlockEnabled: Boolean = false,
+    val sponsorBlockSkipMode: SponsorBlockSkipMode = SponsorBlockSkipMode.AUTO,
 )
 
 data class FeedPage(

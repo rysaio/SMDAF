@@ -10,6 +10,7 @@ import androidx.datastore.preferences.preferencesDataStore
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.SmdafSettings
+import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.VideoCodecPreference
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -53,6 +54,8 @@ class SettingsStore(private val context: Context) {
             enableWebPlayinfoFallback = values[ENABLE_WEB_PLAYINFO_FALLBACK] ?: false,
             discoverDualColumn = values[DISCOVER_DUAL_COLUMN] ?: false,
             enableAppDiscoverPush = values[ENABLE_APP_DISCOVER_PUSH] ?: false,
+            sponsorBlockEnabled = values[SPONSOR_BLOCK_ENABLED] ?: false,
+            sponsorBlockSkipMode = parseSponsorBlockSkipMode(values[SPONSOR_BLOCK_SKIP_MODE]),
         )
     }
 
@@ -207,6 +210,21 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setSponsorBlockEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[SPONSOR_BLOCK_ENABLED] = enabled
+        }
+    }
+
+    suspend fun setSponsorBlockSkipMode(mode: SponsorBlockSkipMode) {
+        context.settingsDataStore.edit {
+            it[SPONSOR_BLOCK_SKIP_MODE] = mode.name
+        }
+    }
+
+    private fun parseSponsorBlockSkipMode(raw: String?): SponsorBlockSkipMode =
+        SponsorBlockSkipMode.entries.firstOrNull { it.name == raw } ?: SponsorBlockSkipMode.AUTO
+
     private fun parseAspectMode(raw: String?): PlayerAspectMode =
         PlayerAspectMode.entries.firstOrNull { it.name == raw } ?: PlayerAspectMode.FIT
 
@@ -252,6 +270,8 @@ class SettingsStore(private val context: Context) {
         private val ENABLE_WEB_PLAYINFO_FALLBACK = booleanPreferencesKey("enable_web_playinfo_fallback")
         private val DISCOVER_DUAL_COLUMN = booleanPreferencesKey("discover_dual_column")
         private val ENABLE_APP_DISCOVER_PUSH = booleanPreferencesKey("enable_app_discover_push")
+        private val SPONSOR_BLOCK_ENABLED = booleanPreferencesKey("sponsor_block_enabled")
+        private val SPONSOR_BLOCK_SKIP_MODE = stringPreferencesKey("sponsor_block_skip_mode")
     }
 }
 

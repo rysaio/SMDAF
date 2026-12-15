@@ -63,6 +63,7 @@ fun FullscreenPlayerSession(
     val snapshot by activePlayback.snapshot.collectAsStateWithLifecycle()
     val sleepTimerState by activePlayback.sleepTimer.collectAsStateWithLifecycle()
     val activeChapters by activePlayback.chapters.collectAsStateWithLifecycle()
+    val activeSponsorBlock by activePlayback.sponsorBlockState.collectAsStateWithLifecycle()
     val engineVersion = activePlayback.engineVersion
     val engine = remember(activePlayback, engineVersion) { activePlayback.obtainEngine() }
     val engineState by engine.state.collectAsStateWithLifecycle()
@@ -238,6 +239,11 @@ fun FullscreenPlayerSession(
                     }
                 },
                 chapters = activeChapters,
+                sponsorBlockState = activeSponsorBlock,
+                onSkipSponsorSegment = activePlayback::skipSponsorSegment,
+                onDismissSponsorPrompt = activePlayback::dismissSponsorPrompt,
+                onUndoSponsorSkip = activePlayback::undoSponsorSkip,
+                onDismissSponsorUndo = activePlayback::dismissSponsorUndo,
                 pageButtonLabel = if (snapshot.hasMultiplePages) {
                     val activePageNum = snapshot.pages.getOrNull(snapshot.pageIndex)?.page ?: (snapshot.pageIndex + 1)
                     "选集 P$activePageNum/${snapshot.pages.size}"

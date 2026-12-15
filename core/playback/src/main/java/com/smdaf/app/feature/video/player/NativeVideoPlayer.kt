@@ -170,6 +170,7 @@ fun NativeVideoPlayer(
     val engineState by engine.state.collectAsStateWithLifecycle()
     val sleepTimerState = activePlayback?.sleepTimer?.collectAsStateWithLifecycle()?.value ?: SleepTimerState.Off
     val activeChapters = activePlayback?.chapters?.collectAsStateWithLifecycle()?.value.orEmpty()
+    val activeSponsorBlock = activePlayback?.sponsorBlockState?.collectAsStateWithLifecycle()?.value ?: SponsorBlockUiState()
     val latestPlayerSettingsCallbacks by rememberUpdatedState(playerSettingsCallbacks)
     val effectivePlayerSettingsCallbacks = remember(activePlayback) {
         if (activePlayback == null) {
@@ -526,6 +527,11 @@ fun NativeVideoPlayer(
                     onResetZoom = { zoomState = PlayerZoomState.Identity },
                     videoTitle = videoTitle,
                     chapters = if (ownsSource) activeChapters else emptyList(),
+                    sponsorBlockState = if (ownsSource) activeSponsorBlock else SponsorBlockUiState(),
+                    onSkipSponsorSegment = { seg -> activePlayback?.skipSponsorSegment(seg) },
+                    onDismissSponsorPrompt = { uuid -> activePlayback?.dismissSponsorPrompt(uuid) },
+                    onUndoSponsorSkip = { activePlayback?.undoSponsorSkip() },
+                    onDismissSponsorUndo = { activePlayback?.dismissSponsorUndo() },
                     minimizeOnBack = minimizeOnBack,
                     panelVisible = playerSettingsVisible || externalPanelVisible,
                     modifier = Modifier.fillMaxSize().then(safeControls),

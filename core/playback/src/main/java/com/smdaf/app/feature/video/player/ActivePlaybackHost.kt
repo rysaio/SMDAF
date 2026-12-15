@@ -25,6 +25,8 @@ import com.smdaf.app.domain.PlaybackDebugTrace
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.SponsorBlockSkipMode
+import com.smdaf.app.domain.SponsorSegment
 import com.smdaf.app.domain.VideoChapter
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
@@ -112,6 +114,7 @@ class ActivePlaybackHost(
     private val prefetchMedia: (suspend (String) -> Pair<VideoDetail, PlaybackSource>)? = null,
     private val loadPartMedia: (suspend (bvid: String, cid: Long, refresh: Boolean) -> Pair<VideoDetail, PlaybackSource>)? = null,
     private val loadChapters: (suspend (bvid: String, cid: Long) -> List<VideoChapter>)? = null,
+    private val loadSponsorSegments: (suspend (bvid: String, cid: Long) -> List<SponsorSegment>)? = null,
 ) {
     private val appContext = context.applicationContext
     internal var testEngineFactory: ((PlayerEngineType) -> PlaybackEngine)? = null
@@ -175,6 +178,16 @@ class ActivePlaybackHost(
     private var chaptersRequestedFor: Pair<String, Long>? = null
     private val mutableChapters = MutableStateFlow<List<VideoChapter>>(emptyList())
     val chapters: StateFlow<List<VideoChapter>> = mutableChapters.asStateFlow()
+
+    private var sponsorBlockEnabled: Boolean = false
+    private var sponsorBlockSkipMode: SponsorBlockSkipMode = SponsorBlockSkipMode.AUTO
+    private val sponsorBlockController = SponsorBlockController()
+    private var sponsorBlockJob: Job? = null
+    private var sponsorUndoExpireJob: Job? = null
+    private var scheduledUndoExpiresAtMs: Long = 0L
+    private var sponsorRequestedFor: Pair<String, Long>? = null
+    private val mutableSponsorBlockState = MutableStateFlow(SponsorBlockUiState())
+    val sponsorBlockState: StateFlow<SponsorBlockUiState> = mutableSponsorBlockState.asStateFlow()
 
     private val mutableSnapshot = MutableStateFlow(ActivePlaybackSnapshot())
     val snapshot: StateFlow<ActivePlaybackSnapshot> = mutableSnapshot.asStateFlow()
@@ -313,6 +326,56 @@ class ActivePlaybackHost(
         if (videoCodecPreference == preference) return
         videoCodecPreference = preference
         engineInstance?.setVideoCodecPreference(preference)
+    }
+
+    /** 配置空降助手（默认关闭，未开启时绝不发出任何第三方请求）。 */
+    fun setSponsorBlockConfig(enabled: Boolean, skipMode: SponsorBlockSkipMode) {
+        val wasEnabled = sponsorBlockEnabled
+        val modeChanged = sponsorBlockSkipMode != skipMode
+        sponsorBlockEnabled = enabled
+        sponsorBlockSkipMode = skipMode
+        if (!enabled) {
+            clearSponsorBlockState()
+            return
+        }
+        if (!wasEnabled && loadedBvid.isNotEmpty() && loadedCid > 0L) {
+            scheduleLoadSponsorSegments(loadedBvid, loadedCid)
+        } else if (wasEnabled && modeChanged) {
+            engineInstance?.state?.value?.let(::evaluateSponsorBlock)
+        }
+    }
+
+    /** 用户在手动模式下点按跳过片段。 */
+    fun skipSponsorSegment(segment: SponsorSegment) {
+        val engine = engineInstance ?: return
+        val state = engine.state.value
+        val targetMs = sponsorBlockController.manualSkip(
+            segment = segment,
+            currentPositionMs = state.positionMs,
+            durationMs = state.durationMs,
+            nowElapsedMs = sleepTimerClockMs(),
+        )
+        publishSponsorBlockState()
+        engine.seekTo(targetMs)
+        syncProgressFromPlayer()
+    }
+
+    /** 用户点按「撤销」跳回原播放位置（并保留已跳过标记，防止回到区间后死循环重跳）。 */
+    fun undoSponsorSkip() {
+        val returnMs = sponsorBlockController.undoSkip() ?: return
+        publishSponsorBlockState()
+        engineInstance?.seekTo(returnMs)
+        syncProgressFromPlayer()
+    }
+
+    fun dismissSponsorPrompt(uuid: String) {
+        sponsorBlockController.dismissManualPrompt(uuid)
+        publishSponsorBlockState()
+    }
+
+    fun dismissSponsorUndo() {
+        sponsorBlockController.dismissUndoPrompt()
+        publishSponsorBlockState()
     }
 
     /** 切换播放内核（默认 Media3 / 进阶 libmpv）：释放旧内核并保留当前视频进度无感迁移至新内核。 */
@@ -660,6 +723,7 @@ class ActivePlaybackHost(
         engineInstance?.attachResolvedSource(bvid, source)
         scheduleProactiveRefresh(bvid, detail.cid, source)
         scheduleLoadChapters(bvid, detail.cid)
+        scheduleLoadSponsorSegments(bvid, detail.cid)
         mutableSnapshot.update { current ->
             val base = if (current.bvid == bvid) current else ActivePlaybackSnapshot(bvid = bvid)
             base.copy(
@@ -780,6 +844,7 @@ class ActivePlaybackHost(
             engine.attachResolvedSource(nextBvid, resolved.second)
             scheduleProactiveRefresh(nextBvid, resolved.first.cid, resolved.second)
             scheduleLoadChapters(nextBvid, resolved.first.cid)
+            scheduleLoadSponsorSegments(nextBvid, resolved.first.cid)
         }
         applyAudioPreferences(engine)
         syncProgressFromPlayer()
@@ -1054,6 +1119,7 @@ class ActivePlaybackHost(
             }
             scheduleProactiveRefresh(bvid, cid, source)
             scheduleLoadChapters(bvid, cid)
+            scheduleLoadSponsorSegments(bvid, cid)
             syncQueueToEngine()
             syncProgressFromPlayer()
             return
@@ -1083,6 +1149,7 @@ class ActivePlaybackHost(
                 scheduleProactiveRefresh(bvid, cid, loadedSource ?: source)
             }
             scheduleLoadChapters(bvid, cid)
+            scheduleLoadSponsorSegments(bvid, cid)
             syncQueueToEngine()
             syncProgressFromPlayer()
             return
@@ -1138,6 +1205,7 @@ class ActivePlaybackHost(
         if (!canStartNow) engine.background()
         scheduleProactiveRefresh(bvid, cid, source)
         scheduleLoadChapters(bvid, cid)
+        scheduleLoadSponsorSegments(bvid, cid)
         syncQueueToEngine()
         syncProgressFromPlayer()
     }
@@ -1583,6 +1651,94 @@ class ActivePlaybackHost(
         }
     }
 
+    /** 仅在用户主动启用空降助手后异步拉取第三方众包片段；网络在 IO 执行，状态机与引擎 seek 严格在主线程执行。 */
+    private fun scheduleLoadSponsorSegments(bvid: String, cid: Long) {
+        if (!sponsorBlockEnabled) {
+            clearSponsorBlockState()
+            return
+        }
+        val loader = loadSponsorSegments
+        if (loader == null || bvid.isBlank() || cid <= 0L) {
+            clearSponsorBlockState()
+            return
+        }
+        val key = bvid to cid
+        if (sponsorRequestedFor == key) return
+        sponsorBlockJob?.cancel()
+        sponsorUndoExpireJob?.cancel()
+        sponsorUndoExpireJob = null
+        scheduledUndoExpiresAtMs = 0L
+        sponsorRequestedFor = key
+        sponsorBlockController.reset()
+        publishSponsorBlockState()
+        sponsorBlockJob = scope.launch {
+            val fetched = runCatching {
+                withContext(ioDispatcher) {
+                    withTimeoutOrNull(SPONSOR_BLOCK_LOAD_TIMEOUT_MS) { loader(bvid, cid) }
+                }
+            }.getOrNull().orEmpty()
+            if (!isActive || !sponsorBlockEnabled || loadedBvid != bvid || loadedCid != cid) return@launch
+            sponsorBlockController.setSegments(fetched)
+            publishSponsorBlockState()
+            engineInstance?.state?.value?.let { evaluateSponsorBlock(it) }
+        }
+    }
+
+    private fun clearSponsorBlockState() {
+        sponsorBlockJob?.cancel()
+        sponsorBlockJob = null
+        sponsorUndoExpireJob?.cancel()
+        sponsorUndoExpireJob = null
+        scheduledUndoExpiresAtMs = 0L
+        sponsorRequestedFor = null
+        sponsorBlockController.reset()
+        if (mutableSponsorBlockState.value != SponsorBlockUiState()) {
+            mutableSponsorBlockState.value = SponsorBlockUiState()
+        }
+    }
+
+    private fun publishSponsorBlockState() {
+        val next = sponsorBlockController.snapshot()
+        if (mutableSponsorBlockState.value != next) {
+            mutableSponsorBlockState.value = next
+        }
+        val undo = next.undoPrompt
+        if (undo == null) {
+            sponsorUndoExpireJob?.cancel()
+            sponsorUndoExpireJob = null
+            scheduledUndoExpiresAtMs = 0L
+        } else if (sponsorUndoExpireJob?.isActive != true || scheduledUndoExpiresAtMs != undo.expiresAtElapsedMs) {
+            sponsorUndoExpireJob?.cancel()
+            scheduledUndoExpiresAtMs = undo.expiresAtElapsedMs
+            val remainingMs = (undo.expiresAtElapsedMs - sleepTimerClockMs()).coerceAtLeast(1L)
+            sponsorUndoExpireJob = scope.launch {
+                delay(remainingMs)
+                if (sponsorBlockController.expireUndoIfNeeded(sleepTimerClockMs())) {
+                    publishSponsorBlockState()
+                }
+            }
+        }
+    }
+
+    private fun evaluateSponsorBlock(engineState: EnginePlaybackState) {
+        if (!sponsorBlockEnabled) return
+        val action = sponsorBlockController.onPositionUpdate(
+            positionMs = engineState.positionMs,
+            durationMs = engineState.durationMs,
+            isPlaying = engineState.isPlaying,
+            enabled = sponsorBlockEnabled,
+            skipMode = sponsorBlockSkipMode,
+            nowElapsedMs = sleepTimerClockMs(),
+        )
+        publishSponsorBlockState()
+        if (action is SponsorBlockAction.SeekTo) {
+            PlaybackDebugTrace.record("Host") {
+                "sponsorAutoSkip bvid=$loadedBvid cid=$loadedCid cat=${action.segment.category.apiName} to=${action.targetMs}"
+            }
+            engineInstance?.seekTo(action.targetMs)
+        }
+    }
+
     private fun cancelStreamRefreshJobs() {
         cancelNextItemPrefetch()
         pageSwitchJob?.cancel()
@@ -1658,6 +1814,7 @@ class ActivePlaybackHost(
                 )
             }
         }
+        evaluateSponsorBlock(engineState)
     }
 
     fun background() {
@@ -1734,6 +1891,7 @@ class ActivePlaybackHost(
         sessionEpoch += 1
         cancelStreamRefreshJobs()
         clearChaptersState()
+        clearSponsorBlockState()
         if (pendingSeekTarget?.first != nextBvid) {
             pendingSeekTarget = null
         }
@@ -1755,6 +1913,7 @@ class ActivePlaybackHost(
         sessionEpoch += 1
         cancelStreamRefreshJobs()
         clearChaptersState()
+        clearSponsorBlockState()
         hasStartedLoadedVideo = false
         activePages = emptyList()
         if (loadedBvid.isEmpty()) return
@@ -1781,6 +1940,7 @@ class ActivePlaybackHost(
         leaveMiniQueue()
         cancelStreamRefreshJobs()
         clearChaptersState()
+        clearSponsorBlockState()
         if (loadedBvid.isNotEmpty()) {
             savePosition()
         }
@@ -1822,6 +1982,7 @@ class ActivePlaybackHost(
         private const val MAX_RESOLVED_CACHE = 8
         private const val NEXT_PREFETCH_DELAY_MS = 1_000L
         private const val CHAPTERS_LOAD_TIMEOUT_MS = 6_000L
+        private const val SPONSOR_BLOCK_LOAD_TIMEOUT_MS = 6_000L
     }
 }
 

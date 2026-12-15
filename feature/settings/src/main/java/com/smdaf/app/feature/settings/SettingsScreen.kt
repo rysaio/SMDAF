@@ -70,6 +70,7 @@ import com.smdaf.app.domain.CodecDecodeSupport
 import com.smdaf.app.domain.DeviceCodecReport
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
+import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.navigation.SettingsCategory
 import com.smdaf.app.ui.components.SmdafChoiceChip
@@ -921,6 +922,51 @@ private fun PlaybackSettingsSection(
             checked = settings.enableWebPlayinfoFallback,
             onCheckedChange = viewModel::setEnableWebPlayinfoFallback,
         )
+
+        SettingsSectionDivider()
+        SettingsSectionLabel("空降助手（SponsorBlock）")
+        YouTubeSettingsSwitchRow(
+            title = "启用空降助手",
+            subtitle = "开启后将向第三方众包接口（bsbsb.top）查询当前视频 BV/CID 的广告与恰饭片段，不附带 B 站 Cookie；默认关闭",
+            checked = settings.sponsorBlockEnabled,
+            onCheckedChange = viewModel::setSponsorBlockEnabled,
+        )
+        AnimatedVisibility(visible = settings.sponsorBlockEnabled) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 36.dp, end = 20.dp, top = 4.dp, bottom = 12.dp),
+            ) {
+                Text(
+                    text = "跳过策略",
+                    fontSize = 15.sp,
+                    color = colors.onSurface,
+                    modifier = Modifier.padding(bottom = 8.dp),
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    SponsorBlockSkipMode.entries.forEach { mode ->
+                        SmdafChoiceChip(
+                            label = mode.label,
+                            selected = settings.sponsorBlockSkipMode == mode,
+                            onClick = { viewModel.setSponsorBlockSkipMode(mode) },
+                        )
+                    }
+                }
+                Text(
+                    text = when (settings.sponsorBlockSkipMode) {
+                        SponsorBlockSkipMode.AUTO -> "进入恰饭/片头片尾区间时自动跳过，同一片段单次播放仅自动跳过一次，支持撤销跳回"
+                        SponsorBlockSkipMode.MANUAL -> "进入区间时在播放器右下角弹出「跳过」提示，由你手动点按决定是否跳过"
+                    },
+                    fontSize = 12.5.sp,
+                    lineHeight = 17.5.sp,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        }
     }
 }
 

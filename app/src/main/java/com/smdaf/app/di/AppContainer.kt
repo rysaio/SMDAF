@@ -28,6 +28,7 @@ import com.smdaf.app.data.recommend.DiscoverRepository
 import com.smdaf.app.data.recommend.DiscoverSeenStore
 import com.smdaf.app.data.recommend.PreferenceProfileStore
 import com.smdaf.app.data.recommend.RecommendationRepository
+import com.smdaf.app.data.sponsorblock.SponsorBlockClient
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.SmdafSettings
@@ -175,6 +176,7 @@ class AppContainer(context: Context) {
         onCreatorFollowHint = authors::seedFollowHint,
     )
     val playbackQueue = PlaybackQueueStore()
+    val sponsorBlockClient = SponsorBlockClient(json = json)
     private val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var latestSettings: SmdafSettings = SmdafSettings()
     val activePlayback = ActivePlaybackHost(
@@ -213,6 +215,7 @@ class AppContainer(context: Context) {
             detail to source
         },
         loadChapters = bilibiliApi::videoChapters,
+        loadSponsorSegments = sponsorBlockClient::fetchSegments,
     )
     val recommendPrefs = PreferenceProfileStore(context, json)
     val discoverSeen = DiscoverSeenStore(context, json)
@@ -261,6 +264,7 @@ class AppContainer(context: Context) {
                 activePlayback.setDefaultAspectMode(next.playerAspectMode)
                 activePlayback.setVideoCodecPreference(next.videoCodecPreference)
                 activePlayback.setPlayerEngine(next.playerEngine)
+                activePlayback.setSponsorBlockConfig(next.sponsorBlockEnabled, next.sponsorBlockSkipMode)
                 if (routeConfigChanged) {
                     playbackResolver.clearCache()
                     activePlayback.reloadForRouteSettingsChange()

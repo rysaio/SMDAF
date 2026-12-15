@@ -9,6 +9,7 @@ import com.smdaf.app.domain.DeviceCodecReport
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.SmdafSettings
+import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.VideoCodecPreference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
@@ -56,6 +57,8 @@ internal interface SettingsGateway {
     suspend fun setEnableWebPlayinfoFallback(enabled: Boolean)
     suspend fun setDiscoverDualColumn(enabled: Boolean)
     suspend fun setEnableAppDiscoverPush(enabled: Boolean)
+    suspend fun setSponsorBlockEnabled(enabled: Boolean)
+    suspend fun setSponsorBlockSkipMode(mode: SponsorBlockSkipMode)
     fun putAiKey(apiKey: String?)
 }
 
@@ -159,6 +162,14 @@ private class StoreSettingsGateway(
 
     override suspend fun setEnableAppDiscoverPush(enabled: Boolean) {
         store.setEnableAppDiscoverPush(enabled)
+    }
+
+    override suspend fun setSponsorBlockEnabled(enabled: Boolean) {
+        store.setSponsorBlockEnabled(enabled)
+    }
+
+    override suspend fun setSponsorBlockSkipMode(mode: SponsorBlockSkipMode) {
+        store.setSponsorBlockSkipMode(mode)
     }
 
     override fun putAiKey(apiKey: String?) {
@@ -430,6 +441,24 @@ class SettingsViewModel internal constructor(
             optimistic = { it.copy(enableAppDiscoverPush = enabled) },
         ) {
             gateway.setEnableAppDiscoverPush(enabled)
+        }
+    }
+
+    fun setSponsorBlockEnabled(enabled: Boolean) {
+        updateSetting(
+            fallbackError = "空降助手开关保存失败",
+            optimistic = { it.copy(sponsorBlockEnabled = enabled) },
+        ) {
+            gateway.setSponsorBlockEnabled(enabled)
+        }
+    }
+
+    fun setSponsorBlockSkipMode(mode: SponsorBlockSkipMode) {
+        updateSetting(
+            fallbackError = "空降助手跳过策略保存失败",
+            optimistic = { it.copy(sponsorBlockSkipMode = mode) },
+        ) {
+            gateway.setSponsorBlockSkipMode(mode)
         }
     }
 

@@ -76,7 +76,9 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.smdaf.app.core.playback.R
+import com.smdaf.app.domain.SponsorSegment
 import com.smdaf.app.domain.VideoChapter
+import com.smdaf.app.feature.video.player.SponsorBlockUiState
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.theme.SmdafTheme
@@ -107,6 +109,11 @@ internal fun PlayerControls(
     modifier: Modifier = Modifier,
     videoTitle: String = "",
     chapters: List<VideoChapter> = emptyList(),
+    sponsorBlockState: SponsorBlockUiState = SponsorBlockUiState(),
+    onSkipSponsorSegment: (SponsorSegment) -> Unit = {},
+    onDismissSponsorPrompt: (String) -> Unit = {},
+    onUndoSponsorSkip: () -> Unit = {},
+    onDismissSponsorUndo: () -> Unit = {},
     pageButtonLabel: String? = null,
     onOpenPages: () -> Unit = {},
     minimizeOnBack: Boolean = false,
@@ -144,6 +151,11 @@ internal fun PlayerControls(
             onBack = onBack,
             videoTitle = videoTitle,
             chapters = chapters,
+            sponsorBlockState = sponsorBlockState,
+            onSkipSponsorSegment = onSkipSponsorSegment,
+            onDismissSponsorPrompt = onDismissSponsorPrompt,
+            onUndoSponsorSkip = onUndoSponsorSkip,
+            onDismissSponsorUndo = onDismissSponsorUndo,
             pageButtonLabel = pageButtonLabel,
             onOpenPages = onOpenPages,
             minimizeOnBack = minimizeOnBack,
@@ -174,6 +186,11 @@ private fun PlayerControlsContent(
     modifier: Modifier = Modifier,
     videoTitle: String = "",
     chapters: List<VideoChapter> = emptyList(),
+    sponsorBlockState: SponsorBlockUiState = SponsorBlockUiState(),
+    onSkipSponsorSegment: (SponsorSegment) -> Unit = {},
+    onDismissSponsorPrompt: (String) -> Unit = {},
+    onUndoSponsorSkip: () -> Unit = {},
+    onDismissSponsorUndo: () -> Unit = {},
     pageButtonLabel: String? = null,
     onOpenPages: () -> Unit = {},
     onRefreshPosition: () -> Unit = {},
@@ -601,6 +618,7 @@ private fun PlayerControlsContent(
                                     controls = controls.show()
                                 },
                                 chapters = chapters,
+                                sponsorSegments = sponsorBlockState.segments,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(24.dp),
@@ -660,6 +678,7 @@ private fun PlayerControlsContent(
                                 controls = controls.show()
                             },
                             chapters = chapters,
+                            sponsorSegments = sponsorBlockState.segments,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(24.dp),
@@ -918,6 +937,111 @@ private fun PlayerControlsContent(
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Medium,
                             maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+        val showSponsorManual = sponsorBlockState.activeManualSegment != null && !failed && !hideForSidebar && !lockActive
+        val showSponsorUndo = sponsorBlockState.undoPrompt != null && !showSponsorManual && !failed && !hideForSidebar && !lockActive
+        var lastManualSegment by remember { mutableStateOf(sponsorBlockState.activeManualSegment) }
+        var lastUndoPrompt by remember { mutableStateOf(sponsorBlockState.undoPrompt) }
+        var lastShownWasManual by remember { mutableStateOf(showSponsorManual) }
+        LaunchedEffect(showSponsorManual, showSponsorUndo, sponsorBlockState.activeManualSegment, sponsorBlockState.undoPrompt) {
+            if (showSponsorManual) {
+                lastManualSegment = sponsorBlockState.activeManualSegment
+                lastShownWasManual = true
+            } else if (showSponsorUndo) {
+                lastUndoPrompt = sponsorBlockState.undoPrompt
+                lastShownWasManual = false
+            }
+        }
+        val sponsorPillBottomPad = when {
+            controls.visible && fullscreen -> 84.dp
+            controls.visible -> 64.dp
+            fullscreen -> 24.dp
+            else -> 14.dp
+        }
+        AnimatedVisibility(
+            visible = showSponsorManual || showSponsorUndo,
+            enter = fadeIn(tween(150)) + scaleIn(initialScale = 0.94f, animationSpec = tween(150)),
+            exit = fadeOut(tween(140)) + scaleOut(targetScale = 0.96f, animationSpec = tween(140)),
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = if (fullscreen) 18.dp else 10.dp, bottom = sponsorPillBottomPad),
+        ) {
+            val renderManual = showSponsorManual || (!showSponsorUndo && lastShownWasManual)
+            val manualSegment = sponsorBlockState.activeManualSegment ?: lastManualSegment
+            val undoPrompt = sponsorBlockState.undoPrompt ?: lastUndoPrompt
+            if (renderManual && manualSegment != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.32f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = "跳过${manualSegment.category.label}",
+                            color = Color.White,
+                            fontSize = if (fullscreen) 13.sp else 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .clickable { onSkipSponsorSegment(manualSegment) }
+                                .padding(horizontal = 2.dp, vertical = 2.dp),
+                        )
+                        Text(
+                            text = "×",
+                            color = Color.White.copy(alpha = 0.72f),
+                            fontSize = 15.sp,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { onDismissSponsorPrompt(manualSegment.uuid) }
+                                .padding(horizontal = 6.dp, vertical = 1.dp),
+                        )
+                    }
+                }
+            } else if (undoPrompt != null) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.72f),
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        Text(
+                            text = "已跳过${undoPrompt.segment.category.label}",
+                            color = Color.White.copy(alpha = 0.90f),
+                            fontSize = if (fullscreen) 12.5.sp else 11.5.sp,
+                            maxLines = 1,
+                        )
+                        Text(
+                            text = "撤销",
+                            color = accent,
+                            fontSize = if (fullscreen) 13.sp else 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .clickable { onUndoSponsorSkip() }
+                                .padding(horizontal = 4.dp, vertical = 1.dp),
+                        )
+                        Text(
+                            text = "×",
+                            color = Color.White.copy(alpha = 0.65f),
+                            fontSize = 14.sp,
+                            modifier = Modifier
+                                .clip(CircleShape)
+                                .clickable { onDismissSponsorUndo() }
+                                .padding(horizontal = 3.dp),
                         )
                     }
                 }
