@@ -12,10 +12,13 @@ interface PlaybackProgressDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(progress: PlaybackProgressEntity)
 
-    @Query("SELECT * FROM playback_progress WHERE bvid = :bvid LIMIT 1")
+    @Query("SELECT * FROM playback_progress WHERE bvid = :bvid ORDER BY updated_at_epoch_millis DESC LIMIT 1")
     suspend fun get(bvid: String): PlaybackProgressEntity?
 
-    @Query("SELECT * FROM playback_progress WHERE bvid = :bvid LIMIT 1")
+    @Query("SELECT * FROM playback_progress WHERE bvid = :bvid AND cid = :cid LIMIT 1")
+    suspend fun get(bvid: String, cid: Long): PlaybackProgressEntity?
+
+    @Query("SELECT * FROM playback_progress WHERE bvid = :bvid ORDER BY updated_at_epoch_millis DESC LIMIT 1")
     fun observe(bvid: String): Flow<PlaybackProgressEntity?>
 
     @Query("DELETE FROM playback_progress WHERE bvid = :bvid")
@@ -27,8 +30,8 @@ interface PlaybackProgressDao {
     @Query(
         """
         DELETE FROM playback_progress
-        WHERE bvid NOT IN (
-            SELECT bvid FROM playback_progress
+        WHERE rowid NOT IN (
+            SELECT rowid FROM playback_progress
             ORDER BY updated_at_epoch_millis DESC, rowid DESC
             LIMIT :maxCount
         )

@@ -474,6 +474,42 @@ class BilibiliMapperTest {
         assertEquals(listOf("BV1S1", "BV1S2", "BV1S3"), seriesArchives.map { it.bvid })
     }
 
+    @Test
+    fun `maps multi-P video pages sorted by page number and deduplicated by cid`() {
+        val detail = mapVideoView(
+            json.parseToJsonElement(
+                """
+                {
+                  "bvid": "BV1MULTIP",
+                  "aid": 100,
+                  "cid": 0,
+                  "title": "合集教程",
+                  "desc": "分集简介",
+                  "duration": 900,
+                  "owner": {"mid": 42, "name": "讲师"},
+                  "pages": [
+                    {"cid": 2002, "page": 2, "part": "进阶 &amp; 实战", "duration": 420},
+                    {"cid": 2001, "page": 1, "part": "开篇导学", "duration": 180},
+                    {"cid": 2002, "page": 2, "part": "重复项", "duration": 420},
+                    {"cid": 0, "page": 3, "part": "无效分P", "duration": 60},
+                    {"cid": 2003, "page": 3, "part": "", "duration": 300}
+                  ]
+                }
+                """.trimIndent(),
+            ).jsonObject,
+        )
+
+        assertTrue(detail.hasMultiplePages)
+        assertEquals(2001L, detail.cid)
+        assertEquals(listOf(2001L, 2002L, 2003L), detail.pages.map { it.cid })
+        assertEquals(listOf(1, 2, 3), detail.pages.map { it.page })
+        assertEquals(listOf("开篇导学", "进阶 & 实战", "P3"), detail.pages.map { it.part })
+        assertEquals(listOf(180L, 420L, 300L), detail.pages.map { it.durationSeconds })
+        assertEquals(2002L, detail.nextPageAfter(2001L)?.cid)
+        assertEquals(2003L, detail.nextPageAfter(2002L)?.cid)
+        assertEquals(null, detail.nextPageAfter(2003L))
+    }
+
     private fun fixture(name: String): JsonObject {
         val content = checkNotNull(javaClass.getResource("/fixtures/bilibili/$name")).readText()
         return json.parseToJsonElement(content).jsonObject

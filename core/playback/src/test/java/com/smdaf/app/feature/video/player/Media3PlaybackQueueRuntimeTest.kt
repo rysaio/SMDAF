@@ -464,20 +464,25 @@ class Media3PlaybackQueueRuntimeTest {
 }
 
 private class InMemoryProgressDao : PlaybackProgressDao {
-    private val map = ConcurrentHashMap<String, PlaybackProgressEntity>()
-    private val flow = MutableStateFlow<Map<String, PlaybackProgressEntity>>(emptyMap())
+    private val map = ConcurrentHashMap<Pair<String, Long>, PlaybackProgressEntity>()
+    private val flow = MutableStateFlow<Map<Pair<String, Long>, PlaybackProgressEntity>>(emptyMap())
 
     override suspend fun upsert(progress: PlaybackProgressEntity) {
-        map[progress.bvid] = progress
+        map[progress.bvid to progress.cid] = progress
         flow.value = map.toMap()
     }
 
-    override suspend fun get(bvid: String): PlaybackProgressEntity? = map[bvid]
+    override suspend fun get(bvid: String): PlaybackProgressEntity? =
+        map.values.filter { it.bvid == bvid }.maxByOrNull { it.updatedAtEpochMillis }
 
-    override fun observe(bvid: String): Flow<PlaybackProgressEntity?> = flow.map { it[bvid] }
+    override suspend fun get(bvid: String, cid: Long): PlaybackProgressEntity? =
+        map[bvid to cid]
+
+    override fun observe(bvid: String): Flow<PlaybackProgressEntity?> =
+        flow.map { entries -> entries.values.filter { it.bvid == bvid }.maxByOrNull { it.updatedAtEpochMillis } }
 
     override suspend fun delete(bvid: String) {
-        map.remove(bvid)
+        map.keys.removeIf { it.first == bvid }
         flow.value = map.toMap()
     }
 

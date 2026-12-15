@@ -16,6 +16,7 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -36,8 +37,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
@@ -80,11 +85,13 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.NativeVideoPlayer
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.feature.video.player.ui.PlayerFullscreen
 import com.smdaf.app.feature.video.player.ui.PlayerFullscreenMode
+import com.smdaf.app.feature.video.player.ui.PlayerPagesSheet
 import com.smdaf.app.feature.video.player.ui.PlayerSettingsCallbacks
 import com.smdaf.app.feature.video.player.ui.playerTime
 import com.smdaf.app.navigation.VideoTransitionSeed
@@ -189,6 +196,7 @@ fun VideoScreen(
     }
     var playerSettingsVisible by remember(viewModel) { mutableStateOf(false) }
     var playbackQueueVisible by remember(viewModel) { mutableStateOf(false) }
+    var pagesSheetVisible by remember(viewModel) { mutableStateOf(false) }
     var categorySheetVisible by remember(viewModel) { mutableStateOf(false) }
     var descriptionExpanded by remember(viewModel) { mutableStateOf(false) }
     var playlistExpanded by remember(viewModel) { mutableStateOf(false) }
@@ -239,6 +247,24 @@ fun VideoScreen(
     val displayPublishedAt = state.detail?.publishedAtEpochSeconds?.takeIf { it > 0L }
         ?: transitionSeed.publishedAtEpochSeconds
     val displayViewCount = state.detail?.stat?.view?.takeIf { it > 0L } ?: transitionSeed.viewCount
+    val activePages = state.detail?.pages.orEmpty()
+    val activeCid = state.selectedCid.takeIf { it > 0L } ?: (state.detail?.cid ?: 0L)
+    val matchedPlaybackSource = state.playback.takeIf {
+        !state.pageSwitching && (state.playbackCid <= 0L || state.playbackCid == activeCid)
+    }
+
+    if (activePlayback != null) {
+        val hostSnapshot by activePlayback.snapshot.collectAsStateWithLifecycle()
+        LaunchedEffect(hostSnapshot.bvid, hostSnapshot.cid, viewModel.videoBvid, activePages, state.pageSwitching) {
+            if (!state.pageSwitching &&
+                hostSnapshot.bvid == viewModel.videoBvid &&
+                hostSnapshot.cid > 0L &&
+                hostSnapshot.cid == activePlayback.currentCid
+            ) {
+                viewModel.syncExternalCid(hostSnapshot.cid)
+            }
+        }
+    }
 
     LaunchedEffect(
         activePlayback,
@@ -253,8 +279,18 @@ fun VideoScreen(
         activeCoverUrl,
         displayPublishedAt,
         displayViewCount,
+        activeCid,
+        activePages,
+        state.pageSwitching,
     ) {
         if (isTopRoute && activePlayback != null && !blockedByMiniPlayer && !deferPlaybackTakeover) {
+            val confirmedCid = if (!state.pageSwitching &&
+                (!activePlayback.ownsSource(viewModel.videoBvid) || activePlayback.ownsSource(viewModel.videoBvid, activeCid))
+            ) {
+                activeCid
+            } else {
+                0L
+            }
             activePlayback.updateMetadata(
                 bvid = viewModel.videoBvid,
                 title = displayTitle,
@@ -264,6 +300,8 @@ fun VideoScreen(
                 coverUrl = activeCoverUrl,
                 publishedAtEpochSeconds = displayPublishedAt,
                 viewCount = displayViewCount,
+                cid = confirmedCid,
+                pages = activePages,
             )
         }
     }
@@ -366,7 +404,7 @@ fun VideoScreen(
                 )
             }
             NativeVideoPlayer(
-                source = state.playback,
+                source = matchedPlaybackSource,
                 revision = state.playbackRevision,
                 fallbackMessage = state.playbackError,
                 onBack = { if (fullscreen) exitFullscreenAction() else onBack() },
@@ -390,7 +428,7 @@ fun VideoScreen(
                 blockedByMiniPlayer = blockedByMiniPlayer,
                 onRequestManualTakeover = onRequestManualTakeover,
                 exitFrame = exitFrame,
-                videoCid = state.detail?.cid ?: 0L,
+                videoCid = activeCid,
                 interactive = isTopRoute && !folding && !delegatedFullscreenActive,
                 minimizeOnBack = state.miniPlayerOnExit && allowMinimizeOnBack,
                 singleLoop = state.playerSingleLoop,
@@ -426,8 +464,8 @@ fun VideoScreen(
                 },
                 settingsAnchorTopPx = settingsAnchorTopPx,
                 playerSettingsCallbacks = playerSettingsCallbacks,
-                isLoading = state.loading,
-                onRetry = if (state.detail != null && !state.loading) viewModel::retryPlayback else null,
+                isLoading = state.loading || state.pageSwitching,
+                onRetry = if (state.detail != null && !state.loading && !state.pageSwitching) viewModel::retryPlayback else null,
                 playbackRuntime = playbackRuntime,
                 activePlayback = activePlayback,
                 resetPositionKey = viewModel.videoBvid,
@@ -557,6 +595,15 @@ fun VideoScreen(
                             },
                             onRetryRecommendations = viewModel::retryRecommendations,
                             onOpenRecommendedVideo = onOpenVideo,
+                            pages = activePages,
+                            activeCid = activeCid,
+                            onSelectPage = { page ->
+                                viewModel.selectPage(page.cid)
+                                if (activePlayback?.hasStartedVideo(viewModel.videoBvid) != true) {
+                                    playStartSignal += 1
+                                }
+                            },
+                            onOpenAllPages = { pagesSheetVisible = true },
                         )
                     }
                 }
@@ -576,6 +623,22 @@ fun VideoScreen(
             onMoveItem = viewModel::moveQueueItem,
             onRemoveItem = handleRemoveQueueItem,
             onDismiss = { playbackQueueVisible = false },
+        )
+    }
+
+    if (pagesSheetVisible && activePages.size > 1 && isTopRoute) {
+        PlayerPagesSheet(
+            pages = activePages,
+            currentCid = activeCid,
+            darkSurface = false,
+            anchorTopPx = settingsAnchorTopPx,
+            onSelectPage = { page ->
+                viewModel.selectPage(page.cid)
+                if (activePlayback?.hasStartedVideo(viewModel.videoBvid) != true) {
+                    playStartSignal += 1
+                }
+            },
+            onDismiss = { pagesSheetVisible = false },
         )
     }
 
@@ -623,6 +686,10 @@ private fun YouTubeVideoDetailFeed(
     onSelectPlaylistItem: (PlaylistItem) -> Unit,
     onRetryRecommendations: () -> Unit,
     onOpenRecommendedVideo: (String, String) -> Unit,
+    pages: List<VideoPage> = emptyList(),
+    activeCid: Long = 0L,
+    onSelectPage: (VideoPage) -> Unit = {},
+    onOpenAllPages: () -> Unit = {},
 ) {
     val activeNativeCollection = nativeCollection?.takeIf { it.orderedItems().isNotEmpty() }
     SmdafVerticalFeedList(
@@ -1004,6 +1071,17 @@ private fun YouTubeVideoDetailFeed(
             }
         }
 
+        if (pages.size > 1) {
+            item(key = "video-pages-strip", contentType = "video-pages") {
+                VideoPagesStrip(
+                    pages = pages,
+                    activeCid = activeCid,
+                    onSelectPage = onSelectPage,
+                    onOpenAllPages = onOpenAllPages,
+                )
+            }
+        }
+
         if (activeNativeCollection != null) {
             item(key = "intro-playlist", contentType = "playlist") {
                 VideoPlaylistCard(
@@ -1031,6 +1109,125 @@ private fun YouTubeVideoDetailFeed(
             onOpenVideo = onOpenRecommendedVideo,
             onOpenAuthor = onOpenAuthor,
         )
+    }
+}
+
+@Composable
+private fun VideoPagesStrip(
+    pages: List<VideoPage>,
+    activeCid: Long,
+    onSelectPage: (VideoPage) -> Unit,
+    onOpenAllPages: () -> Unit,
+) {
+    if (pages.size <= 1) return
+    val colors = MaterialTheme.colorScheme
+    val primaryText = videoDetailPrimaryContentColor()
+    val secondaryText = videoDetailSecondaryContentColor()
+    val activeIndex = pages.indexOfFirst { it.cid == activeCid }.coerceAtLeast(0)
+    val rowState = rememberLazyListState()
+
+    LaunchedEffect(activeIndex, pages.size) {
+        if (activeIndex in pages.indices) {
+            rowState.animateScrollToItem((activeIndex - 1).coerceAtLeast(0))
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 2.dp, bottom = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            val activePageNumber = pages.getOrNull(activeIndex)?.page ?: (activeIndex + 1)
+            Text(
+                text = "选集 · P$activePageNumber/${pages.size}",
+                fontSize = 13.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = primaryText,
+            )
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(6.dp))
+                    .clickable(onClick = onOpenAllPages)
+                    .padding(horizontal = 4.dp, vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(2.dp),
+            ) {
+                Text(
+                    text = "全部",
+                    fontSize = 12.5.sp,
+                    color = secondaryText,
+                )
+                Icon(
+                    imageVector = SmdafIcons.ChevronDown,
+                    contentDescription = "查看全部分集",
+                    tint = secondaryText,
+                    modifier = Modifier.size(14.dp),
+                )
+            }
+        }
+        LazyRow(
+            state = rowState,
+            contentPadding = PaddingValues(horizontal = 14.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            items(items = pages, key = { it.cid }) { page ->
+                val selected = page.cid == activeCid
+                val chipBg = videoDetailActionChipColor(selected = selected)
+                val border = if (selected) BorderStroke(1.dp, colors.primary.copy(alpha = 0.72f)) else null
+                Surface(
+                    color = chipBg,
+                    shape = RoundedCornerShape(10.dp),
+                    border = border,
+                    modifier = Modifier
+                        .widthIn(min = 104.dp, max = 186.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable { onSelectPage(page) },
+                ) {
+                    Column(
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalArrangement = Arrangement.spacedBy(3.dp),
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        ) {
+                            Text(
+                                text = "P${page.page}",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = if (selected) colors.primary else secondaryText,
+                                maxLines = 1,
+                            )
+                            if (page.durationSeconds > 0L) {
+                                Text(
+                                    text = playerTime(page.durationSeconds * 1_000L),
+                                    fontSize = 11.sp,
+                                    color = secondaryText,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                        Text(
+                            text = page.part,
+                            fontSize = 12.5.sp,
+                            lineHeight = 16.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) colors.primary else primaryText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 

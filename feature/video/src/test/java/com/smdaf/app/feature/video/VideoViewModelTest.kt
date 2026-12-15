@@ -18,6 +18,7 @@ import com.smdaf.app.domain.RecommendationCandidate
 import com.smdaf.app.domain.RecommendedVideo
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.domain.VideoSeasonInfo
 import com.smdaf.app.testing.MainDispatcherRule
 import java.io.IOException
@@ -984,6 +985,121 @@ class VideoViewModelTest {
         assertNull(r4.replacementCurrent)
         assertNull(store.activePlaylist.value)
         assertEquals(listOf("BV1E4", "BV1E3", "BV1E2", "BV1E1"), store.activeNativeCollection.value?.orderedItems()?.map { it.bvid })
+    }
+
+    @Test
+    fun `selectPage resolves target cid playback while preserving detail and ugc_season`() = runTest {
+        val pages = listOf(
+            VideoPage(cid = 1001L, page = 1, part = "第一章", durationSeconds = 120L),
+            VideoPage(cid = 1002L, page = 2, part = "第二章", durationSeconds = 240L),
+        )
+        val multiPageDetail = DETAIL.copy(
+            cid = 1001L,
+            pages = pages,
+            ugcSeason = VideoSeasonInfo(
+                seasonId = 99L,
+                mid = 3L,
+                title = "系列合集",
+                episodes = listOf(
+                    PlaylistItem(bvid = DETAIL.bvid, title = DETAIL.title, creatorName = DETAIL.creatorName, creatorId = 3L, coverUrl = ""),
+                    PlaylistItem(bvid = "BV1NEXT", title = "下一集", creatorName = DETAIL.creatorName, creatorId = 3L, coverUrl = ""),
+                ),
+            ),
+        )
+        val sourceP1 = PlaybackSource.Progressive(
+            parts = listOf(PlaybackPart(listOf("https://video.invalid/p1.m4s"), 120_000)),
+            qualityLabel = "1080P",
+        )
+        val sourceP2 = PlaybackSource.Progressive(
+            parts = listOf(PlaybackPart(listOf("https://video.invalid/p2.m4s"), 240_000)),
+            qualityLabel = "1080P",
+        )
+        val requestedCids = mutableListOf<Long>()
+        val vm = VideoViewModel(
+            bvid = multiPageDetail.bvid,
+            loadVideoDetail = { multiPageDetail },
+            loadPlayback = { sourceP1 },
+            loadFilteredComments = { emptyComments() },
+            summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, follow -> follow },
+            loadPlaybackForCid = { _, cid, _ ->
+                requestedCids += cid
+                if (cid == 1002L) sourceP2 else sourceP1
+            },
+        )
+        advanceUntilIdle()
+
+        assertEquals(1001L, vm.state.value.selectedCid)
+        assertEquals(1001L, vm.state.value.playbackCid)
+        assertEquals(sourceP1, vm.state.value.playback)
+        assertEquals(listOf(1001L), requestedCids)
+
+        vm.selectPage(1002L)
+        advanceUntilIdle()
+
+        assertEquals(1002L, vm.state.value.selectedCid)
+        assertEquals(1002L, vm.state.value.playbackCid)
+        assertEquals(sourceP2, vm.state.value.playback)
+        assertFalse(vm.state.value.pageSwitching)
+        assertEquals(multiPageDetail, vm.state.value.detail)
+        assertEquals("系列合集", vm.resolveNativeCollection()?.title)
+        assertEquals(listOf(1001L, 1002L), requestedCids)
+
+        // 外部全屏切回 P1 时同步高亮且清空旧分 P 流引用
+        vm.syncExternalCid(1001L)
+        assertEquals(1001L, vm.state.value.selectedCid)
+        assertEquals(1001L, vm.state.value.playbackCid)
+        assertNull(vm.state.value.playback)
+    }
+
+    @Test
+    fun `retryPlayback after failed selectPage retries the selected page cid`() = runTest {
+        val pages = listOf(
+            VideoPage(cid = 1001L, page = 1, part = "P1", durationSeconds = 120L),
+            VideoPage(cid = 1002L, page = 2, part = "P2", durationSeconds = 180L),
+        )
+        val detail = DETAIL.copy(cid = 1001L, pages = pages)
+        val sourceP2 = PlaybackSource.Progressive(
+            parts = listOf(PlaybackPart(listOf("https://video.invalid/p2.m4s"), 180_000)),
+            qualityLabel = "1080P",
+        )
+        var p2Attempts = 0
+        val vm = VideoViewModel(
+            bvid = detail.bvid,
+            loadVideoDetail = { detail },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() },
+            summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, follow -> follow },
+            loadPlaybackForCid = { _, cid, _ ->
+                if (cid == 1002L) {
+                    p2Attempts += 1
+                    if (p2Attempts == 1) throw IOException("分集拉流失败")
+                    sourceP2
+                } else {
+                    SOURCE
+                }
+            },
+        )
+        advanceUntilIdle()
+
+        vm.selectPage(1002L)
+        advanceUntilIdle()
+        assertEquals(1002L, vm.state.value.selectedCid)
+        assertEquals("分集拉流失败", vm.state.value.playbackError)
+        assertFalse(vm.state.value.pageSwitching)
+
+        vm.retryPlayback()
+        advanceUntilIdle()
+        assertEquals(1002L, vm.state.value.selectedCid)
+        assertEquals(1002L, vm.state.value.playbackCid)
+        assertEquals(sourceP2, vm.state.value.playback)
+        assertNull(vm.state.value.playbackError)
+        assertEquals(2, p2Attempts)
     }
 
     private fun viewModel(

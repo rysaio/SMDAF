@@ -328,8 +328,9 @@ fun NativeVideoPlayer(
         }
     }
 
-    val effectiveSource = source ?: activePlayback?.currentSourceFor(videoBvid)
     val ownsSource = activePlayback?.ownsSource(videoBvid) ?: (loadedLocalVideo == resetPositionKey)
+    val ownsCurrentPart = activePlayback?.ownsSource(videoBvid, videoCid) ?: ownsSource
+    val effectiveSource = source ?: if (ownsCurrentPart) activePlayback?.currentSourceFor(videoBvid) else null
     val displayPlayer = playRequested && ownsSource && ownsDisplay && !blockedByMiniPlayer && surfaceReady
 
     val effectiveAspectMode = if (fullscreen) aspectMode else PlayerAspectMode.FIT
@@ -378,7 +379,7 @@ fun NativeVideoPlayer(
             activity?.applyPreferredHighRefreshRate()
         }
     }
-    val hasError = (ownsSource && engineState.failure != null) || (effectiveSource == null && !isLoading && !fallbackMessage.isNullOrBlank())
+    val hasError = (ownsCurrentPart && engineState.failure != null) || (effectiveSource == null && !isLoading && !fallbackMessage.isNullOrBlank())
     val startPlayback: () -> Unit = {
         if (blockedByMiniPlayer) {
             onRequestManualTakeover()

@@ -18,6 +18,7 @@ import com.smdaf.app.domain.SearchCreator
 import com.smdaf.app.domain.SearchVideo
 import com.smdaf.app.domain.SubscriptionVideo
 import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.domain.VideoSeasonInfo
 import com.smdaf.app.domain.VideoStat
 import com.smdaf.app.domain.normalizeChronologicalOrder
@@ -92,10 +93,12 @@ internal fun mapVideoView(data: JsonObject): VideoDetail {
     val season = data.obj("ugc_season")?.let { seasonObj ->
         mapVideoSeasonInfo(seasonObj, fallbackCreatorName = creatorName, fallbackCreatorId = creatorId)
     }
+    val pages = mapVideoPages(data["pages"] as? JsonArray)
+    val resolvedCid = data.long("cid").takeIf { it > 0L } ?: pages.firstOrNull()?.cid ?: 0L
     return VideoDetail(
         bvid = data.string("bvid"),
         aid = data.long("aid"),
-        cid = data.long("cid"),
+        cid = resolvedCid,
         title = data.string("title"),
         description = data.string("desc"),
         creatorName = creatorName,
@@ -107,7 +110,25 @@ internal fun mapVideoView(data: JsonObject): VideoDetail {
         tname = data.string("tname"),
         stat = mapVideoStat(data.obj("stat")),
         ugcSeason = season,
+        pages = pages,
     )
+}
+
+internal fun mapVideoPages(array: JsonArray?): List<VideoPage> {
+    if (array == null || array.isEmpty()) return emptyList()
+    return array.mapIndexedNotNull { index, element ->
+        val obj = element as? JsonObject ?: return@mapIndexedNotNull null
+        val cid = obj.long("cid")
+        if (cid <= 0L) return@mapIndexedNotNull null
+        val pageNum = obj.int("page").takeIf { it > 0 } ?: (index + 1)
+        val partTitle = cleanHtml(obj.string("part")).trim().ifBlank { "P$pageNum" }
+        VideoPage(
+            cid = cid,
+            page = pageNum,
+            part = partTitle,
+            durationSeconds = obj.long("duration").coerceAtLeast(0L),
+        )
+    }.distinctBy { it.cid }.sortedBy { it.page }
 }
 
 internal fun mapAuthorCollections(

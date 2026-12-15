@@ -573,11 +573,16 @@ class BilibiliApi(
      * 从 B 站公开播放页内嵌 `window.__playinfo__` 读取标准 DASH 流，
      * 仅在用户主动开启增强解析且标准 playurl 接口被风控或降级时触发。
      */
-    suspend fun playUrlFromWebPage(bvid: String): JsonObject? = withContext(Dispatchers.IO) {
+    suspend fun playUrlFromWebPage(bvid: String, page: Int = 1): JsonObject? = withContext(Dispatchers.IO) {
         val key = bvid.trim()
         if (key.isEmpty()) return@withContext null
+        val pageUrl = if (page > 1) {
+            "https://www.bilibili.com/video/$key/?p=$page"
+        } else {
+            "https://www.bilibili.com/video/$key/"
+        }
         val request = Request.Builder()
-            .url("https://www.bilibili.com/video/$key/")
+            .url(pageUrl)
             .header("User-Agent", USER_AGENT)
             .header("Referer", DEFAULT_REFERER)
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")

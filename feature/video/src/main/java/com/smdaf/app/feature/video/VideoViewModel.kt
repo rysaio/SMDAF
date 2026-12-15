@@ -32,6 +32,9 @@ import kotlinx.coroutines.launch
 data class VideoUiState(
     val loading: Boolean = true,
     val detail: VideoDetail? = null,
+    val selectedCid: Long = 0L,
+    val playbackCid: Long = 0L,
+    val pageSwitching: Boolean = false,
     val playback: PlaybackSource? = null,
     val playbackRevision: Int = 0,
     val playbackError: String? = null,
@@ -117,6 +120,8 @@ class VideoViewModel(
         suspend (VideoDetail, Boolean, (RecommendationBatch) -> Unit) -> RecommendationBatch
     )? = null,
     private val autoLoadRecommendations: Boolean = true,
+    private val loadPlaybackForCid: (suspend (VideoDetail, Long, Boolean) -> PlaybackSource)? = null,
+    private val initialCid: () -> Long = { 0L },
 ) : ViewModel() {
     constructor(
         bvid: String,
@@ -161,6 +166,7 @@ class VideoViewModel(
     val videoBvid: String
         get() = bvid
     private var loadJob: Job? = null
+    private var playbackJob: Job? = null
     private var followJob: Job? = null
     private var recommendJob: Job? = null
     private var localAspectModeOverride: PlayerAspectMode? = null
@@ -269,7 +275,17 @@ class VideoViewModel(
                     return@launch
                 }
             val initialFollow = followStates.value[detail.creatorId] ?: false
-            mutableState.update { it.copy(detail = detail, isFollowed = initialFollow) }
+            val preferredCid = initialCid()
+                .takeIf { cid -> cid > 0L && detail.pages.any { it.cid == cid } }
+                ?: detail.cid
+            mutableState.update {
+                it.copy(
+                    detail = detail,
+                    selectedCid = preferredCid,
+                    pageSwitching = false,
+                    isFollowed = initialFollow,
+                )
+            }
             updatePlaylistMetadata(
                 PlaylistItem(
                     bvid = detail.bvid,
@@ -295,7 +311,7 @@ class VideoViewModel(
                     }
                 }
             }
-            resolvePlayback(detail)
+            startResolvePlayback(detail, targetCid = preferredCid, forceRefresh = false)
         }
     }
 
@@ -485,26 +501,90 @@ class VideoViewModel(
     }
 
     fun retryPlayback() {
-        if (loadJob?.isActive == true) return
-        val detail = mutableState.value.detail ?: return
-        loadJob = viewModelScope.launch {
-            mutableState.update { it.copy(loading = true, playback = null, playbackError = null) }
-            resolvePlayback(detail, forceRefresh = true)
+        val current = mutableState.value
+        val detail = current.detail ?: return
+        val targetCid = current.selectedCid.takeIf { it > 0L } ?: detail.cid
+        mutableState.update { it.copy(loading = true, pageSwitching = false, playback = null, playbackError = null) }
+        startResolvePlayback(detail, targetCid = targetCid, forceRefresh = true)
+    }
+
+    /** 切换当前多 P 视频的目标分 P：保留详情页主体不闪烁，仅加载目标 `cid` 音视频流。 */
+    fun selectPage(cid: Long) {
+        val current = mutableState.value
+        val detail = current.detail ?: return
+        if (cid <= 0L || detail.pages.none { it.cid == cid }) return
+        if (cid == current.selectedCid && current.playback != null && current.playbackError == null && !current.pageSwitching) {
+            return
+        }
+        mutableState.update {
+            it.copy(
+                selectedCid = cid,
+                pageSwitching = true,
+                playbackError = null,
+            )
+        }
+        startResolvePlayback(detail, targetCid = cid, forceRefresh = false)
+    }
+
+    /** 全屏选集或播完自动连播下一 P 时同步当前分 P 高亮状态，并清空旧分 P 流引用避免退全屏时误回放旧分 P。 */
+    fun syncExternalCid(cid: Long) {
+        val current = mutableState.value
+        val detail = current.detail ?: return
+        if (cid <= 0L || cid == current.selectedCid) return
+        if (detail.pages.none { it.cid == cid }) return
+        playbackJob?.cancel()
+        mutableState.update {
+            it.copy(
+                selectedCid = cid,
+                playbackCid = cid,
+                playback = null,
+                pageSwitching = false,
+                playbackError = null,
+            )
         }
     }
 
-    private suspend fun resolvePlayback(detail: VideoDetail, forceRefresh: Boolean = false) {
+    private fun startResolvePlayback(
+        detail: VideoDetail,
+        targetCid: Long,
+        forceRefresh: Boolean,
+    ) {
+        playbackJob?.cancel()
+        playbackJob = viewModelScope.launch {
+            resolvePlayback(detail, targetCid = targetCid, forceRefresh = forceRefresh)
+        }
+    }
+
+    private suspend fun resolvePlayback(
+        detail: VideoDetail,
+        targetCid: Long = detail.cid,
+        forceRefresh: Boolean = false,
+    ) {
+        val effectiveCid = targetCid.takeIf { it > 0L } ?: detail.cid
+        val effectiveDetail = if (effectiveCid == detail.cid) detail else detail.copy(cid = effectiveCid)
         try {
-            val source = if (forceRefresh) refreshPlayback(detail) else loadPlayback(detail)
+            val source = loadPlaybackForCid?.invoke(detail, effectiveCid, forceRefresh)
+                ?: if (forceRefresh) refreshPlayback(effectiveDetail) else loadPlayback(effectiveDetail)
+            if (mutableState.value.selectedCid.let { it > 0L && it != effectiveCid }) return
             mutableState.update {
-                it.copy(loading = false, playback = source, playbackError = null, playbackRevision = it.playbackRevision + 1)
+                it.copy(
+                    loading = false,
+                    pageSwitching = false,
+                    selectedCid = effectiveCid,
+                    playbackCid = effectiveCid,
+                    playback = source,
+                    playbackError = null,
+                    playbackRevision = it.playbackRevision + 1,
+                )
             }
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            if (mutableState.value.selectedCid.let { it > 0L && it != effectiveCid }) return
             mutableState.update {
                 it.copy(
                     loading = false,
+                    pageSwitching = false,
                     playbackError = error.message ?: "当前视频无法播放",
                 )
             }

@@ -206,6 +206,12 @@ class AppContainer(context: Context) {
             val source = playbackResolver.resolve(detail.bvid, detail.cid, forceRefresh = false)
             detail to source
         },
+        loadPartMedia = { bvid, cid, refresh ->
+            val detail = playbackResolver.resolveDetail(bvid, forceRefresh = refresh)
+            val targetCid = cid.takeIf { it > 0L } ?: detail.cid
+            val source = playbackResolver.resolve(detail.bvid, targetCid, forceRefresh = refresh)
+            detail to source
+        },
     )
     val recommendPrefs = PreferenceProfileStore(context, json)
     val discoverSeen = DiscoverSeenStore(context, json)

@@ -105,6 +105,8 @@ internal fun PlayerControls(
     onResetZoom: () -> Unit = {},
     modifier: Modifier = Modifier,
     videoTitle: String = "",
+    pageButtonLabel: String? = null,
+    onOpenPages: () -> Unit = {},
     minimizeOnBack: Boolean = false,
     panelVisible: Boolean = false,
     onOpenPlaybackQueue: () -> Unit = {},
@@ -139,6 +141,8 @@ internal fun PlayerControls(
             failed = failed,
             onBack = onBack,
             videoTitle = videoTitle,
+            pageButtonLabel = pageButtonLabel,
+            onOpenPages = onOpenPages,
             minimizeOnBack = minimizeOnBack,
             panelVisible = panelVisible,
             onOpenPlaybackQueue = onOpenPlaybackQueue,
@@ -166,6 +170,8 @@ private fun PlayerControlsContent(
     onSetSpeed: (Float) -> Unit,
     modifier: Modifier = Modifier,
     videoTitle: String = "",
+    pageButtonLabel: String? = null,
+    onOpenPages: () -> Unit = {},
     onRefreshPosition: () -> Unit = {},
     fullscreen: Boolean = false,
     fullscreenPortrait: Boolean = false,
@@ -694,6 +700,24 @@ private fun PlayerControlsContent(
                                     .padding(horizontal = 4.dp, vertical = 6.dp),
                             )
                             Spacer(Modifier.weight(1f))
+                            if (!pageButtonLabel.isNullOrBlank()) {
+                                TextButton(
+                                    onClick = {
+                                        speedMenuExpanded = false
+                                        controls = controls.copy(visible = false)
+                                        onOpenPages()
+                                    },
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                                    modifier = Modifier.height(buttonRowHeight),
+                                ) {
+                                    Text(
+                                        text = pageButtonLabel,
+                                        color = Color.White,
+                                        fontSize = 14.sp,
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
                             Box {
                                 val speedButtonLabel = formatPlaybackSpeedLabel(playback.speed, normalLabel = null)
                                 TextButton(

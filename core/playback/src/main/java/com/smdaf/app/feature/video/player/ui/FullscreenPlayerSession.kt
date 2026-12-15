@@ -68,6 +68,7 @@ fun FullscreenPlayerSession(
 
     var playerSettingsVisible by remember { mutableStateOf(false) }
     var playbackQueueVisible by remember { mutableStateOf(false) }
+    var pagesVisible by remember { mutableStateOf(false) }
     val activeBvid = snapshot.bvid.ifBlank { fallbackItem?.bvid.orEmpty() }
     val effectiveAspectMode = activePlayback.aspectModeFor(activeBvid)
     var zoomState by remember { mutableStateOf(PlayerZoomState.Identity) }
@@ -100,6 +101,7 @@ fun FullscreenPlayerSession(
     LaunchedEffect(fullscreenPortrait) {
         playerSettingsVisible = false
         playbackQueueVisible = false
+        pagesVisible = false
     }
 
     // 注册在 SharedPlayerSurfaceHost（侧边栏）与 SmdafSheetHost（底部弹层）之前，确保返回键先关面板再退全屏
@@ -225,16 +227,35 @@ fun FullscreenPlayerSession(
                 zoomState = zoomState,
                 onZoomStateChange = { zoomState = it },
                 onResetZoom = { zoomState = PlayerZoomState.Identity },
-                videoTitle = snapshot.title.ifBlank { fallbackItem?.title.orEmpty() },
+                videoTitle = run {
+                    val baseTitle = snapshot.title.ifBlank { fallbackItem?.title.orEmpty() }
+                    val activePageNum = snapshot.pages.getOrNull(snapshot.pageIndex)?.page ?: (snapshot.pageIndex + 1)
+                    if (snapshot.hasMultiplePages && snapshot.pageTitle.isNotBlank()) {
+                        "$baseTitle · P$activePageNum ${snapshot.pageTitle}"
+                    } else {
+                        baseTitle
+                    }
+                },
+                pageButtonLabel = if (snapshot.hasMultiplePages) {
+                    val activePageNum = snapshot.pages.getOrNull(snapshot.pageIndex)?.page ?: (snapshot.pageIndex + 1)
+                    "选集 P$activePageNum/${snapshot.pages.size}"
+                } else null,
+                onOpenPages = {
+                    playerSettingsVisible = false
+                    playbackQueueVisible = false
+                    pagesVisible = true
+                },
                 minimizeOnBack = false,
-                panelVisible = playerSettingsVisible || playbackQueueVisible,
+                panelVisible = playerSettingsVisible || playbackQueueVisible || pagesVisible,
                 modifier = Modifier.fillMaxSize().then(safeControls),
                 onOpenPlaybackQueue = {
                     playerSettingsVisible = false
+                    pagesVisible = false
                     playbackQueueVisible = true
                 },
                 onOpenPlayerSettings = {
                     playbackQueueVisible = false
+                    pagesVisible = false
                     playerSettingsVisible = true
                 },
             )
@@ -275,6 +296,13 @@ fun FullscreenPlayerSession(
                 onDismiss = { playerSettingsVisible = false },
             )
             queueSidebarOverlay(playbackQueueVisible) { playbackQueueVisible = false }
+            PlayerPagesSidebar(
+                visible = pagesVisible,
+                pages = snapshot.pages,
+                currentCid = snapshot.cid,
+                onSelectPage = { page -> activePlayback.switchPage(page.cid, autoPlay = true) },
+                onDismiss = { pagesVisible = false },
+            )
         }
     }
 
@@ -345,5 +373,15 @@ fun FullscreenPlayerSession(
     }
     if (!useSidebarPanels && playbackQueueVisible) {
         queueSheetOverlay(true) { playbackQueueVisible = false }
+    }
+    if (!useSidebarPanels && pagesVisible) {
+        PlayerPagesSheet(
+            pages = snapshot.pages,
+            currentCid = snapshot.cid,
+            darkSurface = true,
+            heightFraction = 0.5f,
+            onSelectPage = { page -> activePlayback.switchPage(page.cid, autoPlay = true) },
+            onDismiss = { pagesVisible = false },
+        )
     }
 }

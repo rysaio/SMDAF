@@ -192,6 +192,12 @@ internal class PageViewModels(private val container: AppContainer) {
                 forceRefresh = force,
             )
         },
+        loadPlaybackForCid = { detail, cid, forceRefresh ->
+            container.playbackResolver.resolve(detail.bvid, cid, forceRefresh = forceRefresh)
+        },
+        initialCid = {
+            container.activePlayback.currentCid.takeIf { container.activePlayback.ownsSource(bvid) } ?: 0L
+        },
     )
 
     fun settings() = SettingsViewModel(

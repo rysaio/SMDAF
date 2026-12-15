@@ -78,6 +78,10 @@ class PlaybackResolver(
         maxEntries = MAX_CACHED_DETAILS,
         nowMs = nowMs,
     )
+    private val pageIndexCache = TtlLruCache<Pair<String, Long>, Int>(
+        maxEntries = MAX_CACHED_SOURCES * 2,
+        nowMs = nowMs,
+    )
     private val detailInFlightLock = Any()
     private val detailInFlight = HashMap<String, CompletableDeferred<VideoDetail>>()
     private val cache = TtlLruCache<Pair<String, Long>, PlaybackSource>(
@@ -127,6 +131,12 @@ class PlaybackResolver(
             try {
                 val detail = api.videoDetail(key)
                 detailCache.put(key, detail, DETAIL_CACHE_TTL_MS)
+                detail.pages.forEach { page ->
+                    pageIndexCache.put(key to page.cid, page.page, PAGE_INDEX_CACHE_TTL_MS)
+                }
+                if (detail.pages.isEmpty() && detail.cid > 0L) {
+                    pageIndexCache.put(key to detail.cid, 1, PAGE_INDEX_CACHE_TTL_MS)
+                }
                 owned?.complete(detail)
                 return@withContext detail
             } catch (error: Throwable) {
@@ -229,10 +239,23 @@ class PlaybackResolver(
             primarySource == null || isDegradedQualitySource(primarySource)
             )
         if (shouldTryWebFallback) {
-            val webSource = runCatching {
-                val webData = api.playUrlFromWebPage(bvid) ?: return@runCatching null
-                PlaybackSelector.select(webData)
-            }.getOrNull()
+            val cleanBvid = bvid.trim()
+            val cachedDetail = detailCache.get(cleanBvid)
+            val resolvedPage = when {
+                cachedDetail != null && cachedDetail.pages.isNotEmpty() ->
+                    cachedDetail.pages.firstOrNull { it.cid == cid }?.page
+                cachedDetail != null ->
+                    if (cachedDetail.cid == cid || cid <= 0L) 1 else null
+                else -> pageIndexCache.get(cleanBvid to cid) ?: 1
+            }
+            val webSource = if (resolvedPage != null) {
+                runCatching {
+                    val webData = api.playUrlFromWebPage(bvid, page = resolvedPage) ?: return@runCatching null
+                    PlaybackSelector.select(webData)
+                }.getOrNull()
+            } else {
+                null
+            }
             if (webSource != null && (primarySource == null || isHigherQualitySource(webSource, primarySource))) {
                 return webSource
             }
@@ -291,6 +314,7 @@ class PlaybackResolver(
     companion object {
         private const val MAX_CACHED_DETAILS = 16
         private const val DETAIL_CACHE_TTL_MS = 2 * 60_000L
+        private const val PAGE_INDEX_CACHE_TTL_MS = 30 * 60_000L
         private const val MAX_CACHED_SOURCES = 32
         private const val MAX_CACHE_TTL_MS = 10 * 60_000L
         private const val FALLBACK_CACHE_TTL_MS = 5 * 60_000L

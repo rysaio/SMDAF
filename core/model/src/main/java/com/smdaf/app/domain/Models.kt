@@ -49,6 +49,13 @@ data class LibraryVideo(
     val category: String = "",
 )
 
+data class VideoPage(
+    val cid: Long,
+    val page: Int,
+    val part: String,
+    val durationSeconds: Long = 0L,
+)
+
 data class VideoDetail(
     val bvid: String,
     val aid: Long,
@@ -64,7 +71,20 @@ data class VideoDetail(
     val tname: String = "",
     val stat: VideoStat = VideoStat(),
     val ugcSeason: VideoSeasonInfo? = null,
-)
+    val pages: List<VideoPage> = emptyList(),
+) {
+    val hasMultiplePages: Boolean
+        get() = pages.size > 1
+
+    fun pageForCid(targetCid: Long = cid): VideoPage? =
+        pages.firstOrNull { it.cid == targetCid } ?: pages.firstOrNull()
+
+    fun nextPageAfter(currentCid: Long): VideoPage? {
+        if (pages.size <= 1) return null
+        val index = pages.indexOfFirst { it.cid == currentCid }
+        return if (index >= 0) pages.getOrNull(index + 1) else null
+    }
+}
 
 data class DiscussionComment(
     val id: Long,

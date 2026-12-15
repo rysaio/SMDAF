@@ -17,7 +17,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         CreatorGroupEntity::class,
         CreatorGroupMemberEntity::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 abstract class SmdafDatabase : RoomDatabase() {
@@ -60,13 +60,45 @@ abstract class SmdafDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `playback_progress_new` (
+                        `bvid` TEXT NOT NULL,
+                        `cid` INTEGER NOT NULL,
+                        `position_ms` INTEGER NOT NULL,
+                        `duration_ms` INTEGER NOT NULL,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`bvid`, `cid`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO `playback_progress_new` (`bvid`, `cid`, `position_ms`, `duration_ms`, `updated_at_epoch_millis`)
+                    SELECT `bvid`, `cid`, `position_ms`, `duration_ms`, `updated_at_epoch_millis`
+                    FROM `playback_progress`
+                    """.trimIndent(),
+                )
+                db.execSQL("DROP TABLE `playback_progress`")
+                db.execSQL("ALTER TABLE `playback_progress_new` RENAME TO `playback_progress`")
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_playback_progress_updated_at_epoch_millis`
+                    ON `playback_progress` (`updated_at_epoch_millis`)
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun create(context: Context): SmdafDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 SmdafDatabase::class.java,
                 DATABASE_NAME,
             )
-                .addMigrations(MIGRATION_1_2)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                 .build()
     }
 }

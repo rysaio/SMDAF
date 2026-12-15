@@ -84,13 +84,13 @@ data class SearchHistoryEntity(
     val searchedAtEpochMillis: Long,
 )
 
-/** 视频断点续播记录。 */
+/** 视频断点续播记录（按 `(bvid, cid)` 复合主键独立记录多 P 各分集进度）。 */
 @Entity(
     tableName = "playback_progress",
+    primaryKeys = ["bvid", "cid"],
     indices = [Index(value = ["updated_at_epoch_millis"])],
 )
 data class PlaybackProgressEntity(
-    @PrimaryKey
     @ColumnInfo(name = "bvid")
     val bvid: String,
     @ColumnInfo(name = "cid")

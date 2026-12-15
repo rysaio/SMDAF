@@ -16,6 +16,7 @@ import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.feature.video.player.engine.EngineCallbacks
 import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
@@ -208,6 +209,79 @@ class ActivePlaybackHostRuntimeTest {
         assertTrue(filterQueueForEngineSync(queue, "BV_MISSING", truncateAfterCurrent = true).isEmpty())
     }
 
+    @Test
+    fun `switching pages preserves independent per-cid progress and auto-advances before continuing queue`() {
+        val dispatcher = StandardTestDispatcher()
+        val testScope = TestScope(dispatcher)
+        val fakeEngine = FakePlaybackEngine(PlayerEngineType.MEDIA3)
+        val dao = FakeProgressDao()
+        val pages = listOf(
+            VideoPage(cid = 1001L, page = 1, part = "上篇", durationSeconds = 300L),
+            VideoPage(cid = 1002L, page = 2, part = "下篇", durationSeconds = 300L),
+        )
+        val endedBvids = mutableListOf<String>()
+        val loadedPartCids = mutableListOf<Long>()
+        val host = ActivePlaybackHost(
+            context = context,
+            runtime = PlaybackRuntime(context),
+            progressDao = dao,
+            scope = testScope,
+            loadMiniMedia = { bvid, _ -> makeDetail(bvid, cid = 1001L, pages = pages) to makeSource("$bvid-1001") },
+            onVideoEnded = { endedBvids += it },
+            loadPartMedia = { bvid, cid, _ ->
+                loadedPartCids += cid
+                makeDetail(bvid, cid = 1001L, pages = pages) to makeSource("$bvid-$cid")
+            },
+        )
+        host.testEngineFactory = { fakeEngine }
+
+        host.setLoopMode(singleLoop = false, listLoop = true)
+        host.syncPlaybackQueue(listOf(playlistItem("BV1MP"), playlistItem("BV1NEXT")))
+        host.updateMetadata(bvid = "BV1MP", title = "多P视频", cid = 1001L, pages = pages)
+        host.ensureSourceLoaded(
+            bvid = "BV1MP",
+            cid = 1001L,
+            resumePositionMs = 0L,
+            source = makeSource("BV1MP-1001"),
+            revision = 1,
+            autoPlay = true,
+        )
+        assertEquals(listOf("BV1MP"), fakeEngine.syncedQueueBvids)
+        assertFalse(fakeEngine.listLoop)
+
+        fakeEngine.seekTo(45_000L)
+        assertTrue(host.switchPage(1002L, autoPlay = true))
+        testScope.runCurrent()
+        assertEquals(1002L, host.currentCid)
+        assertEquals(0L, fakeEngine.lastOpenStartPositionMs)
+        assertEquals(listOf(1002L), loadedPartCids)
+        assertEquals(listOf("BV1MP", "BV1NEXT"), fakeEngine.syncedQueueBvids)
+        assertTrue(fakeEngine.listLoop)
+
+        fakeEngine.seekTo(88_000L)
+        assertTrue(host.switchPage(1001L, autoPlay = true))
+        testScope.runCurrent()
+        assertEquals(1001L, host.currentCid)
+        assertEquals(45_000L, fakeEngine.lastOpenStartPositionMs)
+        assertFalse(fakeEngine.listLoop)
+
+        fakeEngine.emitEnded()
+        testScope.runCurrent()
+        assertEquals(1002L, host.currentCid)
+        assertEquals(88_000L, fakeEngine.lastOpenStartPositionMs)
+        assertTrue(fakeEngine.listLoop)
+        assertTrue(endedBvids.isEmpty())
+
+        host.retryActiveVideo()
+        testScope.runCurrent()
+        assertEquals(1002L, host.currentCid)
+        assertEquals(1002L, loadedPartCids.last())
+
+        fakeEngine.emitEnded()
+        testScope.runCurrent()
+        assertEquals(listOf("BV1MP"), endedBvids)
+    }
+
     private fun createHost(
         testScope: TestScope,
         engine: FakePlaybackEngine,
@@ -253,7 +327,7 @@ class ActivePlaybackHostRuntimeTest {
         coverUrl = "",
     )
 
-    private fun makeDetail(bvid: String, cid: Long) = VideoDetail(
+    private fun makeDetail(bvid: String, cid: Long, pages: List<VideoPage> = emptyList()) = VideoDetail(
         bvid = bvid,
         aid = 1L,
         cid = cid,
@@ -265,6 +339,7 @@ class ActivePlaybackHostRuntimeTest {
         publishedAtEpochSeconds = 0L,
         durationSeconds = 300L,
         coverUrl = "",
+        pages = pages,
     )
 
     private fun makeSource(bvid: String) = PlaybackSource.Progressive(
@@ -281,6 +356,9 @@ class ActivePlaybackHostRuntimeTest {
 
         override suspend fun get(bvid: String): PlaybackProgressEntity? =
             store.value.values.filter { it.bvid == bvid }.maxByOrNull { it.updatedAtEpochMillis }
+
+        override suspend fun get(bvid: String, cid: Long): PlaybackProgressEntity? =
+            store.value[bvid to cid]
 
         override fun observe(bvid: String): Flow<PlaybackProgressEntity?> =
             store.map { map -> map.values.filter { it.bvid == bvid }.maxByOrNull { it.updatedAtEpochMillis } }
