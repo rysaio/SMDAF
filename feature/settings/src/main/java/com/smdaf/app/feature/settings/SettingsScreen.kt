@@ -753,11 +753,7 @@ private fun PlaybackSettingsSection(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 PLAYBACK_SPEED_PRESETS.forEach { speed ->
-                    val label = when {
-                        abs(speed - 1f) < 0.01f -> "正常"
-                        abs(speed - speed.roundToInt()) < 0.01f -> "${speed.roundToInt()}×"
-                        else -> "${speed}×"
-                    }
+                    val label = com.smdaf.app.ui.formatPlaybackSpeedLabel(speed)
                     SmdafChoiceChip(
                         label = label,
                         selected = abs(settings.playerPlaybackSpeed - speed) < 0.01f,

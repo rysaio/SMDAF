@@ -157,14 +157,7 @@ internal fun formatPlayerTimeLabel(
 internal fun formatPlaybackSpeedLabel(
     speed: Float,
     normalLabel: String? = "正常",
-): String {
-    if (!speed.isFinite() || speed <= 0f) return normalLabel ?: "1×"
-    if (normalLabel != null && abs(speed - 1f) < 0.01f) return normalLabel
-    val roundedInt = speed.roundToInt()
-    if (abs(speed - roundedInt) < 0.01f) return "${roundedInt}×"
-    val formatted = String.format(Locale.ROOT, "%.2f", speed).trimEnd('0').trimEnd('.')
-    return "${formatted}×"
-}
+): String = com.smdaf.app.ui.formatPlaybackSpeedLabel(speed = speed, normalLabel = normalLabel)
 
 /** 判定是否显示中下部「还原大小」方框按键：已放大、控件栏（进度条）可见、无报错且未在侧边栏或缩放手势中。 */
 internal fun shouldShowResetZoomButton(

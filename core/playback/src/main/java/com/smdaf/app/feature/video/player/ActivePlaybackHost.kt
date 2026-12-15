@@ -199,8 +199,10 @@ class ActivePlaybackHost(
         return createEngine(selectedEngineType).also { created ->
             engineInstance = created
             activeEngineVersion += 1
-            val sessionPlayer = created.mediaSessionPlayer()
-            mediaSessionListeners.forEach { it(sessionPlayer) }
+            if (mediaSessionListeners.isNotEmpty()) {
+                val sessionPlayer = created.mediaSessionPlayer()
+                mediaSessionListeners.forEach { it(sessionPlayer) }
+            }
         }
     }
 
@@ -232,8 +234,8 @@ class ActivePlaybackHost(
         created.callbacks.onPlaybackEnded = {
             if (isCurrent() && created.state.value.isEnded && (!inBackground || backgroundPlaybackEnabled)) {
                 if (mutableSleepTimer.value is SleepTimerState.EndOfVideo) {
-                    clearSleepTimerInternal()
                     created.pause()
+                    clearSleepTimerInternal()
                     syncProgressFromPlayer()
                     PlaybackDebugTrace.record("Host") { "sleepTimerStoppedEndOfVideo bvid=$loadedBvid" }
                 } else {
@@ -384,12 +386,14 @@ class ActivePlaybackHost(
         scheduleSleepTimerCountdown(planned, delayMs)
     }
 
-    /** 设置「播完当前视频后自动暂停」；临时压制单集循环，播完后自动还原。 */
+    /** 设置「播完当前视频后自动暂停」；临时压制循环与后续队列同步，确保双内核一致停在当前视频结尾。 */
     fun setSleepTimerEndOfVideo() {
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         mutableSleepTimer.value = SleepTimerState.EndOfVideo
+        cancelNextItemPrefetch()
         applyEffectiveLoopMode()
+        syncQueueToEngine()
     }
 
     /** 取消睡眠定时关闭并恢复原有循环设置。 */
@@ -398,9 +402,13 @@ class ActivePlaybackHost(
     }
 
     private fun scheduleSleepTimerCountdown(state: SleepTimerState.Countdown, delayMs: Long) {
+        val wasEndOfVideo = mutableSleepTimer.value is SleepTimerState.EndOfVideo
         sleepTimerJob?.cancel()
         mutableSleepTimer.value = state
         applyEffectiveLoopMode()
+        if (wasEndOfVideo) {
+            syncQueueToEngine()
+        }
         val expectedEndAt = state.endAtElapsedMs
         sleepTimerJob = scope.launch {
             delay(delayMs)
@@ -421,11 +429,15 @@ class ActivePlaybackHost(
     }
 
     private fun clearSleepTimerInternal() {
+        val wasEndOfVideo = mutableSleepTimer.value is SleepTimerState.EndOfVideo
         sleepTimerJob?.cancel()
         sleepTimerJob = null
         if (mutableSleepTimer.value != SleepTimerState.Off) {
             mutableSleepTimer.value = SleepTimerState.Off
             applyEffectiveLoopMode()
+            if (wasEndOfVideo) {
+                syncQueueToEngine()
+            }
         }
     }
 
@@ -551,8 +563,13 @@ class ActivePlaybackHost(
     private fun syncQueueToEngine() {
         val engine = engineInstance ?: return
         if (!ownsSource(engine.currentMediaId)) return
+        val syncedItems = filterQueueForEngineSync(
+            items = latestQueueItems,
+            loadedBvid = loadedBvid,
+            truncateAfterCurrent = mutableSleepTimer.value is SleepTimerState.EndOfVideo,
+        )
         engine.syncQueue(
-            items = latestQueueItems.takeIf { items -> items.any { it.bvid == loadedBvid } }.orEmpty(),
+            items = syncedItems,
             resolveMedia = ::resolveDeferredMedia,
             onDeferredResolved = { id, detail, source ->
                 if (engine === engineInstance) handleDeferredResolved(id, detail, source)
@@ -1542,3 +1559,20 @@ private fun ActivePlaybackSnapshot.toEngineMetadata(): EngineMediaMetadata =
         creatorName = creatorName,
         coverUrl = coverUrl,
     )
+
+/**
+ * 计算同步给播放内核的队列条目：
+ * - 若当前播放视频不在队列中，返回空列表（只播放当前单视频）；
+ * - 当开启「播完当前视频」定时或当前视频仍有后续分 P 时，截断当前项之后的队列条目，
+ *   防止 Media3 原生队列提前自动切到下一视频，保证 Media3 与 libmpv 双内核行为完全一致。
+ */
+internal fun filterQueueForEngineSync(
+    items: List<PlaylistItem>,
+    loadedBvid: String,
+    truncateAfterCurrent: Boolean,
+): List<PlaylistItem> {
+    if (loadedBvid.isBlank()) return emptyList()
+    val currentIdx = items.indexOfFirst { it.bvid == loadedBvid }
+    if (currentIdx < 0) return emptyList()
+    return if (truncateAfterCurrent) items.subList(0, currentIdx + 1) else items
+}

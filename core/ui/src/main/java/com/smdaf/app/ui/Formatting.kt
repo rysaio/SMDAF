@@ -4,6 +4,7 @@ import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
+import kotlin.math.abs
 import kotlin.math.roundToInt
 
 private val SAME_YEAR_DATE_FORMATTER: DateTimeFormatter =
@@ -77,4 +78,17 @@ fun biliFitThumbnailUrl(url: String, widthPx: Int): String {
     if (url.isBlank() || widthPx <= 0) return url
     if (".hdslb.com/" !in url || '@' in url || '?' in url) return url
     return "$url@${widthPx}w.webp"
+}
+
+/** 格式化倍速展示文案：整数倍速去 `.0`（如 `2×`、`3×`），1× 在菜单中可显示 `正常`。 */
+fun formatPlaybackSpeedLabel(
+    speed: Float,
+    normalLabel: String? = "正常",
+): String {
+    if (!speed.isFinite() || speed <= 0f) return normalLabel ?: "1×"
+    if (normalLabel != null && abs(speed - 1f) < 0.01f) return normalLabel
+    val roundedInt = speed.roundToInt()
+    if (abs(speed - roundedInt) < 0.01f) return "${roundedInt}×"
+    val formatted = String.format(Locale.ROOT, "%.2f", speed).trimEnd('0').trimEnd('.')
+    return "${formatted}×"
 }

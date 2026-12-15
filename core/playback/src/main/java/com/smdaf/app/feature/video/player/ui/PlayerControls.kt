@@ -237,9 +237,11 @@ private fun PlayerControlsContent(
             compactProgressReady = false
         }
     }
-    if (shouldResetTouchLock(fullscreen, failed) && (screenLocked || lockHintVisible)) {
-        screenLocked = false
-        lockHintVisible = false
+    LaunchedEffect(fullscreen, failed) {
+        if (shouldResetTouchLock(fullscreen, failed)) {
+            screenLocked = false
+            lockHintVisible = false
+        }
     }
 
     LaunchedEffect(fullscreen, compactProgressReady, isConfigLandscape) {
