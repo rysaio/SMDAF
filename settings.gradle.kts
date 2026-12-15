@@ -1,7 +1,20 @@
 pluginManagement {
     buildscript {
+        val isCi = System.getenv("CI").equals("true", ignoreCase = true) ||
+            System.getenv("GITHUB_ACTIONS").equals("true", ignoreCase = true)
         repositories {
-            google()
+            google {
+                content {
+                    includeGroupByRegex("com\\.android.*")
+                    includeGroupByRegex("com\\.google.*")
+                    includeGroupByRegex("androidx.*")
+                }
+            }
+            if (isCi) {
+                // GitHub Actions AWS runners frequently hit 429 from repo.maven.apache.org;
+                // prefer Google's official Maven Central GCS mirror in CI with mavenCentral fallback.
+                maven(url = "https://maven-central.storage-download.googleapis.com/maven2/")
+            }
             mavenCentral()
         }
         dependencies {
@@ -10,19 +23,43 @@ pluginManagement {
         }
     }
     repositories {
-        google()
-        mavenCentral()
+        val isCi = System.getenv("CI").equals("true", ignoreCase = true) ||
+            System.getenv("GITHUB_ACTIONS").equals("true", ignoreCase = true)
+        google {
+            content {
+                includeGroupByRegex("com\\.android.*")
+                includeGroupByRegex("com\\.google.*")
+                includeGroupByRegex("androidx.*")
+            }
+        }
+        if (isCi) {
+            maven(url = "https://maven-central.storage-download.googleapis.com/maven2/")
+        }
         gradlePluginPortal()
+        mavenCentral()
     }
 }
 
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
-        google()
-        mavenCentral()
-        maven(url = "https://maven.aliyun.com/repository/google")
-        maven(url = "https://maven.aliyun.com/repository/public")
+        val isCi = System.getenv("CI").equals("true", ignoreCase = true) ||
+            System.getenv("GITHUB_ACTIONS").equals("true", ignoreCase = true)
+        google {
+            content {
+                includeGroupByRegex("com\\.android.*")
+                includeGroupByRegex("com\\.google.*")
+                includeGroupByRegex("androidx.*")
+            }
+        }
+        if (isCi) {
+            maven(url = "https://maven-central.storage-download.googleapis.com/maven2/")
+            mavenCentral()
+        } else {
+            mavenCentral()
+            maven(url = "https://maven.aliyun.com/repository/google")
+            maven(url = "https://maven.aliyun.com/repository/public")
+        }
     }
 }
 

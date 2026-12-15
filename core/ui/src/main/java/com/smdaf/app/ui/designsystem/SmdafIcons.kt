@@ -9,6 +9,7 @@ import com.composables.icons.lucide.ChevronDown
 import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.ChevronsRight
+import com.composables.icons.lucide.CircleArrowUp
 import com.composables.icons.lucide.Compass
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Ellipsis
@@ -100,4 +101,5 @@ object SmdafIcons {
     val Lock: ImageVector get() = Lucide.Lock
     val Unlock: ImageVector get() = Lucide.LockOpen
     val Share: ImageVector get() = Lucide.Share2
+    val Update: ImageVector get() = Lucide.CircleArrowUp
 }

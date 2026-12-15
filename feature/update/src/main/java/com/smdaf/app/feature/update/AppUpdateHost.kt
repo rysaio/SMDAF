@@ -12,8 +12,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import com.composables.icons.lucide.CircleArrowUp
-import com.composables.icons.lucide.Lucide
+import com.smdaf.app.ui.designsystem.SmdafIcons
 
 private val LocalAppUpdate = staticCompositionLocalOf<AppUpdateViewModel?> { null }
 
@@ -44,6 +43,6 @@ fun AppUpdateButton() {
     val updater = LocalAppUpdate.current ?: return
     if (!updater.hasUpdate) return
     IconButton(onClick = updater::openDialog) {
-        Icon(Lucide.CircleArrowUp, contentDescription = stringResource(R.string.app_update_entry))
+        Icon(SmdafIcons.Update, contentDescription = stringResource(R.string.app_update_entry))
     }
 }

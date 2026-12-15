@@ -9,9 +9,8 @@ android {
 }
 
 dependencies {
-    implementation(libs.lucide.icons)
+    implementation(project(":core:ui"))
 
-    implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.compose)
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)

@@ -8,6 +8,17 @@ android {
     namespace = "com.smdaf.app.core.playback"
     testOptions {
         unitTests.isIncludeAndroidResources = true
+        unitTests.all {
+            if (System.getenv("CI").equals("true", ignoreCase = true) ||
+                System.getenv("GITHUB_ACTIONS").equals("true", ignoreCase = true)
+            ) {
+                it.systemProperty(
+                    "robolectric.dependency.repo.url",
+                    "https://maven-central.storage-download.googleapis.com/maven2",
+                )
+                it.systemProperty("robolectric.dependency.repo.id", "gcsMavenCentral")
+            }
+        }
     }
 }
 

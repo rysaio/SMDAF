@@ -28,6 +28,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import androidx.core.text.HtmlCompat
 
 @Composable
@@ -102,7 +103,7 @@ internal fun AppUpdatePrompt(updater: AppUpdateViewModel, currentVersion: String
                 }
                 if (notes.isNotEmpty()) Text(notes)
                 TextButton(onClick = {
-                    launch { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(release.pageUrl.toString()))) }
+                    launch { context.startActivity(Intent(Intent.ACTION_VIEW, release.pageUrl.toString().toUri())) }
                 }) {
                     Text(stringResource(R.string.app_update_details))
                 }
