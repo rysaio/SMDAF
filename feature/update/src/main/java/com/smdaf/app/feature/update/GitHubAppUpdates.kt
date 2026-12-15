@@ -7,17 +7,22 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import okhttp3.Call
 import okhttp3.Callback
+import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
+import okhttp3.Protocol
 import okhttp3.Request
 import okhttp3.Response
 import org.xmlpull.v1.XmlPullParser
+import java.io.BufferedOutputStream
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resumeWithException
 
 private const val RELEASES_PAGE = "https://github.com/rysaio/SMDAF/releases"
+private const val IO_BUFFER_BYTES = 64 * 1024
 private val releasesUrl = RELEASES_PAGE.toHttpUrl()
 private val releaseTagPath = releasesUrl.pathSegments + "tag"
 private val releaseTagPattern = Regex("""^v(\d+)\.(\d+)\.(\d+)(?:-[0-9A-Za-z.-]+)?$""")
@@ -26,6 +31,7 @@ internal data class AppRelease(
     val tag: String,
     val notesHtml: String,
     val sizeBytes: Long? = null,
+    val directUrl: HttpUrl? = null,
 ) {
     val versionName get() = tag.removePrefix("v")
     val pageUrl get() = releasesUrl.newBuilder().addPathSegment("tag").addPathSegment(tag).build()
@@ -37,21 +43,34 @@ internal data class AppRelease(
 }
 
 internal fun pruneUpdateCache(directory: File, currentVersion: String, readVersion: (File) -> String?) {
-    val cutoff = System.currentTimeMillis() - 24 * 60 * 60 * 1000L
-    directory.listFiles()?.filter { it.isFile }?.forEach { file ->
+    directory.listFiles()?.forEach { file ->
         when {
+            file.isDirectory -> file.deleteRecursively()
             file.name == "update.apk" -> {
                 val version = readVersion(file)
                 if (version == null || !isNewerVersion(version, currentVersion)) file.delete()
             }
-            file.name.startsWith("download-") && file.extension == "apk" && file.lastModified() < cutoff -> file.delete()
+            else -> file.delete()
         }
     }
 }
 
+internal fun clearUpdateCache(directory: File) {
+    directory.listFiles()?.forEach { file ->
+        if (file.isDirectory) file.deleteRecursively() else file.delete()
+    }
+}
+
 internal class GitHubAppUpdates(private val application: Context) {
-    private val client = OkHttpClient.Builder().followSslRedirects(false).build()
+    private val client = OkHttpClient.Builder()
+        .followSslRedirects(false)
+        .protocols(listOf(Protocol.HTTP_1_1))
+        .connectTimeout(15, TimeUnit.SECONDS)
+        .readTimeout(30, TimeUnit.SECONDS)
+        .build()
     private val directory = application.cacheDir.resolve("app-updates")
+
+    suspend fun clearCache() = withContext(Dispatchers.IO) { clearUpdateCache(directory) }
 
     suspend fun findUpdate(currentVersion: String): AppRelease? {
         withContext(Dispatchers.IO) { pruneUpdateCache(directory, currentVersion, ::archiveVersion) }
@@ -61,14 +80,18 @@ internal class GitHubAppUpdates(private val application: Context) {
             parser.setInput(response.requireSuccess().byteStream(), null)
             readLatestRelease(parser)
         } ?: return null
-        if (!isNewerVersion(latest.versionName, currentVersion)) return null
+        if (!isNewerVersion(latest.versionName, currentVersion)) {
+            clearCache()
+            return null
+        }
 
-        val head = Request.Builder().url(latest.downloadUrl).head().build()
+        val head = Request.Builder().url(latest.downloadUrl).header("Accept-Encoding", "identity").head().build()
         return execute(head) { response ->
             if (response.code == 404) return@execute null
             response.requireSuccess()
             val size = response.header("Content-Length")?.toLongOrNull()?.takeIf { it > 0 }
-            latest.copy(sizeBytes = size)
+            val resolved = response.request.url.takeIf { it.isHttps }
+            latest.copy(sizeBytes = size, directUrl = resolved)
         }
     }
 
@@ -76,20 +99,39 @@ internal class GitHubAppUpdates(private val application: Context) {
         val apk = directory.resolve("update.apk")
         if (apk.isFile && matchesRelease(apk, release)) return@withContext apk
 
-        val request = Request.Builder().url(release.downloadUrl).build()
-        execute(request) { response ->
-            val body = response.requireSuccess()
-            directory.mkdirs()
-            val partial = File.createTempFile("download-", ".apk", directory)
-            try {
-                val bytes = partial.outputStream().use { body.byteStream().copyTo(it) }
-                if (release.sizeBytes?.let { bytes != it } == true || !matchesRelease(partial, release)) {
-                    throw IOException("APK does not match ${release.tag}")
+        directory.mkdirs()
+        if (apk.exists()) apk.delete()
+        val partial = File.createTempFile("download-", ".apk", directory)
+        var succeeded = false
+        try {
+            val url = release.directUrl ?: release.downloadUrl
+            val bytes = try {
+                fetchToFile(url, partial)
+            } catch (e: IOException) {
+                if (release.directUrl != null && url != release.downloadUrl) {
+                    fetchToFile(release.downloadUrl, partial)
+                } else {
+                    throw e
                 }
-                if (!partial.renameTo(apk)) throw IOException("Could not save downloaded APK")
-                apk
-            } finally {
-                partial.delete()
+            }
+            if (release.sizeBytes?.let { bytes != it } == true || !matchesRelease(partial, release)) {
+                throw IOException("APK does not match ${release.tag}")
+            }
+            if (apk.exists()) apk.delete()
+            if (!partial.renameTo(apk)) throw IOException("Could not save downloaded APK")
+            succeeded = true
+            apk
+        } finally {
+            if (!succeeded) clearUpdateCache(directory) else partial.delete()
+        }
+    }
+
+    private suspend fun fetchToFile(url: HttpUrl, target: File): Long {
+        val request = Request.Builder().url(url).header("Accept-Encoding", "identity").build()
+        return execute(request) { response ->
+            val body = response.requireSuccess()
+            BufferedOutputStream(target.outputStream(), IO_BUFFER_BYTES).use { out ->
+                body.byteStream().copyTo(out, IO_BUFFER_BYTES)
             }
         }
     }

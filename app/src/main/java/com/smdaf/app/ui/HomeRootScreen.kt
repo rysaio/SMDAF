@@ -35,9 +35,11 @@ import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -93,6 +95,7 @@ fun HomeRootScreen(
     onLogin: () -> Unit,
     onOpenAllSubscriptions: () -> Unit,
     onOpenSearch: () -> Unit,
+    topBarActions: (@Composable () -> Unit)? = null,
 ) {
     val pagerState = rememberPagerState(
         initialPage = chromeState.homePage.coerceIn(DISCOVER_PAGE, FOLLOWING_PAGE),
@@ -173,6 +176,7 @@ fun HomeRootScreen(
             interactive = topBarVisible,
             onSelectPage = selectPage,
             onOpenSearch = onOpenSearch,
+            topBarActions = topBarActions,
             modifier = Modifier.align(Alignment.TopCenter),
         )
     }
@@ -199,6 +203,7 @@ private fun HomeTopBar(
     interactive: Boolean,
     onSelectPage: (Int) -> Unit,
     onOpenSearch: () -> Unit,
+    topBarActions: (@Composable () -> Unit)?,
     modifier: Modifier = Modifier,
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -253,6 +258,11 @@ private fun HomeTopBar(
                 onClick = { onSelectPage(FOLLOWING_PAGE) },
             )
             Spacer(Modifier.weight(1f))
+            if (topBarActions != null) {
+                CompositionLocalProvider(LocalContentColor provides iconTint) {
+                    topBarActions()
+                }
+            }
             IconButton(
                 onClick = onOpenSearch,
                 modifier = Modifier.size(40.dp),

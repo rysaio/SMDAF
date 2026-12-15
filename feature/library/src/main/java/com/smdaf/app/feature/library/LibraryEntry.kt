@@ -16,7 +16,6 @@ fun LibraryEntry(
     onOpenAuthor: (Long, String, String, Boolean) -> Unit = { _, _, _, _ -> },
     onLogin: () -> Unit = {},
     onSettings: () -> Unit,
-    topBarActions: (@Composable () -> Unit)? = null,
 ) {
     LibraryScreen(
         viewModel = viewModel,
@@ -28,6 +27,5 @@ fun LibraryEntry(
         onOpenAuthor = onOpenAuthor,
         onLogin = onLogin,
         onSettings = onSettings,
-        topBarActions = topBarActions,
     )
 }

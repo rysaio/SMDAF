@@ -27,4 +27,4 @@ FLOWS (跨模块锚点)
 - 播流与宿控: `BilibiliApi` / `PlaybackResolver`(core/data) -> `PlaybackRuntime` / `ActivePlaybackHost` -> `PlaybackEngine/{media3,mpv}`(core/playback) <- `NativeVideoPlayer` / `VideoScreen`(feature/video)
 - 硬解上报: `VideoDeviceCapabilities`(core/playback) -> `DeviceCodecReport`(core/model) -> `AppContainer` -> `SettingsViewModel`(feature/settings)
 - 缓存与会话清理: `AppContainer.clearBilibiliSession()` / `finishLogin()` -> `BilibiliApi` / `PlaybackResolver` / 各仓缓存；媒体磁盘缓存见 `PlaybackRuntime.mediaCache`，宿主内存缓存见 `ActivePlaybackHost.resolvedCache`
-- 应用更新: `AppUpdateHost`(feature/update) -> `GitHubAppUpdates` -> `LibraryEntry`(`topBarActions`)
+- 应用更新: `AppUpdateHost`(feature/update) -> `GitHubAppUpdates` -> `HomeRootScreen`(`topBarActions`)

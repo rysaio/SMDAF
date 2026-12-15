@@ -72,19 +72,23 @@ internal class AppUpdateViewModel(
             lastCheckedAtMs = clock()
             if (found == null) {
                 if (download != UpdateDownload.Downloading) {
+                    updates.clearCache()
                     release = null
                     skipped = false
                     dialogOpen = false
+                    download = UpdateDownload.Available
                 }
                 return@launch
             }
             if (found.tag != release?.tag) {
+                if (release != null) updates.clearCache()
                 release = found
                 download = UpdateDownload.Available
             }
             skipped = preferences.isSkipped(found.tag)
-            if (!skipped && !preferences.isDeferred(found.tag)) {
-                dialogOpen = true
+            if (skipped) {
+                updates.clearCache()
+                download = UpdateDownload.Available
             }
         }
     }
@@ -100,15 +104,13 @@ internal class AppUpdateViewModel(
 
     fun later() {
         dialogOpen = false
-        val tag = release?.tag ?: return
         if (download == UpdateDownload.Downloading) cancelDownload()
-        preferences.defer(tag)
     }
 
     fun skip() {
         dialogOpen = false
         val tag = release?.tag ?: return
-        if (download == UpdateDownload.Downloading) cancelDownload()
+        clearDownloaded()
         preferences.skip(tag)
         skipped = true
     }
@@ -122,14 +124,24 @@ internal class AppUpdateViewModel(
                 UpdateDownload.Ready(updates.download(selected))
             } catch (e: IOException) {
                 Log.w("AppUpdate", "APK download failed", e)
+                updates.clearCache()
                 UpdateDownload.Failed
             }
         }
     }
 
     fun cancelDownload() {
-        downloadJob?.cancel()
+        clearDownloaded()
+    }
+
+    fun clearDownloaded() {
+        val job = downloadJob
         downloadJob = null
+        job?.cancel()
         download = UpdateDownload.Available
+        viewModelScope.launch {
+            job?.join()
+            updates.clearCache()
+        }
     }
 }

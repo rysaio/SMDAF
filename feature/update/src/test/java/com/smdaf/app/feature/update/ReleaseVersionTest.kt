@@ -1,30 +1,35 @@
 package com.smdaf.app.feature.update
 
-import java.io.File
-import java.nio.file.Files
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
+import java.nio.file.Files
 
 class ReleaseVersionTest {
     @Test
-    fun `cleanup preserves pending upgrades and active downloads`() {
+    fun `cleanup preserves pending upgrades and removes temp files and obsolete APKs`() {
         val directory = Files.createTempDirectory(File("build").toPath(), "app-updates").toFile()
         val apk = directory.resolve("update.apk").apply { createNewFile() }
         val partial = directory.resolve("download-1.apk").apply { createNewFile() }
         try {
             pruneUpdateCache(directory, "1.0.0") { "1.1.0" }
-            assertTrue(apk.exists() && partial.exists())
-            partial.setLastModified(1L)
+            assertTrue(apk.exists())
+            assertFalse(partial.exists())
+
             pruneUpdateCache(directory, "1.1.0") { "1.1.0" }
-            assertFalse(apk.exists() || partial.exists())
+            assertFalse(apk.exists())
+
             apk.createNewFile()
             pruneUpdateCache(directory, "1.1.0") { null }
             assertFalse(apk.exists())
+
+            apk.createNewFile()
+            partial.createNewFile()
+            clearUpdateCache(directory)
+            assertFalse(apk.exists() || partial.exists())
         } finally {
-            apk.delete()
-            partial.delete()
-            directory.delete()
+            directory.deleteRecursively()
         }
     }
 

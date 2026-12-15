@@ -43,7 +43,7 @@ class MainActivity : ComponentActivity() {
                         val checkForUpdate = rememberAppUpdateChecker()
                         SmdafApp(
                             container = container,
-                            libraryTopBarActions = { AppUpdateButton() },
+                            homeTopBarActions = { AppUpdateButton() },
                             onReturnHome = checkForUpdate,
                         )
                     }

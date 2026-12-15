@@ -1,5 +1,6 @@
 package com.smdaf.app.feature.update
 
+import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -37,9 +38,9 @@ internal fun AppUpdatePrompt(updater: AppUpdateViewModel, currentVersion: String
     if (!updater.dialogOpen) return
     val download = updater.download
     val context = LocalContext.current
-    var launchFailed by remember { mutableStateOf(false) }
+    var launchFailed by remember(release.tag) { mutableStateOf(false) }
 
-    fun launch(action: () -> Unit) {
+    fun launch(action: () -> Unit): Boolean {
         launchFailed = try {
             action()
             false
@@ -47,25 +48,45 @@ internal fun AppUpdatePrompt(updater: AppUpdateViewModel, currentVersion: String
             true
         } catch (_: SecurityException) {
             true
+        } catch (_: IllegalArgumentException) {
+            true
         }
+        return !launchFailed
+    }
+
+    val installLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        if (result.resultCode != Activity.RESULT_OK) updater.clearDownloaded()
     }
 
     fun install() {
         val ready = updater.download as? UpdateDownload.Ready ?: return
-        launch {
+        if (!ready.apk.isFile) {
+            launchFailed = true
+            updater.clearDownloaded()
+            return
+        }
+        val launched = launch {
             val apk = FileProvider.getUriForFile(context, "${context.packageName}.updates", ready.apk)
-            context.startActivity(
+            installLauncher.launch(
                 Intent(Intent.ACTION_VIEW)
                     .setDataAndType(apk, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    .putExtra(Intent.EXTRA_RETURN_RESULT, true),
             )
         }
+        if (!launched) updater.clearDownloaded()
     }
 
     val installPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
     ) {
-        if (context.packageManager.canRequestPackageInstalls()) install()
+        if (context.packageManager.canRequestPackageInstalls()) {
+            install()
+        } else {
+            updater.clearDownloaded()
+        }
     }
     val notes = remember(release) {
         HtmlCompat.fromHtml(release.notesHtml, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
@@ -121,7 +142,7 @@ internal fun AppUpdatePrompt(updater: AppUpdateViewModel, currentVersion: String
                     if (context.packageManager.canRequestPackageInstalls()) {
                         install()
                     } else {
-                        launch {
+                        val launched = launch {
                             installPermission.launch(
                                 Intent(
                                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -129,6 +150,7 @@ internal fun AppUpdatePrompt(updater: AppUpdateViewModel, currentVersion: String
                                 ),
                             )
                         }
+                        if (!launched) updater.clearDownloaded()
                     }
                 }) {
                     Text(stringResource(R.string.app_update_install))
