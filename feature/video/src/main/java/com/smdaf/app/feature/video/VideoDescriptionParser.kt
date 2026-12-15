@@ -8,7 +8,82 @@ internal data class DescriptionTimestamp(
     val positionMs: Long,
 )
 
+/** 视频简介中解析出的可点击网址片段。 */
+internal data class DescriptionUrl(
+    val start: Int,
+    val end: Int,
+    val rawText: String,
+    val url: String,
+)
+
 private const val MAX_UNKNOWN_DURATION_SECONDS = 36_000L
+
+/**
+ * 匹配 `http://`、`https://` 或裸 `www.` 开头的网址，
+ * 遇到空白、中文全角标点、尖括号或引号自动截断，随后再剥离句末非配对标点。
+ */
+private val DESCRIPTION_URL_REGEX = Regex(
+    """(?<![\w/])(?:https?://|www\.)[^\s<>"'\u3000-\u303F\uFF00-\uFFEF\u4E00-\u9FFF]+""",
+    RegexOption.IGNORE_CASE,
+)
+
+private val TRAILING_URL_PUNCTUATION = charArrayOf('.', ',', ';', ':', '!', '?', '\'', '"')
+
+/**
+ * 从视频简介中提取可跳转网址：
+ * - 支持 `http://`、`https://` 以及 `www.xxx.yy`（自动补全 `https://`）；
+ * - 自动裁剪句尾常见标点与未配对右括号 `)` / `]` / `}`，保留合法成对括号（如百科词条链接）。
+ */
+internal fun parseDescriptionUrls(description: String): List<DescriptionUrl> {
+    if (description.isBlank()) return emptyList()
+    val results = ArrayList<DescriptionUrl>()
+    for (match in DESCRIPTION_URL_REGEX.findAll(description)) {
+        val rawStart = match.range.first
+        var rawEnd = match.range.last + 1
+        while (rawEnd > rawStart) {
+            val ch = description[rawEnd - 1]
+            val current = description.substring(rawStart, rawEnd)
+            val shouldTrim = when {
+                ch in TRAILING_URL_PUNCTUATION -> true
+                ch == ')' -> current.count { it == ')' } > current.count { it == '(' }
+                ch == ']' -> current.count { it == ']' } > current.count { it == '[' }
+                ch == '}' -> current.count { it == '}' } > current.count { it == '{' }
+                else -> false
+            }
+            if (shouldTrim) {
+                rawEnd -= 1
+            } else {
+                break
+            }
+        }
+        val rawText = description.substring(rawStart, rawEnd)
+        val normalized = if (rawText.startsWith("http://", ignoreCase = true) ||
+            rawText.startsWith("https://", ignoreCase = true)
+        ) {
+            rawText
+        } else {
+            "https://$rawText"
+        }
+        val hostPart = normalized
+            .substringAfter("://", "")
+            .substringBefore('/')
+            .substringBefore('?')
+            .substringBefore('#')
+            .substringBefore(':')
+        if (hostPart.isBlank() || '.' !in hostPart || hostPart.startsWith('.') || hostPart.endsWith('.')) {
+            continue
+        }
+        results.add(
+            DescriptionUrl(
+                start = rawStart,
+                end = rawEnd,
+                rawText = rawText,
+                url = normalized,
+            ),
+        )
+    }
+    return results
+}
 
 /**
  * 匹配 `MM:SS`、`H:MM:SS`、`HH:MM:SS`（同时兼容 ASCII `:` 与中文全角 `：`），

@@ -21,6 +21,7 @@ import com.smdaf.app.domain.VideoChapter
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.domain.VideoSeasonInfo
+import com.smdaf.app.domain.VideoStaffMember
 import com.smdaf.app.domain.VideoStat
 import com.smdaf.app.domain.normalizeChronologicalOrder
 import kotlinx.serialization.json.JsonArray
@@ -97,6 +98,7 @@ internal fun mapVideoView(data: JsonObject): VideoDetail {
         mapVideoSeasonInfo(seasonObj, fallbackCreatorName = creatorName, fallbackCreatorId = creatorId)
     }
     val pages = mapVideoPages(data["pages"] as? JsonArray)
+    val staff = mapVideoStaff(data["staff"] as? JsonArray)
     val resolvedCid = data.long("cid").takeIf { it > 0L } ?: pages.firstOrNull()?.cid ?: 0L
     return VideoDetail(
         bvid = data.string("bvid"),
@@ -114,7 +116,26 @@ internal fun mapVideoView(data: JsonObject): VideoDetail {
         stat = mapVideoStat(data.obj("stat")),
         ugcSeason = season,
         pages = pages,
+        staff = staff,
     )
+}
+
+internal fun mapVideoStaff(array: JsonArray?): List<VideoStaffMember> {
+    if (array == null || array.isEmpty()) return emptyList()
+    return array.mapNotNull { element ->
+        val obj = element as? JsonObject ?: return@mapNotNull null
+        val mid = obj.long("mid")
+        val name = cleanHtml(obj.string("name")).trim()
+        if (mid <= 0L || name.isBlank()) return@mapNotNull null
+        val role = cleanHtml(obj.string("title")).trim().ifBlank { "参演" }
+        VideoStaffMember(
+            mid = mid,
+            name = name,
+            role = role,
+            avatarUrl = normalizeUrl(obj.string("face")),
+            followerCount = obj.long("follower").coerceAtLeast(0L),
+        )
+    }.distinctBy { it.mid }
 }
 
 internal fun mapVideoPages(array: JsonArray?): List<VideoPage> {

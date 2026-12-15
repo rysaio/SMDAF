@@ -99,12 +99,12 @@ internal fun VideoPlaylistCard(
     val colors = MaterialTheme.colorScheme
     val motion = LocalSmdafDesignTokens.current.motion
     val isDark = colors.background.luminance() < 0.5f
-    val headerBg = videoDetailChipColor()
+    val headerBg = videoDetailPageCardColor()
     val listBg = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
     val primaryText = videoDetailPrimaryContentColor()
     val secondaryText = videoDetailSecondaryContentColor()
-    val borderColor = colors.outline.copy(alpha = if (isDark) 0.95f else 0.85f)
-    val panelShape = RoundedCornerShape(12.dp)
+    val borderColor = videoDetailDividerColor()
+    val panelShape = RoundedCornerShape(10.dp)
     val creatorLabel = playlist.subtitle.ifBlank {
         ordered.getOrNull(activeIndex)?.creatorName.orEmpty()
     }
@@ -117,10 +117,10 @@ internal fun VideoPlaylistCard(
     Surface(
         color = if (expanded) listBg else headerBg,
         shape = panelShape,
-        border = if (!expanded) null else BorderStroke(0.75.dp, borderColor),
+        border = BorderStroke(0.5.dp, borderColor.copy(alpha = if (expanded) 0.90f else 0.65f)),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 6.dp)
+            .padding(horizontal = 14.dp, vertical = 5.dp)
             .clip(panelShape)
             .animateContentSize(animationSpec = motion.spatialSpring()),
     ) {
@@ -130,14 +130,14 @@ internal fun VideoPlaylistCard(
                     .fillMaxWidth()
                     .background(headerBg)
                     .clickable(onClick = onToggleExpanded)
-                    .padding(horizontal = 12.dp, vertical = 11.dp),
+                    .padding(horizontal = 12.dp, vertical = 9.5.dp),
             ) {
                 FadingTitle(
                     text = playlist.title,
-                    fontSize = 14.sp,
-                    lineHeight = 19.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = primaryText,
+                    fontSize = 13.5.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = primaryText.copy(alpha = 0.92f),
                     maxLines = 1,
                 )
             }
@@ -203,10 +203,10 @@ internal fun VideoPlaylistCard(
                             )
                         }
                         Surface(
-                            color = colors.primaryContainer.copy(alpha = 0.72f),
-                            shape = RoundedCornerShape(14.dp),
+                            color = colors.primary.copy(alpha = if (isDark) 0.14f else 0.09f),
+                            shape = RoundedCornerShape(8.dp),
                             modifier = Modifier
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(RoundedCornerShape(8.dp))
                                 .clickable(onClick = onPlayInCurrentOrder),
                         ) {
                             Row(

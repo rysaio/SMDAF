@@ -545,6 +545,46 @@ class BilibiliMapperTest {
         assertEquals("https://example.invalid/ch2.jpg", chapters[2].coverUrl)
     }
 
+    @Test
+    fun `maps collaborative staff members with roles, normalized avatars, and deduplication`() {
+        val detail = mapVideoView(
+            json.parseToJsonElement(
+                """
+                {
+                  "bvid": "BV1STAFF0001",
+                  "aid": 9001,
+                  "cid": 9002,
+                  "title": "联合投稿测试",
+                  "owner": {"mid": 1001, "name": "主创甲", "face": "http://example.invalid/main.jpg"},
+                  "staff": [
+                    {"mid": 1001, "title": "UP主", "name": "主创甲", "face": "http://example.invalid/main.jpg", "follower": 52000},
+                    {"mid": 1002, "title": "配音 &amp; 后期", "name": "合作乙", "face": "//example.invalid/co1.jpg", "follower": 18000},
+                    {"mid": 1003, "title": "", "name": "合作丙", "face": "https://example.invalid/co2.jpg", "follower": -5},
+                    {"mid": 1002, "title": "重复成员", "name": "合作乙", "face": ""},
+                    {"mid": 0, "title": "无效成员", "name": "跳过"}
+                  ]
+                }
+                """.trimIndent(),
+            ).jsonObject,
+        )
+
+        assertEquals(3, detail.staff.size)
+        assertEquals(1001L, detail.staff[0].mid)
+        assertEquals("主创甲", detail.staff[0].name)
+        assertEquals("UP主", detail.staff[0].role)
+        assertEquals("https://example.invalid/main.jpg", detail.staff[0].avatarUrl)
+        assertEquals(52000L, detail.staff[0].followerCount)
+
+        assertEquals(1002L, detail.staff[1].mid)
+        assertEquals("合作乙", detail.staff[1].name)
+        assertEquals("配音 & 后期", detail.staff[1].role)
+        assertEquals("https://example.invalid/co1.jpg", detail.staff[1].avatarUrl)
+
+        assertEquals(1003L, detail.staff[2].mid)
+        assertEquals("参演", detail.staff[2].role)
+        assertEquals(0L, detail.staff[2].followerCount)
+    }
+
     private fun fixture(name: String): JsonObject {
         val content = checkNotNull(javaClass.getResource("/fixtures/bilibili/$name")).readText()
         return json.parseToJsonElement(content).jsonObject

@@ -139,8 +139,8 @@ class VideoTransitionGeometryTest {
         assertEquals(FontWeight.Bold, VIDEO_DETAIL_TITLE_FONT_WEIGHT)
         assertEquals(13f, VIDEO_DETAIL_META_FONT_SIZE.value, 0.01f)
         assertEquals(17.5f, VIDEO_DETAIL_META_LINE_HEIGHT.value, 0.01f)
-        assertEquals(12.5f, VIDEO_DETAIL_DESCRIPTION_FONT_SIZE.value, 0.01f)
-        assertEquals(17.5f, VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT.value, 0.01f)
+        assertEquals(11.5f, VIDEO_DETAIL_DESCRIPTION_FONT_SIZE.value, 0.01f)
+        assertEquals(16.5f, VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT.value, 0.01f)
         assertEquals(72f, VIDEO_DETAIL_RELATED_TOP_SPACING.value, 0.01f)
     }
 }

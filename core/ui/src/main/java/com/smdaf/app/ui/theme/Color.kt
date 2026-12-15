@@ -38,20 +38,27 @@ val DiscoverCardTitleDark = Color(0xFFE4E4E4)
 val DiscoverCardMetaLight = Color(0xFF606060)
 val DiscoverCardMetaDark = Color(0xFFAAAAAA)
 
-// 视频详情页与下方平铺相关推荐统一底色（深色微提亮至 #121212 避免压黑，浅色近白 #FEFEFE 非纯白）
-// 按钮与卡片靠更亮的凸起面（#2B2B2B / #F0F0F0）及 YouTube 风格高对比关注胶囊拉开整体亮度与层次
-val VideoDetailBackgroundLight = Color(0xFFFEFEFE)
-val VideoDetailBackgroundDark = Color(0xFF121212)
-val VideoDetailChipLight = Color(0xFFF0F0F0)
-val VideoDetailChipDark = Color(0xFF2B2B2B)
-val VideoDetailTextPrimaryLight = Color(0xFF0F0F0F)
-val VideoDetailTextPrimaryDark = Color(0xFFF1F1F1)
+// 视频详情页与下方平铺相关推荐统一底色：
+// 深色提亮至柔和炭灰 (#1C1D20) 摆脱压黑；浅色采用微暖柔白 (#F8F5ED) 降低纯白刺眼感，整体更耐看和谐
+val VideoDetailBackgroundLight = Color(0xFFF8F5ED)
+val VideoDetailBackgroundDark = Color(0xFF1C1D20)
+val VideoDetailChipLight = Color(0xFFEDE8DD)
+val VideoDetailChipDark = Color(0xFF2A2B30)
+val VideoDetailTextPrimaryLight = Color(0xFF1F1D1A)
+val VideoDetailTextPrimaryDark = Color(0xFFECECF0)
 
-// 深色模式标题专用：比近白正文与胶囊字色收一档（#E4E4E4），大字号标题不发亮刺眼，整体亮度更均衡
+// 深色模式标题专用：比正文柔收一档，大字号标题不发亮刺眼，整体亮度更均衡
 val VideoCardTitleDark = Color(0xFFE4E4E4)
-val VideoDetailTitleDark = Color(0xFFE4E4E4)
-val VideoDetailTextSecondaryLight = Color(0xFF606060)
-val VideoDetailTextSecondaryDark = Color(0xFFAAAAAA)
+val VideoDetailTitleDark = Color(0xFFE7E7EC)
+val VideoDetailTextSecondaryLight = Color(0xFF6B665E)
+val VideoDetailTextSecondaryDark = Color(0xFFA6A7B0)
+// 视频详情页超链接蓝字、轻表面卡片与柔和分割线
+val VideoDetailLinkBlueLight = Color(0xFF1A6FD1)
+val VideoDetailLinkBlueDark = Color(0xFF64AEFF)
+val VideoDetailPageCardLight = Color(0xFFF0ECE2)
+val VideoDetailPageCardDark = Color(0xFF25262B)
+val VideoDetailDividerLight = Color(0xFFE4DFD4)
+val VideoDetailDividerDark = Color(0xFF2C2D33)
 val FollowPillContainerLight = Color(0xFF0F0F0F)
 val FollowPillContentLight = Color(0xFFFAFAFA)
 val FollowPillContainerDark = Color(0xFFF2F2F2)

@@ -228,25 +228,30 @@ internal fun isHorizontalSlopExceeded(
 
 /**
  * 纯竖向列表水平滑动防误触守卫：
- * 当列表外无横向 Pager 时，若手指横向滑动超过系统 `touchSlop`，在 `PointerEventPass.Initial` 阶段消费后续移动与抬手事件，
- * 避免全宽卡片内的 `clickable` 在抬手时把左右滑动误判为点击；不影响正常单击与竖向滚动/下拉刷新。
+ * 当列表外无横向 Pager 时，在 `PointerEventPass.Main`（子组件处理之后、子组件 `Final` 校验之前）观察未被子组件消费的水平滑动；
+ * - 若列表内嵌横向可滚组件（如多 P 选集、联合创作 UP 条），子组件会在 `Main` 阶段先行消费手势，本守卫自动让路不拦截；
+ * - 若落在纯纵向卡片上且横向位移超过 `touchSlop`，消费事件使卡片 `clickable` 在 `Final` 阶段取消点击，防止左右滑误触打开。
  */
 internal fun Modifier.consumeHorizontalDragToPreventClick(): Modifier = pointerInput(Unit) {
     val touchSlop = viewConfiguration.touchSlop
     awaitEachGesture {
-        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Main)
         var totalDx = 0f
         var totalDy = 0f
         var horizontalLocked = false
         var verticalLocked = false
         val pointerId = down.id
         while (true) {
-            val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+            val event = awaitPointerEvent(pass = PointerEventPass.Main)
             val change = event.changes.firstOrNull { it.id == pointerId } ?: break
             if (!change.pressed) {
-                if (horizontalLocked) {
+                if (horizontalLocked && !change.isConsumed) {
                     change.consume()
                 }
+                break
+            }
+            if (change.isConsumed) {
+                // 子级横向可滚列表或竖向滚动已接管当前手势，直接退出避免抢占
                 break
             }
             val delta = change.position - change.previousPosition

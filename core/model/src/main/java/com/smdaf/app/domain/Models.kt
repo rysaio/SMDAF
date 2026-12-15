@@ -56,6 +56,15 @@ data class VideoPage(
     val durationSeconds: Long = 0L,
 )
 
+/** B 站联合创作（联合投稿）成员信息，对应 `/x/web-interface/view` 的 `staff` 条目。 */
+data class VideoStaffMember(
+    val mid: Long,
+    val name: String,
+    val role: String,
+    val avatarUrl: String = "",
+    val followerCount: Long = 0L,
+)
+
 data class VideoChapter(
     val title: String,
     val startMs: Long,
@@ -112,6 +121,7 @@ data class VideoDetail(
     val stat: VideoStat = VideoStat(),
     val ugcSeason: VideoSeasonInfo? = null,
     val pages: List<VideoPage> = emptyList(),
+    val staff: List<VideoStaffMember> = emptyList(),
 ) {
     val hasMultiplePages: Boolean
         get() = pages.size > 1

@@ -344,17 +344,20 @@ class UiCoreTest {
             "Dark secondary text should stay balanced and readable on near-black background",
             NightMuted.luminance() in 0.32f..0.40f,
         )
-        // 视频详情页底色：深色 #121212 微提亮非纯黑、浅色 #FEFEFE 近白非纯白；凸起胶囊与高亮字色参考 YouTube 拉开层次
-        assertTrue(VideoDetailBackgroundLight.luminance() > VideoCardTitleBarLight.luminance())
+        // 视频详情页底色：深色提亮至柔和炭灰 (#1C1D20) 摆脱压黑；浅色采用微暖柔白 (#F8F5ED) 略带暖黄降低刺眼感
         assertTrue(VideoDetailBackgroundLight.luminance() > Paper.luminance())
-        assertTrue(VideoDetailBackgroundDark.luminance() > Night.luminance())
-        assertTrue(VideoDetailBackgroundLight.luminance() < 1f)
-        assertTrue(VideoDetailBackgroundDark.luminance() >= VideoCardTitleBarDark.luminance())
-        assertTrue(VideoDetailBackgroundDark.luminance() < NightRaised.luminance())
+        assertTrue(VideoDetailBackgroundLight.luminance() < 0.96f)
+        assertTrue(
+            "Light video detail background should carry subtle warm tint (red >= green > blue)",
+            VideoDetailBackgroundLight.red >= VideoDetailBackgroundLight.green &&
+                VideoDetailBackgroundLight.green > VideoDetailBackgroundLight.blue,
+        )
+        assertTrue(VideoDetailBackgroundDark.luminance() > NightRaised.luminance())
+        assertTrue(VideoDetailBackgroundDark.luminance() < VideoDetailChipDark.luminance())
         assertTrue(VideoDetailChipDark.luminance() > NightLow.luminance())
         assertTrue(VideoDetailChipLight.luminance() < VideoDetailBackgroundLight.luminance())
-        assertTrue(VideoDetailTextPrimaryDark.luminance() > NightText.luminance())
-        // 深色模式标题字色比正文近白与详情页胶囊字色各收一档，避免大字号标题发亮刺眼
+        assertTrue(VideoDetailTextPrimaryDark.luminance() > VideoDetailTitleDark.luminance())
+        // 深色模式标题字色比正文近白收一档，避免大字号标题发亮刺眼
         assertTrue(VideoCardTitleDark.luminance() < NightText.luminance())
         assertTrue(VideoDetailTitleDark.luminance() < VideoDetailTextPrimaryDark.luminance())
         assertTrue(VideoDetailTextSecondaryDark.luminance() > NightMuted.luminance())

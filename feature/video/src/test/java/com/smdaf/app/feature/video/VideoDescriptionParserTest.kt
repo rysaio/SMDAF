@@ -77,4 +77,33 @@ class VideoDescriptionParserTest {
             buildBilibiliShareText("   ", "BV1GJ411x7h7"),
         )
     }
+
+    @Test
+    fun `parses http, https, and bare www urls while trimming punctuation and Chinese boundaries`() {
+        val desc = """
+            项目主页：https://github.com/example/smdaf?tab=readme#top，欢迎 Star！
+            参考百科 (https://en.wikipedia.org/wiki/Kotlin_(programming_language)).
+            短链 http://b23.tv/abc123；裸域名 www.bilibili.com/read/cv12345。
+            无效链接 https://localhost 与 https://.invalid
+        """.trimIndent()
+
+        val parsed = parseDescriptionUrls(desc)
+        assertEquals(4, parsed.size)
+
+        assertEquals("https://github.com/example/smdaf?tab=readme#top", parsed[0].rawText)
+        assertEquals("https://github.com/example/smdaf?tab=readme#top", parsed[0].url)
+
+        assertEquals("https://en.wikipedia.org/wiki/Kotlin_(programming_language)", parsed[1].rawText)
+        assertEquals("https://en.wikipedia.org/wiki/Kotlin_(programming_language)", parsed[1].url)
+
+        assertEquals("http://b23.tv/abc123", parsed[2].rawText)
+        assertEquals("http://b23.tv/abc123", parsed[2].url)
+
+        assertEquals("www.bilibili.com/read/cv12345", parsed[3].rawText)
+        assertEquals("https://www.bilibili.com/read/cv12345", parsed[3].url)
+
+        parsed.forEach { link ->
+            assertEquals(link.rawText, desc.substring(link.start, link.end))
+        }
+    }
 }

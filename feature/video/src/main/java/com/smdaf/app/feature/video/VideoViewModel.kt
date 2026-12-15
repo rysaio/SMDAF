@@ -43,6 +43,8 @@ data class VideoUiState(
     val followLoading: Boolean = false,
     val followError: String? = null,
     val followRequiresLogin: Boolean = false,
+    val staffFollowStates: Map<Long, Boolean> = emptyMap(),
+    val staffFollowLoadingMids: Set<Long> = emptySet(),
     val isFavorite: Boolean = false,
     val isLiked: Boolean = false,
     val favoriteCategory: String = "",
@@ -168,6 +170,7 @@ class VideoViewModel(
     private var loadJob: Job? = null
     private var playbackJob: Job? = null
     private var followJob: Job? = null
+    private val staffFollowJobs = mutableMapOf<Long, Job>()
     private var recommendJob: Job? = null
     private var localAspectModeOverride: PlayerAspectMode? = null
     private var lastGlobalAspectMode: PlayerAspectMode? = null
@@ -185,9 +188,28 @@ class VideoViewModel(
         }
         viewModelScope.launch {
             followStates.collect { states ->
-                val mid = mutableState.value.detail?.creatorId ?: return@collect
-                val followed = states[mid] ?: return@collect
-                mutableState.update { it.copy(isFollowed = followed) }
+                val detail = mutableState.value.detail ?: return@collect
+                val mid = detail.creatorId
+                val primaryFollowed = states[mid]
+                val staffUpdates = detail.staff.mapNotNull { member ->
+                    states[member.mid]?.let { member.mid to it }
+                }
+                if (primaryFollowed == null && staffUpdates.isEmpty()) return@collect
+                mutableState.update { current ->
+                    val mergedStaff = if (staffUpdates.isEmpty() && primaryFollowed == null) {
+                        current.staffFollowStates
+                    } else {
+                        buildMap {
+                            putAll(current.staffFollowStates)
+                            if (primaryFollowed != null && mid > 0L) put(mid, primaryFollowed)
+                            staffUpdates.forEach { (staffMid, followed) -> put(staffMid, followed) }
+                        }
+                    }
+                    current.copy(
+                        isFollowed = primaryFollowed ?: current.isFollowed,
+                        staffFollowStates = mergedStaff,
+                    )
+                }
             }
         }
         viewModelScope.launch {
@@ -275,6 +297,14 @@ class VideoViewModel(
                     return@launch
                 }
             val initialFollow = followStates.value[detail.creatorId] ?: false
+            val initialStaffFollows = buildMap {
+                if (detail.creatorId > 0L) {
+                    followStates.value[detail.creatorId]?.let { put(detail.creatorId, it) }
+                }
+                detail.staff.forEach { member ->
+                    followStates.value[member.mid]?.let { put(member.mid, it) }
+                }
+            }
             val preferredCid = initialCid()
                 .takeIf { cid -> cid > 0L && detail.pages.any { it.cid == cid } }
                 ?: detail.cid
@@ -284,6 +314,7 @@ class VideoViewModel(
                     selectedCid = preferredCid,
                     pageSwitching = false,
                     isFollowed = initialFollow,
+                    staffFollowStates = initialStaffFollows,
                 )
             }
             updatePlaylistMetadata(
@@ -307,9 +338,34 @@ class VideoViewModel(
                 launch {
                     val followed = runCatching { loadFollowState(detail.creatorId) }.getOrNull()
                     if (followed != null) {
-                        mutableState.update { it.copy(isFollowed = followed) }
+                        mutableState.update { current ->
+                            current.copy(
+                                isFollowed = followed,
+                                staffFollowStates = current.staffFollowStates + (detail.creatorId to followed),
+                            )
+                        }
                     }
                 }
+            }
+            if (detail.staff.size > 1) {
+                detail.staff
+                    .asSequence()
+                    .map { it.mid }
+                    .filter { it > 0L && it != detail.creatorId }
+                    .distinct()
+                    .take(12)
+                    .forEach { staffMid ->
+                        launch {
+                            val followed = runCatching { loadFollowState(staffMid) }.getOrNull()
+                            if (followed != null) {
+                                mutableState.update { current ->
+                                    current.copy(
+                                        staffFollowStates = current.staffFollowStates + (staffMid to followed),
+                                    )
+                                }
+                            }
+                        }
+                    }
             }
             startResolvePlayback(detail, targetCid = preferredCid, forceRefresh = false)
         }
@@ -456,20 +512,44 @@ class VideoViewModel(
     }
 
     fun toggleFollow() {
+        val mid = mutableState.value.detail?.creatorId ?: return
+        toggleFollowFor(mid)
+    }
+
+    /** 切换指定 UP 主（含联合创作团队成员）的关注态，并同步主创 `isFollowed` 字段。 */
+    fun toggleFollowFor(mid: Long) {
         val current = mutableState.value
-        val mid = current.detail?.creatorId ?: return
-        if (mid <= 0L || current.followLoading || followJob?.isActive == true) return
-        val targetFollow = !current.isFollowed
-        followJob = viewModelScope.launch {
+        val detail = current.detail ?: return
+        if (mid <= 0L) return
+        val isPrimary = mid == detail.creatorId
+        if (isPrimary) {
+            if (current.followLoading || followJob?.isActive == true) return
+        } else {
+            if (mid in current.staffFollowLoadingMids || staffFollowJobs[mid]?.isActive == true) return
+        }
+        val currentlyFollowed = if (isPrimary) {
+            current.staffFollowStates[mid] ?: current.isFollowed
+        } else {
+            current.staffFollowStates[mid] ?: false
+        }
+        val targetFollow = !currentlyFollowed
+        val job = viewModelScope.launch {
             mutableState.update {
-                it.copy(followLoading = true, followError = null, followRequiresLogin = false)
+                it.copy(
+                    followLoading = if (isPrimary) true else it.followLoading,
+                    staffFollowLoadingMids = it.staffFollowLoadingMids + mid,
+                    followError = null,
+                    followRequiresLogin = false,
+                )
             }
             try {
                 val actualFollow = setFollowing(mid, targetFollow)
                 mutableState.update {
                     it.copy(
-                        isFollowed = actualFollow,
-                        followLoading = false,
+                        isFollowed = if (isPrimary) actualFollow else it.isFollowed,
+                        followLoading = if (isPrimary) false else it.followLoading,
+                        staffFollowStates = it.staffFollowStates + (mid to actualFollow),
+                        staffFollowLoadingMids = it.staffFollowLoadingMids - mid,
                         followError = null,
                         followRequiresLogin = false,
                     )
@@ -479,7 +559,8 @@ class VideoViewModel(
             } catch (error: LoginRequiredException) {
                 mutableState.update {
                     it.copy(
-                        followLoading = false,
+                        followLoading = if (isPrimary) false else it.followLoading,
+                        staffFollowLoadingMids = it.staffFollowLoadingMids - mid,
                         followError = error.message ?: "请先登录 B 站后再关注",
                         followRequiresLogin = true,
                     )
@@ -487,12 +568,22 @@ class VideoViewModel(
             } catch (error: Exception) {
                 mutableState.update {
                     it.copy(
-                        followLoading = false,
+                        followLoading = if (isPrimary) false else it.followLoading,
+                        staffFollowLoadingMids = it.staffFollowLoadingMids - mid,
                         followError = error.message ?: "关注操作失败",
                         followRequiresLogin = false,
                     )
                 }
+            } finally {
+                if (!isPrimary) {
+                    staffFollowJobs.remove(mid)
+                }
             }
+        }
+        if (isPrimary) {
+            followJob = job
+        } else {
+            staffFollowJobs[mid] = job
         }
     }
 

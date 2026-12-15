@@ -20,6 +20,7 @@ import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.domain.VideoSeasonInfo
+import com.smdaf.app.domain.VideoStaffMember
 import com.smdaf.app.testing.MainDispatcherRule
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
@@ -1100,6 +1101,51 @@ class VideoViewModelTest {
         assertEquals(sourceP2, vm.state.value.playback)
         assertNull(vm.state.value.playbackError)
         assertEquals(2, p2Attempts)
+    }
+
+    @Test
+    fun `collaborative staff loads individual follow states and toggles independently`() = runTest {
+        val followMap = MutableStateFlow(mapOf(3L to true, 202L to false))
+        val toggledCalls = mutableListOf<Pair<Long, Boolean>>()
+        val collabDetail = DETAIL.copy(
+            staff = listOf(
+                VideoStaffMember(mid = 3L, name = "作者", role = "UP主"),
+                VideoStaffMember(mid = 202L, name = "后期君", role = "后期"),
+                VideoStaffMember(mid = 303L, name = "配音君", role = "配音"),
+            ),
+        )
+        val vm = VideoViewModel(
+            bvid = collabDetail.bvid,
+            loadVideoDetail = { collabDetail },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() },
+            summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = followMap,
+            loadFollowState = { mid -> mid == 3L || mid == 303L },
+            setFollowing = { mid, follow ->
+                toggledCalls += mid to follow
+                followMap.value = followMap.value + (mid to follow)
+                follow
+            },
+        )
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.isFollowed)
+        assertEquals(true, vm.state.value.staffFollowStates[3L])
+        assertEquals(false, vm.state.value.staffFollowStates[202L])
+        assertEquals(true, vm.state.value.staffFollowStates[303L])
+
+        vm.toggleFollowFor(202L)
+        advanceUntilIdle()
+        assertEquals(listOf(202L to true), toggledCalls)
+        assertEquals(true, vm.state.value.staffFollowStates[202L])
+        assertTrue(vm.state.value.isFollowed)
+
+        vm.toggleFollowFor(3L)
+        advanceUntilIdle()
+        assertEquals(false, vm.state.value.isFollowed)
+        assertEquals(false, vm.state.value.staffFollowStates[3L])
+        assertEquals(true, vm.state.value.staffFollowStates[202L])
     }
 
     private fun viewModel(
