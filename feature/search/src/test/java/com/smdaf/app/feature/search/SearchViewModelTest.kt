@@ -51,19 +51,69 @@ class SearchViewModelTest {
         assertEquals(bvid, videoBvid("AV170001"))
         assertEquals(bvid, videoBvid("bilibili.com/video/av170001"))
         assertEquals(bvid, videoBvid("https://www.bilibili.com/video/AV170001?from=search"))
+        assertEquals(bvid, videoBvid("https://www.bilibili.com/s/video/$bvid"))
         assertNull(videoBvid("Kotlin $bvid"))
         assertNull(videoBvid("Kotlin av170001"))
         assertNull(videoBvid("https://other.invalid/video/av170001"))
+        assertNull(videoBvid("https://evil-bilibili.com/video/$bvid"))
+        assertNull(videoBvid("https://evil.com/bilibili.com/video/$bvid"))
+        assertNull(videoBvid("https://evil.com?next=https://www.bilibili.com/video/$bvid"))
         assertNull(videoBvid("av2251799813685248"))
+    }
+
+    @Test
+    fun `extracts video bvid from share text snippets and bilibili deep links`() {
+        val bvid = "BV17x411w7KC"
+        assertEquals(
+            bvid,
+            videoBvid("【Kotlin 协程实战】 https://www.bilibili.com/video/$bvid/?p=2&vd_source=abc"),
+        )
+        assertEquals(
+            bvid,
+            videoBvid("分享视频：https://m.bilibili.com/video/av170001。"),
+        )
+        assertEquals(
+            bvid,
+            videoBvid("看这个 www.bilibili.com/video/$bvid，很有启发"),
+        )
+        assertEquals(bvid, videoBvid("bilibili://video/170001"))
+        assertEquals(bvid, videoBvid("bilibili://video/av170001?page=2"))
+        assertEquals(bvid, videoBvid("bilibili://video/$bvid"))
+        assertEquals(bvid, videoBvid("打开客户端 bilibili://video/170001）"))
+        assertNull(videoBvid("bilibili://video/0"))
+        assertNull(videoBvid("bilibili://video/${bvid}extra"))
     }
 
     @Test
     fun `parses space urls and uid inputs for author direct entry`() {
         assertEquals(123456L, authorMid("https://space.bilibili.com/123456/video"))
+        assertEquals(123456L, authorMid("space.bilibili.com/123456"))
+        assertEquals(123456L, authorMid("m.bilibili.com/space/123456?from=share"))
+        assertEquals(123456L, authorMid("推荐 UP 主 https://space.bilibili.com/123456/dynamic。"))
+        assertEquals(123456L, authorMid("bilibili://space/123456"))
+        assertEquals(123456L, authorMid("bilibili://author/123456?tab=video"))
         assertEquals(98765L, authorMid("uid:98765"))
         assertEquals(98765L, authorMid("MID: 98765"))
         assertNull(authorMid("https://other.invalid/123456"))
+        assertNull(authorMid("https://evil-space.bilibili.com/123456"))
+        assertNull(authorMid("bilibili://space/0"))
         assertNull(authorMid("Compose"))
+    }
+
+    @Test
+    fun `normalizes direct search history token for share links while keeping bare ids`() {
+        val bvid = "BV17x411w7KC"
+        assertEquals("av170001", directSearchHistoryToken("  av170001  ", bvid))
+        assertEquals(bvid, directSearchHistoryToken(bvid, bvid))
+        assertEquals("uid:98765", directSearchHistoryToken("uid:98765", "uid:98765"))
+        assertEquals(
+            bvid,
+            directSearchHistoryToken("【标题】 https://www.bilibili.com/video/$bvid/?vd_source=1", bvid),
+        )
+        assertEquals(
+            "uid:123456",
+            directSearchHistoryToken("推荐 https://space.bilibili.com/123456/video", "uid:123456"),
+        )
     }
 
     @Test
