@@ -51,7 +51,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -122,6 +121,10 @@ import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafShimmerBox
 import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
+import com.smdaf.app.ui.theme.FollowPillContainerDark
+import com.smdaf.app.ui.theme.FollowPillContainerLight
+import com.smdaf.app.ui.theme.FollowPillContentDark
+import com.smdaf.app.ui.theme.FollowPillContentLight
 import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
 import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
 import com.smdaf.app.ui.theme.VideoDetailChipDark
@@ -734,6 +737,8 @@ private fun YouTubeVideoDetailFeed(
             val primaryTextColor = videoDetailPrimaryContentColor()
             val titleTextColor = videoDetailTitleColor()
             val secondaryTextColor = videoDetailSecondaryContentColor()
+            val staffMembers = state.detail?.staff.orEmpty()
+            val hasMultiStaff = staffMembers.size > 1
             val descTransition = updateTransition(targetState = descriptionExpanded, label = "desc-expand")
             val chevronRotation by animateFloatAsState(
                 targetValue = if (descriptionExpanded) 180f else 0f,
@@ -790,7 +795,7 @@ private fun YouTubeVideoDetailFeed(
                         }
                         Spacer(Modifier.height(7.dp))
                         val metaSummary = buildDetailMetaAnnotatedString(
-                            creatorName = displayCreatorName,
+                            creatorName = if (hasMultiStaff) "" else displayCreatorName,
                             viewCount = displayViewCount,
                             publishedAtEpochSeconds = displayPublishedAt,
                             creatorColor = titleTextColor,
@@ -931,11 +936,11 @@ private fun YouTubeVideoDetailFeed(
                         }
                     }
 
-                    Spacer(Modifier.height(14.dp))
+                    Spacer(Modifier.height(16.dp))
 
-                    // 2. UP 主行（单 UP 展示头像/昵称/关注；联合投稿展示 B 站官方风格多 UP 横滑条含角色分工与独立关注）
-                    val staffMembers = state.detail?.staff.orEmpty()
-                    if (staffMembers.size > 1) {
+                    // 2. 互动区：单 UP 恢复单行布局（头像 + 原版实心关注胶囊 + 右侧轻量赞/收藏，不重复展示 UP 名）；
+                    //    联合投稿展示多 UP 横滑条，下方紧接轻量赞/收藏操作行。
+                    if (hasMultiStaff) {
                         VideoStaffStrip(
                             staff = staffMembers,
                             primaryCreatorMid = displayCreatorId,
@@ -947,6 +952,23 @@ private fun YouTubeVideoDetailFeed(
                             onOpenAuthor = onOpenAuthor,
                             onToggleFollowMember = onToggleFollowMember,
                         )
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(18.dp),
+                        ) {
+                            DetailLikeAndFavoriteActions(
+                                isLiked = state.isLiked,
+                                isFavorite = state.isFavorite,
+                                secondaryTextColor = secondaryTextColor,
+                                onToggleLike = onToggleLike,
+                                onToggleFavorite = onToggleFavorite,
+                                onOpenFavoriteCategories = onOpenFavoriteCategories,
+                            )
+                        }
                     } else {
                         Row(
                             modifier = Modifier
@@ -956,39 +978,19 @@ private fun YouTubeVideoDetailFeed(
                             horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             val canOpenAuthor = displayCreatorId > 0L && displayCreatorId != blockedAuthorMid
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .then(
-                                        if (canOpenAuthor) {
-                                            Modifier.clickable {
-                                                onOpenAuthor(displayCreatorId, displayCreatorName, displayCreatorAvatar)
-                                            }
-                                        } else {
-                                            Modifier
-                                        },
-                                    )
-                                    .padding(vertical = 2.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                AuthorAvatar(
-                                    avatarUrl = displayCreatorAvatar,
-                                    size = 36.dp,
-                                )
-                                if (displayCreatorName.isNotBlank()) {
-                                    Text(
-                                        text = displayCreatorName,
-                                        fontSize = 14.sp,
-                                        lineHeight = 18.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = primaryTextColor,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
+                            AuthorAvatar(
+                                avatarUrl = displayCreatorAvatar,
+                                size = 36.dp,
+                                modifier = if (canOpenAuthor) {
+                                    Modifier
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            onOpenAuthor(displayCreatorId, displayCreatorName, displayCreatorAvatar)
+                                        }
+                                } else {
+                                    Modifier
+                                },
+                            )
 
                             if (displayCreatorId > 0L) {
                                 DetailFollowButton(
@@ -997,86 +999,19 @@ private fun YouTubeVideoDetailFeed(
                                     onClick = onToggleFollow,
                                 )
                             }
+
+                            Spacer(Modifier.weight(1f))
+
+                            DetailLikeAndFavoriteActions(
+                                isLiked = state.isLiked,
+                                isFavorite = state.isFavorite,
+                                secondaryTextColor = secondaryTextColor,
+                                onToggleLike = onToggleLike,
+                                onToggleFavorite = onToggleFavorite,
+                                onOpenFavoriteCategories = onOpenFavoriteCategories,
+                            )
                         }
                     }
-
-                    Spacer(Modifier.height(10.dp))
-
-                    // 3. 轻量平铺赞与收藏操作行（去除厚重实心药丸，提升画面呼吸感）
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(18.dp),
-                    ) {
-                        DetailInlineActionButton(
-                            selected = state.isLiked,
-                            icon = SmdafIcons.ThumbUp,
-                            label = if (state.isLiked) "已赞" else "赞",
-                            contentDescription = if (state.isLiked) "取消点赞" else "点赞",
-                            onClick = onToggleLike,
-                        )
-
-                        Row(
-                            modifier = Modifier.height(32.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            val favTint = if (state.isFavorite) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                secondaryTextColor
-                            }
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxHeight()
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .clickable(onClick = onToggleFavorite)
-                                    .padding(horizontal = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp),
-                            ) {
-                                Icon(
-                                    imageVector = SmdafIcons.Star,
-                                    contentDescription = if (state.isFavorite) "取消收藏" else "收藏",
-                                    tint = favTint,
-                                    modifier = Modifier.size(17.dp),
-                                )
-                                Text(
-                                    text = if (state.isFavorite) "已藏" else "收藏",
-                                    fontSize = 13.sp,
-                                    lineHeight = 17.sp,
-                                    fontWeight = if (state.isFavorite) FontWeight.Medium else FontWeight.Normal,
-                                    color = favTint,
-                                    maxLines = 1,
-                                )
-                            }
-                            if (state.isFavorite) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxHeight()
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable(onClick = onOpenFavoriteCategories)
-                                        .padding(horizontal = 5.dp),
-                                    contentAlignment = Alignment.Center,
-                                ) {
-                                    Icon(
-                                        imageVector = SmdafIcons.ChevronDown,
-                                        contentDescription = "选择收藏分类",
-                                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(14.dp),
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(10.dp))
-                    HorizontalDivider(
-                        thickness = 0.5.dp,
-                        color = videoDetailDividerColor().copy(alpha = 0.72f),
-                        modifier = Modifier.padding(horizontal = 14.dp),
-                    )
 
                     if (state.followError != null) {
                         Spacer(Modifier.height(10.dp))
@@ -1466,7 +1401,8 @@ internal fun videoDetailSecondaryContentColor(): androidx.compose.ui.graphics.Co
     if (MaterialTheme.colorScheme.background.luminance() < 0.5f) VideoDetailTextSecondaryDark else VideoDetailTextSecondaryLight
 
 /**
- * 低存在感关注按钮：未关注采用柔和主色微染，已关注退隐为无填充细描边，避免大块高对比药丸喧宾夺主。
+ * 原版 YouTube 风格高对比实心关注胶囊：
+ * 未关注采用实心反色胶囊，已关注转为柔和实心灰胶囊，保持清晰的视觉层次与质感。
  */
 @Composable
 private fun DetailFollowButton(
@@ -1476,28 +1412,28 @@ private fun DetailFollowButton(
     compact: Boolean = false,
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val colors = MaterialTheme.colorScheme
-    val secondaryText = videoDetailSecondaryContentColor()
-    val dividerColor = videoDetailDividerColor()
-    val containerColor = if (followed) {
-        Color.Transparent
-    } else {
-        colors.primary.copy(alpha = if (isDark) 0.15f else 0.10f)
+    val primaryText = videoDetailPrimaryContentColor()
+    val containerColor = when {
+        followed -> videoDetailChipColor()
+        isDark -> FollowPillContainerDark
+        else -> FollowPillContainerLight
     }
-    val contentColor = if (followed) secondaryText else colors.primary
-    val border = if (followed) BorderStroke(0.75.dp, dividerColor) else null
-    val height = if (compact) 26.dp else 30.dp
-    val minWidth = if (compact) 48.dp else 58.dp
-    val horizontalPad = if (compact) 10.dp else 13.dp
-    val fontSize = if (compact) 11.5.sp else 12.5.sp
+    val contentColor = when {
+        followed -> primaryText
+        isDark -> FollowPillContentDark
+        else -> FollowPillContentLight
+    }
+    val height = if (compact) 26.dp else VIDEO_DETAIL_ACTION_HEIGHT
+    val minWidth = if (compact) 50.dp else 64.dp
+    val horizontalPad = if (compact) 11.dp else 16.dp
+    val fontSize = if (compact) 11.5.sp else 14.sp
 
     Surface(
         onClick = onClick,
         enabled = !loading,
-        shape = RoundedCornerShape(15.dp),
+        shape = CircleShape,
         color = containerColor,
         contentColor = contentColor,
-        border = border,
         modifier = Modifier
             .height(height)
             .defaultMinSize(minWidth = minWidth),
@@ -1508,8 +1444,8 @@ private fun DetailFollowButton(
         ) {
             if (loading) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(if (compact) 11.dp else 12.dp),
-                    strokeWidth = 1.8.dp,
+                    modifier = Modifier.size(if (compact) 11.dp else 13.dp),
+                    strokeWidth = 2.dp,
                     color = contentColor,
                 )
             } else {
@@ -1517,10 +1453,84 @@ private fun DetailFollowButton(
                     text = if (followed) "已关注" else "关注",
                     fontSize = fontSize,
                     lineHeight = fontSize * 1.25f,
-                    fontWeight = if (followed) FontWeight.Normal else FontWeight.Medium,
+                    fontWeight = if (followed) FontWeight.Medium else FontWeight.SemiBold,
                     color = contentColor,
                     maxLines = 1,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun DetailLikeAndFavoriteActions(
+    isLiked: Boolean,
+    isFavorite: Boolean,
+    secondaryTextColor: Color,
+    onToggleLike: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onOpenFavoriteCategories: () -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
+    ) {
+        DetailInlineActionButton(
+            selected = isLiked,
+            icon = SmdafIcons.ThumbUp,
+            label = if (isLiked) "已赞" else "赞",
+            contentDescription = if (isLiked) "取消点赞" else "点赞",
+            onClick = onToggleLike,
+        )
+        Row(
+            modifier = Modifier.height(32.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            val favTint = if (isFavorite) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                secondaryTextColor
+            }
+            Row(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onToggleFavorite)
+                    .padding(horizontal = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                Icon(
+                    imageVector = SmdafIcons.Star,
+                    contentDescription = if (isFavorite) "取消收藏" else "收藏",
+                    tint = favTint,
+                    modifier = Modifier.size(17.dp),
+                )
+                Text(
+                    text = if (isFavorite) "已藏" else "收藏",
+                    fontSize = 13.sp,
+                    lineHeight = 17.sp,
+                    fontWeight = if (isFavorite) FontWeight.Medium else FontWeight.Normal,
+                    color = favTint,
+                    maxLines = 1,
+                )
+            }
+            if (isFavorite) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .clip(RoundedCornerShape(6.dp))
+                        .clickable(onClick = onOpenFavoriteCategories)
+                        .padding(horizontal = 5.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = SmdafIcons.ChevronDown,
+                        contentDescription = "选择收藏分类",
+                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
             }
         }
     }
@@ -1679,20 +1689,13 @@ private fun VideoDetailLoadingSkeleton(modifier: Modifier = Modifier) {
                     modifier = Modifier.fillMaxWidth(0.55f).height(13.dp),
                 )
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     SmdafShimmerBox(shape = CircleShape, modifier = Modifier.size(36.dp))
-                    SmdafShimmerBox(shape = RoundedCornerShape(4.dp), modifier = Modifier.width(104.dp).height(14.dp))
+                    SmdafShimmerBox(shape = CircleShape, modifier = Modifier.width(68.dp).height(VIDEO_DETAIL_ACTION_HEIGHT))
                     Spacer(Modifier.weight(1f))
-                    SmdafShimmerBox(shape = RoundedCornerShape(15.dp), modifier = Modifier.width(58.dp).height(30.dp))
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(20.dp),
-                ) {
                     SmdafShimmerBox(shape = RoundedCornerShape(4.dp), modifier = Modifier.width(44.dp).height(16.dp))
                     SmdafShimmerBox(shape = RoundedCornerShape(4.dp), modifier = Modifier.width(52.dp).height(16.dp))
                 }

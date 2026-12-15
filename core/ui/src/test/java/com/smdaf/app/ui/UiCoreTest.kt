@@ -344,7 +344,7 @@ class UiCoreTest {
             "Dark secondary text should stay balanced and readable on near-black background",
             NightMuted.luminance() in 0.32f..0.40f,
         )
-        // 视频详情页底色：深色提亮至柔和炭灰 (#1C1D20) 摆脱压黑；浅色采用微暖柔白 (#F8F5ED) 略带暖黄降低刺眼感
+        // 视频详情页底色：深色回落深沉 #121212（不发灰压黑）；浅色采用微暖柔白 (#F8F5ED) 略带暖黄降低刺眼感
         assertTrue(VideoDetailBackgroundLight.luminance() > Paper.luminance())
         assertTrue(VideoDetailBackgroundLight.luminance() < 0.96f)
         assertTrue(
@@ -352,7 +352,9 @@ class UiCoreTest {
             VideoDetailBackgroundLight.red >= VideoDetailBackgroundLight.green &&
                 VideoDetailBackgroundLight.green > VideoDetailBackgroundLight.blue,
         )
-        assertTrue(VideoDetailBackgroundDark.luminance() > NightRaised.luminance())
+        assertTrue(VideoDetailBackgroundDark.luminance() > Night.luminance())
+        assertTrue(VideoDetailBackgroundDark.luminance() >= VideoCardTitleBarDark.luminance())
+        assertTrue(VideoDetailBackgroundDark.luminance() < NightRaised.luminance())
         assertTrue(VideoDetailBackgroundDark.luminance() < VideoDetailChipDark.luminance())
         assertTrue(VideoDetailChipDark.luminance() > NightLow.luminance())
         assertTrue(VideoDetailChipLight.luminance() < VideoDetailBackgroundLight.luminance())

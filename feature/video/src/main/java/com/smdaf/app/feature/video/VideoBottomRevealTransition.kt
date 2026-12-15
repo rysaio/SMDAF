@@ -15,14 +15,14 @@ import com.smdaf.app.navigation.VideoLaunchRect
  * 2. 悬浮小窗放大（[computeMiniPlayerBottomRevealExpandFrame]）：
  *    视频画布自小窗位置快速非线性落位顶部，同时详情页不再挂在封面底部下展，而是同步自屏幕下方快速上带到位。
  */
-internal const val VIDEO_BOTTOM_REVEAL_DURATION_MS = 190
+internal const val VIDEO_BOTTOM_REVEAL_DURATION_MS = 260
 internal const val VIDEO_BOTTOM_REVEAL_LEAD_MS = 35
 internal const val VIDEO_BOTTOM_REVEAL_DELAY_MS =
     VIDEO_BOTTOM_REVEAL_DURATION_MS - VIDEO_BOTTOM_REVEAL_LEAD_MS
-internal const val VIDEO_BOTTOM_REVEAL_TRAVEL_FRACTION = 0.34f
+internal const val VIDEO_BOTTOM_REVEAL_TRAVEL_FRACTION = 0.20f
 
-// 高初速、快落位、零回弹的陡峭快出慢停曲线，弱化底部上带时的明显位移动画感
-internal val VideoBottomRevealEasing = CubicBezierEasing(0.16f, 0.90f, 0.30f, 1.0f)
+// 流畅快出慢停曲线配较短纵向行程，保证高帧率连贯顺滑的同时弱化拖沓位移感
+internal val VideoBottomRevealEasing = CubicBezierEasing(0.24f, 0.62f, 0.38f, 1.0f)
 
 internal fun videoBottomRevealExpandSpec(): TweenSpec<Float> = tween(
     durationMillis = VIDEO_BOTTOM_REVEAL_DURATION_MS,
@@ -41,7 +41,7 @@ internal fun computeVideoBottomRevealExpandFrame(
     val startOffsetY = screenHeightPx * VIDEO_BOTTOM_REVEAL_TRAVEL_FRACTION
     val offsetY = lerp(startOffsetY, 0f, p)
     val fullDetailHeight = (screenHeightPx - statusBarPx - playerHeightPx).coerceAtLeast(0f)
-    val sheetAlpha = lerp(0.32f, 1f, (p / 0.24f).coerceIn(0f, 1f))
+    val sheetAlpha = lerp(0.15f, 1f, (p / 0.30f).coerceIn(0f, 1f))
 
     return VideoOverlayFrame(
         videoLeftPx = 0f,
@@ -55,8 +55,8 @@ internal fun computeVideoBottomRevealExpandFrame(
         detailAlpha = sheetAlpha,
         topBackdropTopPx = 0f,
         topBackdropBottomPx = statusBarPx,
-        topBackdropAlpha = (p / 0.38f).coerceIn(0f, 1f),
-        veilAlpha = (p * 0.82f).coerceIn(0f, 0.82f),
+        topBackdropAlpha = (p / 0.42f).coerceIn(0f, 1f),
+        veilAlpha = (p * 0.72f).coerceIn(0f, 0.72f),
     )
 }
 
@@ -87,9 +87,8 @@ internal fun computeMiniPlayerBottomRevealExpandFrame(
 
     val settledDetailTop = statusBarPx + playerHeightPx
     val fullDetailHeight = (screenHeightPx - settledDetailTop).coerceAtLeast(0f)
-    val detailProgress = (p / 0.92f).coerceIn(0f, 1f)
-    val detailTop = lerp(screenHeightPx, settledDetailTop, detailProgress)
-    val detailAlpha = (p / 0.24f).coerceIn(0f, 1f)
+    val detailTop = lerp(screenHeightPx, settledDetailTop, p)
+    val detailAlpha = (p / 0.26f).coerceIn(0f, 1f)
 
     return VideoOverlayFrame(
         videoLeftPx = videoLeft,
@@ -104,6 +103,6 @@ internal fun computeMiniPlayerBottomRevealExpandFrame(
         topBackdropTopPx = 0f,
         topBackdropBottomPx = statusBarPx,
         topBackdropAlpha = 1f,
-        veilAlpha = (p * 0.78f).coerceIn(0f, 0.78f),
+        veilAlpha = (p * 0.72f).coerceIn(0f, 0.72f),
     )
 }

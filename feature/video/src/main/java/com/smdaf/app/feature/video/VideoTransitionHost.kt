@@ -62,17 +62,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-internal const val VIDEO_EXPAND_DURATION_MS = 260
-internal const val VIDEO_MINI_EXPAND_DURATION_MS = 290
+internal const val VIDEO_EXPAND_DURATION_MS = 340
+internal const val VIDEO_MINI_EXPAND_DURATION_MS = 350
 internal const val VIDEO_EXPAND_REVEAL_LEAD_MS = 45
 internal const val VIDEO_EXPAND_REVEAL_DELAY_MS = VIDEO_EXPAND_DURATION_MS - VIDEO_EXPAND_REVEAL_LEAD_MS
-internal const val VIDEO_CLOSE_DURATION_MS = 320
+internal const val VIDEO_CLOSE_DURATION_MS = 360
 internal const val EXPAND_TOUCH_RELEASE_PROGRESS = 0.72f
 internal const val CLOSE_TOUCH_RELEASE_PROGRESS = 0.54f
 
-// Apple 风格非线性快出慢停曲线：前段快速起势，临近落位再平滑减速，落位干脆无明显阻尼拖尾与回弹
-internal val VideoExpandEasing = CubicBezierEasing(0.20f, 0.88f, 0.36f, 1.0f)
-internal val VideoCloseEasing = CubicBezierEasing(0.22f, 0.86f, 0.36f, 1.0f)
+// 顺滑的 Apple 风格非线性快出慢停曲线：在原有顺滑观感上略缩短时长，前段明快起势、后段柔和减速并干脆落位，无突兀闪跳与回弹
+internal val VideoExpandEasing = CubicBezierEasing(0.28f, 0.52f, 0.42f, 1.0f)
+internal val VideoCloseEasing = CubicBezierEasing(0.28f, 0.50f, 0.42f, 1.0f)
 
 internal enum class VideoOverlayPhase {
     EXPANDING,
@@ -183,10 +183,10 @@ internal fun computeVideoExpandFrame(
 
     val fullDetailHeight = (screenHeightPx - statusBarPx - playerHeightPx).coerceAtLeast(0f)
     val maxVisibleDetail = (screenHeightPx - videoBottom).coerceAtLeast(0f)
-    val initialDetailVisible = (playerHeightPx * 0.45f).coerceAtMost(maxVisibleDetail)
+    val initialDetailVisible = (playerHeightPx * 0.32f).coerceAtMost(maxVisibleDetail)
     val detailVisible = lerp(initialDetailVisible, fullDetailHeight, p).coerceAtLeast(0f)
-    val detailAlpha = (p / 0.16f).coerceIn(0f, 1f)
-    val veilAlpha = ((p / 0.55f).coerceIn(0f, 1f) * 0.82f)
+    val detailAlpha = (p / 0.22f).coerceIn(0f, 1f)
+    val veilAlpha = (p * 0.72f).coerceIn(0f, 0.72f)
 
     return VideoOverlayFrame(
         videoLeftPx = videoLeft,

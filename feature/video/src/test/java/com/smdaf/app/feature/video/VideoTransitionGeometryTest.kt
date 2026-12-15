@@ -39,7 +39,7 @@ class VideoTransitionGeometryTest {
         assertEquals(0f, lateExpand.topBackdropTopPx, 0.01f)
         assertEquals(96f, lateExpand.topBackdropBottomPx, 0.01f)
         assertEquals(1f, lateExpand.topBackdropAlpha, 0.01f)
-        assertTrue("Background veil should establish quickly during expand", lateExpand.veilAlpha in 0.7f..0.85f)
+        assertTrue("Background veil should gently fade during expand", lateExpand.veilAlpha in 0.5f..0.7f)
         assertTrue("Detail visible height should grow downward", lateExpand.detailVisibleHeightPx > start.detailVisibleHeightPx)
 
         val miniRect = computeDefaultMiniPlayerRect(
@@ -95,16 +95,20 @@ class VideoTransitionGeometryTest {
         assertEquals(12f, closeMiniEnd.videoCornerRadiusDp, 0.01f)
         assertEquals(1f, closeMiniEnd.videoAlpha, 0.01f)
 
-        assertEquals(260, VIDEO_EXPAND_DURATION_MS)
-        assertEquals(215, VIDEO_EXPAND_REVEAL_DELAY_MS)
-        assertEquals(320, VIDEO_CLOSE_DURATION_MS)
+        assertEquals(340, VIDEO_EXPAND_DURATION_MS)
+        assertEquals(295, VIDEO_EXPAND_REVEAL_DELAY_MS)
+        assertEquals(360, VIDEO_CLOSE_DURATION_MS)
         assertTrue(
-            "Non-linear expand curve should advance fast early without overshoot",
-            VideoExpandEasing.transform(0.25f) > 0.50f && VideoExpandEasing.transform(0.85f) <= 1f,
+            "Non-linear expand curve should start noticeably faster than linear yet stay smooth without overshoot",
+            VideoExpandEasing.transform(0.25f) in 0.42f..0.58f &&
+                VideoExpandEasing.transform(0.50f) > 0.75f &&
+                VideoExpandEasing.transform(0.85f) <= 1f,
         )
         assertTrue(
-            "Non-linear close curve should advance fast early without overshoot",
-            VideoCloseEasing.transform(0.25f) > 0.45f && VideoCloseEasing.transform(0.85f) <= 1f,
+            "Non-linear close curve should start noticeably faster than linear yet stay smooth without overshoot",
+            VideoCloseEasing.transform(0.25f) in 0.40f..0.58f &&
+                VideoCloseEasing.transform(0.50f) > 0.74f &&
+                VideoCloseEasing.transform(0.85f) <= 1f,
         )
         assertFalse(resolveVideoRevealReady(VideoOverlayPhase.EXPANDING, expandRevealReached = false, isFromMiniPlayer = false))
         assertTrue(resolveVideoRevealReady(VideoOverlayPhase.EXPANDING, expandRevealReached = true, isFromMiniPlayer = false))
