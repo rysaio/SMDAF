@@ -131,11 +131,11 @@ internal fun SearchResultsScreen(
             val mid = authorMid(keyword)
             when {
                 bvid != null -> {
-                    viewModel.recordDirectSearch(keyword)
+                    viewModel.recordDirectSearch(directSearchHistoryToken(keyword, bvid))
                     onOpenVideo(bvid, "")
                 }
                 mid != null -> {
-                    viewModel.recordDirectSearch(keyword)
+                    viewModel.recordDirectSearch(directSearchHistoryToken(keyword, "uid:$mid"))
                     onOpenAuthor(mid, "", "")
                 }
                 keyword == state.submittedQuery -> viewModel.refresh(state.selectedTab)

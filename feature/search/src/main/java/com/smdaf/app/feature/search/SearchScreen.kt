@@ -62,11 +62,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.smdaf.app.domain.BilibiliIdCodec
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafFlatCard
 import com.smdaf.app.ui.designsystem.SmdafIcons
-import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 @Composable
 fun SearchScreen(
@@ -96,11 +94,11 @@ fun SearchScreen(
             val mid = authorMid(trimmed)
             when {
                 bvid != null -> {
-                    viewModel.recordDirectSearch(trimmed)
+                    viewModel.recordDirectSearch(directSearchHistoryToken(trimmed, bvid))
                     onOpenVideo(bvid, "")
                 }
                 mid != null -> {
-                    viewModel.recordDirectSearch(trimmed)
+                    viewModel.recordDirectSearch(directSearchHistoryToken(trimmed, "uid:$mid"))
                     onOpenAuthor(mid, "", "")
                 }
                 else -> {
@@ -427,42 +425,6 @@ private fun SearchHistoryDrawerCard(
         }
     }
 }
-
-private val bvidPattern = Regex("BV[0-9A-Za-z]{10}")
-private val avidPattern = Regex("av([0-9]+)", RegexOption.IGNORE_CASE)
-private val uidInputPattern = Regex("^(?:uid|mid):\\s*(\\d+)$", RegexOption.IGNORE_CASE)
-
-internal fun videoBvid(input: String): String? {
-    val query = input.trim()
-    videoIdToBvid(query)?.let { return it }
-    val url = query.toHttpUrlOrNull() ?: "https://$query".toHttpUrlOrNull() ?: return null
-    if (url.host !in setOf("www.bilibili.com", "m.bilibili.com", "bilibili.com")) return null
-    if (url.pathSegments.firstOrNull() != "video") return null
-    return url.pathSegments.getOrNull(1)?.let(::videoIdToBvid)
-}
-
-private fun videoIdToBvid(id: String): String? {
-    if (bvidPattern.matches(id)) return id
-    val aid = avidPattern.matchEntire(id)?.groupValues?.get(1)?.toLongOrNull() ?: return null
-    return BilibiliIdCodec.aidToBvid(aid).takeIf(String::isNotEmpty)
-}
-
-internal fun authorMid(input: String): Long? {
-    val query = input.trim()
-    uidInputPattern.matchEntire(query)?.let { match ->
-        return match.groupValues[1].toLongOrNull()?.takeIf { it > 0L }
-    }
-    val url = query.toHttpUrlOrNull() ?: return null
-    if (url.host !in setOf("space.bilibili.com", "m.bilibili.com")) return null
-    return if (url.host == "space.bilibili.com") {
-        url.pathSegments.firstOrNull()?.toLongOrNull()?.takeIf { it > 0L }
-    } else if (url.pathSegments.firstOrNull() == "space") {
-        url.pathSegments.getOrNull(1)?.toLongOrNull()?.takeIf { it > 0L }
-    } else {
-        null
-    }
-}
-
 
 @Composable
 private fun Modifier.swipeLeftToReturn(onBack: () -> Unit): Modifier {
