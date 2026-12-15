@@ -25,6 +25,7 @@ import com.smdaf.app.domain.PlaybackDebugTrace
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.VideoChapter
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.domain.VideoPage
@@ -54,6 +55,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 顶层常驻活跃视频快照：供底栏 MiniPlayer 与复用播放器共享元信息与播放进度。
@@ -108,6 +111,7 @@ class ActivePlaybackHost(
     private val onPlaybackConfirmed: (ActivePlaybackSnapshot) -> Unit = {},
     private val prefetchMedia: (suspend (String) -> Pair<VideoDetail, PlaybackSource>)? = null,
     private val loadPartMedia: (suspend (bvid: String, cid: Long, refresh: Boolean) -> Pair<VideoDetail, PlaybackSource>)? = null,
+    private val loadChapters: (suspend (bvid: String, cid: Long) -> List<VideoChapter>)? = null,
 ) {
     private val appContext = context.applicationContext
     internal var testEngineFactory: ((PlayerEngineType) -> PlaybackEngine)? = null
@@ -166,6 +170,11 @@ class ActivePlaybackHost(
     private var sleepTimerJob: Job? = null
     private val mutableSleepTimer = MutableStateFlow<SleepTimerState>(SleepTimerState.Off)
     val sleepTimer: StateFlow<SleepTimerState> = mutableSleepTimer.asStateFlow()
+
+    private var chaptersJob: Job? = null
+    private var chaptersRequestedFor: Pair<String, Long>? = null
+    private val mutableChapters = MutableStateFlow<List<VideoChapter>>(emptyList())
+    val chapters: StateFlow<List<VideoChapter>> = mutableChapters.asStateFlow()
 
     private val mutableSnapshot = MutableStateFlow(ActivePlaybackSnapshot())
     val snapshot: StateFlow<ActivePlaybackSnapshot> = mutableSnapshot.asStateFlow()
@@ -650,6 +659,7 @@ class ActivePlaybackHost(
         val (pageIdx, pageTitle) = resolvePageDisplay(detail.pages, detail.cid)
         engineInstance?.attachResolvedSource(bvid, source)
         scheduleProactiveRefresh(bvid, detail.cid, source)
+        scheduleLoadChapters(bvid, detail.cid)
         mutableSnapshot.update { current ->
             val base = if (current.bvid == bvid) current else ActivePlaybackSnapshot(bvid = bvid)
             base.copy(
@@ -769,6 +779,7 @@ class ActivePlaybackHost(
         if (resolved != null) {
             engine.attachResolvedSource(nextBvid, resolved.second)
             scheduleProactiveRefresh(nextBvid, resolved.first.cid, resolved.second)
+            scheduleLoadChapters(nextBvid, resolved.first.cid)
         }
         applyAudioPreferences(engine)
         syncProgressFromPlayer()
@@ -1042,6 +1053,7 @@ class ActivePlaybackHost(
                 engine.play()
             }
             scheduleProactiveRefresh(bvid, cid, source)
+            scheduleLoadChapters(bvid, cid)
             syncQueueToEngine()
             syncProgressFromPlayer()
             return
@@ -1070,6 +1082,7 @@ class ActivePlaybackHost(
             if (proactiveRefreshJob?.isActive != true) {
                 scheduleProactiveRefresh(bvid, cid, loadedSource ?: source)
             }
+            scheduleLoadChapters(bvid, cid)
             syncQueueToEngine()
             syncProgressFromPlayer()
             return
@@ -1124,6 +1137,7 @@ class ActivePlaybackHost(
         )
         if (!canStartNow) engine.background()
         scheduleProactiveRefresh(bvid, cid, source)
+        scheduleLoadChapters(bvid, cid)
         syncQueueToEngine()
         syncProgressFromPlayer()
     }
@@ -1537,6 +1551,38 @@ class ActivePlaybackHost(
         }
     }
 
+    /** 异步拉取当前 `(bvid, cid)` 官方分段章节；仅网络调用切至 IO，状态读写严格留在主线程，失败或超时静默降级为空。 */
+    private fun scheduleLoadChapters(bvid: String, cid: Long) {
+        val loader = loadChapters
+        if (loader == null || bvid.isBlank() || cid <= 0L) {
+            clearChaptersState()
+            return
+        }
+        val key = bvid to cid
+        if (chaptersRequestedFor == key) return
+        chaptersJob?.cancel()
+        chaptersRequestedFor = key
+        mutableChapters.value = emptyList()
+        chaptersJob = scope.launch {
+            val fetched = runCatching {
+                withContext(ioDispatcher) {
+                    withTimeoutOrNull(CHAPTERS_LOAD_TIMEOUT_MS) { loader(bvid, cid) }
+                }
+            }.getOrNull().orEmpty()
+            if (!isActive || loadedBvid != bvid || loadedCid != cid) return@launch
+            mutableChapters.value = fetched
+        }
+    }
+
+    private fun clearChaptersState() {
+        chaptersJob?.cancel()
+        chaptersJob = null
+        chaptersRequestedFor = null
+        if (mutableChapters.value.isNotEmpty()) {
+            mutableChapters.value = emptyList()
+        }
+    }
+
     private fun cancelStreamRefreshJobs() {
         cancelNextItemPrefetch()
         pageSwitchJob?.cancel()
@@ -1687,6 +1733,7 @@ class ActivePlaybackHost(
     private fun prepareForSourceSwitch(nextBvid: String = "") {
         sessionEpoch += 1
         cancelStreamRefreshJobs()
+        clearChaptersState()
         if (pendingSeekTarget?.first != nextBvid) {
             pendingSeekTarget = null
         }
@@ -1707,6 +1754,7 @@ class ActivePlaybackHost(
     private fun clearLoadedSource() {
         sessionEpoch += 1
         cancelStreamRefreshJobs()
+        clearChaptersState()
         hasStartedLoadedVideo = false
         activePages = emptyList()
         if (loadedBvid.isEmpty()) return
@@ -1732,6 +1780,7 @@ class ActivePlaybackHost(
         aspectSession = aspectSession.clearOverride()
         leaveMiniQueue()
         cancelStreamRefreshJobs()
+        clearChaptersState()
         if (loadedBvid.isNotEmpty()) {
             savePosition()
         }
@@ -1772,6 +1821,7 @@ class ActivePlaybackHost(
     companion object {
         private const val MAX_RESOLVED_CACHE = 8
         private const val NEXT_PREFETCH_DELAY_MS = 1_000L
+        private const val CHAPTERS_LOAD_TIMEOUT_MS = 6_000L
     }
 }
 

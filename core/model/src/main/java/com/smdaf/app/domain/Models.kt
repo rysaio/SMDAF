@@ -56,6 +56,13 @@ data class VideoPage(
     val durationSeconds: Long = 0L,
 )
 
+data class VideoChapter(
+    val title: String,
+    val startMs: Long,
+    val endMs: Long = 0L,
+    val coverUrl: String = "",
+)
+
 data class VideoDetail(
     val bvid: String,
     val aid: Long,

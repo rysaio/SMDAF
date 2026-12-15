@@ -1,5 +1,8 @@
 package com.smdaf.app.feature.video.player
 
+import com.smdaf.app.domain.VideoChapter
+import com.smdaf.app.feature.video.player.ui.computeChapterMarkerFractions
+import com.smdaf.app.feature.video.player.ui.findChapterAtPosition
 import com.smdaf.app.feature.video.player.ui.formatClockTimeMs
 import com.smdaf.app.feature.video.player.ui.formatPlaybackSpeedLabel
 import com.smdaf.app.feature.video.player.ui.formatPlayerTimeLabel
@@ -86,5 +89,27 @@ class PlayerUxEnhancementsTest {
         assertEquals("3×", formatPlaybackSpeedLabel(3f))
         assertEquals("正常", formatPlaybackSpeedLabel(Float.NaN))
         assertEquals("1×", formatPlaybackSpeedLabel(0f, normalLabel = null))
+    }
+
+    @Test
+    fun `chapter position lookup and marker fractions handle boundaries cleanly`() {
+        val chapters = listOf(
+            VideoChapter(title = "开场", startMs = 0L, endMs = 30_000L),
+            VideoChapter(title = "正片", startMs = 30_000L, endMs = 150_000L),
+            VideoChapter(title = "尾声", startMs = 150_000L, endMs = 200_000L),
+        )
+        assertEquals("开场", findChapterAtPosition(chapters, 0L)?.title)
+        assertEquals("开场", findChapterAtPosition(chapters, 29_999L)?.title)
+        assertEquals("正片", findChapterAtPosition(chapters, 30_000L)?.title)
+        assertEquals("尾声", findChapterAtPosition(chapters, 150_000L)?.title)
+        assertEquals("尾声", findChapterAtPosition(chapters, 200_000L)?.title)
+        assertEquals(null, findChapterAtPosition(emptyList(), 10_000L))
+        assertEquals(null, findChapterAtPosition(chapters, -1L))
+
+        val markers = computeChapterMarkerFractions(chapters, durationMs = 200_000L)
+        assertEquals(2, markers.size)
+        assertEquals(0.15f, markers[0], 0.001f)
+        assertEquals(0.75f, markers[1], 0.001f)
+        assertTrue(computeChapterMarkerFractions(chapters, durationMs = 0L).isEmpty())
     }
 }

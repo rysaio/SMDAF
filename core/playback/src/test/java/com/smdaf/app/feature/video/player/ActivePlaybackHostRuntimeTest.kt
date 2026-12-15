@@ -14,6 +14,7 @@ import com.smdaf.app.data.local.PlaybackProgressEntity
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.VideoChapter
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.domain.VideoPage
@@ -280,6 +281,43 @@ class ActivePlaybackHostRuntimeTest {
         fakeEngine.emitEnded()
         testScope.runCurrent()
         assertEquals(listOf("BV1MP"), endedBvids)
+    }
+
+    @Test
+    fun `chapters load asynchronously per cid and degrade silently on failure without blocking playback`() {
+        val dispatcher = StandardTestDispatcher()
+        val testScope = TestScope(dispatcher)
+        val fakeEngine = FakePlaybackEngine(PlayerEngineType.MEDIA3)
+        val host = ActivePlaybackHost(
+            context = context,
+            runtime = PlaybackRuntime(context),
+            progressDao = FakeProgressDao(),
+            scope = testScope,
+            loadMiniMedia = { bvid, _ -> makeDetail(bvid, cid = 1L) to makeSource(bvid) },
+            onVideoEnded = {},
+            loadChapters = { _, cid ->
+                if (cid == 701L) {
+                    listOf(
+                        VideoChapter(title = "开场", startMs = 0L, endMs = 60_000L),
+                        VideoChapter(title = "总结", startMs = 60_000L, endMs = 120_000L),
+                    )
+                } else {
+                    throw IllegalStateException("chapter api blocked")
+                }
+            },
+        )
+        host.ioDispatcher = dispatcher
+        host.testEngineFactory = { fakeEngine }
+
+        loadVideo(host, "BV1CHAP", cid = 701L)
+        assertTrue(fakeEngine.state.value.isPlaying)
+        testScope.runCurrent()
+        assertEquals(listOf("开场", "总结"), host.chapters.value.map { it.title })
+
+        loadVideo(host, "BV1CHAP", cid = 702L)
+        assertTrue(fakeEngine.state.value.isPlaying)
+        testScope.runCurrent()
+        assertTrue(host.chapters.value.isEmpty())
     }
 
     private fun createHost(

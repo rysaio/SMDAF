@@ -13,7 +13,9 @@ import com.smdaf.app.domain.RecallSource
 import com.smdaf.app.domain.RecommendationCandidate
 import com.smdaf.app.domain.SearchCreator
 import com.smdaf.app.domain.SearchVideo
+import com.smdaf.app.domain.VideoChapter
 import com.smdaf.app.domain.VideoDetail
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
@@ -62,6 +64,10 @@ class BilibiliApi(
         maxEntries = VIDEO_DETAIL_CACHE_MAX_ENTRIES,
         nowMs = nowMs,
     )
+    private val videoChaptersCache = TtlLruCache<Pair<String, Long>, List<VideoChapter>>(
+        maxEntries = VIDEO_DETAIL_CACHE_MAX_ENTRIES,
+        nowMs = nowMs,
+    )
     private var sessionGeneration = 0L
 
     @Synchronized
@@ -72,6 +78,7 @@ class BilibiliApi(
         relatedVideosCache.clear()
         videoTagsCache.clear()
         followHintCache.clear()
+        videoChaptersCache.clear()
         sessionGeneration++
         writeAccountHint(null)
     }
@@ -598,6 +605,34 @@ class BilibiliApi(
         val code = payload["code"]?.jsonPrimitive?.intOrNull ?: -1
         if (code != 0) return@withContext null
         payload["data"] as? JsonObject
+    }
+
+    /**
+     * 异步可选拉取 B 站官方分段章节（`x/player/wbi/v2` 的 `view_points`）：
+     * 失败、超时或匿名受限时静默返回空列表，绝不阻塞或中断视频起播。
+     */
+    suspend fun videoChapters(bvid: String, cid: Long): List<VideoChapter> = withContext(Dispatchers.IO) {
+        val key = bvid.trim()
+        if (key.isEmpty() || cid <= 0L) return@withContext emptyList()
+        val cacheKey = key to cid
+        videoChaptersCache.get(cacheKey)?.let { return@withContext it }
+        try {
+            val data = getSignedDataObject(
+                path = "x/player/wbi/v2",
+                query = mapOf(
+                    "bvid" to key,
+                    "cid" to cid.toString(),
+                ),
+                referer = "https://www.bilibili.com/video/$key/",
+            )
+            val chapters = mapVideoChapters(data)
+            videoChaptersCache.put(cacheKey, chapters, VIDEO_DETAIL_CACHE_TTL_MS)
+            chapters
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            emptyList()
+        }
     }
 
     suspend fun comments(

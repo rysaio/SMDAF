@@ -212,6 +212,7 @@ class AppContainer(context: Context) {
             val source = playbackResolver.resolve(detail.bvid, targetCid, forceRefresh = refresh)
             detail to source
         },
+        loadChapters = bilibiliApi::videoChapters,
     )
     val recommendPrefs = PreferenceProfileStore(context, json)
     val discoverSeen = DiscoverSeenStore(context, json)

@@ -8,10 +8,13 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitHorizontalTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.horizontalDrag
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.progressSemantics
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -42,10 +45,13 @@ import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.smdaf.app.domain.VideoChapter
 import kotlin.math.roundToLong
+
 /**
  * 标准播放器手势进度条：
  * - 单击任意位置：直接跳转到点击坐标对应时间点；
@@ -69,6 +75,7 @@ internal fun PlayerSeekBar(
     onScrubFinish: (Long) -> Unit,
     onScrubCancel: () -> Unit,
     onTapSeek: (Long) -> Unit,
+    chapters: List<VideoChapter> = emptyList(),
     modifier: Modifier = Modifier,
 ) {
     val latestPositionMs by rememberUpdatedState(positionMs)
@@ -174,27 +181,40 @@ internal fun PlayerSeekBar(
             thumbRadiusDp = thumbDp,
             trackInsetDp = totalInsetDp,
             dragging = dragging,
+            chapters = chapters,
+            durationMs = durationMs,
         )
     }
 }
 
-/** 透明晶莹液态玻璃时间药丸：无条纹动效与亮边轮廓，全部画刷在 drawWithCache 内单次缓存以实现零每帧分配。 */
+/** 透明晶莹液态玻璃时间药丸：无条纹动效与亮边轮廓，全部画刷在 drawWithCache 内单次缓存以实现零每帧分配；支持同步展示当前章节名。 */
 @Composable
 internal fun LiquidGlassSeekPill(
     timeText: String,
     fullscreen: Boolean,
+    chapterTitle: String? = null,
     modifier: Modifier = Modifier,
 ) {
+    val hasChapter = !chapterTitle.isNullOrBlank()
     val horizontalPad = if (fullscreen) 14.dp else 10.dp
-    val verticalPad = if (fullscreen) 3.5.dp else 2.dp
+    val verticalPad = when {
+        hasChapter && fullscreen -> 5.5.dp
+        hasChapter -> 4.dp
+        fullscreen -> 3.5.dp
+        else -> 2.dp
+    }
     val textSize = if (fullscreen) 14.sp else 11.sp
     val lineHeight = if (fullscreen) 16.sp else 13.sp
+    val chapterTextSize = if (fullscreen) 12.sp else 10.5.sp
+    val chapterLineHeight = if (fullscreen) 14.sp else 12.5.sp
+    val shape = if (hasChapter) RoundedCornerShape(14.dp) else CircleShape
 
     Box(
         modifier = modifier
-            .clip(CircleShape)
+            .clip(shape)
             .drawWithCache {
-                val corner = CornerRadius(size.height / 2f, size.height / 2f)
+                val radiusPx = if (hasChapter) 14.dp.toPx() else size.height / 2f
+                val corner = CornerRadius(radiusPx, radiusPx)
                 val edgeFeatherPx = (if (fullscreen) 1.6.dp else 1.25.dp).toPx()
                 // 1. 透明晶莹底色（中部通透，靠近下缘柔和加深）
                 val crystalBase = Brush.verticalGradient(
@@ -263,23 +283,47 @@ internal fun LiquidGlassSeekPill(
             .padding(horizontal = horizontalPad, vertical = verticalPad),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            text = timeText,
-            color = Color.White,
-            fontFamily = FontFamily.Monospace,
-            fontWeight = FontWeight.Medium,
-            fontSize = textSize,
-            lineHeight = lineHeight,
-            maxLines = 1,
-            style = TextStyle(
-                platformStyle = PlatformTextStyle(includeFontPadding = false),
-                shadow = Shadow(
-                    color = Color.Black.copy(alpha = 0.45f),
-                    offset = Offset(0f, 1f),
-                    blurRadius = 3f,
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            if (hasChapter) {
+                Text(
+                    text = chapterTitle.orEmpty(),
+                    color = Color.White.copy(alpha = 0.92f),
+                    fontWeight = FontWeight.Medium,
+                    fontSize = chapterTextSize,
+                    lineHeight = chapterLineHeight,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier
+                        .widthIn(max = if (fullscreen) 240.dp else 180.dp)
+                        .padding(bottom = 2.dp),
+                    style = TextStyle(
+                        platformStyle = PlatformTextStyle(includeFontPadding = false),
+                        shadow = Shadow(
+                            color = Color.Black.copy(alpha = 0.45f),
+                            offset = Offset(0f, 1f),
+                            blurRadius = 3f,
+                        ),
+                    ),
+                )
+            }
+            Text(
+                text = timeText,
+                color = Color.White,
+                fontFamily = FontFamily.Monospace,
+                fontWeight = FontWeight.Medium,
+                fontSize = textSize,
+                lineHeight = lineHeight,
+                maxLines = 1,
+                style = TextStyle(
+                    platformStyle = PlatformTextStyle(includeFontPadding = false),
+                    shadow = Shadow(
+                        color = Color.Black.copy(alpha = 0.45f),
+                        offset = Offset(0f, 1f),
+                        blurRadius = 3f,
+                    ),
                 ),
-            ),
-        )
+            )
+        }
     }
 }
 
@@ -294,7 +338,12 @@ internal fun PlayerProgress(
     thumbRadiusDp: Dp = 5.dp,
     trackInsetDp: Dp = thumbRadiusDp,
     dragging: Boolean = false,
+    chapters: List<VideoChapter> = emptyList(),
+    durationMs: Long = 0L,
 ) {
+    val chapterMarkers = remember(chapters, durationMs) {
+        computeChapterMarkerFractions(chapters, durationMs)
+    }
     Canvas(modifier) {
         val trackInset = if (showThumb) trackInsetDp.toPx() else 0f
         val thumbRadius = if (showThumb) thumbRadiusDp.toPx() else 0f
@@ -306,6 +355,22 @@ internal fun PlayerProgress(
         drawLine(Color.White.copy(alpha = 0.2f), start, end, strokeWidth, StrokeCap.Round)
         drawLine(Color.White.copy(alpha = 0.4f), start, start.copy(x = start.x + trackWidth * buffered), strokeWidth, StrokeCap.Round)
         drawLine(accent, start, progressEnd, strokeWidth, StrokeCap.Round)
+        if (chapterMarkers.isNotEmpty() && trackWidth > 0f) {
+            val markerWidth = 1.6.dp.toPx()
+            val halfH = (strokeWidth * 0.72f).coerceAtLeast(2.dp.toPx())
+            val centerY = size.height / 2f
+            val markerColor = Color.Black.copy(alpha = 0.78f)
+            chapterMarkers.forEach { fraction ->
+                val x = start.x + trackWidth * fraction
+                drawLine(
+                    color = markerColor,
+                    start = Offset(x, centerY - halfH),
+                    end = Offset(x, centerY + halfH),
+                    strokeWidth = markerWidth,
+                    cap = StrokeCap.Butt,
+                )
+            }
+        }
         if (showThumb) {
             if (dragging) {
                 drawCircle(Color.White.copy(alpha = 0.24f), thumbRadius * 1.45f, progressEnd)

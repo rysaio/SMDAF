@@ -1,5 +1,6 @@
 package com.smdaf.app.feature.video.player.ui
 
+import com.smdaf.app.domain.VideoChapter
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -270,4 +271,43 @@ internal fun computeSeekPillTopOffsetPx(
         SeekPillVerticalAnchor.Bottom -> anchorY - pillHeightPx
     }
     return rawTop.coerceIn(0, (containerHeightPx - pillHeightPx).coerceAtLeast(0))
+}
+
+/** 根据播放位置（毫秒）定位当前所处官方分段章节；无匹配时返回 null。 */
+internal fun findChapterAtPosition(
+    chapters: List<VideoChapter>,
+    positionMs: Long,
+): VideoChapter? {
+    if (chapters.isEmpty() || positionMs < 0L) return null
+    val exact = chapters.firstOrNull { chapter ->
+        if (chapter.endMs > chapter.startMs) {
+            positionMs in chapter.startMs until chapter.endMs
+        } else {
+            false
+        }
+    }
+    if (exact != null) return exact
+    val last = chapters.last()
+    if (last.endMs > last.startMs && positionMs == last.endMs) {
+        return last
+    }
+    return chapters.lastOrNull { chapter ->
+        chapter.startMs <= positionMs && (chapter.endMs <= chapter.startMs || positionMs < chapter.endMs)
+    }
+}
+
+/** 计算进度条上需要绘制的章节断点归一化位置（跳过 0 起点与紧贴两端的极近断点）。 */
+internal fun computeChapterMarkerFractions(
+    chapters: List<VideoChapter>,
+    durationMs: Long,
+): List<Float> {
+    if (chapters.isEmpty() || durationMs <= 0L) return emptyList()
+    return chapters.mapNotNull { chapter ->
+        if (chapter.startMs <= 0L || chapter.startMs >= durationMs) {
+            null
+        } else {
+            val fraction = chapter.startMs.toFloat() / durationMs.toFloat()
+            fraction.takeIf { it in 0.005f..0.995f }
+        }
+    }.distinct()
 }

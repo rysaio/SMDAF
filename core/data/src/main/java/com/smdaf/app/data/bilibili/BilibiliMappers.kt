@@ -17,6 +17,7 @@ import com.smdaf.app.domain.RecommendationCandidate
 import com.smdaf.app.domain.SearchCreator
 import com.smdaf.app.domain.SearchVideo
 import com.smdaf.app.domain.SubscriptionVideo
+import com.smdaf.app.domain.VideoChapter
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.domain.VideoSeasonInfo
@@ -27,10 +28,12 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.longOrNull
+import kotlin.math.roundToLong
 
 internal fun mapNav(data: JsonObject): NavData {
     val wbiImg = data.obj("wbi_img")
@@ -129,6 +132,43 @@ internal fun mapVideoPages(array: JsonArray?): List<VideoPage> {
             durationSeconds = obj.long("duration").coerceAtLeast(0L),
         )
     }.distinctBy { it.cid }.sortedBy { it.page }
+}
+
+/**
+ * 映射 `x/player/wbi/v2` 返回的 `view_points` 官方分段章节：
+ * 仅保留有效章节（`type == 2` 或未标注 `type`），过滤非章节高能/无效区间并按起始时间升序归一化。
+ */
+internal fun mapVideoChapters(data: JsonObject): List<VideoChapter> {
+    val points = data["view_points"] as? JsonArray ?: return emptyList()
+    val raw = points.mapNotNull { element ->
+        val obj = element as? JsonObject ?: return@mapNotNull null
+        val type = obj["type"]?.jsonPrimitive?.intOrNull
+        if (type != null && type != 2 && type != 0) return@mapNotNull null
+        val title = cleanHtml(obj.string("content")).trim()
+        if (title.isBlank()) return@mapNotNull null
+        val fromSec = obj["from"]?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
+        if (!fromSec.isFinite() || fromSec < 0.0) return@mapNotNull null
+        val toSec = obj["to"]?.jsonPrimitive?.doubleOrNull?.takeIf { it.isFinite() && it >= 0.0 } ?: 0.0
+        val startMs = (fromSec * 1_000.0).roundToLong().coerceAtLeast(0L)
+        val endMs = if (toSec > 0.0) (toSec * 1_000.0).roundToLong() else 0L
+        if (endMs > 0L && endMs <= startMs) return@mapNotNull null
+        val coverUrl = normalizeUrl(obj.string("imgUrl").ifBlank { obj.string("img_url") })
+        VideoChapter(
+            title = title,
+            startMs = startMs,
+            endMs = endMs,
+            coverUrl = coverUrl,
+        )
+    }.sortedBy { it.startMs }.distinctBy { it.startMs }
+    if (raw.isEmpty()) return emptyList()
+    return raw.mapIndexed { index, chapter ->
+        if (chapter.endMs > chapter.startMs) {
+            chapter
+        } else {
+            val nextStart = raw.getOrNull(index + 1)?.startMs ?: 0L
+            if (nextStart > chapter.startMs) chapter.copy(endMs = nextStart) else chapter
+        }
+    }
 }
 
 internal fun mapAuthorCollections(

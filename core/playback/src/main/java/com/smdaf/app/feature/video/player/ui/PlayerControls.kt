@@ -76,6 +76,7 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import com.smdaf.app.core.playback.R
+import com.smdaf.app.domain.VideoChapter
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.theme.SmdafTheme
@@ -105,6 +106,7 @@ internal fun PlayerControls(
     onResetZoom: () -> Unit = {},
     modifier: Modifier = Modifier,
     videoTitle: String = "",
+    chapters: List<VideoChapter> = emptyList(),
     pageButtonLabel: String? = null,
     onOpenPages: () -> Unit = {},
     minimizeOnBack: Boolean = false,
@@ -141,6 +143,7 @@ internal fun PlayerControls(
             failed = failed,
             onBack = onBack,
             videoTitle = videoTitle,
+            chapters = chapters,
             pageButtonLabel = pageButtonLabel,
             onOpenPages = onOpenPages,
             minimizeOnBack = minimizeOnBack,
@@ -170,6 +173,7 @@ private fun PlayerControlsContent(
     onSetSpeed: (Float) -> Unit,
     modifier: Modifier = Modifier,
     videoTitle: String = "",
+    chapters: List<VideoChapter> = emptyList(),
     pageButtonLabel: String? = null,
     onOpenPages: () -> Unit = {},
     onRefreshPosition: () -> Unit = {},
@@ -596,6 +600,7 @@ private fun PlayerControlsContent(
                                     onSeek(targetMs)
                                     controls = controls.show()
                                 },
+                                chapters = chapters,
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(24.dp),
@@ -654,6 +659,7 @@ private fun PlayerControlsContent(
                                 onSeek(targetMs)
                                 controls = controls.show()
                             },
+                            chapters = chapters,
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(24.dp),
@@ -699,7 +705,23 @@ private fun PlayerControlsContent(
                                     }
                                     .padding(horizontal = 4.dp, vertical = 6.dp),
                             )
-                            Spacer(Modifier.weight(1f))
+                            val activeChapter = remember(chapters, positionMs) {
+                                findChapterAtPosition(chapters, positionMs)
+                            }
+                            if (activeChapter != null) {
+                                Text(
+                                    text = "· ${activeChapter.title}",
+                                    color = Color.White.copy(alpha = 0.84f),
+                                    fontSize = 12.5.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .padding(start = 6.dp, end = 8.dp),
+                                )
+                            } else {
+                                Spacer(Modifier.weight(1f))
+                            }
                             if (!pageButtonLabel.isNullOrBlank()) {
                                 TextButton(
                                     onClick = {
@@ -838,9 +860,13 @@ private fun PlayerControlsContent(
                     }
                 },
         ) {
+            val previewChapter = remember(chapters, pillTimeMs) {
+                findChapterAtPosition(chapters, pillTimeMs)
+            }
             LiquidGlassSeekPill(
                 timeText = playerTime(pillTimeMs),
                 fullscreen = fullscreen,
+                chapterTitle = previewChapter?.title,
             )
         }
         if (lockActive) {

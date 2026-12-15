@@ -510,6 +510,41 @@ class BilibiliMapperTest {
         assertEquals(null, detail.nextPageAfter(2003L))
     }
 
+    @Test
+    fun `maps view_points chapters filtering non-chapter points and inferring missing end times`() {
+        val chapters = mapVideoChapters(
+            json.parseToJsonElement(
+                """
+                {
+                  "view_points": [
+                    {"type": 1, "from": 10, "to": 20, "content": "高能看点非章节"},
+                    {"type": 2, "from": 120, "to": 0, "content": "实战 &amp; 总结", "imgUrl": "//example.invalid/ch2.jpg"},
+                    {"type": 2, "from": 0, "to": 45, "content": "开场导览", "imgUrl": "http://example.invalid/ch1.jpg"},
+                    {"type": 2, "from": 45, "to": 0, "content": "核心原理"},
+                    {"type": 2, "from": 60, "to": 50, "content": "无效倒挂区间"},
+                    {"type": 2, "from": 70, "to": 80, "content": "   "}
+                  ]
+                }
+                """.trimIndent(),
+            ).jsonObject,
+        )
+
+        assertEquals(3, chapters.size)
+        assertEquals("开场导览", chapters[0].title)
+        assertEquals(0L, chapters[0].startMs)
+        assertEquals(45_000L, chapters[0].endMs)
+        assertEquals("https://example.invalid/ch1.jpg", chapters[0].coverUrl)
+
+        assertEquals("核心原理", chapters[1].title)
+        assertEquals(45_000L, chapters[1].startMs)
+        assertEquals(120_000L, chapters[1].endMs)
+
+        assertEquals("实战 & 总结", chapters[2].title)
+        assertEquals(120_000L, chapters[2].startMs)
+        assertEquals(0L, chapters[2].endMs)
+        assertEquals("https://example.invalid/ch2.jpg", chapters[2].coverUrl)
+    }
+
     private fun fixture(name: String): JsonObject {
         val content = checkNotNull(javaClass.getResource("/fixtures/bilibili/$name")).readText()
         return json.parseToJsonElement(content).jsonObject

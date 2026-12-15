@@ -169,6 +169,7 @@ fun NativeVideoPlayer(
     }
     val engineState by engine.state.collectAsStateWithLifecycle()
     val sleepTimerState = activePlayback?.sleepTimer?.collectAsStateWithLifecycle()?.value ?: SleepTimerState.Off
+    val activeChapters = activePlayback?.chapters?.collectAsStateWithLifecycle()?.value.orEmpty()
     val latestPlayerSettingsCallbacks by rememberUpdatedState(playerSettingsCallbacks)
     val effectivePlayerSettingsCallbacks = remember(activePlayback) {
         if (activePlayback == null) {
@@ -524,6 +525,7 @@ fun NativeVideoPlayer(
                     onZoomStateChange = { zoomState = it },
                     onResetZoom = { zoomState = PlayerZoomState.Identity },
                     videoTitle = videoTitle,
+                    chapters = if (ownsSource) activeChapters else emptyList(),
                     minimizeOnBack = minimizeOnBack,
                     panelVisible = playerSettingsVisible || externalPanelVisible,
                     modifier = Modifier.fillMaxSize().then(safeControls),
