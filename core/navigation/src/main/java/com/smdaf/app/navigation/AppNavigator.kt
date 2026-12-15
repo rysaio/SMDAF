@@ -36,6 +36,7 @@ data class VideoTransitionSeed(
     val coverPlaceholderKey: String = "",
     val launchRect: VideoLaunchRect = VideoLaunchRect(),
     val isFromMiniPlayer: Boolean = false,
+    val preferBottomReveal: Boolean = false,
     val skipExpandAnimation: Boolean = false,
 ) {
     val hasSharedTransition: Boolean
@@ -165,6 +166,7 @@ class AppNavigator(savedStack: String? = null) {
             seed = VideoTransitionSeed(
                 coverTransitionKey = trimmedKey,
                 coverPlaceholderKey = placeholderCacheKey.trim(),
+                preferBottomReveal = true,
             ),
         )
     }
@@ -297,6 +299,7 @@ class AppNavigator(savedStack: String? = null) {
                 coverPlaceholderKey = "",
                 launchRect = VideoLaunchRect(),
                 isFromMiniPlayer = false,
+                preferBottomReveal = false,
                 skipExpandAnimation = true,
             )
             backStack.value = backStack.value.dropLast(1) + AppRoute.Video(

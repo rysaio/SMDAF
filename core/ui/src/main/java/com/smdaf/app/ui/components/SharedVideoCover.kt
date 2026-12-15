@@ -144,6 +144,7 @@ fun rememberVideoCardClick(
     preserveAspectRatio: Boolean = true,
     coverCacheKeyOverride: String = "",
     launchRectProvider: () -> VideoLaunchRect = { VideoLaunchRect() },
+    preferBottomReveal: Boolean = false,
     onClick: () -> Unit,
 ): () -> Unit {
     val prepareSeed by rememberUpdatedState(LocalPrepareVideoTransitionSeed.current)
@@ -171,6 +172,7 @@ fun rememberVideoCardClick(
         cardKey,
         coverKey,
         cacheKey,
+        preferBottomReveal,
     ) {
         {
             prepareSeed(
@@ -186,6 +188,7 @@ fun rememberVideoCardClick(
                     coverTransitionKey = coverKey,
                     coverPlaceholderKey = cacheKey,
                     launchRect = latestRectProvider(),
+                    preferBottomReveal = preferBottomReveal,
                 ),
             )
             latestOnClick()

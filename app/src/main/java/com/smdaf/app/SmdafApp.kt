@@ -580,6 +580,7 @@ fun SmdafApp(
                             sharedTransitionKey = route.effectiveCoverTransitionKey,
                             coverPlaceholderKey = route.effectiveCoverPlaceholderKey,
                             transitionSeed = route.transitionSeed,
+                            videoTransitionStyle = settingsState.settings.videoTransitionStyle,
                             onBack = { if (navigator.current == route) goBack() },
                             onOpenAuthor = { mid, name, avatar ->
                                 if (!settingsState.settings.miniPlayerOnExit) {

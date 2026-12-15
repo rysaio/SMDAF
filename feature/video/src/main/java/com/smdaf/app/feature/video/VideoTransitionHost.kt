@@ -47,6 +47,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.lerp
+import com.smdaf.app.domain.VideoTransitionStyle
 import com.smdaf.app.feature.video.player.ui.LocalVideoViewportFrameReader
 import com.smdaf.app.feature.video.player.ui.PlayerSurfaceViewportFrame
 import com.smdaf.app.feature.video.player.ui.computeDefaultMiniPlayerRect
@@ -61,16 +62,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
-internal const val VIDEO_EXPAND_DURATION_MS = 400
-internal const val VIDEO_EXPAND_REVEAL_LEAD_MS = 50
+internal const val VIDEO_EXPAND_DURATION_MS = 260
+internal const val VIDEO_MINI_EXPAND_DURATION_MS = 290
+internal const val VIDEO_EXPAND_REVEAL_LEAD_MS = 45
 internal const val VIDEO_EXPAND_REVEAL_DELAY_MS = VIDEO_EXPAND_DURATION_MS - VIDEO_EXPAND_REVEAL_LEAD_MS
-internal const val VIDEO_CLOSE_DURATION_MS = 420
+internal const val VIDEO_CLOSE_DURATION_MS = 320
 internal const val EXPAND_TOUCH_RELEASE_PROGRESS = 0.72f
 internal const val CLOSE_TOUCH_RELEASE_PROGRESS = 0.54f
 
-// 接近均速并仅在收尾轻微缓冲，保证展开与右下收缩过程清晰顺滑而非首帧瞬移
-private val VideoExpandEasing = CubicBezierEasing(0.24f, 0.28f, 0.34f, 0.96f)
-private val VideoCloseEasing = CubicBezierEasing(0.26f, 0.30f, 0.36f, 0.96f)
+// Apple 风格非线性快出慢停曲线：前段快速起势，临近落位再平滑减速，落位干脆无明显阻尼拖尾与回弹
+internal val VideoExpandEasing = CubicBezierEasing(0.20f, 0.88f, 0.36f, 1.0f)
+internal val VideoCloseEasing = CubicBezierEasing(0.22f, 0.86f, 0.36f, 1.0f)
 
 internal enum class VideoOverlayPhase {
     EXPANDING,
@@ -137,10 +139,10 @@ internal data class VideoOverlayFrame(
 )
 
 /**
- * 展开过渡逐帧几何：
- * - 独立视频画布从外部横版封面位置（或小窗位置）平滑移动至顶部播放位；
- * - 下方详情区紧贴移动中的视频下沿向下展开（GPU 裁切、零 LazyColumn 重测）；
- * - 顶部状态栏边框保持纯黑不延伸、无渐变动画，底层背景随展开进度柔和渐消。
+ * 默认模式展开过渡逐帧几何：
+ * - 悬浮小窗放大：转交 [computeMiniPlayerBottomRevealExpandFrame]，封面到位同时详情自底部快速带出；
+ * - 发现页、历史记录等其他入口（`preferBottomReveal` 或无有效来源矩形）：转交 [computeVideoBottomRevealExpandFrame]；
+ * - 全宽外卡封面打开：缩短过程视觉体感，快速起势与快速建景，减少长距离漂移感。
  */
 internal fun computeVideoExpandFrame(
     progress: Float,
@@ -150,48 +152,56 @@ internal fun computeVideoExpandFrame(
     screenHeightPx: Float,
     statusBarPx: Float,
     playerHeightPx: Float,
+    preferBottomReveal: Boolean = false,
 ): VideoOverlayFrame {
-    val p = progress.coerceIn(0f, 1f)
-    val hasSource = launchRect.isValid
-    val srcLeft = if (hasSource) launchRect.leftPx else 0f
-    val srcTop = if (hasSource) launchRect.topPx else (statusBarPx + playerHeightPx * 0.22f)
-    val srcWidth = if (hasSource) launchRect.widthPx else screenWidthPx
-    val srcHeight = if (hasSource) launchRect.heightPx else playerHeightPx
+    if (isFromMiniPlayer) {
+        return computeMiniPlayerBottomRevealExpandFrame(
+            progress = progress,
+            launchRect = launchRect,
+            screenWidthPx = screenWidthPx,
+            screenHeightPx = screenHeightPx,
+            statusBarPx = statusBarPx,
+            playerHeightPx = playerHeightPx,
+        )
+    }
+    if (preferBottomReveal || !launchRect.isValid) {
+        return computeVideoBottomRevealExpandFrame(
+            progress = progress,
+            screenWidthPx = screenWidthPx,
+            screenHeightPx = screenHeightPx,
+            statusBarPx = statusBarPx,
+            playerHeightPx = playerHeightPx,
+        )
+    }
 
-    val videoLeft = lerp(srcLeft, 0f, p)
-    val videoTop = lerp(srcTop, statusBarPx, p)
-    val videoWidth = lerp(srcWidth, screenWidthPx, p)
-    val videoHeight = lerp(srcHeight, playerHeightPx, p)
+    val p = progress.coerceIn(0f, 1f)
+    val videoLeft = lerp(launchRect.leftPx, 0f, p)
+    val videoTop = lerp(launchRect.topPx, statusBarPx, p)
+    val videoWidth = lerp(launchRect.widthPx, screenWidthPx, p)
+    val videoHeight = lerp(launchRect.heightPx, playerHeightPx, p)
     val videoBottom = videoTop + videoHeight
 
     val fullDetailHeight = (screenHeightPx - statusBarPx - playerHeightPx).coerceAtLeast(0f)
     val maxVisibleDetail = (screenHeightPx - videoBottom).coerceAtLeast(0f)
-    val initialDetailVisible = if (hasSource && !isFromMiniPlayer) {
-        (playerHeightPx * 0.28f).coerceAtMost(maxVisibleDetail)
-    } else {
-        0f
-    }
+    val initialDetailVisible = (playerHeightPx * 0.45f).coerceAtMost(maxVisibleDetail)
     val detailVisible = lerp(initialDetailVisible, fullDetailHeight, p).coerceAtLeast(0f)
-    val detailAlpha = if (hasSource && !isFromMiniPlayer) {
-        (p / 0.22f).coerceIn(0f, 1f)
-    } else {
-        ((p - 0.15f) / 0.55f).coerceIn(0f, 1f)
-    }
+    val detailAlpha = (p / 0.16f).coerceIn(0f, 1f)
+    val veilAlpha = ((p / 0.55f).coerceIn(0f, 1f) * 0.82f)
 
     return VideoOverlayFrame(
         videoLeftPx = videoLeft,
         videoTopPx = videoTop,
         videoWidthPx = videoWidth,
         videoHeightPx = videoHeight,
-        videoCornerRadiusDp = if (isFromMiniPlayer) lerp(12f, 0f, p) else 0f,
-        videoAlpha = if (hasSource) 1f else (p / 0.25f).coerceIn(0f, 1f),
+        videoCornerRadiusDp = 0f,
+        videoAlpha = 1f,
         detailTopPx = videoBottom,
         detailVisibleHeightPx = detailVisible,
         detailAlpha = detailAlpha,
         topBackdropTopPx = 0f,
         topBackdropBottomPx = statusBarPx,
         topBackdropAlpha = 1f,
-        veilAlpha = (p * 0.72f).coerceIn(0f, 0.72f),
+        veilAlpha = veilAlpha,
     )
 }
 
@@ -283,6 +293,8 @@ internal fun VideoTransitionHost(
     bvid: String,
     launchRect: VideoLaunchRect,
     isFromMiniPlayer: Boolean,
+    preferBottomReveal: Boolean = false,
+    transitionStyle: VideoTransitionStyle = VideoTransitionStyle.DEFAULT,
     skipExpandAnimation: Boolean = false,
     fullscreen: Boolean,
     bottomBarRestoredVisible: Boolean,
@@ -295,6 +307,7 @@ internal fun VideoTransitionHost(
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
+    val latestTransitionStyle by rememberUpdatedState(transitionStyle)
     val latestOnExpandSettled by rememberUpdatedState(onExpandSettled)
     val latestOnClosingStart by rememberUpdatedState(onClosingStart)
     val latestOnCloseComplete by rememberUpdatedState(onCloseComplete)
@@ -336,8 +349,28 @@ internal fun VideoTransitionHost(
         phase = VideoOverlayPhase.EXPANDING
         expandRevealReached = false
         progress.snapTo(0f)
+        val useBottomReveal = transitionStyle == VideoTransitionStyle.DEFAULT &&
+            !isFromMiniPlayer &&
+            (preferBottomReveal || !launchRect.isValid)
+        val revealDelayMs = when {
+            transitionStyle == VideoTransitionStyle.CUPERTINO -> CUPERTINO_VIDEO_REVEAL_DELAY_MS
+            useBottomReveal -> VIDEO_BOTTOM_REVEAL_DELAY_MS
+            else -> VIDEO_EXPAND_REVEAL_DELAY_MS
+        }
+        val expandSpec = when {
+            transitionStyle == VideoTransitionStyle.CUPERTINO -> cupertinoVideoExpandSpec()
+            useBottomReveal -> videoBottomRevealExpandSpec()
+            isFromMiniPlayer -> tween(
+                durationMillis = VIDEO_MINI_EXPAND_DURATION_MS,
+                easing = VideoExpandEasing,
+            )
+            else -> tween(
+                durationMillis = VIDEO_EXPAND_DURATION_MS,
+                easing = VideoExpandEasing,
+            )
+        }
         val revealJob = launch {
-            delay(VIDEO_EXPAND_REVEAL_DELAY_MS.toLong())
+            delay(revealDelayMs.toLong())
             if (phase == VideoOverlayPhase.EXPANDING) {
                 expandRevealReached = true
             }
@@ -345,7 +378,7 @@ internal fun VideoTransitionHost(
         try {
             progress.animateTo(
                 targetValue = 1f,
-                animationSpec = tween(durationMillis = VIDEO_EXPAND_DURATION_MS, easing = VideoExpandEasing),
+                animationSpec = expandSpec,
             )
         } finally {
             revealJob.cancel()
@@ -381,9 +414,14 @@ internal fun VideoTransitionHost(
             latestOnClosingStart(keepMini)
             scope.launch {
                 progress.snapTo(0f)
+                val closeSpec = if (latestTransitionStyle == VideoTransitionStyle.CUPERTINO) {
+                    cupertinoVideoCloseSpec()
+                } else {
+                    tween(durationMillis = VIDEO_CLOSE_DURATION_MS, easing = VideoCloseEasing)
+                }
                 progress.animateTo(
                     targetValue = 1f,
-                    animationSpec = tween(durationMillis = VIDEO_CLOSE_DURATION_MS, easing = VideoCloseEasing),
+                    animationSpec = closeSpec,
                 )
                 latestOnCloseComplete(keepMini)
             }
@@ -487,27 +525,54 @@ internal fun VideoTransitionHost(
         // 将每帧几何计算延迟至 Draw / Layer 阶段执行，过渡期间零整树重组
         val resolveFrame: () -> VideoOverlayFrame = {
             when (phase) {
-                VideoOverlayPhase.EXPANDING -> computeVideoExpandFrame(
-                    progress = progress.value,
-                    launchRect = launchRect,
-                    isFromMiniPlayer = isFromMiniPlayer,
-                    screenWidthPx = screenWidthPx,
-                    screenHeightPx = screenHeightPx,
-                    statusBarPx = statusBarPx,
-                    playerHeightPx = playerHeightPx,
-                )
+                VideoOverlayPhase.EXPANDING -> if (transitionStyle == VideoTransitionStyle.CUPERTINO) {
+                    computeCupertinoVideoExpandFrame(
+                        progress = progress.value,
+                        launchRect = launchRect,
+                        isFromMiniPlayer = isFromMiniPlayer,
+                        screenWidthPx = screenWidthPx,
+                        screenHeightPx = screenHeightPx,
+                        statusBarPx = statusBarPx,
+                        playerHeightPx = playerHeightPx,
+                    )
+                } else {
+                    computeVideoExpandFrame(
+                        progress = progress.value,
+                        launchRect = launchRect,
+                        isFromMiniPlayer = isFromMiniPlayer,
+                        screenWidthPx = screenWidthPx,
+                        screenHeightPx = screenHeightPx,
+                        statusBarPx = statusBarPx,
+                        playerHeightPx = playerHeightPx,
+                        preferBottomReveal = preferBottomReveal,
+                    )
+                }
                 VideoOverlayPhase.SETTLED -> settledFrame
-                VideoOverlayPhase.CLOSING -> computeVideoCloseFrame(
-                    progress = progress.value,
-                    screenWidthPx = screenWidthPx,
-                    screenHeightPx = screenHeightPx,
-                    statusBarPx = statusBarPx,
-                    playerHeightPx = playerHeightPx,
-                    targetMiniRect = targetMiniRect,
-                    keepMiniPlayer = closingKeepMiniPlayer,
-                    startRect = closeStartRect,
-                    startCornerRadiusDp = closeStartCornerDp,
-                )
+                VideoOverlayPhase.CLOSING -> if (transitionStyle == VideoTransitionStyle.CUPERTINO) {
+                    computeCupertinoVideoCloseFrame(
+                        progress = progress.value,
+                        screenWidthPx = screenWidthPx,
+                        screenHeightPx = screenHeightPx,
+                        statusBarPx = statusBarPx,
+                        playerHeightPx = playerHeightPx,
+                        targetMiniRect = targetMiniRect,
+                        keepMiniPlayer = closingKeepMiniPlayer,
+                        startRect = closeStartRect,
+                        startCornerRadiusDp = closeStartCornerDp,
+                    )
+                } else {
+                    computeVideoCloseFrame(
+                        progress = progress.value,
+                        screenWidthPx = screenWidthPx,
+                        screenHeightPx = screenHeightPx,
+                        statusBarPx = statusBarPx,
+                        playerHeightPx = playerHeightPx,
+                        targetMiniRect = targetMiniRect,
+                        keepMiniPlayer = closingKeepMiniPlayer,
+                        startRect = closeStartRect,
+                        startCornerRadiusDp = closeStartCornerDp,
+                    )
+                }
             }
         }
         liveFrameReader.read = resolveFrame
@@ -561,7 +626,7 @@ internal fun VideoTransitionHost(
                     .drawWithContent {
                         val frame = resolveFrame()
                         if (frame.detailAlpha <= 0.002f) return@drawWithContent
-                        if (phase == VideoOverlayPhase.EXPANDING) {
+                        if (phase == VideoOverlayPhase.EXPANDING && frame.detailVisibleHeightPx < size.height - 0.5f) {
                             clipRect(bottom = frame.detailVisibleHeightPx.coerceAtLeast(0f)) {
                                 this@drawWithContent.drawContent()
                             }

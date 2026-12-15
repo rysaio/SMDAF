@@ -72,6 +72,7 @@ import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.VideoCodecPreference
+import com.smdaf.app.domain.VideoTransitionStyle
 import com.smdaf.app.navigation.SettingsCategory
 import com.smdaf.app.ui.components.SmdafChoiceChip
 import com.smdaf.app.ui.components.SmdafSwitch
@@ -189,9 +190,11 @@ fun SettingsScreen(
                             fontScale = state.settings.fontScale,
                             appBrightness = state.settings.appBrightness,
                             autoCollapseBars = state.settings.autoCollapseBars,
+                            videoTransitionStyle = state.settings.videoTransitionStyle,
                             onFontScaleChange = viewModel::updateFontScale,
                             onAppBrightnessChange = viewModel::updateAppBrightness,
                             onAutoCollapseBarsChange = viewModel::setAutoCollapseBars,
+                            onVideoTransitionStyleChange = viewModel::setVideoTransitionStyle,
                         )
                         SettingsCategory.PLAYBACK -> PlaybackSettingsSection(
                             state = state,
@@ -428,9 +431,11 @@ private fun AppearanceSettingsSection(
     fontScale: Float,
     appBrightness: Float,
     autoCollapseBars: Boolean,
+    videoTransitionStyle: VideoTransitionStyle,
     onFontScaleChange: (Float) -> Unit,
     onAppBrightnessChange: (Float) -> Unit,
     onAutoCollapseBarsChange: (Boolean) -> Unit,
+    onVideoTransitionStyleChange: (VideoTransitionStyle) -> Unit,
 ) {
     var sliderFontScale by remember { mutableFloatStateOf(fontScale) }
     var sliderBrightness by remember { mutableFloatStateOf(appBrightness) }
@@ -607,6 +612,40 @@ private fun AppearanceSettingsSection(
             checked = autoCollapseBars,
             onCheckedChange = onAutoCollapseBarsChange,
         )
+
+        SettingsSectionDivider()
+        SettingsSectionLabel("过渡动画")
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+        ) {
+            Text(
+                text = "视频页展开与收起动画",
+                fontSize = 16.sp,
+                color = colors.onSurface,
+            )
+            Text(
+                text = "切换详情页视频展开、缩小与返回过渡动效",
+                fontSize = 13.sp,
+                lineHeight = 18.sp,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
+            )
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.padding(top = 10.dp),
+            ) {
+                VideoTransitionStyle.entries.forEach { style ->
+                    SmdafChoiceChip(
+                        label = style.label,
+                        selected = videoTransitionStyle == style,
+                        onClick = { onVideoTransitionStyleChange(style) },
+                    )
+                }
+            }
+        }
     }
 }
 

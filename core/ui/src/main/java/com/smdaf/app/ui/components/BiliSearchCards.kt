@@ -134,6 +134,7 @@ fun BiliSearchVideoCard(
         minEdgePx = 0,
         preserveAspectRatio = false,
         launchRectProvider = coverBounds::launchRect,
+        preferBottomReveal = true,
         onClick = onClick,
     )
     val title = remember(video.title, query, colors.primary) {

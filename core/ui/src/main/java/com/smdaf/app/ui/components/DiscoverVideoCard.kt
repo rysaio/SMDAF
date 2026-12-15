@@ -213,6 +213,7 @@ fun DiscoverVideoCard(
         preserveAspectRatio = true,
         coverCacheKeyOverride = coverSpec.url,
         launchRectProvider = coverBoundsRef::launchRect,
+        preferBottomReveal = true,
         onClick = onClick,
     )
     var optionsSheetVisible by remember(bvid) { mutableStateOf(false) }

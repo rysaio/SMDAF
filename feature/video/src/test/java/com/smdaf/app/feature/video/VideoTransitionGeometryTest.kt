@@ -39,7 +39,7 @@ class VideoTransitionGeometryTest {
         assertEquals(0f, lateExpand.topBackdropTopPx, 0.01f)
         assertEquals(96f, lateExpand.topBackdropBottomPx, 0.01f)
         assertEquals(1f, lateExpand.topBackdropAlpha, 0.01f)
-        assertTrue("Background veil should gently fade during expand", lateExpand.veilAlpha in 0.5f..0.7f)
+        assertTrue("Background veil should establish quickly during expand", lateExpand.veilAlpha in 0.7f..0.85f)
         assertTrue("Detail visible height should grow downward", lateExpand.detailVisibleHeightPx > start.detailVisibleHeightPx)
 
         val miniRect = computeDefaultMiniPlayerRect(
@@ -95,9 +95,17 @@ class VideoTransitionGeometryTest {
         assertEquals(12f, closeMiniEnd.videoCornerRadiusDp, 0.01f)
         assertEquals(1f, closeMiniEnd.videoAlpha, 0.01f)
 
-        assertEquals(400, VIDEO_EXPAND_DURATION_MS)
-        assertEquals(350, VIDEO_EXPAND_REVEAL_DELAY_MS)
-        assertEquals(420, VIDEO_CLOSE_DURATION_MS)
+        assertEquals(260, VIDEO_EXPAND_DURATION_MS)
+        assertEquals(215, VIDEO_EXPAND_REVEAL_DELAY_MS)
+        assertEquals(320, VIDEO_CLOSE_DURATION_MS)
+        assertTrue(
+            "Non-linear expand curve should advance fast early without overshoot",
+            VideoExpandEasing.transform(0.25f) > 0.50f && VideoExpandEasing.transform(0.85f) <= 1f,
+        )
+        assertTrue(
+            "Non-linear close curve should advance fast early without overshoot",
+            VideoCloseEasing.transform(0.25f) > 0.45f && VideoCloseEasing.transform(0.85f) <= 1f,
+        )
         assertFalse(resolveVideoRevealReady(VideoOverlayPhase.EXPANDING, expandRevealReached = false, isFromMiniPlayer = false))
         assertTrue(resolveVideoRevealReady(VideoOverlayPhase.EXPANDING, expandRevealReached = true, isFromMiniPlayer = false))
         assertTrue(resolveVideoRevealReady(VideoOverlayPhase.SETTLED, expandRevealReached = false, isFromMiniPlayer = false))
@@ -121,14 +129,85 @@ class VideoTransitionGeometryTest {
         assertEquals(980f, interruptedCloseStart.videoWidthPx, 0.01f)
         assertEquals(551f, interruptedCloseStart.videoHeightPx, 0.01f)
         assertEquals(6f, interruptedCloseStart.videoCornerRadiusDp, 0.01f)
-        val noCard = computeVideoExpandFrame(0f, VideoLaunchRect(), false, 1080f, 2400f, 96f, 607.5f)
-        assertEquals(0f, noCard.videoAlpha, 0.001f)
-        assertTrue(noCard.videoTopPx > 96f)
-        val movedMini = miniRect.copy(leftPx = 50f, topPx = 280f)
-        val fromMini = computeVideoExpandFrame(0f, movedMini, true, 1080f, 2400f, 96f, 607.5f)
-        assertEquals(50f, fromMini.videoLeftPx, 0.01f)
-        assertEquals(280f, fromMini.videoTopPx, 0.01f)
-        assertEquals(12f, fromMini.videoCornerRadiusDp, 0.01f)
+
+        // 其他入口（历史/发现页等）默认走底部快速带出：整页从下方快速上带，不拉伸宽度
+        val bottomRevealStart = computeVideoExpandFrame(
+            progress = 0f,
+            launchRect = launch,
+            isFromMiniPlayer = false,
+            screenWidthPx = 1080f,
+            screenHeightPx = 2400f,
+            statusBarPx = 96f,
+            playerHeightPx = 607.5f,
+            preferBottomReveal = true,
+        )
+        assertEquals(0f, bottomRevealStart.videoLeftPx, 0.01f)
+        assertEquals(1080f, bottomRevealStart.videoWidthPx, 0.01f)
+        assertEquals(96f + 2400f * VIDEO_BOTTOM_REVEAL_TRAVEL_FRACTION, bottomRevealStart.videoTopPx, 0.1f)
+        assertEquals(bottomRevealStart.videoTopPx + 607.5f, bottomRevealStart.detailTopPx, 0.1f)
+        assertEquals(2400f - 96f - 607.5f, bottomRevealStart.detailVisibleHeightPx, 0.1f)
+        val bottomRevealEnd = computeVideoExpandFrame(
+            progress = 1f,
+            launchRect = VideoLaunchRect(),
+            isFromMiniPlayer = false,
+            screenWidthPx = 1080f,
+            screenHeightPx = 2400f,
+            statusBarPx = 96f,
+            playerHeightPx = 607.5f,
+        )
+        assertEquals(96f, bottomRevealEnd.videoTopPx, 0.1f)
+        assertEquals(96f + 607.5f, bottomRevealEnd.detailTopPx, 0.1f)
+        assertEquals(1f, bottomRevealEnd.videoAlpha, 0.01f)
+
+        // 悬浮小窗放大：封面自小窗起势，详情页自屏幕底部快速上带而非跟随封面底部下展
+        val movedMini = miniRect.copy(leftPx = 50f, topPx = 1600f)
+        val fromMiniStart = computeVideoExpandFrame(0f, movedMini, true, 1080f, 2400f, 96f, 607.5f)
+        assertEquals(50f, fromMiniStart.videoLeftPx, 0.01f)
+        assertEquals(1600f, fromMiniStart.videoTopPx, 0.01f)
+        assertEquals(12f, fromMiniStart.videoCornerRadiusDp, 0.01f)
+        assertEquals(2400f, fromMiniStart.detailTopPx, 0.1f)
+        assertEquals(2400f - 96f - 607.5f, fromMiniStart.detailVisibleHeightPx, 0.1f)
+        val fromMiniMid = computeVideoExpandFrame(0.5f, movedMini, true, 1080f, 2400f, 96f, 607.5f)
+        assertTrue(
+            "Detail sheet should sweep upward from bottom independently of cover bottom",
+            fromMiniMid.detailTopPx < 2400f && fromMiniMid.detailTopPx > 96f + 607.5f,
+        )
+    }
+
+    @Test
+    fun `cupertino transition and preserved legacy transition compute valid frames`() {
+        val launch = VideoLaunchRect(leftPx = 24f, topPx = 640f, widthPx = 1032f, heightPx = 580.5f)
+        val miniRect = computeDefaultMiniPlayerRect(
+            screenWidthPx = 1080f,
+            screenHeightPx = 2400f,
+            statusBarPx = 96f,
+            bottomOffsetPx = 180f,
+            marginPx = 36f,
+            minWidthPx = 528f,
+            maxWidthPx = 684f,
+        )
+
+        val cupertinoSpec = cupertinoVideoExpandSpec()
+        assertEquals(CUPERTINO_VIDEO_DURATION_MS, cupertinoSpec.durationMillis)
+        val cupStart = computeCupertinoVideoExpandFrame(0f, launch, false, 1080f, 2400f, 96f, 607.5f)
+        assertEquals(14f, cupStart.videoCornerRadiusDp, 0.01f)
+        val cupEnd = computeCupertinoVideoExpandFrame(1f, launch, false, 1080f, 2400f, 96f, 607.5f)
+        assertEquals(96f, cupEnd.videoTopPx, 0.1f)
+        assertEquals(0f, cupEnd.videoCornerRadiusDp, 0.01f)
+        val cupCloseMini = computeCupertinoVideoCloseFrame(1f, 1080f, 2400f, 96f, 607.5f, miniRect, true)
+        assertEquals(miniRect.leftPx, cupCloseMini.videoLeftPx, 0.1f)
+        assertEquals(12f, cupCloseMini.videoCornerRadiusDp, 0.01f)
+        val cupCloseDismiss = computeCupertinoVideoCloseFrame(1f, 1080f, 2400f, 96f, 607.5f, miniRect, false)
+        assertEquals(0f, cupCloseDismiss.videoAlpha, 0.01f)
+
+        // 校验保留的旧版动效代码仍保持原几何契约
+        assertEquals(400, LEGACY_VIDEO_EXPAND_DURATION_MS)
+        assertEquals(420, LEGACY_VIDEO_CLOSE_DURATION_MS)
+        val legacyNoCard = computeLegacyVideoExpandFrame(0f, VideoLaunchRect(), false, 1080f, 2400f, 96f, 607.5f)
+        assertEquals(0f, legacyNoCard.videoAlpha, 0.001f)
+        assertTrue(legacyNoCard.videoTopPx > 96f)
+        val legacyMini = computeLegacyVideoExpandFrame(0f, miniRect, true, 1080f, 2400f, 96f, 607.5f)
+        assertEquals(legacyMini.videoTopPx + legacyMini.videoHeightPx, legacyMini.detailTopPx, 0.1f)
     }
 
     @Test

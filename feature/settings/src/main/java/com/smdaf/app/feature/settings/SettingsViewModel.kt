@@ -11,6 +11,7 @@ import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.VideoCodecPreference
+import com.smdaf.app.domain.VideoTransitionStyle
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,6 +60,7 @@ internal interface SettingsGateway {
     suspend fun setEnableAppDiscoverPush(enabled: Boolean)
     suspend fun setSponsorBlockEnabled(enabled: Boolean)
     suspend fun setSponsorBlockSkipMode(mode: SponsorBlockSkipMode)
+    suspend fun setVideoTransitionStyle(style: VideoTransitionStyle)
     fun putAiKey(apiKey: String?)
 }
 
@@ -170,6 +172,10 @@ private class StoreSettingsGateway(
 
     override suspend fun setSponsorBlockSkipMode(mode: SponsorBlockSkipMode) {
         store.setSponsorBlockSkipMode(mode)
+    }
+
+    override suspend fun setVideoTransitionStyle(style: VideoTransitionStyle) {
+        store.setVideoTransitionStyle(style)
     }
 
     override fun putAiKey(apiKey: String?) {
@@ -459,6 +465,15 @@ class SettingsViewModel internal constructor(
             optimistic = { it.copy(sponsorBlockSkipMode = mode) },
         ) {
             gateway.setSponsorBlockSkipMode(mode)
+        }
+    }
+
+    fun setVideoTransitionStyle(style: VideoTransitionStyle) {
+        updateSetting(
+            fallbackError = "视频页过渡动画设置保存失败",
+            optimistic = { it.copy(videoTransitionStyle = style) },
+        ) {
+            gateway.setVideoTransitionStyle(style)
         }
     }
 

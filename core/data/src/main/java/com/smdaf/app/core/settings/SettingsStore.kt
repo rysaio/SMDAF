@@ -12,6 +12,7 @@ import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.VideoCodecPreference
+import com.smdaf.app.domain.VideoTransitionStyle
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 
@@ -56,6 +57,7 @@ class SettingsStore(private val context: Context) {
             enableAppDiscoverPush = values[ENABLE_APP_DISCOVER_PUSH] ?: false,
             sponsorBlockEnabled = values[SPONSOR_BLOCK_ENABLED] ?: false,
             sponsorBlockSkipMode = parseSponsorBlockSkipMode(values[SPONSOR_BLOCK_SKIP_MODE]),
+            videoTransitionStyle = parseVideoTransitionStyle(values[VIDEO_TRANSITION_STYLE]),
         )
     }
 
@@ -222,6 +224,15 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setVideoTransitionStyle(style: VideoTransitionStyle) {
+        context.settingsDataStore.edit {
+            it[VIDEO_TRANSITION_STYLE] = style.name
+        }
+    }
+
+    private fun parseVideoTransitionStyle(raw: String?): VideoTransitionStyle =
+        VideoTransitionStyle.entries.firstOrNull { it.name == raw } ?: VideoTransitionStyle.DEFAULT
+
     private fun parseSponsorBlockSkipMode(raw: String?): SponsorBlockSkipMode =
         SponsorBlockSkipMode.entries.firstOrNull { it.name == raw } ?: SponsorBlockSkipMode.AUTO
 
@@ -272,6 +283,7 @@ class SettingsStore(private val context: Context) {
         private val ENABLE_APP_DISCOVER_PUSH = booleanPreferencesKey("enable_app_discover_push")
         private val SPONSOR_BLOCK_ENABLED = booleanPreferencesKey("sponsor_block_enabled")
         private val SPONSOR_BLOCK_SKIP_MODE = stringPreferencesKey("sponsor_block_skip_mode")
+        private val VIDEO_TRANSITION_STYLE = stringPreferencesKey("video_transition_style")
     }
 }
 

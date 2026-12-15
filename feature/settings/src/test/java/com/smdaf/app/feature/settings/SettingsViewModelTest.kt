@@ -8,6 +8,7 @@ import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.VideoCodecPreference
+import com.smdaf.app.domain.VideoTransitionStyle
 import com.smdaf.app.testing.MainDispatcherRule
 import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -60,6 +61,21 @@ class SettingsViewModelTest {
         assertEquals("new-key", gateway.apiKey)
         assertTrue(viewModel.state.value.hasAiKey)
         assertEquals("AI 配置已保存在本机", viewModel.state.value.message)
+    }
+
+    @Test
+    fun `updating video transition style persists cupertino option`() = runTest {
+        val gateway = FakeSettingsGateway()
+        val viewModel = viewModel(gateway)
+        advanceUntilIdle()
+
+        assertEquals(VideoTransitionStyle.DEFAULT, viewModel.state.value.settings.videoTransitionStyle)
+
+        viewModel.setVideoTransitionStyle(VideoTransitionStyle.CUPERTINO)
+        advanceUntilIdle()
+
+        assertEquals(VideoTransitionStyle.CUPERTINO, gateway.settings.value.videoTransitionStyle)
+        assertEquals(VideoTransitionStyle.CUPERTINO, viewModel.state.value.settings.videoTransitionStyle)
     }
 
     @Test
@@ -423,6 +439,10 @@ class SettingsViewModelTest {
 
         override suspend fun setSponsorBlockSkipMode(mode: SponsorBlockSkipMode) {
             this.settings.value = this.settings.value.copy(sponsorBlockSkipMode = mode)
+        }
+
+        override suspend fun setVideoTransitionStyle(style: VideoTransitionStyle) {
+            this.settings.value = this.settings.value.copy(videoTransitionStyle = style)
         }
 
         override fun putAiKey(apiKey: String?) {

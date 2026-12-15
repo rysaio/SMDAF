@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.ImageBitmap
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.VideoTransitionStyle
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.feature.video.player.ui.PlayerFullscreenMode
@@ -34,6 +35,7 @@ fun VideoEntry(
     sharedTransitionKey: String = "",
     coverPlaceholderKey: String = "",
     transitionSeed: VideoTransitionSeed = VideoTransitionSeed(),
+    videoTransitionStyle: VideoTransitionStyle = VideoTransitionStyle.DEFAULT,
     onBack: () -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
     onOpenSettings: () -> Unit,
@@ -66,6 +68,7 @@ fun VideoEntry(
         sharedTransitionKey = sharedTransitionKey,
         coverPlaceholderKey = coverPlaceholderKey,
         transitionSeed = transitionSeed,
+        videoTransitionStyle = videoTransitionStyle,
         onBack = onBack,
         onOpenSettings = onOpenSettings,
         onOpenAuthor = onOpenAuthor,

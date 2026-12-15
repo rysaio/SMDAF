@@ -197,6 +197,14 @@ enum class PlayerEngineType(
     LIBMPV("libmpv 内核（高画质）", "libmpv"),
 }
 
+enum class VideoTransitionStyle(
+    val label: String,
+    val shortLabel: String,
+) {
+    DEFAULT("默认", "默认"),
+    CUPERTINO("Cupertino", "Cupertino"),
+}
+
 data class CodecDecodeSupport(
     val codec: VideoCodecPreference,
     val hardwareSupported: Boolean,
@@ -287,6 +295,7 @@ data class SmdafSettings(
     val discoverDualColumn: Boolean = false,
     val sponsorBlockEnabled: Boolean = false,
     val sponsorBlockSkipMode: SponsorBlockSkipMode = SponsorBlockSkipMode.AUTO,
+    val videoTransitionStyle: VideoTransitionStyle = VideoTransitionStyle.DEFAULT,
 )
 
 data class FeedPage(

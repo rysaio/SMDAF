@@ -97,6 +97,7 @@ import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.VideoTransitionStyle
 import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.domain.VideoStaffMember
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
@@ -181,6 +182,7 @@ fun VideoScreen(
     @Suppress("UNUSED_PARAMETER") sharedTransitionKey: String = "",
     coverPlaceholderKey: String = "",
     transitionSeed: VideoTransitionSeed = VideoTransitionSeed(),
+    videoTransitionStyle: VideoTransitionStyle = VideoTransitionStyle.DEFAULT,
     onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
@@ -389,6 +391,8 @@ fun VideoScreen(
         bvid = viewModel.videoBvid,
         launchRect = transitionSeed.launchRect,
         isFromMiniPlayer = transitionSeed.isFromMiniPlayer,
+        preferBottomReveal = transitionSeed.preferBottomReveal,
+        transitionStyle = videoTransitionStyle,
         skipExpandAnimation = transitionSeed.skipExpandAnimation,
         bottomBarRestoredVisible = closeTarget?.aboveBottomBar == true,
         onExpandSettled = onExpandSettled,
