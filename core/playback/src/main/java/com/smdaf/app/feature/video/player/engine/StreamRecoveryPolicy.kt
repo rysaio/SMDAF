@@ -1,5 +1,10 @@
 package com.smdaf.app.feature.video.player.engine
 
+import android.content.Context
+import android.net.wifi.WifiManager
+import android.os.Build
+import android.os.PowerManager
+import android.os.SystemClock
 import com.smdaf.app.data.bilibili.PlaybackSource
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
@@ -92,7 +97,66 @@ internal fun computeProactiveRefreshDelayMs(
     return (remainingMs - leadTimeMs).coerceAtLeast(minDelayMs)
 }
 
-internal val STREAM_REFRESH_RETRY_BACKOFFS_MS: LongArray = longArrayOf(2_000L, 5_000L, 10_000L)
+internal val STREAM_REFRESH_RETRY_BACKOFFS_MS: LongArray = longArrayOf(2_000L, 4_000L, 8_000L, 15_000L, 30_000L)
+internal val PROACTIVE_REFRESH_RETRY_BACKOFFS_MS: LongArray = longArrayOf(15_000L, 30_000L, 60_000L)
+
+internal fun computeResolvedCacheExpiryMs(source: PlaybackSource, nowMs: Long): Long =
+    extractEarliestStreamDeadlineMs(source)?.let { minOf(nowMs + 15 * 60_000L, it - PROACTIVE_REFRESH_LEAD_MS) }
+        ?: (nowMs + 5 * 60_000L)
+
+/** 双内核与宿主共用的轻量 WakeLock + WifiLock 保活器（支持周期续租与安全兜底超时）。 */
+internal class PlaybackWakeLocks(context: Context, tag: String) {
+    private val appContext = context.applicationContext
+    private val wakeLock by lazy {
+        runCatching {
+            appContext.getSystemService(PowerManager::class.java)
+                ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, tag)?.apply { setReferenceCounted(false) }
+        }.getOrNull()
+    }
+    private val wifiLock by lazy {
+        runCatching {
+            @Suppress("DEPRECATION")
+            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) WifiManager.WIFI_MODE_FULL_LOW_LATENCY else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+            appContext.getSystemService(WifiManager::class.java)
+                ?.createWifiLock(mode, "${tag}_wifi")?.apply { setReferenceCounted(false) }
+        }.getOrNull()
+    }
+    private var lastAcquireElapsedMs: Long = 0L
+    private var refCount: Int = 0
+
+    fun setHeld(held: Boolean, timeoutMs: Long, renewAfterMs: Long = 0L) {
+        val now = SystemClock.elapsedRealtime()
+        runCatching {
+            if (held) {
+                val needRenew = renewAfterMs > 0L && now - lastAcquireElapsedMs >= renewAfterMs
+                if (wakeLock?.let { !it.isHeld || needRenew } == true) {
+                    wakeLock?.acquire(timeoutMs)
+                    lastAcquireElapsedMs = now
+                }
+                if (wifiLock?.isHeld == false) wifiLock?.acquire()
+            } else {
+                releaseNow()
+            }
+        }
+    }
+
+    suspend inline fun <T> holdWhile(enabled: Boolean, timeoutMs: Long, block: () -> T): T {
+        if (!enabled) return block()
+        if (++refCount == 1) setHeld(true, timeoutMs)
+        return try {
+            block()
+        } finally {
+            if (refCount > 0 && --refCount == 0) releaseNow()
+        }
+    }
+
+    fun releaseNow() {
+        refCount = 0
+        lastAcquireElapsedMs = 0L
+        runCatching { if (wakeLock?.isHeld == true) wakeLock?.release() }
+        runCatching { if (wifiLock?.isHeld == true) wifiLock?.release() }
+    }
+}
 
 private val RECOVERABLE_HTTP_STATUSES = setOf(403, 404, 408, 410, 416, 429)
 private const val MIN_VALID_EPOCH_SECONDS = 1_600_000_000L

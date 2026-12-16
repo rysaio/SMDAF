@@ -469,6 +469,111 @@ class ActivePlaybackHostRuntimeTest {
         coverUrl = "",
     )
 
+    @Test
+    fun `background transitions preserve timeline and recover transition error race`() {
+        val dispatcher = StandardTestDispatcher()
+        val testScope = TestScope(dispatcher)
+        val fakeEngine = FakePlaybackEngine(PlayerEngineType.MEDIA3)
+        val refreshed = mutableListOf<String>()
+        val host = ActivePlaybackHost(
+            context = context,
+            runtime = PlaybackRuntime(context),
+            progressDao = FakeProgressDao(),
+            scope = testScope,
+            loadMiniMedia = { bvid, refresh ->
+                if (refresh) refreshed += bvid
+                makeDetail(bvid, cid = bvid.hashCode().toLong() and 0xFFFF) to makeSource(bvid)
+            },
+            onVideoEnded = {},
+        ).apply {
+            ioDispatcher = dispatcher
+            serviceConnector = { null }
+            testEngineFactory = { fakeEngine }
+            setBackgroundPlayback(true)
+        }
+
+        host.syncPlaybackQueue(listOf(playlistItem("BV1BG1"), playlistItem("BV1BG2"), playlistItem("BV1NEXT")))
+        loadVideo(host, "BV1BG1", cid = 2001L)
+        host.background()
+
+        // 1. 后台 openMiniItem 不清空时间线（不触发 stopAndReset），避免前台服务掉活
+        host.openMiniItem(playlistItem("BV1BG2"), autoPlay = true)
+        testScope.runCurrent()
+        assertEquals(0, fakeEngine.stopAndResetCalls)
+        assertEquals("BV1BG2", fakeEngine.currentMediaId)
+        assertTrue(fakeEngine.state.value.isPlaying)
+
+        // 2. Media3 切集首错竞态：currentMediaId 已切至 BV1NEXT 但 transition 尚未落位时即触发错误刷新
+        fakeEngine.simulateTransitionErrorRace("BV1NEXT")
+        testScope.runCurrent()
+        assertEquals(listOf("BV1NEXT"), refreshed)
+        assertEquals("BV1NEXT", host.snapshot.value.bvid)
+        assertTrue(fakeEngine.state.value.isPlaying)
+        assertTrue(host.shouldKeepAliveOnTaskRemoved())
+    }
+
+    @Test
+    fun `proactive refresh retries transient failures, compensates wall clock, and expires stale cache`() {
+        val dispatcher = StandardTestDispatcher()
+        val testScope = TestScope(dispatcher)
+        val fakeEngine = FakePlaybackEngine(PlayerEngineType.MEDIA3)
+        var wallNowMs = 1_800_000_000_000L
+        fun signedSource(tag: String, ttlMs: Long) = PlaybackSource.Progressive(
+            parts = listOf(PlaybackPart(listOf("https://upos.bilivideo.com/$tag.mp4?deadline=${(wallNowMs + ttlMs) / 1_000L}"), 300_000L)),
+            qualityLabel = "1080P",
+        )
+        var refreshCalls = 0
+        var prefetchCalls = 0
+        val host = ActivePlaybackHost(
+            context = context,
+            runtime = PlaybackRuntime(context),
+            progressDao = FakeProgressDao(),
+            scope = testScope,
+            loadMiniMedia = { bvid, _ -> makeDetail(bvid, cid = 4001L) to makeSource(bvid) },
+            onVideoEnded = {},
+            prefetchMedia = { bvid -> prefetchCalls += 1; makeDetail(bvid, cid = 5002L) to signedSource("$bvid-$prefetchCalls", 600_000L) },
+            loadPartMedia = { bvid, cid, _ ->
+                if (++refreshCalls == 1) throw java.io.IOException("transient blip")
+                makeDetail(bvid, cid = cid) to signedSource(bvid, 7_200_000L)
+            },
+        ).apply {
+            ioDispatcher = dispatcher
+            wallClockMs = { wallNowMs }
+            serviceConnector = { null }
+            testEngineFactory = { fakeEngine }
+            setBackgroundPlayback(true)
+        }
+
+        host.syncPlaybackQueue(listOf(playlistItem("BV1LONG"), playlistItem("BV1P2")))
+        host.ensureSourceLoaded("BV1LONG", 4001L, 0L, signedSource("BV1LONG", 300_000L), 1, autoPlay = true)
+        host.background()
+
+        // 1. 预取缓存按墙钟过期，避免长视频播完后复用到期 URL
+        testScope.advanceTimeBy(1_000L); testScope.runCurrent()
+        assertEquals(1, prefetchCalls)
+
+        // 2. 主动续期遇瞬态失败按 15s 退避重试并成功热替换
+        wallNowMs += 119_000L; testScope.advanceTimeBy(119_000L); testScope.runCurrent()
+        assertEquals(1, refreshCalls)
+        wallNowMs += 15_000L; testScope.advanceTimeBy(15_000L); testScope.runCurrent()
+        assertEquals(2, refreshCalls)
+        assertEquals(1, fakeEngine.hotSwapCalls)
+
+        // 3. 墙钟跨越预取缓存安全窗口后重新拉取最新签名流
+        wallNowMs += 500_000L
+        host.syncPlaybackQueue(listOf(playlistItem("BV1LONG"), playlistItem("BV1P2")))
+        testScope.advanceTimeBy(1_000L); testScope.runCurrent()
+        assertEquals(2, prefetchCalls)
+
+        // 4. 暂停期间 Doze 导致墙钟跨越下一次续期点 -> 恢复播放立即墙钟补偿续期
+        fakeEngine.pause()
+        wallNowMs += 7_000_000L
+        fakeEngine.play()
+        testScope.runCurrent()
+        assertEquals(3, refreshCalls)
+        assertEquals(2, fakeEngine.hotSwapCalls)
+    }
+
     private fun makeDetail(bvid: String, cid: Long, pages: List<VideoPage> = emptyList()) = VideoDetail(
         bvid = bvid,
         aid = 1L,
@@ -537,6 +642,10 @@ class ActivePlaybackHostRuntimeTest {
             private set
         var pauseCalls: Int = 0
             private set
+        var stopAndResetCalls: Int = 0
+            private set
+        var hotSwapCalls: Int = 0
+            private set
         var lastOpenStartPositionMs: Long = -1L
             private set
         var lastSeekPositionMs: Long = -1L
@@ -571,6 +680,13 @@ class ActivePlaybackHostRuntimeTest {
         override fun attachResolvedSource(mediaId: String, source: PlaybackSource) {
             currentMediaId = mediaId
             currentSource = source
+        }
+
+        override fun refreshStreamUrlsInPlace(mediaId: String, source: PlaybackSource): Boolean {
+            if (currentMediaId != mediaId) return false
+            currentSource = source
+            hotSwapCalls += 1
+            return true
         }
 
         override fun updateMediaMetadata(metadata: EngineMediaMetadata, mediaId: String) = Unit
@@ -626,6 +742,7 @@ class ActivePlaybackHostRuntimeTest {
         override fun pauseForCover() = pause()
         override fun pauseAwaitingManualStart() = pause()
         override fun stopAndReset() {
+            stopAndResetCalls += 1
             currentSource = null
             currentMediaId = ""
             mutableState.value = EnginePlaybackState(engineType = engineType)
@@ -639,6 +756,14 @@ class ActivePlaybackHostRuntimeTest {
         override fun captureCurrentFrame(): ImageBitmap? = null
 
         override fun mediaSessionPlayer(): Player = throw UnsupportedOperationException("Not used in fake engine")
+
+        fun simulateTransitionErrorRace(nextMediaId: String) {
+            currentMediaId = nextMediaId
+            currentSource = null
+            val next = mutableState.value.copy(isPlaying = false, playWhenReady = true, isEnded = false)
+            mutableState.value = next
+            callbacks.onExpiredUrlRefresh?.invoke()
+        }
 
         fun emitEnded() {
             val next = mutableState.value.copy(isPlaying = false, isEnded = true, positionMs = mutableState.value.durationMs)

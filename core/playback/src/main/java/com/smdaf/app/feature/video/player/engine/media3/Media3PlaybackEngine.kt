@@ -169,6 +169,8 @@ internal class Media3PlaybackEngine(
         .setSeekForwardIncrementMs(10_000)
         .setHandleAudioBecomingNoisy(true)
         .setWakeMode(C.WAKE_MODE_NETWORK)
+        // 避免长时间来电/临时音频焦点抑制超过 10 分钟后被 Media3 1.11 StuckSuppressedDetector 误判为超时停机
+        .setStuckSuppressedDetectionTimeoutMs(Int.MAX_VALUE)
         .apply { exoPlayerBuilderCustomizer?.invoke(this) }
         .build()
         .also { it.addListener(this) }
@@ -1044,6 +1046,12 @@ internal class Media3PlaybackEngine(
     }
 
     override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) = inPlayerListener {
+        if (!isInternalPlaylistMutation) {
+            PlaybackDebugTrace.record("Media3") {
+                "playWhenReadyChanged media=$activeMediaId pwr=$playWhenReady reason=$reason " +
+                    "state=${player.playbackState} suppress=${player.playbackSuppressionReason} pos=${player.currentPosition}"
+            }
+        }
         if (!isInternalPlaylistMutation && playWhenReady && (source != null || player.mediaItemCount > 0) && !hasStartedPlayback) {
             hasStartedPlayback = true
             val startedId = activeMediaId
@@ -1054,6 +1062,13 @@ internal class Media3PlaybackEngine(
                     callbacks.onPlaybackStarted?.invoke()
                 }
             }
+        }
+    }
+
+    override fun onPlaybackSuppressionReasonChanged(playbackSuppressionReason: Int) = inPlayerListener {
+        PlaybackDebugTrace.record("Media3") {
+            "suppressionChanged media=$activeMediaId reason=$playbackSuppressionReason " +
+                "pwr=${player.playWhenReady} state=${player.playbackState} pos=${player.currentPosition}"
         }
     }
 
@@ -1118,6 +1133,10 @@ internal class Media3PlaybackEngine(
             refresh != null &&
             streamRecoveryPolicy.tryConsumeAttempt(System.currentTimeMillis())
         ) {
+            PlaybackDebugTrace.record("Media3") {
+                "recoverableError media=$activeMediaId code=${error.errorCodeName}(${error.errorCode}) " +
+                    "pos=${player.currentPosition} pwr=${player.playWhenReady} -> refresh"
+            }
             refresh()
             return@inPlayerListener
         }

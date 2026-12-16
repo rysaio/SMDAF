@@ -6,9 +6,11 @@ import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.feature.video.player.engine.StreamRecoveryPolicy
 import com.smdaf.app.feature.video.player.engine.computeProactiveRefreshDelayMs
+import com.smdaf.app.feature.video.player.engine.computeResolvedCacheExpiryMs
 import com.smdaf.app.feature.video.player.engine.extractEarliestStreamDeadlineMs
 import com.smdaf.app.feature.video.player.engine.extractStreamDeadlineEpochMs
 import com.smdaf.app.feature.video.player.engine.isRecoverableStreamHttpStatus
+import com.smdaf.app.feature.video.player.engine.media3.Media3SourceFactory
 import com.smdaf.app.feature.video.player.engine.media3.canonicalMediaCacheKey
 import com.smdaf.app.feature.video.player.engine.media3.isRecoverableStreamError
 import com.smdaf.app.feature.video.player.stream.CdnRoutes
@@ -160,6 +162,38 @@ class StreamRecoveryPolicyTest {
             PlaybackException.ERROR_CODE_DECODING_FAILED,
         )
         assertFalse(decoderError.isRecoverableStreamError)
+
+        assertTrue(PlaybackException("stuck", null, PlaybackException.ERROR_CODE_TIMEOUT).isRecoverableStreamError)
+        assertTrue(PlaybackException("audio write", null, PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED).isRecoverableStreamError)
+        assertTrue(PlaybackException("audio init", null, PlaybackException.ERROR_CODE_AUDIO_TRACK_INIT_FAILED).isRecoverableStreamError)
+        assertTrue(PlaybackException("reclaimed", null, PlaybackException.ERROR_CODE_DECODING_RESOURCES_RECLAIMED).isRecoverableStreamError)
+        assertTrue(PlaybackException("malformed", null, PlaybackException.ERROR_CODE_PARSING_CONTAINER_MALFORMED).isRecoverableStreamError)
+    }
+
+    @Test
+    fun `hot swap retries retired url without blacklisting, enforces audio coverage, and caps cache expiry`() {
+        val oldV = "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/1/2/99999-1-30080.m4s?deadline=1800001000&sign=v1"
+        val oldA = "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/1/2/99999-1-30280.m4s?deadline=1800001000&sign=a1"
+        val newV = "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/1/2/99999-1-30080.m4s?deadline=1800009000&sign=v2"
+        val newA = "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/1/2/99999-1-30280.m4s?deadline=1800009000&sign=a2"
+        val wrongA = "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/1/2/99999-1-30251.m4s?deadline=1800009000&sign=a3"
+
+        val failedHosts = mutableListOf<String>()
+        val routes = CdnRoutes(listOf(listOf(oldA)), onHostFailed = { h, _ -> failedHosts += h })
+        assertEquals(1, routes.replaceGroupsByStreamKey(listOf(listOf(newA)), ::canonicalMediaCacheKey))
+        assertTrue(routes.advance(oldA, oldA, 403))
+        assertEquals(newA, routes.current(oldA))
+        assertTrue(failedHosts.isEmpty())
+
+        val factory = Media3SourceFactory(PlaybackSource.Dash(listOf(sampleTrack(oldV)), listOf(sampleTrack(oldA)), 3_600_000L))
+        assertFalse(factory.hotSwapUrls(PlaybackSource.Dash(listOf(sampleTrack(newV)), listOf(sampleTrack(wrongA)), 3_600_000L)))
+        assertTrue(factory.hotSwapUrls(PlaybackSource.Dash(listOf(sampleTrack(newV)), listOf(sampleTrack(newA)), 3_600_000L)))
+
+        val nowMs = 1_800_000_000_000L
+        val far = PlaybackSource.Dash(emptyList(), listOf(sampleTrack("https://upos.bilivideo.com/a.m4s?deadline=${(nowMs + 7_200_000L) / 1_000L}")), 600_000L)
+        val near = PlaybackSource.Dash(emptyList(), listOf(sampleTrack("https://upos.bilivideo.com/a.m4s?deadline=${(nowMs + 300_000L) / 1_000L}")), 600_000L)
+        assertEquals(nowMs + 15 * 60_000L, computeResolvedCacheExpiryMs(far, nowMs))
+        assertEquals(nowMs + 120_000L, computeResolvedCacheExpiryMs(near, nowMs))
     }
 
     @Test

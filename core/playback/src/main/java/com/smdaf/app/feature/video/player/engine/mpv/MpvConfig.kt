@@ -70,6 +70,7 @@ internal object MpvConfig {
             "demuxer-max-back-bytes" to "24MiB",
             "demuxer-readahead-secs" to "20",
             "network-timeout" to "15",
+            "stream-lavf-o" to "reconnect=1,reconnect_streamed=1,reconnect_delay_max=5,reconnect_on_network_error=1",
             "tls-verify" to "no",
             "force-seekable" to "yes",
             "hr-seek" to "yes",
@@ -148,6 +149,13 @@ internal object MpvConfig {
 
     fun replayGainMode(equalizerEnabled: Boolean): String =
         if (equalizerEnabled) "track" else "no"
+
+    /**
+     * 判定在 `keep-open=yes` 下触发的 `eof-reached` 是否属于中途断流/403 导致的提前结束，
+     * 避免把后台 CDN 断流误判为正常播完并永久暂停或跳过当前视频。
+     */
+    fun isPrematureEof(positionMs: Long, durationMs: Long, lastHttpErrorCode: Int?): Boolean =
+        lastHttpErrorCode != null || (durationMs > 10_000L && positionMs in 0L until (durationMs - 3_000L))
 
     fun formatFailureMessage(statusCode: Int?, rawLog: String): String = when {
         statusCode == 403 -> "媒体服务器拒绝访问（HTTP 403），请重试或切换网络"

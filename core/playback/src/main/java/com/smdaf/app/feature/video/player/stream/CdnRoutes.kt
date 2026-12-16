@@ -6,43 +6,36 @@ internal class CdnRoutes(
     groups: List<List<String>>,
     private val onHostFailed: (host: String, statusCode: Int?) -> Unit = { _, _ -> },
 ) {
-    private class Route(var urls: List<String>, var index: Int = 0)
+    private class Route(var urls: List<String>, var index: Int = 0, val retired: MutableSet<String> = HashSet())
 
-    private val routes = groups
-        .filter { it.isNotEmpty() }
-        .associate { it.first() to Route(it) }
+    private val routes = groups.filter { it.isNotEmpty() }.associate { it.first() to Route(it) }
     private val degradedHosts = HashSet<String>()
 
-    /**
-     * 零中断原位热替换签名 URL：
-     * 按稳定流标识 [keyOf]（如 B 站 `.m4s` 文件名）匹配新旧轨道，直接更新 `Route.urls` 并重置索引与降级黑名单，
-     * 使 ExoPlayer 后续分片 Range 请求自动切到最新签名地址，无需重建 `MediaSource` 或中断播放。
-     */
+    /** 零中断原位热替换签名 URL，并记录旧代地址以便在途旧请求晚到报错时直接无感重试新地址。 */
     @Synchronized
     fun replaceGroupsByStreamKey(
         freshGroups: List<List<String>>,
         keyOf: (String) -> String,
+        onUpdatedPrimary: ((String) -> Unit)? = null,
     ): Int {
         val freshByKey = LinkedHashMap<String, List<String>>()
         for (group in freshGroups) {
-            val first = group.firstOrNull()?.takeIf { it.isNotBlank() } ?: continue
-            val key = keyOf(first)
-            if (key.isNotBlank() && key !in freshByKey) {
-                freshByKey[key] = group
-            }
+            val key = group.firstOrNull()?.takeIf(String::isNotBlank)?.let(keyOf).orEmpty()
+            if (key.isNotBlank()) freshByKey.putIfAbsent(key, group)
         }
         if (freshByKey.isEmpty()) return 0
         var updated = 0
         for ((primary, route) in routes) {
-            val key = keyOf(primary)
-            val replacement = freshByKey[key] ?: continue
+            val replacement = freshByKey[keyOf(primary)] ?: continue
+            if (route.retired.size > 24) route.retired.clear()
+            route.retired.addAll(route.urls)
+            route.retired.removeAll(replacement.toSet())
             route.urls = replacement
             route.index = 0
             updated += 1
+            onUpdatedPrimary?.invoke(primary)
         }
-        if (updated > 0) {
-            degradedHosts.clear()
-        }
+        if (updated > 0) degradedHosts.clear()
         return updated
     }
 
@@ -63,13 +56,12 @@ internal class CdnRoutes(
     @Synchronized
     fun advance(primary: String, failed: String, statusCode: Int? = null): Boolean {
         val route = routes[primary] ?: return false
-        val failedHost = CdnClassifier.hostOf(failed)
-        if (failedHost.isNotEmpty() && degradedHosts.add(failedHost)) {
-            onHostFailed(failedHost, statusCode)
-        }
         if (route.urls[route.index] != failed) {
+            if (failed in route.retired) return true
             return route.urls.indexOf(failed) in 0 until route.index
         }
+        val failedHost = CdnClassifier.hostOf(failed)
+        if (failedHost.isNotEmpty() && degradedHosts.add(failedHost)) onHostFailed(failedHost, statusCode)
         if (route.index == route.urls.lastIndex) return false
         route.index++
         skipDegradedIfPossible(route)

@@ -58,6 +58,13 @@ class MpvEngineLogicTest {
         assertEquals("yes", options["replaygain-clip"])
         assertEquals("no", options["mute"])
         assertEquals("yes", options["hr-seek"])
+        assertTrue(options["stream-lavf-o"].orEmpty().contains("reconnect=1"))
+        assertTrue(options["stream-lavf-o"].orEmpty().contains("reconnect_streamed=1"))
+
+        assertTrue(MpvConfig.isPrematureEof(positionMs = 60_000L, durationMs = 300_000L, lastHttpErrorCode = null))
+        assertTrue(MpvConfig.isPrematureEof(positionMs = 299_500L, durationMs = 300_000L, lastHttpErrorCode = 403))
+        assertFalse(MpvConfig.isPrematureEof(positionMs = 298_500L, durationMs = 300_000L, lastHttpErrorCode = null))
+        assertFalse(MpvConfig.isPrematureEof(positionMs = 5_000L, durationMs = 8_000L, lastHttpErrorCode = null))
 
         val hevcOnly = av1Device.copy(hardwareVideoMimeTypes = setOf(StreamMimeTypes.VIDEO_H264, StreamMimeTypes.VIDEO_H265))
         assertEquals("h264,hevc", MpvConfig.buildInitOptions(hevcOnly)["hwdec-codecs"])

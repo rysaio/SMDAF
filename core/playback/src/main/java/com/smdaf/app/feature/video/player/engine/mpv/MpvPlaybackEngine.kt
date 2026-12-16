@@ -9,7 +9,6 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
-import android.os.PowerManager
 import android.util.Log
 import android.view.Surface
 import androidx.compose.runtime.Composable
@@ -19,6 +18,7 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.media3.common.Player
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
+import com.smdaf.app.domain.PlaybackDebugTrace
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
@@ -31,6 +31,7 @@ import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.feature.video.player.engine.EngineTransitionReason
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
 import com.smdaf.app.feature.video.player.engine.PlaybackProgress
+import com.smdaf.app.feature.video.player.engine.PlaybackWakeLocks
 import com.smdaf.app.feature.video.player.engine.StreamRecoveryPolicy
 import com.smdaf.app.feature.video.player.engine.isRecoverableStreamHttpStatus
 import com.smdaf.app.feature.video.player.engine.resolveLongPressPlaybackSpeed
@@ -72,11 +73,7 @@ internal class MpvPlaybackEngine(
     private val deviceCapabilities: VideoDeviceCapabilities =
         runtime?.deviceCapabilities ?: VideoDeviceCapabilities.detect(appContext)
     private val audioManager = appContext.getSystemService(AudioManager::class.java)
-    private val wakeLock: PowerManager.WakeLock? = runCatching {
-        appContext.getSystemService(PowerManager::class.java)
-            ?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "smdaf:mpv_playback")
-            ?.apply { setReferenceCounted(false) }
-    }.getOrNull()
+    private val wakeLocks = PlaybackWakeLocks(appContext, "smdaf:mpv_playback")
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val loudnessProbe = MpvLoudnessProbe(runtime?.mediaHttpClient)
     private var loudnessProbeJob: Job? = null
@@ -143,21 +140,27 @@ internal class MpvPlaybackEngine(
 
     private var hasAudioFocus = false
     private var ducked = false
+    private var pausedForTransientAudioFocus = false
     private var noisyReceiverRegistered = false
     private val audioFocusListener = AudioManager.OnAudioFocusChangeListener { change ->
         mainHandler.post {
             if (!hasAudioFocus || released) return@post
+            PlaybackDebugTrace.record("MPV") { "focus=$change pwr=$playWhenReady transient=$pausedForTransientAudioFocus" }
             when (change) {
-                AudioManager.AUDIOFOCUS_LOSS,
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT,
-                -> if (playWhenReady) pause()
-                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> {
-                    ducked = true
-                    applyPlayerVolume()
+                AudioManager.AUDIOFOCUS_LOSS -> { pausedForTransientAudioFocus = false; if (playWhenReady) pause() }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT -> if (playWhenReady && !isEnded) {
+                    pausedForTransientAudioFocus = true
+                    mpv?.setPropertyBoolean("pause", true)
+                    publishState()
                 }
+                AudioManager.AUDIOFOCUS_LOSS_TRANSIENT_CAN_DUCK -> { ducked = true; applyPlayerVolume() }
                 AudioManager.AUDIOFOCUS_GAIN -> {
                     ducked = false
                     applyPlayerVolume()
+                    if (pausedForTransientAudioFocus) {
+                        pausedForTransientAudioFocus = false
+                        if (playWhenReady && !isEnded) { mpv?.setPropertyBoolean("pause", false); publishState() }
+                    }
                 }
             }
         }
@@ -175,6 +178,7 @@ internal class MpvPlaybackEngine(
     private val noisyReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
             if (intent?.action == AudioManager.ACTION_AUDIO_BECOMING_NOISY && playWhenReady) {
+                PlaybackDebugTrace.record("MPV") { "audioBecomingNoisy -> pause" }
                 pause()
             }
         }
@@ -339,6 +343,7 @@ internal class MpvPlaybackEngine(
         }
         playWhenReady = true
         hasStartedPlayback = true
+        pausedForTransientAudioFocus = false
         requestAudioFocus()
         engine.setPropertyBoolean("pause", false)
         publishState()
@@ -349,6 +354,7 @@ internal class MpvPlaybackEngine(
 
     override fun pause() {
         playWhenReady = false
+        pausedForTransientAudioFocus = false
         progress.observe(0L, playing = false)
         mpv?.setPropertyBoolean("pause", true)
         syncLivePositionFromMpv()
@@ -545,6 +551,7 @@ internal class MpvPlaybackEngine(
         lastErrorLog = ""
         lastHttpErrorCode = null
         pendingLoadToken += 1
+        pausedForTransientAudioFocus = false
         loudnessProbeJob?.cancel()
         loudnessProbeJob = null
         activeLoudnessGainDb = 0.0
@@ -825,10 +832,19 @@ internal class MpvPlaybackEngine(
                     if (value && fileLoadedForCurrentPlan && playWhenReady && !singleLoop &&
                         !endedNotified && failure == null && mpv?.getPropertyBoolean("eof-reached") == true
                     ) {
+                        syncLivePositionFromMpv()
+                        if (MpvConfig.isPrematureEof(positionMs, durationMs, lastHttpErrorCode) && activePlan != null) {
+                            PlaybackDebugTrace.record("MPV") {
+                                "prematureEof pos=$positionMs/$durationMs http=$lastHttpErrorCode -> recover"
+                            }
+                            handleLoadFailure()
+                            return@postForLoad
+                        }
                         isEnded = true
                         endedNotified = true
                         isBuffering = false
                         playWhenReady = false
+                        pausedForTransientAudioFocus = false
                         abandonAudioFocus()
                         releaseWakeLock()
                         publishState()
@@ -1050,23 +1066,10 @@ internal class MpvPlaybackEngine(
         runCatching { appContext.unregisterReceiver(noisyReceiver) }
     }
 
-    private fun updateWakeLock(keepAwake: Boolean) {
-        val lock = wakeLock ?: return
-        runCatching {
-            if (keepAwake) {
-                if (!lock.isHeld) lock.acquire(WAKE_LOCK_TIMEOUT_MS)
-            } else if (lock.isHeld) {
-                lock.release()
-            }
-        }
-    }
+    private fun updateWakeLock(keepAwake: Boolean) =
+        wakeLocks.setHeld(keepAwake, WAKE_LOCK_TIMEOUT_MS, WAKE_LOCK_RENEW_INTERVAL_MS)
 
-    private fun releaseWakeLock() {
-        val lock = wakeLock ?: return
-        runCatching {
-            if (lock.isHeld) lock.release()
-        }
-    }
+    private fun releaseWakeLock() = wakeLocks.releaseNow()
 
     private fun publishState(): EnginePlaybackState {
         val plan = activePlan
@@ -1112,6 +1115,7 @@ internal class MpvPlaybackEngine(
         private const val TAG = "MpvPlaybackEngine"
         private const val MAX_AUDIO_FALLBACK_ATTEMPTS = 3
         private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1_000L
+        private const val WAKE_LOCK_RENEW_INTERVAL_MS = 2 * 60 * 60 * 1_000L
         private val HTTP_STATUS_REGEX = Regex("\\b(403|404|410|429|50[0-4])\\b")
     }
 }

@@ -80,11 +80,22 @@ internal class Media3SourceFactory(
         onHostFailed = { host, status -> runtime?.cdnHealth?.recordFailure(host, status) },
     )
 
-    /** 在不重建 MediaSource、不中断当前播放缓冲的前提下，将活跃轨道的签名 URL 热更新为最新拉取的地址。 */
+    /** 零中断原位热替换签名 URL：要求所有音轨（DASH）或全部分段（Progressive）均匹配，避免音轨漏更新导致后续 403。 */
     fun hotSwapUrls(freshSource: PlaybackSource): Boolean {
         val freshGroups = extractUrlGroups(freshSource)
         if (freshGroups.isEmpty()) return false
-        return routes.replaceGroupsByStreamKey(freshGroups, ::canonicalMediaCacheKey) > 0
+        val updated = HashSet<String>()
+        if (routes.replaceGroupsByStreamKey(freshGroups, ::canonicalMediaCacheKey, updated::add) == 0) return false
+        return when (source) {
+            is PlaybackSource.Dash -> {
+                val audio = source.audio.mapNotNull { it.urls.firstOrNull()?.takeIf(String::isNotBlank) }
+                val video = source.video.mapNotNull { it.urls.firstOrNull()?.takeIf(String::isNotBlank) }
+                audio.all(updated::contains) && (video.isEmpty() || if (audio.isEmpty()) video.all(updated::contains) else video.any(updated::contains))
+            }
+            is PlaybackSource.Progressive -> source.parts.mapNotNull { it.urls.firstOrNull()?.takeIf(String::isNotBlank) }.let {
+                it.isNotEmpty() && it.all(updated::contains)
+            }
+        }
     }
     private val http: DataSource.Factory = if (runtime != null) {
         OkHttpMediaDataSource.Factory(
