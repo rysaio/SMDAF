@@ -145,7 +145,7 @@ import kotlin.math.roundToInt
 internal val VIDEO_DETAIL_HEADER_TOP_PADDING = 18.dp
 internal val VIDEO_DETAIL_TITLE_FONT_SIZE = 18.sp
 internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 23.sp
-internal val VIDEO_DETAIL_TITLE_FONT_WEIGHT = FontWeight.Bold
+internal val VIDEO_DETAIL_TITLE_FONT_WEIGHT = FontWeight.Medium
 internal val VIDEO_DETAIL_META_FONT_SIZE = 13.sp
 internal val VIDEO_DETAIL_META_LINE_HEIGHT = 17.5.sp
 internal val VIDEO_DETAIL_DESCRIPTION_FONT_SIZE = 11.5.sp
@@ -1223,8 +1223,7 @@ private fun VideoPagesStrip(
     val secondaryText = videoDetailSecondaryContentColor()
     val detailBg = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
     val cardBg = if (isDark) VideoDetailPageCardDark else VideoDetailPageCardLight
-    val normalBorder = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f)
-    val selectedBorder = colors.primary.copy(alpha = if (isDark) 0.28f else 0.35f)
+    val selectedBg = colors.primary.copy(alpha = if (isDark) 0.14f else 0.08f)
     val activeIndex = pages.indexOfFirst { it.cid == activeCid }.coerceAtLeast(0)
     val rowState = rememberLazyListState()
     val inlinePlayingIcon = remember(colors.primary) {
@@ -1260,17 +1259,13 @@ private fun VideoPagesStrip(
         ) {
             items(items = pages, key = { it.cid }) { page ->
                 val selected = page.cid == activeCid
-                val cardShape = RoundedCornerShape(8.dp)
+                val cardShape = RoundedCornerShape(6.dp)
                 Surface(
-                    color = cardBg,
+                    color = if (selected) selectedBg else cardBg,
                     shape = cardShape,
-                    border = BorderStroke(
-                        width = if (selected) 0.8.dp else 0.5.dp,
-                        color = if (selected) selectedBorder else normalBorder,
-                    ),
                     modifier = Modifier
                         .width(146.dp)
-                        .height(58.dp)
+                        .height(44.dp)
                         .clip(cardShape)
                         .clickable { onSelectPage(page) },
                 ) {
@@ -1295,7 +1290,7 @@ private fun VideoPagesStrip(
                                 lineHeight = 18.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = colors.primary,
-                                maxLines = 2,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         } else {
@@ -1305,7 +1300,7 @@ private fun VideoPagesStrip(
                                 lineHeight = 18.sp,
                                 fontWeight = FontWeight.Normal,
                                 color = primaryText,
-                                maxLines = 2,
+                                maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -1319,7 +1314,7 @@ private fun VideoPagesStrip(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
                 .width(48.dp)
-                .height(58.dp)
+                .height(44.dp)
                 .background(
                     Brush.horizontalGradient(
                         0.0f to Color.Transparent,

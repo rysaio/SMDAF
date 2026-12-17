@@ -89,7 +89,16 @@ internal fun AppUpdatePrompt(updater: AppUpdateViewModel, currentVersion: String
         }
     }
     val notes = remember(release) {
-        HtmlCompat.fromHtml(release.notesHtml, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
+        release.notesText?.trim()?.takeIf { it.isNotEmpty() }
+            ?: HtmlCompat.fromHtml(release.notesHtml, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
+    }
+    val sourceLabelRes = when (release.source) {
+        UpdateSource.CNB -> R.string.app_update_source_cnb
+        UpdateSource.GITHUB -> R.string.app_update_source_github
+    }
+    val detailsLabelRes = when (release.source) {
+        UpdateSource.CNB -> R.string.app_update_details_cnb
+        UpdateSource.GITHUB -> R.string.app_update_details
     }
 
     AlertDialog(
@@ -101,6 +110,10 @@ internal fun AppUpdatePrompt(updater: AppUpdateViewModel, currentVersion: String
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text(stringResource(R.string.app_update_current_version, currentVersion))
+                Text(
+                    text = stringResource(sourceLabelRes),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
                 release.sizeBytes?.let { size ->
                     Text(stringResource(R.string.app_update_download_size, Formatter.formatShortFileSize(context, size)))
                 }
@@ -126,7 +139,7 @@ internal fun AppUpdatePrompt(updater: AppUpdateViewModel, currentVersion: String
                 TextButton(onClick = {
                     launch { context.startActivity(Intent(Intent.ACTION_VIEW, release.pageUrl.toString().toUri())) }
                 }) {
-                    Text(stringResource(R.string.app_update_details))
+                    Text(stringResource(detailsLabelRes))
                 }
             }
         },

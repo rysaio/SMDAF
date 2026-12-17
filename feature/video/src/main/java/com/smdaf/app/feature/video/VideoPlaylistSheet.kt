@@ -104,7 +104,7 @@ internal fun VideoPlaylistCard(
     val primaryText = videoDetailPrimaryContentColor()
     val secondaryText = videoDetailSecondaryContentColor()
     val borderColor = videoDetailDividerColor()
-    val panelShape = RoundedCornerShape(10.dp)
+    val panelShape = RoundedCornerShape(if (expanded) 10.dp else 6.dp)
     val creatorLabel = playlist.subtitle.ifBlank {
         ordered.getOrNull(activeIndex)?.creatorName.orEmpty()
     }
@@ -117,7 +117,7 @@ internal fun VideoPlaylistCard(
     Surface(
         color = if (expanded) listBg else headerBg,
         shape = panelShape,
-        border = BorderStroke(0.5.dp, borderColor.copy(alpha = if (expanded) 0.90f else 0.65f)),
+        border = if (expanded) BorderStroke(0.5.dp, borderColor.copy(alpha = 0.90f)) else null,
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 5.dp)
@@ -125,20 +125,36 @@ internal fun VideoPlaylistCard(
             .animateContentSize(animationSpec = motion.spatialSpring()),
     ) {
         if (!expanded) {
-            Box(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(headerBg)
                     .clickable(onClick = onToggleExpanded)
-                    .padding(horizontal = 12.dp, vertical = 9.5.dp),
+                    .padding(start = 12.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FadingTitle(
-                    text = playlist.title,
-                    fontSize = 13.5.sp,
-                    lineHeight = 18.sp,
+                    text = "合集 · ${playlist.title}",
+                    fontSize = 14.sp,
+                    lineHeight = 19.sp,
                     fontWeight = FontWeight.Medium,
-                    color = primaryText.copy(alpha = 0.92f),
+                    color = primaryText,
                     maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "${activeIndex + 1}/${ordered.size}",
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp,
+                    color = secondaryText,
+                    maxLines = 1,
+                )
+                Icon(
+                    imageVector = SmdafIcons.ChevronRight,
+                    contentDescription = null,
+                    tint = secondaryText,
+                    modifier = Modifier.size(16.dp),
                 )
             }
         } else {

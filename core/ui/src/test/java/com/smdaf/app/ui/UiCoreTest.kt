@@ -344,17 +344,17 @@ class UiCoreTest {
             "Dark secondary text should stay balanced and readable on near-black background",
             NightMuted.luminance() in 0.32f..0.40f,
         )
-        // 视频详情页底色：深色回落深沉 #121212（不发灰压黑）；浅色采用微暖柔白 (#F8F5ED) 略带暖黄降低刺眼感
+        // 视频详情页底色：深色回落深沉 #121212（不发灰压黑）；浅色采用纯白 (#FFFFFF)，不带暖黄
         assertTrue(VideoDetailBackgroundLight.luminance() > Paper.luminance())
-        assertTrue(VideoDetailBackgroundLight.luminance() < 0.96f)
         assertTrue(
-            "Light video detail background should carry subtle warm tint (red >= green > blue)",
-            VideoDetailBackgroundLight.red >= VideoDetailBackgroundLight.green &&
-                VideoDetailBackgroundLight.green > VideoDetailBackgroundLight.blue,
+            "Light video detail background should be neutral white without warm tint",
+            VideoDetailBackgroundLight.red <= VideoDetailBackgroundLight.blue,
         )
         assertTrue(VideoDetailBackgroundDark.luminance() > Night.luminance())
         assertTrue(VideoDetailBackgroundDark.luminance() >= VideoCardTitleBarDark.luminance())
-        assertTrue(VideoDetailBackgroundDark.luminance() < NightRaised.luminance())
+        // 深色底比 NightRaised 略亮一档但仍保持偏黑
+        assertTrue(VideoDetailBackgroundDark.luminance() > NightRaised.luminance())
+        assertTrue(VideoDetailBackgroundDark.luminance() < 0.015f)
         assertTrue(VideoDetailBackgroundDark.luminance() < VideoDetailChipDark.luminance())
         assertTrue(VideoDetailChipDark.luminance() > NightLow.luminance())
         assertTrue(VideoDetailChipLight.luminance() < VideoDetailBackgroundLight.luminance())

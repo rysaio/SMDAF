@@ -85,6 +85,72 @@ class ReleaseFeedParserTest {
 
         assertNull(readLatestRelease(DomXmlPullParser(atom)))
     }
+
+    @Test
+    fun parsesCnbLatestManifestWithSha256AndMarkdownNotes() {
+        val manifest = """
+            {
+              "tag": "v0.2.7-beta.1",
+              "versionName": "0.2.7-beta.1",
+              "name": "v0.2.7-beta.1",
+              "prerelease": true,
+              "notesMarkdown": "## 更新内容\n\n* 🐛 [video,ui] 优化视频展开动画\n\n## 校验信息\n\n- **安装包**：`smdaf-v0.2.7-beta.1.apk`（约 25.28 MB）\n",
+              "apkName": "smdaf-v0.2.7-beta.1.apk",
+              "sizeBytes": 26512340,
+              "sha256": "A368132607E54418B82A8096D9CB07727A4D23A27324616E9428B601390F4AED",
+              "downloadUrl": "https://cnb.cool/rysaio/smdaf/-/releases/download/v0.2.7-beta.1/smdaf-v0.2.7-beta.1.apk",
+              "pageUrl": "https://cnb.cool/rysaio/smdaf/-/releases/tag/v0.2.7-beta.1"
+            }
+        """.trimIndent()
+
+        val release = parseCnbLatestManifest(manifest)
+
+        assertNotNull(release)
+        assertEquals("v0.2.7-beta.1", release!!.tag)
+        assertEquals("0.2.7-beta.1", release.versionName)
+        assertEquals(UpdateSource.CNB, release.source)
+        assertEquals(26512340L, release.sizeBytes)
+        assertEquals("a368132607e54418b82a8096d9cb07727a4d23a27324616e9428b601390f4aed", release.sha256)
+        assertEquals(
+            "https://cnb.cool/rysaio/smdaf/-/releases/download/v0.2.7-beta.1/smdaf-v0.2.7-beta.1.apk",
+            release.downloadUrl.toString(),
+        )
+        assertEquals(
+            "https://cnb.cool/rysaio/smdaf/-/releases/tag/v0.2.7-beta.1",
+            release.pageUrl.toString(),
+        )
+        assertEquals(
+            "更新内容\n\n• 🐛 [video,ui] 优化视频展开动画\n\n校验信息\n\n• 安装包：smdaf-v0.2.7-beta.1.apk（约 25.28 MB）",
+            release.notesText,
+        )
+    }
+
+    @Test
+    fun rejectsUntrustedDownloadHostOrMalformedCnbManifest() {
+        val spoofed = """
+            {
+              "tag": "v0.2.8",
+              "downloadUrl": "https://evil.example/smdaf-v0.2.8.apk"
+            }
+        """.trimIndent()
+        val wrongTag = """
+            {
+              "tag": "latest",
+              "downloadUrl": "https://cnb.cool/rysaio/smdaf/-/releases/download/latest/smdaf.apk"
+            }
+        """.trimIndent()
+        val insecure = """
+            {
+              "tag": "v0.2.8",
+              "downloadUrl": "http://cnb.cool/rysaio/smdaf/-/releases/download/v0.2.8/smdaf-v0.2.8.apk"
+            }
+        """.trimIndent()
+
+        assertNull(parseCnbLatestManifest(spoofed))
+        assertNull(parseCnbLatestManifest(wrongTag))
+        assertNull(parseCnbLatestManifest(insecure))
+        assertNull(parseCnbLatestManifest("not-json"))
+    }
 }
 
 /**
