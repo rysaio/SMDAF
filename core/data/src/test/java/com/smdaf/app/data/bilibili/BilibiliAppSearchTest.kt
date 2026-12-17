@@ -476,7 +476,16 @@ class BilibiliAppSearchTest {
                   "card_type": "small_cover_v2",
                   "idx": 1004,
                   "param": "170001",
+                  "title": "不可播视频",
+                  "can_play": 0
+                },
+                {
+                  "card_goto": "av",
+                  "card_type": "small_cover_v2",
+                  "idx": 1004,
+                  "param": "170001",
                   "title": "普通视频标题",
+                  "can_play": 1,
                   "cover": "http://fixture.invalid/cover.jpg",
                   "cover_left_text_1": "12.5万",
                   "cover_left_text_2": "680",

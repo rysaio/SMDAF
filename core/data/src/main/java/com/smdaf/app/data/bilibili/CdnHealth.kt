@@ -112,7 +112,7 @@ object CdnClassifier {
         }
         for (mirrorHost in mirrorHosts) {
             if (mirrorHost in seenHosts) continue
-            val candidate = parsedSeed.newBuilder()
+            val candidate = replaceHostLiteral(seed, mirrorHost) ?: parsedSeed.newBuilder()
                 .host(mirrorHost)
                 .build()
                 .toString()
@@ -122,6 +122,16 @@ object CdnClassifier {
             }
         }
         return result
+    }
+
+    private fun replaceHostLiteral(url: String, host: String): String? {
+        val schemeEnd = url.indexOf("://").takeIf { it > 0 } ?: return null
+        val authorityStart = schemeEnd + 3
+        val authorityEnd = url.indexOfAny(charArrayOf('/', '?', '#'), authorityStart)
+            .let { if (it < 0) url.length else it }
+        val authority = url.substring(authorityStart, authorityEnd)
+        if (authority.contains('@') || authority.contains(':')) return null
+        return url.substring(0, authorityStart) + host + url.substring(authorityEnd)
     }
 
     private fun isPcdn(host: String, osParam: String, hasMcdnId: Boolean): Boolean {

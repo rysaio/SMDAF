@@ -823,6 +823,21 @@ class PlaybackSelectorTest {
     }
 
     @Test
+    fun `expanded official upos mirrors preserve signed path and query bytes and skip akamai`() {
+        val suffix = "/upgcxcode/1/2/999%2F1-1-30080.m4s?os=cosbv&deadline=1700009999" +
+            "&hdnts=exp=1700009999~hmac=abc+def/ghi%3D&foo=1&foo=2&x=a+b%2Fc"
+        val cos = "https://upos-sz-mirrorcos.bilivideo.com$suffix"
+        val expanded = CdnClassifier.expandOfficialUposMirrors(listOf(cos))
+        assertEquals(cos, expanded.first())
+        assertTrue(expanded.size > 1)
+        assertTrue(expanded.all { it.endsWith(suffix) })
+        assertTrue(expanded.all { url -> url.substringAfter("://").substringAfter('/') == suffix.removePrefix("/") })
+
+        val akamai = "https://upos-sz-mirrorcos.akamaized.net$suffix"
+        assertEquals(listOf(akamai), CdnClassifier.expandOfficialUposMirrors(listOf(akamai)))
+    }
+
+    @Test
     fun `optional web playinfo fallback upgrades degraded api playback source`() = runTest {
         val deadline = 1_700_000_600L
         val client = OkHttpClient.Builder()
