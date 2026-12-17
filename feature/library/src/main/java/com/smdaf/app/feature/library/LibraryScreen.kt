@@ -45,7 +45,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.runtime.livedata.observeAsState
+import com.composables.icons.lucide.Lucide
+import com.composables.icons.lucide.MessageSquare
 import com.smdaf.app.domain.LibraryVideo
+import com.smdaf.app.feature.feedback.FeedbackDialog
 import com.smdaf.app.ui.components.FadingTitle
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.SharedVideoCover
@@ -68,6 +71,7 @@ fun LibraryScreen(
 ) {
     val state by viewModel.libraryState.observeAsState(viewModel.initialState)
     var showCreateCategoryDialog by remember { mutableStateOf(false) }
+    var showFeedback by remember { mutableStateOf(false) }
 
     LaunchedEffect(page, state.currentUserMid) {
         if (page == LibrarySubPage.FOLLOWINGS) viewModel.ensureFollowingsLoaded()
@@ -112,6 +116,7 @@ fun LibraryScreen(
             onCreateCategory = { showCreateCategoryDialog = true },
             onOpenVideo = onOpenVideo,
             onSettings = onSettings,
+            onOpenFeedback = { showFeedback = true },
         )
     }
 
@@ -123,6 +128,9 @@ fun LibraryScreen(
             },
             onDismiss = { showCreateCategoryDialog = false },
         )
+    }
+    if (showFeedback) {
+        FeedbackDialog(onDismiss = { showFeedback = false })
     }
 }
 
@@ -136,6 +144,7 @@ private fun LibraryHomeContent(
     onCreateCategory: () -> Unit,
     onOpenVideo: (String, String) -> Unit,
     onSettings: () -> Unit,
+    onOpenFeedback: () -> Unit,
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -234,6 +243,20 @@ private fun LibraryHomeContent(
                 title = "关注列表",
                 trailingCount = state.followingCreators.size.takeIf { it > 0 }?.let { "$it" },
                 onClick = { onOpenSubPage(LibrarySubPage.FOLLOWINGS) },
+            )
+        }
+
+        item(key = "you-menu-feedback") {
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+            YouMenuRow(
+                icon = Lucide.MessageSquare,
+                title = "应用内反馈",
+                trailingCount = null,
+                onClick = onOpenFeedback,
             )
         }
     }

@@ -68,6 +68,5 @@ include(
     ":app",
     ":core:model", ":core:data", ":core:navigation", ":core:ui", ":core:playback",
     ":feature:home", ":feature:author", ":feature:search", ":feature:library",
-    ":feature:video", ":feature:settings", ":feature:login", ":feature:update",
+    ":feature:video", ":feature:settings", ":feature:feedback", ":feature:login", ":feature:update",
 )
-

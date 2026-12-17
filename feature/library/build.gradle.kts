@@ -21,5 +21,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.livedata.ktx)
     implementation(libs.compose.runtime.livedata)
     implementation(project(":core:navigation"))
+    implementation(project(":feature:feedback"))
+    implementation(libs.lucide.icons)
     implementation(libs.kotlinx.coroutines.android)
 }
