@@ -19,7 +19,7 @@ val FEEDBACK_SUBCATEGORIES = mapOf(
 const val MAX_CONTENT_CHARS = 4000
 const val MAX_CONTACT_CHARS = 200
 
-data class FeedbackAutoInfo(val appVersion: String, val device: String, val platform: String, val clientId: String)
+data class FeedbackAutoInfo(val appVersion: String, val platform: String, val clientId: String)
 data class FeedbackDraft(val type: String, val category: String?, val subcategory: String?, val content: String, val contact: String?)
 
 sealed interface FeedbackResult {

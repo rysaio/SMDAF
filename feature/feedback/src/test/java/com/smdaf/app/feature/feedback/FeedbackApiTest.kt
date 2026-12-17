@@ -13,7 +13,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class FeedbackApiTest {
-    private val auto = FeedbackAutoInfo("1.2.0", "Xiaomi 14", "android", "installation-uuid")
+    private val auto = FeedbackAutoInfo("1.2.0", "android", "installation-uuid")
     private val draft = FeedbackDraft("bug", "general", "ui", "  点击反馈按钮没有反应  ", " user@example.com ")
 
     private fun apiReturning(code: Int, body: String, onRequest: (Request) -> Unit = {}) = FeedbackApi(
@@ -41,10 +41,10 @@ class FeedbackApiTest {
         assertNull(sent.header("Authorization"))
         assertNull(sent.header("Cookie"))
         val payload = sent.bodyJson()
-        val keys = listOf("type", "category", "subcategory", "content", "contact", "appVersion", "device", "platform", "clientId")
+        val keys = listOf("type", "category", "subcategory", "content", "contact", "appVersion", "platform", "clientId")
         assertEquals(keys + "extra", payload.keys.toList())
         assertEquals(
-            listOf("bug", "general", "ui", "点击反馈按钮没有反应", "user@example.com", "1.2.0", "Xiaomi 14", "android", "installation-uuid"),
+            listOf("bug", "general", "ui", "点击反馈按钮没有反应", "user@example.com", "1.2.0", "android", "installation-uuid"),
             keys.map { payload[it]?.jsonPrimitive?.contentOrNull },
         )
         assertEquals(JsonNull, payload["extra"])

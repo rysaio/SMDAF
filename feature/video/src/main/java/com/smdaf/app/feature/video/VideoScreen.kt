@@ -17,7 +17,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,12 +34,12 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.systemBars
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
@@ -67,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
@@ -114,6 +114,7 @@ import com.smdaf.app.ui.components.FEED_CARD_SPACING
 import com.smdaf.app.ui.components.FavoriteCategorySheet
 import com.smdaf.app.ui.components.LocalIsTopRoute
 import com.smdaf.app.ui.components.MessagePanel
+import com.smdaf.app.ui.components.SmdafBottomSheet
 import com.smdaf.app.ui.components.SmdafVerticalFeedList
 import com.smdaf.app.ui.components.YouTubeVideoCardSkeleton
 import com.smdaf.app.ui.components.rememberFeedListState
@@ -795,7 +796,7 @@ private fun YouTubeVideoDetailFeed(
                         }
                         Spacer(Modifier.height(7.dp))
                         val metaSummary = buildDetailMetaAnnotatedString(
-                            creatorName = if (hasMultiStaff) "" else displayCreatorName,
+                            creatorName = "",
                             viewCount = displayViewCount,
                             publishedAtEpochSeconds = displayPublishedAt,
                             creatorColor = titleTextColor,
@@ -828,86 +829,23 @@ private fun YouTubeVideoDetailFeed(
                                 .padding(start = 14.dp, end = 14.dp, top = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Row(
-                                horizontalArrangement = Arrangement.spacedBy(16.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable {
-                                            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                            clipboard?.setPrimaryClip(ClipData.newPlainText("BV号", bvid))
-                                            Toast.makeText(context, "已复制 $bvid", Toast.LENGTH_SHORT).show()
-                                        }
-                                        .padding(horizontal = 2.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = SmdafIcons.Copy,
-                                        contentDescription = "复制 BV 号",
-                                        tint = secondaryTextColor.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(13.dp),
-                                    )
-                                    Text(
-                                        text = bvid,
-                                        fontSize = 11.5.sp,
-                                        lineHeight = 15.sp,
-                                        color = secondaryTextColor.copy(alpha = 0.90f),
-                                    )
-                                }
-                                Row(
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(6.dp))
-                                        .clickable {
-                                            val shareText = buildBilibiliShareText(displayTitle, bvid)
-                                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                                type = "text/plain"
-                                                putExtra(Intent.EXTRA_TEXT, shareText)
-                                                if (displayTitle.isNotBlank()) {
-                                                    putExtra(Intent.EXTRA_SUBJECT, displayTitle)
-                                                }
-                                            }
-                                            runCatching {
-                                                context.startActivity(Intent.createChooser(shareIntent, "分享视频"))
-                                            }.onFailure {
-                                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                                clipboard?.setPrimaryClip(ClipData.newPlainText("视频链接", shareText))
-                                                Toast.makeText(context, "已复制视频链接", Toast.LENGTH_SHORT).show()
-                                            }
-                                        }
-                                        .padding(horizontal = 2.dp, vertical = 3.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                ) {
-                                    Icon(
-                                        imageVector = SmdafIcons.Share,
-                                        contentDescription = "分享视频链接",
-                                        tint = secondaryTextColor.copy(alpha = 0.85f),
-                                        modifier = Modifier.size(13.dp),
-                                    )
-                                    Text(
-                                        text = "分享",
-                                        fontSize = 11.5.sp,
-                                        lineHeight = 15.sp,
-                                        color = secondaryTextColor.copy(alpha = 0.90f),
-                                    )
-                                }
-                            }
+                            Text(
+                                text = bvid,
+                                fontSize = 11.5.sp,
+                                lineHeight = 15.sp,
+                                color = secondaryTextColor.copy(alpha = 0.90f),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable {
+                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                        clipboard?.setPrimaryClip(ClipData.newPlainText("BV号", bvid))
+                                        Toast.makeText(context, "已复制 $bvid", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(horizontal = 2.dp, vertical = 3.dp),
+                            )
                             val desc = state.detail?.description?.trim().orEmpty()
                             val descriptionTextColor = secondaryTextColor.copy(alpha = 0.90f)
-                            if (desc.isBlank()) {
-                                Text(
-                                    text = "暂无视频简介",
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = VIDEO_DETAIL_DESCRIPTION_FONT_SIZE,
-                                        lineHeight = VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT,
-                                    ),
-                                    color = descriptionTextColor,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            } else {
+                            if (desc.isNotBlank()) {
                                 val durationSeconds = state.detail?.durationSeconds ?: 0L
                                 val timestampColor = MaterialTheme.colorScheme.primary
                                 val urlLinkColor = videoDetailLinkBlueColor()
@@ -938,35 +876,36 @@ private fun YouTubeVideoDetailFeed(
 
                     Spacer(Modifier.height(16.dp))
 
-                    // 2. 互动区：单 UP 恢复单行布局（头像 + 原版实心关注胶囊 + 右侧轻量赞/收藏，不重复展示 UP 名）；
-                    //    联合投稿展示多 UP 横滑条，下方紧接轻量赞/收藏操作行。
+                    // 2. 互动区：首行为创作者（单 UP：头像 + 昵称 + 紧随关注胶囊；联合投稿：叠放头像，点击弹出创作团队面板），
+                    //    次行统一为轻量赞/收藏/分享操作行。
                     if (hasMultiStaff) {
-                        VideoStaffStrip(
-                            staff = staffMembers,
-                            primaryCreatorMid = displayCreatorId,
-                            blockedAuthorMid = blockedAuthorMid,
-                            staffFollowStates = state.staffFollowStates,
-                            staffFollowLoadingMids = state.staffFollowLoadingMids,
-                            primaryFollowed = state.isFollowed,
-                            primaryFollowLoading = state.followLoading,
-                            onOpenAuthor = onOpenAuthor,
-                            onToggleFollowMember = onToggleFollowMember,
-                        )
-                        Spacer(Modifier.height(10.dp))
+                        var staffSheetVisible by remember { mutableStateOf(false) }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 10.dp),
+                                .padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(18.dp),
                         ) {
-                            DetailLikeAndFavoriteActions(
-                                isLiked = state.isLiked,
-                                isFavorite = state.isFavorite,
-                                secondaryTextColor = secondaryTextColor,
-                                onToggleLike = onToggleLike,
-                                onToggleFavorite = onToggleFavorite,
-                                onOpenFavoriteCategories = onOpenFavoriteCategories,
+                            VideoStaffAvatarStack(
+                                staff = staffMembers,
+                                onClick = { staffSheetVisible = true },
+                            )
+                        }
+                        if (staffSheetVisible) {
+                            VideoStaffSheet(
+                                staff = staffMembers,
+                                primaryCreatorMid = displayCreatorId,
+                                blockedAuthorMid = blockedAuthorMid,
+                                staffFollowStates = state.staffFollowStates,
+                                staffFollowLoadingMids = state.staffFollowLoadingMids,
+                                primaryFollowed = state.isFollowed,
+                                primaryFollowLoading = state.followLoading,
+                                onOpenAuthor = { mid, name, avatar ->
+                                    staffSheetVisible = false
+                                    onOpenAuthor(mid, name, avatar)
+                                },
+                                onToggleFollowMember = onToggleFollowMember,
+                                onDismiss = { staffSheetVisible = false },
                             )
                         }
                     } else {
@@ -975,42 +914,92 @@ private fun YouTubeVideoDetailFeed(
                                 .fillMaxWidth()
                                 .padding(horizontal = 14.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
                         ) {
                             val canOpenAuthor = displayCreatorId > 0L && displayCreatorId != blockedAuthorMid
-                            AuthorAvatar(
-                                avatarUrl = displayCreatorAvatar,
-                                size = 36.dp,
-                                modifier = if (canOpenAuthor) {
-                                    Modifier
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            onOpenAuthor(displayCreatorId, displayCreatorName, displayCreatorAvatar)
-                                        }
-                                } else {
-                                    Modifier
-                                },
-                            )
+                            Row(
+                                modifier = Modifier
+                                    .weight(1f, fill = false)
+                                    .clip(RoundedCornerShape(18.dp))
+                                    .then(
+                                        if (canOpenAuthor) {
+                                            Modifier.clickable {
+                                                onOpenAuthor(displayCreatorId, displayCreatorName, displayCreatorAvatar)
+                                            }
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .padding(end = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            ) {
+                                AuthorAvatar(
+                                    avatarUrl = displayCreatorAvatar,
+                                    size = 36.dp,
+                                )
+                                if (displayCreatorName.isNotBlank()) {
+                                    Text(
+                                        text = displayCreatorName,
+                                        fontSize = 14.sp,
+                                        lineHeight = 18.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = primaryTextColor,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
 
                             if (displayCreatorId > 0L) {
+                                Spacer(Modifier.width(8.dp))
                                 DetailFollowButton(
                                     followed = state.isFollowed,
                                     loading = state.followLoading,
                                     onClick = onToggleFollow,
                                 )
                             }
-
-                            Spacer(Modifier.weight(1f))
-
-                            DetailLikeAndFavoriteActions(
-                                isLiked = state.isLiked,
-                                isFavorite = state.isFavorite,
-                                secondaryTextColor = secondaryTextColor,
-                                onToggleLike = onToggleLike,
-                                onToggleFavorite = onToggleFavorite,
-                                onOpenFavoriteCategories = onOpenFavoriteCategories,
-                            )
                         }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        DetailLikeAndFavoriteActions(
+                            isLiked = state.isLiked,
+                            isFavorite = state.isFavorite,
+                            secondaryTextColor = secondaryTextColor,
+                            onToggleLike = onToggleLike,
+                            onToggleFavorite = onToggleFavorite,
+                            onOpenFavoriteCategories = onOpenFavoriteCategories,
+                        )
+                        DetailInlineActionButton(
+                            selected = false,
+                            icon = SmdafIcons.Share,
+                            label = "分享",
+                            contentDescription = "分享视频链接",
+                            onClick = {
+                                val shareText = buildBilibiliShareText(displayTitle, bvid)
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, shareText)
+                                    if (displayTitle.isNotBlank()) {
+                                        putExtra(Intent.EXTRA_SUBJECT, displayTitle)
+                                    }
+                                }
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(shareIntent, "分享视频"))
+                                }.onFailure {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("视频链接", shareText))
+                                    Toast.makeText(context, "已复制视频链接", Toast.LENGTH_SHORT).show()
+                                }
+                            },
+                        )
                     }
 
                     if (state.followError != null) {
@@ -1085,12 +1074,56 @@ private fun YouTubeVideoDetailFeed(
     }
 }
 
+/** 联合创作叠放头像最多展示人数。 */
+private const val STAFF_STACK_MAX_AVATARS = 4
+private val STAFF_STACK_AVATAR_SIZE = 36.dp
+private val STAFF_STACK_RING_WIDTH = 2.dp
+private val STAFF_STACK_STEP = 26.dp
+
 /**
- * B 站官方风格联合创作（多 UP）横滑条：
- * 展示所有参与创作的 UP 头像、昵称、官方角色/分工标签（主创高亮，成员中性）及各自独立关注按钮。
+ * B 站风格联合创作（多 UP）叠放头像：
+ * 左侧头像压在右侧头像之上，不展示昵称与关注入口；点击整体弹出创作团队面板。
  */
 @Composable
-private fun VideoStaffStrip(
+private fun VideoStaffAvatarStack(
+    staff: List<VideoStaffMember>,
+    onClick: () -> Unit,
+) {
+    if (staff.isEmpty()) return
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val ringColor = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
+    val shown = staff.take(STAFF_STACK_MAX_AVATARS)
+    val itemSize = STAFF_STACK_AVATAR_SIZE + STAFF_STACK_RING_WIDTH * 2
+    val totalWidth = itemSize + STAFF_STACK_STEP * (shown.size - 1)
+
+    Box(
+        modifier = Modifier
+            .width(totalWidth)
+            .height(itemSize)
+            .clip(RoundedCornerShape(itemSize / 2))
+            .clickable(onClickLabel = "查看创作团队", onClick = onClick),
+    ) {
+        shown.forEachIndexed { index, member ->
+            Box(
+                modifier = Modifier
+                    .offset(x = STAFF_STACK_STEP * index)
+                    .zIndex((shown.size - index).toFloat())
+                    .size(itemSize)
+                    .background(ringColor, CircleShape)
+                    .padding(STAFF_STACK_RING_WIDTH),
+            ) {
+                AuthorAvatar(
+                    avatarUrl = member.avatarUrl,
+                    size = STAFF_STACK_AVATAR_SIZE,
+                )
+            }
+        }
+    }
+}
+
+/** 联合创作团队底部面板：逐行展示头像、UP 名、创作角色及右侧独立关注按钮。 */
+@Composable
+private fun VideoStaffSheet(
     staff: List<VideoStaffMember>,
     primaryCreatorMid: Long,
     blockedAuthorMid: Long?,
@@ -1100,101 +1133,80 @@ private fun VideoStaffStrip(
     primaryFollowLoading: Boolean,
     onOpenAuthor: (Long, String, String) -> Unit,
     onToggleFollowMember: (Long) -> Unit,
+    onDismiss: () -> Unit,
 ) {
-    if (staff.isEmpty()) return
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val colors = MaterialTheme.colorScheme
-    val primaryText = videoDetailPrimaryContentColor()
-    val secondaryText = videoDetailSecondaryContentColor()
-    val cardBg = if (isDark) VideoDetailPageCardDark else VideoDetailPageCardLight
-    val cardBorder = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.05f)
-    val rowState = rememberLazyListState()
-
-    Column(
-        modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
-        Text(
-            text = "创作团队 · ${staff.size}人",
-            fontSize = 11.5.sp,
-            lineHeight = 15.sp,
-            color = secondaryText,
-            modifier = Modifier.padding(horizontal = 14.dp),
-        )
-        LazyRow(
-            state = rowState,
-            modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 14.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+    SmdafBottomSheet(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 6.dp, end = 18.dp, bottom = 20.dp),
         ) {
-            items(items = staff, key = { it.mid }) { member ->
+            staff.forEach { member ->
                 val isPrimary = member.mid == primaryCreatorMid || member.role == "UP主"
                 val followed = staffFollowStates[member.mid] ?: (member.mid == primaryCreatorMid && primaryFollowed)
                 val loading = member.mid in staffFollowLoadingMids || (member.mid == primaryCreatorMid && primaryFollowLoading)
                 val canOpen = member.mid > 0L && member.mid != blockedAuthorMid
 
-                Surface(
-                    color = cardBg.copy(alpha = if (isDark) 0.72f else 0.85f),
-                    shape = RoundedCornerShape(10.dp),
-                    border = BorderStroke(0.5.dp, cardBorder),
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .then(
-                                    if (canOpen) {
-                                        Modifier.clickable {
-                                            onOpenAuthor(member.mid, member.name, member.avatarUrl)
-                                        }
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            AuthorAvatar(
-                                avatarUrl = member.avatarUrl,
-                                size = 32.dp,
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(10.dp))
+                            .then(
+                                if (canOpen) {
+                                    Modifier.clickable {
+                                        onOpenAuthor(member.mid, member.name, member.avatarUrl)
+                                    }
+                                } else {
+                                    Modifier
+                                },
                             )
-                            Column(
-                                modifier = Modifier.widthIn(min = 52.dp, max = 126.dp),
-                                verticalArrangement = Arrangement.spacedBy(1.5.dp),
-                            ) {
-                                Text(
-                                    text = member.name,
-                                    fontSize = 13.sp,
-                                    lineHeight = 16.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = primaryText,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        AuthorAvatar(
+                            avatarUrl = member.avatarUrl,
+                            size = 40.dp,
+                        )
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(
+                                text = member.name,
+                                fontSize = 14.sp,
+                                lineHeight = 18.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = colors.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (member.role.isNotBlank()) {
                                 Text(
                                     text = member.role,
-                                    fontSize = 11.sp,
-                                    lineHeight = 14.sp,
+                                    fontSize = 12.sp,
+                                    lineHeight = 15.sp,
                                     fontWeight = if (isPrimary) FontWeight.Medium else FontWeight.Normal,
-                                    color = if (isPrimary) colors.primary.copy(alpha = 0.90f) else secondaryText,
+                                    color = if (isPrimary) colors.primary.copy(alpha = 0.90f) else colors.onSurfaceVariant,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                 )
                             }
                         }
+                    }
 
-                        if (member.mid > 0L) {
-                            DetailFollowButton(
-                                followed = followed,
-                                loading = loading,
-                                compact = true,
-                                onClick = { onToggleFollowMember(member.mid) },
-                            )
-                        }
+                    if (member.mid > 0L) {
+                        Spacer(Modifier.width(8.dp))
+                        DetailFollowButton(
+                            followed = followed,
+                            loading = loading,
+                            compact = true,
+                            onClick = { onToggleFollowMember(member.mid) },
+                        )
                     }
                 }
             }

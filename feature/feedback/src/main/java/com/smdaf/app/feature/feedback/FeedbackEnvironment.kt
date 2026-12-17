@@ -1,7 +1,6 @@
 package com.smdaf.app.feature.feedback
 
 import android.content.Context
-import android.os.Build
 import java.util.UUID
 
 @Suppress("DEPRECATION")
@@ -15,7 +14,6 @@ internal fun feedbackAutoInfo(context: Context): FeedbackAutoInfo {
     }.getOrNull()
     return FeedbackAutoInfo(
         appVersion = version.orEmpty().take(40),
-        device = "${Build.MANUFACTURER} ${Build.MODEL}".trim().take(120).ifBlank { "Android" },
         platform = "android",
         clientId = clientId.take(64),
     )

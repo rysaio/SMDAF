@@ -30,7 +30,6 @@ class FeedbackApi(
             put("content", content)
             put("contact", draft.contact?.trim()?.ifEmpty { null })
             put("appVersion", auto.appVersion)
-            put("device", auto.device)
             put("platform", auto.platform)
             put("clientId", auto.clientId)
             put("extra", JsonNull)

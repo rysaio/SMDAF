@@ -12,7 +12,7 @@ import org.junit.Test
 @OptIn(ExperimentalCoroutinesApi::class)
 class FeedbackViewModelTest {
     @get:Rule val mainDispatcherRule = MainDispatcherRule()
-    private val auto = FeedbackAutoInfo("1.2.0", "Xiaomi 14", "android", "installation-uuid")
+    private val auto = FeedbackAutoInfo("1.2.0", "android", "installation-uuid")
 
     private fun filled(viewModel: FeedbackViewModel) {
         viewModel.selectType("bug")
