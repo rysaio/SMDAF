@@ -235,7 +235,7 @@ class CdnHealthTracker(
                         val stats = statsByHost[CdnClassifier.hostOf(item.value)]
                         stats != null && stats.cooldownUntilMs > now
                     },
-                    { item -> CdnClassifier.classify(item.value).rank },
+                    { item -> CdnClassifier.classify(item.value) == CdnTier.PCDN },
                     { item ->
                         val stats = statsByHost[CdnClassifier.hostOf(item.value)]
                         stats?.ewmaLatencyMs == null
@@ -243,6 +243,7 @@ class CdnHealthTracker(
                     { item ->
                         statsByHost[CdnClassifier.hostOf(item.value)]?.ewmaLatencyMs ?: Double.MAX_VALUE
                     },
+                    { item -> CdnClassifier.classify(item.value).rank },
                     { item -> item.index },
                 ),
             )

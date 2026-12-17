@@ -17,6 +17,7 @@ import com.smdaf.app.domain.RecallSource
 import com.smdaf.app.domain.RecommendationCandidate
 import com.smdaf.app.domain.VideoStat
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -57,6 +58,8 @@ class DiscoverRepository internal constructor(
     private val hardWaveDeadlineMs: Long = 3_200L,
     private val contextCacheTtlSeconds: Long = 0L,
     private val enableBackgroundPrefetch: Boolean = false,
+    private val webFeedTimeoutMs: Long = 2_500L,
+    private val appFeedTimeoutMs: Long = 3_000L,
     private val prefetchScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     constructor(
@@ -100,6 +103,8 @@ class DiscoverRepository internal constructor(
     private val lock = Any()
     private val fetchSemaphore = Semaphore(8)
     private var prefetchJob: Job? = null
+    private val feedInFlight = arrayOfNulls<CompletableDeferred<List<DiscoverFeedItem>>>(2)
+    private var sessionGeneration = 0L
 
     // 默认模式：B 站 App 端推送状态
     private val appDisplayed = mutableListOf<DiscoverFeedItem>()
@@ -149,6 +154,8 @@ class DiscoverRepository internal constructor(
 
     fun clearSession() = synchronized(lock) {
         prefetchJob?.cancel(); prefetchJob = null
+        sessionGeneration++
+        feedInFlight.fill(null)
         appDisplayed.clear(); appBuffer.clear(); appShownBvids.clear()
         appNextIdx = 0L; appFlush = 0; appWebIdx = 1; appCachedAt = 0L
         displayedPool.clear(); reservePool.clear(); archivePool.clear()
@@ -164,6 +171,7 @@ class DiscoverRepository internal constructor(
                 return DiscoverFeedBatch(items = appDisplayed.toList(), hasMore = true)
             }
         }
+        val gen = synchronized(lock) { sessionGeneration }
         val target = if (append) 10 else 12
         val picked = ArrayList<DiscoverFeedItem>(target)
         var fetched = 0
@@ -177,6 +185,9 @@ class DiscoverRepository internal constructor(
             val remote = fetchAppFeedOnce(pull = !append)
             fetched = remote.size
             currentCoroutineContext().ensureActive()
+            if (synchronized(lock) { gen != sessionGeneration }) {
+                return DiscoverFeedBatch(items = if (append) emptyList() else remote.take(target), fetchedCount = fetched, hasMore = true)
+            }
             synchronized(lock) {
                 for (item in remote) {
                     if (item.candidate.bvid in appShownBvids) continue
@@ -198,6 +209,7 @@ class DiscoverRepository internal constructor(
         if (prefetch) launchPrefetch {
             val items = fetchAppFeedOnce(pull = false)
             if (items.isNotEmpty()) synchronized(lock) {
+                if (gen != sessionGeneration) return@launchPrefetch
                 val buffered = appBuffer.mapTo(HashSet()) { it.candidate.bvid }
                 for (item in items) {
                     val id = item.candidate.bvid
@@ -209,12 +221,42 @@ class DiscoverRepository internal constructor(
     }
 
     private suspend fun fetchAppFeedOnce(pull: Boolean): List<DiscoverFeedItem> {
+        val slot = if (pull) 1 else 0
+        val owned: CompletableDeferred<List<DiscoverFeedItem>>
+        val owner: Boolean
+        synchronized(lock) {
+            val existing = feedInFlight[slot]?.takeIf { !it.isCompleted }
+            if (existing != null) {
+                owned = existing
+                owner = false
+            } else {
+                owned = CompletableDeferred()
+                feedInFlight[slot] = owned
+                owner = true
+            }
+        }
+        if (owner) {
+            val gen = synchronized(lock) { sessionGeneration }
+            prefetchScope.launch {
+                try {
+                    owned.complete(fetchAppFeedUncoalesced(pull, gen))
+                } catch (t: Throwable) {
+                    owned.completeExceptionally(t)
+                } finally {
+                    synchronized(lock) { if (feedInFlight[slot] === owned) feedInFlight[slot] = null }
+                }
+            }
+        }
+        return owned.await()
+    }
+
+    private suspend fun fetchAppFeedUncoalesced(pull: Boolean, gen: Long): List<DiscoverFeedItem> {
         val (idx, flush, webIdx) = synchronized(lock) { Triple(if (pull) 0L else appNextIdx, appFlush++, appWebIdx++) }
         var lastError: Throwable? = null
         fetchWebFeed?.let { loader ->
             try {
-                val items = loader(webIdx)
-                if (items.isNotEmpty()) return items.map { DiscoverFeedItem(candidate = it) }
+                val items = withTimeoutOrNull(webFeedTimeoutMs) { loader(webIdx) }
+                if (!items.isNullOrEmpty()) return items.map { DiscoverFeedItem(candidate = it) }
             } catch (c: CancellationException) {
                 throw c
             } catch (e: Throwable) {
@@ -223,9 +265,9 @@ class DiscoverRepository internal constructor(
         }
         fetchAppFeed?.let { loader ->
             try {
-                val page = loader(idx, pull, flush)
-                if (page.items.isNotEmpty()) {
-                    synchronized(lock) { if (page.nextIdx > 0L) appNextIdx = page.nextIdx }
+                val page = withTimeoutOrNull(appFeedTimeoutMs) { loader(idx, pull, flush) }
+                if (page != null && page.items.isNotEmpty()) {
+                    synchronized(lock) { if (gen == sessionGeneration && page.nextIdx > 0L) appNextIdx = page.nextIdx }
                     return page.items.map { DiscoverFeedItem(candidate = it) }
                 }
             } catch (c: CancellationException) {

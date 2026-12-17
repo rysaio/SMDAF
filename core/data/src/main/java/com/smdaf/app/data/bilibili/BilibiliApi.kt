@@ -19,6 +19,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -28,13 +31,17 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.Cookie
 import okhttp3.FormBody
 import okhttp3.HttpUrl
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import java.io.IOException
+import kotlin.coroutines.resumeWithException
 
 class BilibiliApi(
     private val client: OkHttpClient,
@@ -46,8 +53,8 @@ class BilibiliApi(
 ) {
     @Volatile
     private var buvidChecked = false
-    private val buvidLock = Any()
-    private val wbiInitLock = Any()
+    private val buvidLock = Mutex()
+    private val wbiInitLock = Mutex()
     private val videoDetailCache = TtlLruCache<String, VideoDetail>(
         maxEntries = VIDEO_DETAIL_CACHE_MAX_ENTRIES,
         nowMs = nowMs,
@@ -416,7 +423,7 @@ class BilibiliApi(
             .header("Accept", "application/json")
             .build()
         val body = try {
-            client.newCall(request).execute().use { response ->
+            awaitCall(client.newCall(request)).use { response ->
                 if (!response.isSuccessful) {
                     val mappedCode = if (response.code == 412) -412 else response.code
                     throw BilibiliApiException("哔哩哔哩接口返回 HTTP ${response.code}", mappedCode)
@@ -595,12 +602,14 @@ class BilibiliApi(
             .header("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
             .header("Accept-Language", "zh-CN,zh;q=0.9")
             .build()
-        val html = runCatching {
-            client.newCall(request).execute().use { response ->
+        val html = try {
+            awaitCall(client.newCall(request)).use { response ->
                 if (!response.isSuccessful) return@use null
                 response.body?.string()
             }
-        }.getOrNull() ?: return@withContext null
+        } catch (_: IOException) {
+            null
+        } ?: return@withContext null
         val payload = extractWebPlayinfoJson(html, json) ?: return@withContext null
         val code = payload["code"]?.jsonPrimitive?.intOrNull ?: -1
         if (code != 0) return@withContext null
@@ -705,13 +714,13 @@ class BilibiliApi(
         }
     }
 
-    private fun fetchWbiKeysQuietly(): WbiKeys? = synchronized(wbiInitLock) {
-        wbiSigner.currentKeysOrNull()?.let { return@synchronized it }
+    private suspend fun fetchWbiKeysQuietly(): WbiKeys? = wbiInitLock.withLock {
+        wbiSigner.currentKeysOrNull()?.let { return@withLock it }
         runCatching {
             val payload = execute("x/web-interface/nav")
             val navData = mapNav(payload["data"]?.jsonObject ?: JsonObject(emptyMap()))
             wbiSigner.updateFromNav(navData)
-        }.getOrNull()
+        }.getOrElse { if (it is CancellationException) throw it; null }
     }
 
     private fun ensureNotSearchVoucherBlocked(data: JsonObject) {
@@ -722,9 +731,9 @@ class BilibiliApi(
         }
     }
 
-    private fun ensureBuvid3() {
+    private suspend fun ensureBuvid3() {
         if (buvidChecked && wbiSigner.buvid3.isNotBlank()) return
-        synchronized(buvidLock) {
+        buvidLock.withLock {
             if (buvidChecked && wbiSigner.buvid3.isNotBlank()) return
             val existing = runCatching {
                 client.cookieJar.loadForRequest(BILIBILI_API_BASE)
@@ -736,7 +745,7 @@ class BilibiliApi(
                 buvidChecked = true
                 return
             }
-            runCatching {
+            try {
                 val payload = execute("x/frontend/finger/spi")
                 val dataObj = payload["data"]?.jsonObject
                 val b3 = dataObj?.get("b_3")?.jsonPrimitive?.contentOrNull.orEmpty()
@@ -766,11 +775,14 @@ class BilibiliApi(
                     client.cookieJar.saveFromResponse(BILIBILI_API_BASE, cookies)
                     buvidChecked = true
                 }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
             }
         }
     }
 
-    private fun execute(
+    private suspend fun execute(
         path: String,
         query: Map<String, String> = emptyMap(),
         referer: String = DEFAULT_REFERER,
@@ -790,7 +802,7 @@ class BilibiliApi(
             .build()
 
         val body = try {
-            client.newCall(request).execute().use { response ->
+            awaitCall(client.newCall(request)).use { response ->
                 if (!response.isSuccessful) {
                     val mappedCode = if (response.code == 412) -412 else response.code
                     throw BilibiliApiException("哔哩哔哩接口返回 HTTP ${response.code}", mappedCode)
@@ -828,6 +840,26 @@ class BilibiliApi(
         private const val FOLLOW_HINT_CACHE_TTL_MS = 30_000L
         private val BILIBILI_API_BASE = "https://api.bilibili.com/".toHttpUrl()
     }
+}
+
+internal suspend fun awaitCall(call: Call): Response = suspendCancellableCoroutine { continuation ->
+    continuation.invokeOnCancellation { call.cancel() }
+    call.enqueue(object : Callback {
+        override fun onFailure(call: Call, e: IOException) {
+            try {
+                continuation.resumeWithException(e)
+            } catch (_: Throwable) {
+            }
+        }
+
+        override fun onResponse(call: Call, response: Response) {
+            try {
+                continuation.resume(response) { _, value, _ -> value.close() }
+            } catch (_: Throwable) {
+                response.close()
+            }
+        }
+    })
 }
 
 /** 从 B 站播放页 HTML 安全抽取 `window.__playinfo__` 平衡花括号 JSON 对象。 */

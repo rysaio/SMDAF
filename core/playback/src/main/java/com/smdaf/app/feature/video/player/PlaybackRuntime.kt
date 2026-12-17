@@ -10,6 +10,10 @@ import com.smdaf.app.data.bilibili.OkHttpCdnUrlProbe
 import com.smdaf.app.domain.DeviceCodecReport
 import com.smdaf.app.feature.video.player.engine.media3.VideoMediaCache
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
@@ -19,23 +23,31 @@ class PlaybackRuntime(context: Context) {
     private val appContext = context.applicationContext
 
     internal val mediaHttpClient: OkHttpClient = OkHttpClient.Builder()
-        .connectionPool(ConnectionPool(12, 2, TimeUnit.MINUTES))
+        .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
         .connectTimeout(5, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
         .writeTimeout(12, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
         .followRedirects(true)
         .followSslRedirects(false)
+        .pingInterval(30, TimeUnit.SECONDS)
         .build()
+
+    val backgroundScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     val cdnHealth = CdnHealthTracker()
 
     val cdnOptimizer = CdnRouteOptimizer(
         health = cdnHealth,
         probe = OkHttpCdnUrlProbe(mediaHttpClient),
+        probeScope = backgroundScope,
     )
 
     val mediaCache = VideoMediaCache(appContext)
+
+    init {
+        backgroundScope.launch { runCatching { mediaCache.ensureReady() } }
+    }
 
     val deviceCapabilities: VideoDeviceCapabilities by lazy {
         VideoDeviceCapabilities.detect(appContext)

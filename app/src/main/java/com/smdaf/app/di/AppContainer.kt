@@ -124,16 +124,17 @@ class AppContainer(context: Context) {
     internal val httpClient = OkHttpClient.Builder()
         .dispatcher(
             Dispatcher().apply {
-                maxRequests = 48
-                maxRequestsPerHost = 12
+                maxRequests = 96
+                maxRequestsPerHost = 24
             },
         )
-        .connectionPool(ConnectionPool(10, 2, TimeUnit.MINUTES))
+        .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
         .cookieJar(BilibiliCookieJar(cookieManager))
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .callTimeout(45, TimeUnit.SECONDS)
+        .pingInterval(30, TimeUnit.SECONDS)
         .build()
 
     private fun readWebBuvid3(): String =
@@ -163,6 +164,7 @@ class AppContainer(context: Context) {
         api = bilibiliApi,
         cdnOptimizer = playbackRuntime.cdnOptimizer,
         onPrepareCache = playbackRuntime.mediaCache::ensureReady,
+        backgroundScope = playbackRuntime.backgroundScope,
     )
     val following = FollowingRepository(
         api = bilibiliApi,

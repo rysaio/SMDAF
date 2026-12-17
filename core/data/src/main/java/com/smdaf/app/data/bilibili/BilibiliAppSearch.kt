@@ -226,7 +226,7 @@ class BilibiliAppSearchClient(
         ).also { cachedGrpcHeaders = it }
     }
 
-    private fun executeGrpc(url: String, requestBytes: ByteArray): ByteArray {
+    private suspend fun executeGrpc(url: String, requestBytes: ByteArray): ByteArray {
         val accessKey = sessionStore.read()?.takeIf { it.isUsable(nowSeconds()) }?.accessKey.orEmpty()
         val buvid = buvidProvider().ifBlank { DEFAULT_BUVID }
         val headers = grpcHeaders(accessKey, buvid)
@@ -249,7 +249,7 @@ class BilibiliAppSearchClient(
             .build()
 
         val responseBytes = try {
-            fastClient.newCall(req).execute().use { res ->
+            awaitCall(fastClient.newCall(req)).use { res ->
                 if (!res.isSuccessful) throw BilibiliApiException("App gRPC 返回 HTTP ${res.code}", res.code)
                 res.header("grpc-status")?.toIntOrNull()?.takeIf { it != 0 }?.let { status ->
                     throw BilibiliApiException(decodeGrpcMessage(res.header("grpc-message")).ifBlank { "App gRPC 状态异常（$status）" }, status)
@@ -267,7 +267,7 @@ class BilibiliAppSearchClient(
         return BilibiliGrpcWire.unwrapGrpcFrame(responseBytes)
     }
 
-    private fun executeSignedRest(
+    private suspend fun executeSignedRest(
         path: String,
         params: Map<String, String>,
         preferAndroidKey: Boolean = false,
@@ -300,7 +300,7 @@ class BilibiliAppSearchClient(
             .header("Accept", "application/json")
             .build()
         val rawBody = try {
-            fastClient.newCall(req).execute().use { res ->
+            awaitCall(fastClient.newCall(req)).use { res ->
                 if (!res.isSuccessful) throw BilibiliApiException("App 接口返回 HTTP ${res.code}", res.code)
                 res.body?.string().orEmpty()
             }

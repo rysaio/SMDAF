@@ -8,6 +8,11 @@ import com.smdaf.app.domain.BilibiliIdCodec
 import com.smdaf.app.domain.SearchChannel
 import com.smdaf.app.domain.SearchUserSort
 import com.smdaf.app.domain.SearchVideoSort
+import com.smdaf.app.domain.RecallSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -21,6 +26,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class BilibiliAppSearchTest {
     private val json = Json {
@@ -375,6 +383,83 @@ class BilibiliAppSearchTest {
         assertEquals(-412, (blockedError as BilibiliApiException).code)
         assertNull(runCatching { repo.searchUsers("星穹铁道") }.getOrNull())
         assertTrue(callTrace.none { it.startsWith("gRPC:") })
+    }
+
+    @Test
+    fun `searchRepository coalesces and caches recommendation candidates but honors zero ttl`() = runBlocking {
+        val webCalls = AtomicInteger(0)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val blockFirst = java.util.concurrent.atomic.AtomicBoolean(true)
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/x/frontend/finger/spi") -> Response.Builder()
+                        .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body("""{"code":0,"data":{"b_3":"B3","b_4":"B4"}}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                    path.endsWith("/x/web-interface/nav") -> Response.Builder()
+                        .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body(
+                            javaClass.getResource("/fixtures/bilibili/nav-logged-in.json")!!
+                                .readText().toResponseBody("application/json".toMediaType()),
+                        )
+                        .build()
+                    path.endsWith("/x/web-interface/wbi/search/type") -> {
+                        webCalls.incrementAndGet()
+                        if (blockFirst.compareAndSet(true, false)) {
+                            entered.countDown()
+                            release.await(2, TimeUnit.SECONDS)
+                        }
+                        val body = """{"code":0,"data":{"page":1,"numPages":1,"result":[{"type":"video","bvid":"BV17x411w7KC","title":"Web命中","author":"UP","mid":1,"play":100,"duration":"01:00"}]}}"""
+                        Response.Builder()
+                            .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body(body.toResponseBody("application/json".toMediaType()))
+                            .build()
+                    }
+                    else -> error("Unexpected ${req.url}")
+                }
+            }
+            .build()
+        val sessionStore = object : BilibiliAppSessionStorage {
+            override fun read(): BilibiliAppSession? = null
+            override fun save(session: BilibiliAppSession?) = Unit
+        }
+        val repo = BilibiliSearchRepository(
+            appSearch = BilibiliAppSearchClient(client, json, sessionStore),
+            webApi = BilibiliApi(client, json),
+            cacheTtlMs = 45_000L,
+        )
+        val first = async(Dispatchers.IO) { repo.searchRecommendationCandidates("原神") }
+        assertTrue(entered.await(2, TimeUnit.SECONDS))
+        val second = async(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            repo.searchRecommendationCandidates("原神")
+        }
+        release.countDown()
+        val a = first.await()
+        val b = second.await()
+        assertEquals(1, webCalls.get())
+        assertEquals(a.map { it.bvid }, b.map { it.bvid })
+        assertEquals("BV17x411w7KC", a.single().bvid)
+
+        repo.searchRecommendationCandidates("原神")
+        assertEquals(1, webCalls.get())
+        repo.searchRecommendationCandidates("原神", recallSource = RecallSource.RELATED)
+        assertEquals(2, webCalls.get())
+        repo.clearCache()
+        repo.searchRecommendationCandidates("原神")
+        assertEquals(3, webCalls.get())
+
+        val uncached = BilibiliSearchRepository(
+            appSearch = BilibiliAppSearchClient(client, json, sessionStore),
+            webApi = BilibiliApi(client, json),
+            cacheTtlMs = 0L,
+        )
+        uncached.searchRecommendationCandidates("原神")
+        uncached.searchRecommendationCandidates("原神")
+        assertEquals(5, webCalls.get())
     }
 
     @Test
