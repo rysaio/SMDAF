@@ -68,6 +68,8 @@ class BilibiliAppSearchClient(
     private val proto = ProtoBuf { encodeDefaults = false }
     @Volatile
     private var cachedGrpcHeaders: GrpcHeaderCache? = null
+    @Volatile
+    private var guestCooldown: Pair<String, Long>? = null
 
     suspend fun searchAllGrpc(
         query: String,
@@ -171,14 +173,22 @@ class BilibiliAppSearchClient(
             "fourk" to "1",
             "qn" to "64",
         )
-        val data = try {
-            executeSignedRest(path = "x/v2/feed/index", params = params, preferAndroidKey = true)
-        } catch (error: BilibiliApiException) {
-            // 若部分账号/网络对 Android Key + TV access_key 返回鉴权错误，自动降级为游客态重试一次
-            if (error.code == -3 || error.code == -101 || error.code == -403) {
-                executeSignedRest(path = "x/v2/feed/index", params = params, preferAndroidKey = true, allowSession = false)
-            } else {
-                throw error
+        val now = nowSeconds()
+        val accessKey = sessionStore.read()?.takeIf { it.isUsable(now) }?.accessKey.orEmpty()
+        val guestOnly = guestCooldown?.let { it.first == accessKey && now < it.second } == true
+        val data = if (guestOnly) {
+            executeSignedRest(path = "x/v2/feed/index", params = params, preferAndroidKey = true, allowSession = false)
+        } else {
+            try {
+                executeSignedRest(path = "x/v2/feed/index", params = params, preferAndroidKey = true)
+            } catch (error: BilibiliApiException) {
+                // 若部分账号/网络对 Android Key + TV access_key 返回鉴权错误，自动降级为游客态重试一次
+                if (error.code == -3 || error.code == -101 || error.code == -403) {
+                    executeSignedRest(path = "x/v2/feed/index", params = params, preferAndroidKey = true, allowSession = false)
+                        .also { guestCooldown = accessKey to (nowSeconds() + GUEST_COOLDOWN_SECONDS) }
+                } else {
+                    throw error
+                }
             }
         }
         parseAppFeed(data)
@@ -333,6 +343,7 @@ class BilibiliAppSearchClient(
         private const val DEFAULT_PAGE_SIZE = 20
         private const val APP_BUILD = 7740200
         private const val MAX_REST_PAGES = 50
+        private const val GUEST_COOLDOWN_SECONDS = 300L
         private const val DEFAULT_BUVID = "XY00000000000000000000000000000000000"
         private const val ANDROID_APP_KEY = "1d8b6e7d45233436"
         private const val ANDROID_APP_SEC = "560c52ccd288fed045859ed18bffd973"

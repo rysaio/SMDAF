@@ -506,6 +506,74 @@ class BilibiliAppSearchTest {
     }
 
     @Test
+    fun `fetchAppFeed falls back to guest and skips login probe during cooldown until expiry`() = runTest {
+        var now = 100_000L
+        val withAccessKey = mutableListOf<Boolean>()
+        val sessionStore = object : BilibiliAppSessionStorage {
+            override fun read(): BilibiliAppSession = BilibiliAppSession(accessKey = "app_token_1")
+            override fun save(session: BilibiliAppSession?) = Unit
+        }
+        val feedBody = """
+            {
+              "code": 0,
+              "data": {
+                "items": [
+                  {
+                    "card_goto": "av",
+                    "card_type": "small_cover_v2",
+                    "idx": 1001,
+                    "param": "170001",
+                    "title": "普通视频",
+                    "cover": "http://fixture.invalid/cover.jpg",
+                    "args": {"up_id": 42, "up_name": "测试UP"},
+                    "player_args": {"aid": 170001, "duration": 60}
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                assertTrue(req.url.encodedPath.endsWith("/x/v2/feed/index"))
+                val hasAccessKey = req.url.queryParameter("access_key") != null
+                withAccessKey += hasAccessKey
+                val body = if (hasAccessKey) {
+                    """{"code":-101,"message":"账号未登录"}"""
+                } else {
+                    feedBody
+                }
+                Response.Builder()
+                    .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val appSearch = BilibiliAppSearchClient(
+            client = client,
+            json = json,
+            sessionStore = sessionStore,
+            nowSeconds = { now },
+        )
+
+        val first = appSearch.fetchAppFeed()
+        assertEquals(1, first.items.size)
+        assertEquals(listOf(true, false), withAccessKey.toList())
+
+        // 冷却期内直接走游客请求，不再先打登录请求
+        withAccessKey.clear()
+        val second = appSearch.fetchAppFeed(idx = 1001L)
+        assertEquals(1, second.items.size)
+        assertEquals(listOf(false), withAccessKey.toList())
+
+        // 冷却过期后重新先尝试登录
+        withAccessKey.clear()
+        now += 301L
+        appSearch.fetchAppFeed(idx = 1002L)
+        assertEquals(listOf(true, false), withAccessKey.toList())
+    }
+
+    @Test
     fun `searchRepository caches repeated queries and trips Web WBI circuit breaker after consecutive failures`() = runTest {
         var now = 10_000L
         var grpcCalls = 0
