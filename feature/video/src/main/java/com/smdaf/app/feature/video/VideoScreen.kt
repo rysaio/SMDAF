@@ -144,11 +144,10 @@ import com.smdaf.app.ui.theme.VideoDetailTitleDark
 import com.smdaf.app.ui.designsystem.withStrokeWidth
 import kotlin.math.roundToInt
 
-internal val VIDEO_DETAIL_HEADER_TOP_PADDING = 18.dp
-internal val VIDEO_DETAIL_TITLE_FONT_SIZE = 18.sp
-internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 23.sp
-// 主标题对齐参考图的粗黑标题字重：SemiBold 在中文系统字体下偏薄发灰，提到 Bold 与小字拉开层级。
-internal val VIDEO_DETAIL_TITLE_FONT_WEIGHT = FontWeight.Bold
+internal val VIDEO_DETAIL_HEADER_TOP_PADDING = 14.dp
+internal val VIDEO_DETAIL_TITLE_FONT_SIZE = 19.5.sp
+internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 25.sp
+internal val VIDEO_DETAIL_TITLE_FONT_WEIGHT = FontWeight.SemiBold
 internal val VIDEO_DETAIL_META_FONT_SIZE = 13.sp
 internal val VIDEO_DETAIL_META_LINE_HEIGHT = 17.5.sp
 internal val VIDEO_DETAIL_DESCRIPTION_FONT_SIZE = 11.5.sp
@@ -161,6 +160,8 @@ internal const val VIDEO_DETAIL_ICON_STROKE = 2.3f
 internal val VIDEO_DETAIL_ACTION_ICON_SIZE = 20.dp
 internal val VIDEO_DETAIL_ACTION_LABEL_FONT_SIZE = 13.5.sp
 internal val VIDEO_DETAIL_ACTION_LABEL_LINE_HEIGHT = 18.sp
+/** 单行主标题折叠时的右侧渐隐宽度（配合右侧展开箭头，避免吃掉过多汉字）。 */
+internal val VIDEO_DETAIL_TITLE_FADE_WIDTH = 16.dp
 private val VIDEO_DETAIL_RELATED_TOP_SPACER_HEIGHT = VIDEO_DETAIL_RELATED_TOP_SPACING - FEED_CARD_SPACING * 2
 private val VIDEO_DETAIL_SKELETON_RELATED_EXTRA_SPACING = VIDEO_DETAIL_RELATED_TOP_SPACING - FEED_CARD_SPACING
 
@@ -771,14 +772,15 @@ private fun YouTubeVideoDetailFeed(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp)
+                            // 右侧留 8dp 抵消 Lucide 箭头内置约 5dp 透明边距，使箭头视觉右缘与全页 12dp 边距对齐。
+                            .padding(start = 12.dp, end = 8.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .clickable(onClick = onToggleDescriptionExpanded),
                     ) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
                         ) {
                             FadingTitle(
                                 text = displayTitle,
@@ -786,10 +788,11 @@ private fun YouTubeVideoDetailFeed(
                                     fontSize = VIDEO_DETAIL_TITLE_FONT_SIZE,
                                     lineHeight = VIDEO_DETAIL_TITLE_LINE_HEIGHT,
                                     fontWeight = VIDEO_DETAIL_TITLE_FONT_WEIGHT,
-                                    letterSpacing = 0.sp,
+                                    letterSpacing = (-0.2).sp,
                                 ),
                                 color = titleTextColor,
                                 maxLines = if (descriptionExpanded) Int.MAX_VALUE else 1,
+                                fadeWidth = VIDEO_DETAIL_TITLE_FADE_WIDTH,
                                 modifier = Modifier.weight(1f),
                             )
                             Icon(
@@ -797,12 +800,12 @@ private fun YouTubeVideoDetailFeed(
                                 contentDescription = if (descriptionExpanded) "收起简介" else "展开简介",
                                 tint = titleTextColor,
                                 modifier = Modifier
-                                    .padding(top = 2.dp)
+                                    .padding(top = 3.dp)
                                     .size(20.dp)
                                     .graphicsLayer { rotationZ = chevronRotation },
                             )
                         }
-                        Spacer(Modifier.height(7.dp))
+                        Spacer(Modifier.height(5.dp))
                         val metaSummary = buildDetailMetaAnnotatedString(
                             creatorName = "",
                             viewCount = displayViewCount,
@@ -818,7 +821,9 @@ private fun YouTubeVideoDetailFeed(
                             ),
                             maxLines = if (descriptionExpanded) Int.MAX_VALUE else 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.fillMaxWidth(),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(end = 4.dp),
                         )
                     }
 
@@ -834,7 +839,7 @@ private fun YouTubeVideoDetailFeed(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 14.dp, end = 14.dp, top = 10.dp),
+                                .padding(start = 12.dp, end = 12.dp, top = 10.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
@@ -891,7 +896,7 @@ private fun YouTubeVideoDetailFeed(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp),
+                                .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             VideoStaffAvatarStack(
@@ -920,7 +925,7 @@ private fun YouTubeVideoDetailFeed(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 14.dp),
+                                .padding(horizontal = 12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             val canOpenAuthor = displayCreatorId > 0L && displayCreatorId != blockedAuthorMid

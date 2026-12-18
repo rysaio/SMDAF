@@ -122,7 +122,7 @@ internal fun VideoPlaylistCard(
         border = if (expanded) BorderStroke(0.5.dp, borderColor.copy(alpha = 0.90f)) else null,
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 5.dp)
+            .padding(horizontal = 12.dp, vertical = 5.dp)
             .clip(panelShape)
             .animateContentSize(animationSpec = motion.spatialSpring()),
     ) {
