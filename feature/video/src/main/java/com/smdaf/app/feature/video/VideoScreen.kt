@@ -141,18 +141,26 @@ import com.smdaf.app.ui.theme.VideoDetailTextPrimaryLight
 import com.smdaf.app.ui.theme.VideoDetailTextSecondaryDark
 import com.smdaf.app.ui.theme.VideoDetailTextSecondaryLight
 import com.smdaf.app.ui.theme.VideoDetailTitleDark
+import com.smdaf.app.ui.designsystem.withStrokeWidth
 import kotlin.math.roundToInt
 
 internal val VIDEO_DETAIL_HEADER_TOP_PADDING = 18.dp
 internal val VIDEO_DETAIL_TITLE_FONT_SIZE = 18.sp
 internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 23.sp
-internal val VIDEO_DETAIL_TITLE_FONT_WEIGHT = FontWeight.SemiBold
+// 主标题对齐参考图的粗黑标题字重：SemiBold 在中文系统字体下偏薄发灰，提到 Bold 与小字拉开层级。
+internal val VIDEO_DETAIL_TITLE_FONT_WEIGHT = FontWeight.Bold
 internal val VIDEO_DETAIL_META_FONT_SIZE = 13.sp
 internal val VIDEO_DETAIL_META_LINE_HEIGHT = 17.5.sp
 internal val VIDEO_DETAIL_DESCRIPTION_FONT_SIZE = 11.5.sp
 internal val VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT = 16.5.sp
 internal val VIDEO_DETAIL_RELATED_TOP_SPACING = 72.dp
 internal val VIDEO_DETAIL_ACTION_HEIGHT = 36.dp
+/** 详情区线性图标描边（24 视口单位）：Lucide 默认 2f 在 17~20dp 下仅 ~1.4dp 偏细，统一加粗到 ~1.9dp。 */
+internal const val VIDEO_DETAIL_ICON_STROKE = 2.3f
+/** 赞/收藏/分享等互动图标尺寸。 */
+internal val VIDEO_DETAIL_ACTION_ICON_SIZE = 20.dp
+internal val VIDEO_DETAIL_ACTION_LABEL_FONT_SIZE = 13.5.sp
+internal val VIDEO_DETAIL_ACTION_LABEL_LINE_HEIGHT = 18.sp
 private val VIDEO_DETAIL_RELATED_TOP_SPACER_HEIGHT = VIDEO_DETAIL_RELATED_TOP_SPACING - FEED_CARD_SPACING * 2
 private val VIDEO_DETAIL_SKELETON_RELATED_EXTRA_SPACING = VIDEO_DETAIL_RELATED_TOP_SPACING - FEED_CARD_SPACING
 
@@ -785,12 +793,12 @@ private fun YouTubeVideoDetailFeed(
                                 modifier = Modifier.weight(1f),
                             )
                             Icon(
-                                imageVector = SmdafIcons.ChevronDown,
+                                imageVector = SmdafIcons.ChevronDown.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
                                 contentDescription = if (descriptionExpanded) "收起简介" else "展开简介",
                                 tint = titleTextColor,
                                 modifier = Modifier
-                                    .padding(top = 4.dp)
-                                    .size(18.dp)
+                                    .padding(top = 2.dp)
+                                    .size(20.dp)
                                     .graphicsLayer { rotationZ = chevronRotation },
                             )
                         }
@@ -1344,7 +1352,7 @@ private fun VideoPagesStrip(
             contentAlignment = Alignment.CenterEnd,
         ) {
             Icon(
-                imageVector = SmdafIcons.ChevronRight,
+                imageVector = SmdafIcons.ChevronRight.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
                 contentDescription = "查看全部分集（共${pages.size}P）",
                 tint = secondaryText,
                 modifier = Modifier
@@ -1510,15 +1518,15 @@ private fun DetailLikeAndFavoriteActions(
                 horizontalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 Icon(
-                    imageVector = SmdafIcons.Star,
+                    imageVector = SmdafIcons.Star.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
                     contentDescription = if (isFavorite) "取消收藏" else "收藏",
                     tint = favTint,
-                    modifier = Modifier.size(17.dp),
+                    modifier = Modifier.size(VIDEO_DETAIL_ACTION_ICON_SIZE),
                 )
                 Text(
                     text = if (isFavorite) "已藏" else "收藏",
-                    fontSize = 13.sp,
-                    lineHeight = 17.sp,
+                    fontSize = VIDEO_DETAIL_ACTION_LABEL_FONT_SIZE,
+                    lineHeight = VIDEO_DETAIL_ACTION_LABEL_LINE_HEIGHT,
                     fontWeight = if (isFavorite) FontWeight.Medium else FontWeight.Normal,
                     color = favTint,
                     maxLines = 1,
@@ -1534,7 +1542,7 @@ private fun DetailLikeAndFavoriteActions(
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
-                        imageVector = SmdafIcons.ChevronDown,
+                        imageVector = SmdafIcons.ChevronDown.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
                         contentDescription = "选择收藏分类",
                         tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
                         modifier = Modifier.size(14.dp),
@@ -1569,15 +1577,15 @@ private fun DetailInlineActionButton(
         horizontalArrangement = Arrangement.spacedBy(5.dp),
     ) {
         Icon(
-            imageVector = icon,
+            imageVector = icon.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
             contentDescription = contentDescription,
             tint = contentColor,
-            modifier = Modifier.size(17.dp),
+            modifier = Modifier.size(VIDEO_DETAIL_ACTION_ICON_SIZE),
         )
         Text(
             text = label,
-            fontSize = 13.sp,
-            lineHeight = 17.sp,
+            fontSize = VIDEO_DETAIL_ACTION_LABEL_FONT_SIZE,
+            lineHeight = VIDEO_DETAIL_ACTION_LABEL_LINE_HEIGHT,
             fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
             color = contentColor,
             maxLines = 1,

@@ -56,12 +56,14 @@ val VideoDetailTextSecondaryDark = Color(0xFFAAAAAA)
 // 视频详情页超链接蓝字、轻表面卡片与柔和分割线
 val VideoDetailLinkBlueLight = Color(0xFF1A6FD1)
 val VideoDetailLinkBlueDark = Color(0xFF64AEFF)
-val VideoDetailPageCardLight = Color(0xFFF4F4F4)
+// 合集/分P 轻表面卡与参考图评论卡同档 #F2F2F2（与 Chip 统一）
+val VideoDetailPageCardLight = Color(0xFFF2F2F2)
 val VideoDetailPageCardDark = Color(0xFF222326)
 val VideoDetailDividerLight = Color(0xFFE5E5E5)
 val VideoDetailDividerDark = Color(0xFF2A2B2E)
 val FollowPillContainerLight = Color(0xFF0F0F0F)
-val FollowPillContentLight = Color(0xFFFAFAFA)
+// 黑底胶囊内白字收一档到 #F6F6F6（对齐参考图），避免纯白字在纯黑底上刺眼晕光
+val FollowPillContentLight = Color(0xFFF6F6F6)
 val FollowPillContainerDark = Color(0xFFF2F2F2)
 val FollowPillContentDark = Color(0xFF0F0F0F)
 

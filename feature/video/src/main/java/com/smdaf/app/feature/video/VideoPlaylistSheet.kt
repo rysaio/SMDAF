@@ -62,6 +62,7 @@ import com.smdaf.app.ui.components.SmdafBottomSheet
 import com.smdaf.app.ui.components.VideoDurationBadge
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.designsystem.withStrokeWidth
 import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
 import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
 
@@ -104,7 +105,8 @@ internal fun VideoPlaylistCard(
     val primaryText = videoDetailPrimaryContentColor()
     val secondaryText = videoDetailSecondaryContentColor()
     val borderColor = videoDetailDividerColor()
-    val panelShape = RoundedCornerShape(if (expanded) 10.dp else 6.dp)
+    // 与参考图评论卡一致的 12dp 大圆角，收起/展开保持同一圆角避免形变跳动。
+    val panelShape = RoundedCornerShape(12.dp)
     val creatorLabel = playlist.subtitle.ifBlank {
         ordered.getOrNull(activeIndex)?.creatorName.orEmpty()
     }
@@ -151,10 +153,10 @@ internal fun VideoPlaylistCard(
                     maxLines = 1,
                 )
                 Icon(
-                    imageVector = SmdafIcons.ChevronRight,
+                    imageVector = SmdafIcons.ChevronRight.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
                     contentDescription = null,
                     tint = secondaryText,
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(18.dp),
                 )
             }
         } else {

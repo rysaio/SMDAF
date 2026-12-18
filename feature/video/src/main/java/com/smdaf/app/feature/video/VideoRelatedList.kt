@@ -108,6 +108,9 @@ internal fun LazyListScope.relatedVideoItems(
                     shape = RectangleShape,
                     infoTopPadding = VIDEO_DETAIL_RELATED_INFO_TOP_PADDING,
                     infoBottomPadding = VIDEO_DETAIL_RELATED_INFO_BOTTOM_PADDING,
+                    // 推荐标题/元信息与上方详情区共用同一套中性黑灰（#0F0F0F / #606060），避免标题比主标题浅一档发灰。
+                    titleColor = videoDetailTitleColor(),
+                    metaColor = videoDetailSecondaryContentColor(),
                     modifier = Modifier.padding(bottom = VIDEO_DETAIL_RELATED_ITEM_EXTRA_SPACING),
                 )
             }
