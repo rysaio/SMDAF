@@ -11,7 +11,9 @@ param(
     [switch]$AllowExistingRemoteTag,
     [switch]$VerifyCi,
     [switch]$DeferCiToWorkflow,
-    [switch]$CheckGitHubReleases
+    [switch]$CheckGitHubReleases,
+    [AllowEmptyCollection()][object[]]$RemoteTags,
+    [AllowEmptyCollection()][object[]]$RemoteReleases
 )
 
 $ErrorActionPreference = 'Stop'
@@ -143,8 +145,16 @@ try {
         $remoteTags = @(Get-GitHubRemoteReleaseTags -RepoSlug $RepoSlug -Token $token)
         $remoteReleases = @(Get-GitHubPublishedReleases -RepoSlug $RepoSlug -Token $token)
     } else {
+        $hasPreloadedTags = $PSBoundParameters.ContainsKey('RemoteTags')
         if (-not $BranchPushed) {
-            $remoteMainSha = Get-RemoteBranchSha -Root $projectRoot -Remote $Remote -Branch $Branch
+            if (-not $hasPreloadedTags) {
+                $snapshot = Get-RemoteReleaseSnapshot -Root $projectRoot -Remote $Remote -Branch $Branch
+                $remoteMainSha = $snapshot.BranchSha
+                $remoteTags = @($snapshot.Tags)
+                $hasPreloadedTags = $true
+            } else {
+                $remoteMainSha = Get-RemoteBranchSha -Root $projectRoot -Remote $Remote -Branch $Branch
+            }
             if (-not $remoteMainSha) {
                 Fail "远端 $Remote 不存在分支 $Branch，请先推送 $Branch 并等待 ci.yml 通过。"
             }
@@ -153,8 +163,18 @@ try {
                 Fail "标签 $Tag 所在提交 $($tagCommit.Substring(0, 7)) 尚未推送至远端 $Remote/$Branch（真实位置 $($remoteMainSha.Substring(0, 7))），release 找不到该提交的 $Branch 分支 CI 记录。请先推送 $Branch 并等待 ci.yml 通过。"
             }
         }
-        $remoteTags = @(Get-RemoteReleaseTags -Root $projectRoot -Remote $Remote)
-        $remoteReleases = if ($CheckGitHubReleases) { @(Get-GhCliPublishedReleases -RepoSlug $RepoSlug) } else { @() }
+        if (-not $hasPreloadedTags) {
+            $remoteTags = @(Get-RemoteReleaseTags -Root $projectRoot -Remote $Remote)
+        } else {
+            $remoteTags = @($RemoteTags)
+        }
+        $remoteReleases = if ($PSBoundParameters.ContainsKey('RemoteReleases')) {
+            @($RemoteReleases)
+        } elseif ($CheckGitHubReleases) {
+            @(Get-GhCliPublishedReleases -RepoSlug $RepoSlug)
+        } else {
+            @()
+        }
     }
 
     $monoResult = Assert-VersionMonotonicity `

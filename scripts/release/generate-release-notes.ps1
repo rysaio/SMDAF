@@ -8,6 +8,7 @@ param(
     [string]$NotesText,
     [string]$ChangesOutPath,
     [string]$GitHubOutputPath,
+    [AllowEmptyCollection()][object[]]$RemoteTags,
     [switch]$PassThru
 )
 
@@ -48,7 +49,9 @@ if ($NotesFile) {
 }
 
 $token = $env:GITHUB_TOKEN
-$remoteTags = if (-not [string]::IsNullOrWhiteSpace($token)) {
+$remoteTags = if ($PSBoundParameters.ContainsKey('RemoteTags')) {
+    @($RemoteTags)
+} elseif (-not [string]::IsNullOrWhiteSpace($token)) {
     @(Get-GitHubRemoteReleaseTags -RepoSlug $RepoSlug -Token $token)
 } else {
     @(Get-RemoteReleaseTags -Root $projectRoot -Remote $Remote)

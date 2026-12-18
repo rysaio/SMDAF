@@ -49,8 +49,9 @@ $customNotes = Read-CustomNotesFile -NotesPath $NotesFile
 $currentPropVersion = Read-ProjectVersion -Root $projectRoot
 
 # 2. 获取真实远端分支与标签/Release 状态，解析目标版本号并执行前置单调性校验
-$remoteMainSha = Get-RemoteBranchSha -Root $projectRoot -Remote $Remote -Branch $Branch
-$remoteTags = @(Get-RemoteReleaseTags -Root $projectRoot -Remote $Remote)
+$remoteSnapshot = Get-RemoteReleaseSnapshot -Root $projectRoot -Remote $Remote -Branch $Branch
+$remoteMainSha = $remoteSnapshot.BranchSha
+$remoteTags = @($remoteSnapshot.Tags)
 $remoteReleases = if ($remoteRepoSlug) { @(Get-GhCliPublishedReleases -RepoSlug $repoSlug) } else { @() }
 
 if ([string]::IsNullOrWhiteSpace($Version)) {
@@ -150,6 +151,7 @@ $notesSummary = & (Join-Path $PSScriptRoot 'generate-release-notes.ps1') `
     -Remote $Remote `
     -RepoSlug $repoSlug `
     -NotesText $effectiveNotes `
+    -RemoteTags $remoteTags `
     -PassThru
 
 $prevDisplay = if ($notesSummary.PrevTag) { $notesSummary.PrevTag } else { '无（首个版本）' }
@@ -197,11 +199,11 @@ if ($needsVersionBump) {
     Write-Output "[release.ps1] 已自动更新 gradle.properties 并提交：$($headSha.Substring(0, 7))（🔖 Release Version $appVersion）"
 }
 
-# 7. 调用共享校验脚本完成提交与标签一致性校验
+# 7. 调用共享校验脚本完成提交与标签一致性校验（复用已获取的远端快照，避免重复查询）
 if ($remoteRepoSlug) {
-    & (Join-Path $PSScriptRoot 'verify-release-tag.ps1') -Tag $tag -Commit $headSha -Remote $Remote -Branch $Branch -RepoSlug $repoSlug -BranchPushed -CheckGitHubReleases
+    & (Join-Path $PSScriptRoot 'verify-release-tag.ps1') -Tag $tag -Commit $headSha -Remote $Remote -Branch $Branch -RepoSlug $repoSlug -BranchPushed -CheckGitHubReleases -RemoteTags $remoteTags -RemoteReleases $remoteReleases
 } else {
-    & (Join-Path $PSScriptRoot 'verify-release-tag.ps1') -Tag $tag -Commit $headSha -Remote $Remote -Branch $Branch -RepoSlug $repoSlug -BranchPushed
+    & (Join-Path $PSScriptRoot 'verify-release-tag.ps1') -Tag $tag -Commit $headSha -Remote $Remote -Branch $Branch -RepoSlug $repoSlug -BranchPushed -RemoteTags $remoteTags -RemoteReleases $remoteReleases
 }
 if ($LASTEXITCODE -ne 0) {
     throw "标签 $tag 本地校验未通过，已中止发布。"
@@ -231,26 +233,41 @@ if ($tagAlreadyCreated) {
     Write-Output "[release.ps1] 已创建本地附注标签：$tag"
 }
 
-# 9. 推送主分支与 Tag，触发 .github/workflows/release.yml
-if ($remoteMainSha -ne $headSha) {
-    Write-Output "[release.ps1] 推送 $Branch 分支至 $Remote..."
-    & git -C $projectRoot push $Remote $Branch
-    if ($LASTEXITCODE -ne 0) {
-        throw "推送 $Branch 分支失败。"
+function Invoke-ReleasePush([string[]]$PushArguments, [string]$FailureMessage) {
+    $pushRes = Invoke-GitRemoteCommand -Root $projectRoot -Arguments $PushArguments
+    foreach ($line in $pushRes.Lines) {
+        if (-not [string]::IsNullOrWhiteSpace($line)) {
+            Write-Output $line
+        }
     }
-} else {
-    Write-Output "[release.ps1] 远端 $Remote/$Branch 已包含提交 $($headSha.Substring(0, 7))，跳过推送 $Branch。"
+    if ($pushRes.ExitCode -ne 0) {
+        throw $FailureMessage
+    }
 }
 
+# 9. 推送主分支与 Tag，触发 .github/workflows/release.yml（第 7 步已完成校验，跳过重复 pre-push 查询）
 if ($NoPushTag) {
+    if ($remoteMainSha -ne $headSha) {
+        Write-Output "[release.ps1] 推送 $Branch 分支至 $Remote..."
+        Invoke-ReleasePush -PushArguments @('push', '--no-verify', $Remote, $Branch) -FailureMessage "推送 $Branch 分支失败。"
+    } else {
+        Write-Output "[release.ps1] 远端 $Remote/$Branch 已包含提交 $($headSha.Substring(0, 7))，跳过推送 $Branch。"
+    }
     Write-Output "[release.ps1] 已指定 -NoPushTag，未推送标签。手动触发发布请执行：git push $Remote refs/tags/$tag"
     exit 0
 }
 
-Write-Output "[release.ps1] 推送标签 $tag 至 $Remote，触发 GitHub Actions 发布流程..."
-& git -C $projectRoot push $Remote "refs/tags/$tag"
-if ($LASTEXITCODE -ne 0) {
-    throw "推送标签 $tag 失败（本地标签已创建，可修复网络后执行 git push $Remote refs/tags/$tag）。"
+if ($remoteMainSha -ne $headSha) {
+    Write-Output "[release.ps1] 推送 $Branch 分支与标签 $tag 至 $Remote，触发 GitHub Actions 发布流程..."
+    Invoke-ReleasePush `
+        -PushArguments @('push', '--no-verify', $Remote, $Branch, "refs/tags/$tag") `
+        -FailureMessage "推送 $Branch 分支与标签 $tag 失败（本地提交与标签已创建，可修复网络后执行 git push $Remote $Branch refs/tags/$tag）。"
+} else {
+    Write-Output "[release.ps1] 远端 $Remote/$Branch 已包含提交 $($headSha.Substring(0, 7))，跳过推送 $Branch。"
+    Write-Output "[release.ps1] 推送标签 $tag 至 $Remote，触发 GitHub Actions 发布流程..."
+    Invoke-ReleasePush `
+        -PushArguments @('push', '--no-verify', $Remote, "refs/tags/$tag") `
+        -FailureMessage "推送标签 $tag 失败（本地标签已创建，可修复网络后执行 git push $Remote refs/tags/$tag）。"
 }
 
 Write-Output '[release.ps1] 发布流程已触发！'
