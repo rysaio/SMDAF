@@ -146,7 +146,7 @@ import kotlin.math.roundToInt
 internal val VIDEO_DETAIL_HEADER_TOP_PADDING = 18.dp
 internal val VIDEO_DETAIL_TITLE_FONT_SIZE = 18.sp
 internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 23.sp
-internal val VIDEO_DETAIL_TITLE_FONT_WEIGHT = FontWeight.Medium
+internal val VIDEO_DETAIL_TITLE_FONT_WEIGHT = FontWeight.SemiBold
 internal val VIDEO_DETAIL_META_FONT_SIZE = 13.sp
 internal val VIDEO_DETAIL_META_LINE_HEIGHT = 17.5.sp
 internal val VIDEO_DETAIL_DESCRIPTION_FONT_SIZE = 11.5.sp
@@ -940,9 +940,10 @@ private fun YouTubeVideoDetailFeed(
                                 if (displayCreatorName.isNotBlank()) {
                                     Text(
                                         text = displayCreatorName,
-                                        fontSize = 14.sp,
+                                        fontSize = 14.5.sp,
                                         lineHeight = 18.sp,
-                                        fontWeight = FontWeight.Medium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        letterSpacing = (-0.2).sp,
                                         color = primaryTextColor,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
@@ -951,7 +952,7 @@ private fun YouTubeVideoDetailFeed(
                             }
 
                             if (displayCreatorId > 0L) {
-                                Spacer(Modifier.width(8.dp))
+                                Spacer(Modifier.width(14.dp))
                                 DetailFollowButton(
                                     followed = state.isFollowed,
                                     loading = state.followLoading,
@@ -972,7 +973,7 @@ private fun YouTubeVideoDetailFeed(
                         DetailLikeAndFavoriteActions(
                             isLiked = state.isLiked,
                             isFavorite = state.isFavorite,
-                            secondaryTextColor = secondaryTextColor,
+                            contentColor = primaryTextColor,
                             onToggleLike = onToggleLike,
                             onToggleFavorite = onToggleFavorite,
                             onOpenFavoriteCategories = onOpenFavoriteCategories,
@@ -1430,10 +1431,10 @@ private fun DetailFollowButton(
         isDark -> FollowPillContentDark
         else -> FollowPillContentLight
     }
-    val height = if (compact) 26.dp else VIDEO_DETAIL_ACTION_HEIGHT
-    val minWidth = if (compact) 50.dp else 64.dp
-    val horizontalPad = if (compact) 11.dp else 16.dp
-    val fontSize = if (compact) 11.5.sp else 14.sp
+    val height = if (compact) 26.dp else 34.dp
+    val minWidth = if (compact) 50.dp else 60.dp
+    val horizontalPad = if (compact) 11.dp else 14.dp
+    val fontSize = if (compact) 11.5.sp else 13.5.sp
 
     Surface(
         onClick = onClick,
@@ -1460,7 +1461,8 @@ private fun DetailFollowButton(
                     text = if (followed) "已关注" else "关注",
                     fontSize = fontSize,
                     lineHeight = fontSize * 1.25f,
-                    fontWeight = if (followed) FontWeight.Medium else FontWeight.SemiBold,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = (-0.1).sp,
                     color = contentColor,
                     maxLines = 1,
                 )
@@ -1473,7 +1475,7 @@ private fun DetailFollowButton(
 private fun DetailLikeAndFavoriteActions(
     isLiked: Boolean,
     isFavorite: Boolean,
-    secondaryTextColor: Color,
+    contentColor: Color,
     onToggleLike: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenFavoriteCategories: () -> Unit,
@@ -1496,7 +1498,7 @@ private fun DetailLikeAndFavoriteActions(
             val favTint = if (isFavorite) {
                 MaterialTheme.colorScheme.primary
             } else {
-                secondaryTextColor
+                contentColor
             }
             Row(
                 modifier = Modifier
@@ -1555,7 +1557,7 @@ private fun DetailInlineActionButton(
     val contentColor = if (selected) {
         MaterialTheme.colorScheme.primary
     } else {
-        videoDetailSecondaryContentColor()
+        videoDetailPrimaryContentColor()
     }
     Row(
         modifier = Modifier
