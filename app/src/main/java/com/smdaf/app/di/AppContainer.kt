@@ -1,6 +1,10 @@
 package com.smdaf.app.di
 
 import android.content.Context
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.os.Build
 import android.webkit.CookieManager
 import com.smdaf.app.core.security.BilibiliAppSessionStore
 import com.smdaf.app.core.security.SecretVault
@@ -11,8 +15,12 @@ import com.smdaf.app.data.bilibili.BilibiliApi
 import com.smdaf.app.data.bilibili.BilibiliAppAuth
 import com.smdaf.app.data.bilibili.BilibiliAppSearchClient
 import com.smdaf.app.data.bilibili.BilibiliCookieJar
+import com.smdaf.app.data.bilibili.BilibiliNetworkDnsTracker
 import com.smdaf.app.data.bilibili.BilibiliSearchRepository
 import com.smdaf.app.data.bilibili.PlaybackResolver
+import com.smdaf.app.data.bilibili.buildBilibiliDns
+import com.smdaf.app.data.bilibili.buildNetworkDnsSignature
+import com.smdaf.app.data.bilibili.clearBilibiliDnsCache
 import com.smdaf.app.data.comments.CommentQualityFilter
 import com.smdaf.app.data.comments.DiscussionService
 import com.smdaf.app.data.feed.CreatorGroupStore
@@ -130,6 +138,7 @@ class AppContainer(context: Context) {
         )
         .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
         .cookieJar(BilibiliCookieJar(cookieManager))
+        .dns(buildBilibiliDns())
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
@@ -243,8 +252,11 @@ class AppContainer(context: Context) {
     val summarizer = AiCommentSummarizer(settings, secrets, httpClient, json)
     val discussions = DiscussionService(bilibiliApi, commentFilter, summarizer)
 
+    private val dnsInvalidationTracker = BilibiliNetworkDnsTracker()
+
     init {
         secrets.retainOnly(setOf(SecretVault.AI_API_KEY))
+        registerDnsInvalidation(context)
         playbackScope.launch {
             var initialized = false
             settings.settings.collect { next ->
@@ -278,6 +290,34 @@ class AppContainer(context: Context) {
                 syncLoopMode()
                 activePlayback.syncPlaybackQueue(playlist?.orderedItems().orEmpty())
             }
+        }
+    }
+
+    private fun registerDnsInvalidation(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        runCatching {
+            val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
+            manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
+                override fun onAvailable(network: Network) {
+                    if (dnsInvalidationTracker.onAvailable(network.toString())) clearBilibiliDnsCache()
+                }
+
+                override fun onLost(network: Network) {
+                    if (dnsInvalidationTracker.onLost(network.toString())) clearBilibiliDnsCache()
+                }
+
+                override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
+                    val signature = buildNetworkDnsSignature(
+                        linkProperties.dnsServers.mapNotNull { it.hostAddress },
+                        linkProperties.isPrivateDnsActive,
+                        linkProperties.privateDnsServerName,
+                    )
+                    if (dnsInvalidationTracker.onLinkPropertiesChanged(network.toString(), signature)) {
+                        clearBilibiliDnsCache()
+                    }
+                }
+            })
         }
     }
 
