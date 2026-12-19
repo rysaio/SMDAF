@@ -49,6 +49,7 @@ data class PlaybackTrack(
     val dynamicRange: VideoDynamicRange = VideoDynamicRange.SDR,
     val channelCount: Int = 0,
     val sampleRate: Int = 0,
+    val isDolbyAtmos: Boolean = false,
 )
 
 data class SegmentIndex(val initialization: LongRange, val segments: LongRange)

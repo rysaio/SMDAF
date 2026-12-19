@@ -41,12 +41,20 @@ object CdnClassifier {
     fun hostOf(url: String): String =
         url.toHttpUrlOrNull()?.host?.trimEnd('.')?.lowercase().orEmpty()
 
+    internal fun isTrustedMediaHost(host: String): Boolean {
+        val normalized = host.trim().trimEnd('.').lowercase()
+        if (normalized.isEmpty() || normalized.length > 253) return false
+        val labels = normalized.split('.')
+        if (labels.any { it.isEmpty() || it.length > 63 || it.startsWith('-') || it.endsWith('-') }) return false
+        return trustedMediaHostSuffixes.any { normalized == it || normalized.endsWith(".$it") }
+    }
+
     internal fun classify(url: String): CdnTier {
         val parsed = url.toHttpUrlOrNull() ?: return CdnTier.STANDARD
         val host = parsed.host.trimEnd('.').lowercase()
         val osParam = parsed.queryParameter("os")?.lowercase().orEmpty()
         val hasMcdnId = !parsed.queryParameter("mcdnid").isNullOrBlank()
-        if (isPcdn(host, osParam, hasMcdnId)) return CdnTier.PCDN
+        if (isPcdn(host, osParam, hasMcdnId, parsed.port)) return CdnTier.PCDN
         if (preferredOsValues.contains(osParam) || preferredHostMarkers.any(host::contains)) {
             return CdnTier.PREFERRED
         }
@@ -59,7 +67,7 @@ object CdnClassifier {
         val osParam = parsed.queryParameter("os")?.lowercase().orEmpty()
         val hasMcdnId = !parsed.queryParameter("mcdnid").isNullOrBlank()
         return when {
-            isPcdn(host, osParam, hasMcdnId) -> "pcdn"
+            isPcdn(host, osParam, hasMcdnId, parsed.port) -> "pcdn"
             host.contains("ali") || osParam.startsWith("ali") -> "ali"
             host.contains("cos") || host.contains("tx") || osParam.startsWith("cos") -> "tx"
             host.contains("hw") || osParam.startsWith("hw") -> "hw"
@@ -97,6 +105,7 @@ object CdnClassifier {
             val parsed = url.toHttpUrlOrNull() ?: return@firstOrNull false
             val host = parsed.host.trimEnd('.').lowercase()
             classify(url) == CdnTier.PREFERRED &&
+                isTrustedMediaHost(host) &&
                 host.endsWith(".bilivideo.com") &&
                 parsed.encodedPath.contains("/upgcxcode/")
         } ?: return result
@@ -111,8 +120,8 @@ object CdnClassifier {
             else -> emptyList()
         }
         for (mirrorHost in mirrorHosts) {
-            if (mirrorHost in seenHosts) continue
-            val candidate = parsedSeed.newBuilder()
+            if (mirrorHost in seenHosts || !isTrustedMediaHost(mirrorHost)) continue
+            val candidate = replaceHostLiteral(seed, mirrorHost) ?: parsedSeed.newBuilder()
                 .host(mirrorHost)
                 .build()
                 .toString()
@@ -124,11 +133,37 @@ object CdnClassifier {
         return result
     }
 
-    private fun isPcdn(host: String, osParam: String, hasMcdnId: Boolean): Boolean {
+    private fun replaceHostLiteral(url: String, host: String): String? {
+        val schemeEnd = url.indexOf("://").takeIf { it > 0 } ?: return null
+        val authorityStart = schemeEnd + 3
+        val authorityEnd = url.indexOfAny(charArrayOf('/', '?', '#'), authorityStart)
+            .let { if (it < 0) url.length else it }
+        val authority = url.substring(authorityStart, authorityEnd)
+        if (authority.contains('@') || authority.contains(':')) return null
+        return url.substring(0, authorityStart) + host + url.substring(authorityEnd)
+    }
+
+    private fun isPcdn(host: String, osParam: String, hasMcdnId: Boolean, port: Int): Boolean {
+        if (port != 80 && port != 443) return true
         if (hasMcdnId || osParam == "mcdn" || osParam == "pcdn") return true
-        if (host.contains(".mcdn.") || host.contains("pcdn") || host.endsWith(".szbdyd.com")) return true
+        if (host.contains(".mcdn.") || host.contains("pcdn") || host.contains("gotcha")) return true
+        if (riskyHostSuffixes.any { host == it || host.endsWith(".$it") }) return true
         return isIpLiteral(host)
     }
+
+    private val trustedMediaHostSuffixes = listOf(
+        "bilivideo.com",
+        "bilivideo.cn",
+        "bilivideo.net",
+        "akamaized.net",
+    )
+
+    private val riskyHostSuffixes = listOf(
+        "szbdyd.com",
+        "mountaintoys.cn",
+        "qrstuvwxyzab.com",
+        "zhenidc.cn",
+    )
 
     private fun isIpLiteral(host: String): Boolean =
         host.contains(':') ||
