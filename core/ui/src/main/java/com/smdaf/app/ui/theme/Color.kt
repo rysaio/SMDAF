@@ -48,9 +48,9 @@ val VideoDetailChipDark = Color(0xFF2A2B2E)
 val VideoDetailTextPrimaryLight = Color(0xFF0F0F0F)
 val VideoDetailTextPrimaryDark = Color(0xFFF1F1F1)
 
-// 深色模式标题专用：比正文近白柔收一档（#E4E4E4），大字号标题不发亮刺眼，整体亮度更均衡
+// 深色模式标题专用：详情页主标题微提亮至 #EEEEEE（仍低于正文 #F1F1F1 避免晕光），卡片标题柔收一档（#E4E4E4）
 val VideoCardTitleDark = Color(0xFFE4E4E4)
-val VideoDetailTitleDark = Color(0xFFE4E4E4)
+val VideoDetailTitleDark = Color(0xFFEEEEEE)
 val VideoDetailTextSecondaryLight = Color(0xFF606060)
 val VideoDetailTextSecondaryDark = Color(0xFFAAAAAA)
 // 视频详情页超链接蓝字、轻表面卡片与柔和分割线

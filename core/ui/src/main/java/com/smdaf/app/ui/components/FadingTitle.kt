@@ -50,7 +50,7 @@ fun FadingTitle(
 }
 
 @Composable
-internal fun FadingTitle(
+fun FadingTitle(
     text: AnnotatedString,
     maxLines: Int,
     modifier: Modifier = Modifier,

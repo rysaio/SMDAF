@@ -10,7 +10,6 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandVertically
@@ -132,6 +131,7 @@ import com.smdaf.app.ui.theme.VideoDetailChipDark
 import com.smdaf.app.ui.theme.VideoDetailChipLight
 import com.smdaf.app.ui.theme.VideoDetailDividerDark
 import com.smdaf.app.ui.theme.VideoDetailDividerLight
+import com.smdaf.app.ui.theme.VideoDetailLatinTitleFontFamily
 import com.smdaf.app.ui.theme.VideoDetailLinkBlueDark
 import com.smdaf.app.ui.theme.VideoDetailLinkBlueLight
 import com.smdaf.app.ui.theme.VideoDetailPageCardDark
@@ -144,24 +144,29 @@ import com.smdaf.app.ui.theme.VideoDetailTitleDark
 import com.smdaf.app.ui.designsystem.withStrokeWidth
 import kotlin.math.roundToInt
 
-internal val VIDEO_DETAIL_HEADER_TOP_PADDING = 14.dp
-internal val VIDEO_DETAIL_TITLE_FONT_SIZE = 19.5.sp
-internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 25.sp
+internal val VIDEO_DETAIL_HEADER_TOP_PADDING = 12.dp
+internal val VIDEO_DETAIL_TITLE_FONT_SIZE = 17.sp
+internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 22.sp
+// 对齐中文参考图的克制层级：比卡片标题 (Medium 16sp) 重一档但不走 Android CJK 易发糊发臃的 Bold (700)。
 internal val VIDEO_DETAIL_TITLE_FONT_WEIGHT = FontWeight.SemiBold
-internal val VIDEO_DETAIL_META_FONT_SIZE = 13.sp
-internal val VIDEO_DETAIL_META_LINE_HEIGHT = 17.5.sp
+internal val VIDEO_DETAIL_TITLE_LETTER_SPACING = (-0.15).sp
+// 拉丁/数字单独绑定紧凑粗体 Roboto Condensed Bold 并收紧字距，对齐英文参考图字形与视觉密度，同时不加重中文笔画。
+internal val VIDEO_DETAIL_TITLE_LATIN_FONT_WEIGHT = FontWeight.Bold
+internal val VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING = (-0.25).sp
+internal val VIDEO_DETAIL_META_FONT_SIZE = 12.5.sp
+internal val VIDEO_DETAIL_META_LINE_HEIGHT = 16.5.sp
 internal val VIDEO_DETAIL_DESCRIPTION_FONT_SIZE = 11.5.sp
 internal val VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT = 16.5.sp
-internal val VIDEO_DETAIL_RELATED_TOP_SPACING = 72.dp
-internal val VIDEO_DETAIL_ACTION_HEIGHT = 36.dp
-/** 详情区线性图标描边（24 视口单位）：Lucide 默认 2f 在 17~20dp 下仅 ~1.4dp 偏细，统一加粗到 ~1.9dp。 */
-internal const val VIDEO_DETAIL_ICON_STROKE = 2.3f
+internal val VIDEO_DETAIL_RELATED_TOP_SPACING = 18.dp
+internal val VIDEO_DETAIL_ACTION_HEIGHT = 34.dp
+/** 详情区线性图标描边（24 视口单位）：兼顾清晰度与克制感，避免过粗抢标题重心。 */
+internal const val VIDEO_DETAIL_ICON_STROKE = 2.05f
 /** 赞/收藏/分享等互动图标尺寸。 */
-internal val VIDEO_DETAIL_ACTION_ICON_SIZE = 20.dp
-internal val VIDEO_DETAIL_ACTION_LABEL_FONT_SIZE = 13.5.sp
-internal val VIDEO_DETAIL_ACTION_LABEL_LINE_HEIGHT = 18.sp
-/** 单行主标题折叠时的右侧渐隐宽度（配合右侧展开箭头，避免吃掉过多汉字）。 */
-internal val VIDEO_DETAIL_TITLE_FADE_WIDTH = 16.dp
+internal val VIDEO_DETAIL_ACTION_ICON_SIZE = 19.dp
+internal val VIDEO_DETAIL_ACTION_LABEL_FONT_SIZE = 13.sp
+internal val VIDEO_DETAIL_ACTION_LABEL_LINE_HEIGHT = 17.sp
+/** 单行主标题折叠时的右侧渐隐宽度（对齐参考图无箭头全宽标题的柔和淡出）。 */
+internal val VIDEO_DETAIL_TITLE_FADE_WIDTH = 36.dp
 private val VIDEO_DETAIL_RELATED_TOP_SPACER_HEIGHT = VIDEO_DETAIL_RELATED_TOP_SPACING - FEED_CARD_SPACING * 2
 private val VIDEO_DETAIL_SKELETON_RELATED_EXTRA_SPACING = VIDEO_DETAIL_RELATED_TOP_SPACING - FEED_CARD_SPACING
 
@@ -750,11 +755,6 @@ private fun YouTubeVideoDetailFeed(
             val staffMembers = state.detail?.staff.orEmpty()
             val hasMultiStaff = staffMembers.size > 1
             val descTransition = updateTransition(targetState = descriptionExpanded, label = "desc-expand")
-            val chevronRotation by animateFloatAsState(
-                targetValue = if (descriptionExpanded) 180f else 0f,
-                animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                label = "desc-chevron",
-            )
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -765,47 +765,34 @@ private fun YouTubeVideoDetailFeed(
                     }
                     .padding(
                         top = VIDEO_DETAIL_HEADER_TOP_PADDING,
-                        bottom = 12.dp,
+                        bottom = 8.dp,
                     ),
             ) {
-                    // 1. 主标题 + 紧凑元信息（B 站风格点击原地展开/收起完整标题与视频简介）
+                    // 1. 全宽主标题（无右侧箭头，单行尾部柔和渐隐）+ 元信息与内联「更多/收起」（对齐中/英文参考图）。
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            // 右侧留 8dp 抵消 Lucide 箭头内置约 5dp 透明边距，使箭头视觉右缘与全页 12dp 边距对齐。
-                            .padding(start = 12.dp, end = 8.dp)
+                            .padding(horizontal = 12.dp)
                             .clip(RoundedCornerShape(8.dp))
                             .clickable(onClick = onToggleDescriptionExpanded),
                     ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.Top,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            FadingTitle(
-                                text = displayTitle,
-                                style = MaterialTheme.typography.titleLarge.copy(
-                                    fontSize = VIDEO_DETAIL_TITLE_FONT_SIZE,
-                                    lineHeight = VIDEO_DETAIL_TITLE_LINE_HEIGHT,
-                                    fontWeight = VIDEO_DETAIL_TITLE_FONT_WEIGHT,
-                                    letterSpacing = (-0.2).sp,
-                                ),
-                                color = titleTextColor,
-                                maxLines = if (descriptionExpanded) Int.MAX_VALUE else 1,
-                                fadeWidth = VIDEO_DETAIL_TITLE_FADE_WIDTH,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Icon(
-                                imageVector = SmdafIcons.ChevronDown.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
-                                contentDescription = if (descriptionExpanded) "收起简介" else "展开简介",
-                                tint = titleTextColor,
-                                modifier = Modifier
-                                    .padding(top = 3.dp)
-                                    .size(20.dp)
-                                    .graphicsLayer { rotationZ = chevronRotation },
-                            )
+                        val styledTitle = remember(displayTitle) {
+                            buildVideoDetailTitleAnnotatedString(displayTitle)
                         }
-                        Spacer(Modifier.height(5.dp))
+                        FadingTitle(
+                            text = styledTitle,
+                            style = MaterialTheme.typography.titleLarge.copy(
+                                fontSize = VIDEO_DETAIL_TITLE_FONT_SIZE,
+                                lineHeight = VIDEO_DETAIL_TITLE_LINE_HEIGHT,
+                                fontWeight = VIDEO_DETAIL_TITLE_FONT_WEIGHT,
+                                letterSpacing = VIDEO_DETAIL_TITLE_LETTER_SPACING,
+                            ),
+                            color = titleTextColor,
+                            maxLines = if (descriptionExpanded) Int.MAX_VALUE else 1,
+                            fadeWidth = VIDEO_DETAIL_TITLE_FADE_WIDTH,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                        Spacer(Modifier.height(8.dp))
                         val metaSummary = buildDetailMetaAnnotatedString(
                             creatorName = "",
                             viewCount = displayViewCount,
@@ -813,18 +800,32 @@ private fun YouTubeVideoDetailFeed(
                             creatorColor = titleTextColor,
                             metaColor = secondaryTextColor,
                         )
-                        Text(
-                            text = metaSummary,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = VIDEO_DETAIL_META_FONT_SIZE,
-                                lineHeight = VIDEO_DETAIL_META_LINE_HEIGHT,
-                            ),
-                            maxLines = if (descriptionExpanded) Int.MAX_VALUE else 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(end = 4.dp),
-                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            Text(
+                                text = metaSummary,
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = VIDEO_DETAIL_META_FONT_SIZE,
+                                    lineHeight = VIDEO_DETAIL_META_LINE_HEIGHT,
+                                ),
+                                maxLines = if (descriptionExpanded) Int.MAX_VALUE else 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f),
+                            )
+                            Text(
+                                text = if (descriptionExpanded) "收起" else "更多",
+                                style = MaterialTheme.typography.bodySmall.copy(
+                                    fontSize = VIDEO_DETAIL_META_FONT_SIZE,
+                                    lineHeight = VIDEO_DETAIL_META_LINE_HEIGHT,
+                                    fontWeight = FontWeight.Medium,
+                                ),
+                                color = primaryTextColor.copy(alpha = 0.90f),
+                                maxLines = 1,
+                            )
+                        }
                     }
 
                     descTransition.AnimatedVisibility(
@@ -839,22 +840,24 @@ private fun YouTubeVideoDetailFeed(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(start = 12.dp, end = 12.dp, top = 10.dp),
+                                .padding(start = 12.dp, end = 12.dp, top = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
                             Text(
                                 text = bvid,
-                                fontSize = 11.5.sp,
-                                lineHeight = 15.sp,
-                                color = secondaryTextColor.copy(alpha = 0.90f),
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                letterSpacing = 0.2.sp,
+                                color = secondaryTextColor.copy(alpha = 0.85f),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(6.dp))
+                                    .background(videoDetailChipColor())
                                     .clickable {
                                         val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
                                         clipboard?.setPrimaryClip(ClipData.newPlainText("BV号", bvid))
                                         Toast.makeText(context, "已复制 $bvid", Toast.LENGTH_SHORT).show()
                                     }
-                                    .padding(horizontal = 2.dp, vertical = 3.dp),
+                                    .padding(horizontal = 7.dp, vertical = 3.dp),
                             )
                             val desc = state.detail?.description?.trim().orEmpty()
                             val descriptionTextColor = secondaryTextColor.copy(alpha = 0.90f)
@@ -887,7 +890,7 @@ private fun YouTubeVideoDetailFeed(
                         }
                     }
 
-                    Spacer(Modifier.height(16.dp))
+                    Spacer(Modifier.height(14.dp))
 
                     // 2. 互动区：首行为创作者（单 UP：头像 + 昵称 + 紧随关注胶囊；联合投稿：叠放头像，点击弹出创作团队面板），
                     //    次行统一为轻量赞/收藏/分享操作行。
@@ -953,11 +956,11 @@ private fun YouTubeVideoDetailFeed(
                                 if (displayCreatorName.isNotBlank()) {
                                     Text(
                                         text = displayCreatorName,
-                                        fontSize = 14.5.sp,
+                                        fontSize = 14.sp,
                                         lineHeight = 18.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        letterSpacing = (-0.2).sp,
-                                        color = primaryTextColor,
+                                        fontWeight = FontWeight.Medium,
+                                        letterSpacing = (-0.1).sp,
+                                        color = primaryTextColor.copy(alpha = 0.92f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
                                     )
@@ -965,7 +968,7 @@ private fun YouTubeVideoDetailFeed(
                             }
 
                             if (displayCreatorId > 0L) {
-                                Spacer(Modifier.width(14.dp))
+                                Spacer(Modifier.width(12.dp))
                                 DetailFollowButton(
                                     followed = state.isFollowed,
                                     loading = state.followLoading,
@@ -975,18 +978,19 @@ private fun YouTubeVideoDetailFeed(
                         }
                     }
 
-                    Spacer(Modifier.height(10.dp))
+                    Spacer(Modifier.height(8.dp))
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 10.dp),
+                            // 配合按钮内部 6dp 横向 padding，使首个图标视觉左缘与标题/头像严格对齐在 12dp。
+                            .padding(horizontal = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         DetailLikeAndFavoriteActions(
                             isLiked = state.isLiked,
                             isFavorite = state.isFavorite,
-                            contentColor = primaryTextColor,
+                            contentColor = primaryTextColor.copy(alpha = 0.88f),
                             onToggleLike = onToggleLike,
                             onToggleFavorite = onToggleFavorite,
                             onOpenFavoriteCategories = onOpenFavoriteCategories,
@@ -1444,10 +1448,10 @@ private fun DetailFollowButton(
         isDark -> FollowPillContentDark
         else -> FollowPillContentLight
     }
-    val height = if (compact) 26.dp else 34.dp
-    val minWidth = if (compact) 50.dp else 60.dp
-    val horizontalPad = if (compact) 11.dp else 14.dp
-    val fontSize = if (compact) 11.5.sp else 13.5.sp
+    val height = if (compact) 26.dp else 32.dp
+    val minWidth = if (compact) 50.dp else 58.dp
+    val horizontalPad = if (compact) 11.dp else 13.dp
+    val fontSize = if (compact) 11.5.sp else 13.sp
 
     Surface(
         onClick = onClick,
@@ -1495,7 +1499,7 @@ private fun DetailLikeAndFavoriteActions(
 ) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         DetailInlineActionButton(
             selected = isLiked,
@@ -1570,7 +1574,7 @@ private fun DetailInlineActionButton(
     val contentColor = if (selected) {
         MaterialTheme.colorScheme.primary
     } else {
-        videoDetailPrimaryContentColor()
+        videoDetailPrimaryContentColor().copy(alpha = 0.88f)
     }
     Row(
         modifier = Modifier
@@ -1647,6 +1651,21 @@ private fun buildDescriptionAnnotatedString(
         }
 }
 
+private val VIDEO_DETAIL_LATIN_RUN_REGEX = Regex("[\\x21-\\x7E]*[A-Za-z0-9][\\x21-\\x7E]*")
+
+internal fun buildVideoDetailTitleAnnotatedString(title: String): AnnotatedString =
+    buildAnnotatedString {
+        append(title)
+        val latinStyle = SpanStyle(
+            fontFamily = VideoDetailLatinTitleFontFamily,
+            fontWeight = VIDEO_DETAIL_TITLE_LATIN_FONT_WEIGHT,
+            letterSpacing = VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING,
+        )
+        VIDEO_DETAIL_LATIN_RUN_REGEX.findAll(title).forEach { match ->
+            addStyle(latinStyle, match.range.first, match.range.last + 1)
+        }
+    }
+
 internal fun buildDetailMetaAnnotatedString(
     creatorName: String,
     viewCount: Long,
@@ -1695,20 +1714,20 @@ private fun VideoDetailLoadingSkeleton(modifier: Modifier = Modifier) {
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(
-                        start = 14.dp,
-                        end = 14.dp,
+                        start = 12.dp,
+                        end = 12.dp,
                         top = VIDEO_DETAIL_HEADER_TOP_PADDING,
-                        bottom = 14.dp,
+                        bottom = 8.dp,
                     ),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 SmdafShimmerBox(
                     shape = RoundedCornerShape(4.dp),
-                    modifier = Modifier.fillMaxWidth(0.84f).height(20.dp),
+                    modifier = Modifier.fillMaxWidth(0.84f).height(18.dp),
                 )
                 SmdafShimmerBox(
                     shape = RoundedCornerShape(4.dp),
-                    modifier = Modifier.fillMaxWidth(0.55f).height(13.dp),
+                    modifier = Modifier.fillMaxWidth(0.55f).height(12.5.dp),
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(top = 6.dp),

@@ -3,10 +3,20 @@ package com.smdaf.app.ui.theme
 import androidx.compose.material3.Typography
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.sp
+import com.smdaf.app.core.ui.R
+
+/**
+ * 视频详情页主标题英文/数字专用字体（Apache 2.0，Roboto Condensed Bold，~110KB）：
+ * 对齐参考图中 YouTube Sans 紧凑修长、偏重且锐利的拉丁字形，中文字符仍回退系统无衬线字体避免过重发糊。
+ */
+val VideoDetailLatinTitleFontFamily = FontFamily(
+    Font(resId = R.font.roboto_condensed_bold, weight = FontWeight.Bold),
+)
 
 private val SmdafPlatformTextStyle = PlatformTextStyle(includeFontPadding = false)
 private val SmdafLineHeightStyle = LineHeightStyle(
