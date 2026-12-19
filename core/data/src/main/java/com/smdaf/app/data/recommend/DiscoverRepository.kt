@@ -186,7 +186,7 @@ class DiscoverRepository internal constructor(
             fetched = remote.size
             currentCoroutineContext().ensureActive()
             if (synchronized(lock) { gen != sessionGeneration }) {
-                return DiscoverFeedBatch(items = if (append) emptyList() else remote.take(target), fetchedCount = fetched, hasMore = true)
+                return DiscoverFeedBatch(items = emptyList(), fetchedCount = fetched, hasMore = true)
             }
             synchronized(lock) {
                 for (item in remote) {
@@ -237,7 +237,7 @@ class DiscoverRepository internal constructor(
         }
         if (owner) {
             val gen = synchronized(lock) { sessionGeneration }
-            prefetchScope.launch {
+            val job = prefetchScope.launch {
                 try {
                     owned.complete(fetchAppFeedUncoalesced(pull, gen))
                 } catch (t: Throwable) {
@@ -246,6 +246,7 @@ class DiscoverRepository internal constructor(
                     synchronized(lock) { if (feedInFlight[slot] === owned) feedInFlight[slot] = null }
                 }
             }
+            job.invokeOnCompletion { cause -> if (cause != null) owned.completeExceptionally(cause) }
         }
         return owned.await()
     }

@@ -21,6 +21,7 @@ import kotlinx.serialization.decodeFromByteArray
 import kotlinx.serialization.encodeToByteArray
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.booleanOrNull
@@ -373,7 +374,7 @@ class BilibiliAppSearchClient(
         private fun mapAppFeedItem(obj: JsonObject): RecommendationCandidate? {
             val cardGoto = obj.str("card_goto").ifBlank { obj.str("goto") }
             if (cardGoto != "av") return null
-            obj["can_play"]?.let { raw ->
+            obj["can_play"]?.takeUnless { it is JsonNull }?.let { raw ->
                 val prim = raw as? JsonPrimitive ?: return null
                 val playable = if (prim.isString) prim.content == "1" else prim.booleanOrNull ?: (prim.content == "1")
                 if (!playable) return null

@@ -6,6 +6,8 @@ import java.net.UnknownHostException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
 
 internal const val BILIBILI_DNS_FRESH_TTL_MS = 60_000L
@@ -95,7 +97,9 @@ fun clearBilibiliDnsCache() {
     sharedBilibiliDnsCache.clear()
 }
 
-fun buildBilibiliDns(): Dns = buildCachedBilibiliDns(sharedBilibiliDnsCache)
+private val sharedBilibiliDns: Dns by lazy { buildCachedBilibiliDns(sharedBilibiliDnsCache) }
+
+fun buildBilibiliDns(): Dns = sharedBilibiliDns
 
 internal fun buildCachedBilibiliDns(
     cache: BilibiliDnsCache,
@@ -114,10 +118,12 @@ internal fun buildCachedBilibiliDns(
             val existing = inFlight.putIfAbsent(key, created)
             if (existing != null) {
                 return try {
-                    existing.get()
+                    existing.get(5_000L, TimeUnit.MILLISECONDS)
                 } catch (error: ExecutionException) {
                     throw (error.cause as? UnknownHostException)
                         ?: UnknownHostException("DNS lookup failed for $hostname").apply { initCause(error.cause) }
+                } catch (timedOut: TimeoutException) {
+                    throw UnknownHostException("DNS lookup timed out for $hostname").apply { initCause(timedOut) }
                 } catch (interrupted: InterruptedException) {
                     Thread.currentThread().interrupt()
                     throw UnknownHostException("DNS lookup interrupted for $hostname").apply { initCause(interrupted) }
