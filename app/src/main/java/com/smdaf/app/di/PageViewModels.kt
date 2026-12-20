@@ -198,6 +198,11 @@ internal class PageViewModels(private val container: AppContainer) {
         initialCid = {
             container.activePlayback.currentCid.takeIf { container.activePlayback.ownsSource(bvid) } ?: 0L
         },
+        loadCommentsPage = { d, mode, offset, page -> container.discussions.loadCommentsPage(d, mode, offset, page) },
+        loadSubRepliesPage = { d, root, page -> container.discussions.loadSubRepliesPage(d, root, page) },
+        likeCommentAction = container.discussions::likeComment,
+        hateCommentAction = container.discussions::hateComment,
+        postCommentAction = container.discussions::postComment,
     )
 
     fun settings() = SettingsViewModel(

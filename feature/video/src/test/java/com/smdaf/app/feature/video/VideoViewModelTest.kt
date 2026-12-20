@@ -5,6 +5,9 @@ import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackPart
 import com.smdaf.app.data.playlist.PlaybackQueueStore
 import com.smdaf.app.domain.CommentFilterResult
+import com.smdaf.app.domain.CommentPage
+import com.smdaf.app.domain.CommentSortMode
+import com.smdaf.app.domain.CommentSubRepliesPage
 import com.smdaf.app.domain.CommentSummary
 import com.smdaf.app.domain.DiscussionComment
 import com.smdaf.app.domain.LibraryVideo
@@ -1146,6 +1149,77 @@ class VideoViewModelTest {
         assertEquals(false, vm.state.value.isFollowed)
         assertEquals(false, vm.state.value.staffFollowStates[3L])
         assertEquals(true, vm.state.value.staffFollowStates[202L])
+    }
+
+    @Test
+    fun `handles comment pagination sort reactions posting thread and setting toggle`() = runTest {
+        val settingsFlow = MutableStateFlow(SmdafSettings(commentsEnabled = true))
+        val posted = mutableListOf<Triple<String, Long, Long>>()
+        var failLike = false
+        val root = DiscussionComment(100L, "楼主", "热门主评", 10L, 1000L, replyCount = 2)
+        val sub1 = DiscussionComment(1001L, "甲", "直回", 1L, 1100L, rootId = 100L, parentId = 100L)
+        val sub2 = DiscussionComment(1002L, "乙", "回复 @甲 :赞", 2L, 1200L, rootId = 100L, parentId = 1001L)
+
+        val vm = VideoViewModel(
+            bvid = DETAIL.bvid, loadVideoDetail = { DETAIL }, loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() }, summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()), loadFollowState = { false }, setFollowing = { _, f -> f },
+            settingsFlow = settingsFlow,
+            loadCommentsPage = { _, sort, offset, _ ->
+                when {
+                    sort == CommentSortMode.HOT && offset.isBlank() -> CommentPage(listOf(root), 30, true, "c2", 2)
+                    sort == CommentSortMode.HOT -> CommentPage(listOf(comment(101L)), 30, false, "", 3)
+                    else -> CommentPage(listOf(comment(200L)), 30, false, "", 2)
+                }
+            },
+            loadSubRepliesPage = { _, _, page ->
+                if (page == 1) CommentSubRepliesPage(root, listOf(sub1), 2, true, 1)
+                else CommentSubRepliesPage(root, listOf(sub2), 2, false, 2)
+            },
+            likeCommentAction = { _, _, _ -> if (failLike) throw LoginRequiredException("需登录") },
+            hateCommentAction = { _, _, _ -> },
+            postCommentAction = { _, msg, r, p ->
+                posted += Triple(msg, r, p)
+                DiscussionComment(9999L, "我", msg, 0L, 3000L, rootId = r, parentId = p)
+            },
+        )
+        advanceUntilIdle()
+
+        vm.openComments(); advanceUntilIdle()
+        vm.loadMoreComments(); advanceUntilIdle()
+        assertEquals(listOf(100L, 101L), vm.state.value.comments.map { it.id })
+
+        vm.toggleCommentLike(vm.state.value.comments.first()); advanceUntilIdle()
+        assertEquals(11L, vm.state.value.comments.first().likeCount)
+        failLike = true
+        vm.toggleCommentLike(vm.state.value.comments.first()); advanceUntilIdle()
+        assertTrue(vm.state.value.comments.first().isLiked && vm.state.value.commentRequiresLogin)
+
+        vm.toggleCommentHate(vm.state.value.comments.first()); advanceUntilIdle()
+        assertTrue(vm.state.value.comments.first().isHated && vm.state.value.comments.first().likeCount == 10L)
+
+        vm.openCommentThread(vm.state.value.comments.first()); advanceUntilIdle()
+        vm.loadMoreThreadReplies(); advanceUntilIdle()
+        assertEquals(listOf(1001L, 1002L), vm.state.value.threadReplies.map { it.id })
+
+        vm.startReplyTo(sub2)
+        var cleared = false
+        vm.submitComment("赞同") { cleared = true }
+        advanceUntilIdle()
+        assertTrue(cleared && vm.state.value.threadReplies.any { it.id == 9999L })
+        assertEquals(Triple("回复 @乙 :赞同", 100L, 1002L), posted.single())
+        assertEquals(3, vm.state.value.comments.first().replyCount)
+
+        // 负 ID 本地占位评论拒绝触发远端交互；关闭设置自动收起楼中楼
+        val local = DiscussionComment(-1L, "我", "占位", 0L, 1L)
+        vm.startReplyTo(local); vm.openCommentThread(local)
+        assertEquals(100L, vm.state.value.activeThreadRoot?.id)
+        settingsFlow.value = SmdafSettings(commentsEnabled = false); advanceUntilIdle()
+        assertNull(vm.state.value.activeThreadRoot)
+
+        settingsFlow.value = SmdafSettings(commentsEnabled = true)
+        vm.switchCommentSort(CommentSortMode.LATEST); advanceUntilIdle()
+        assertEquals(listOf(200L), vm.state.value.comments.map { it.id })
     }
 
     private fun viewModel(

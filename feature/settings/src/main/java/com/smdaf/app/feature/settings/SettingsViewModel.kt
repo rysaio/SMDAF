@@ -62,6 +62,7 @@ internal interface SettingsGateway {
     suspend fun setSponsorBlockEnabled(enabled: Boolean)
     suspend fun setSponsorBlockSkipMode(mode: SponsorBlockSkipMode)
     suspend fun setVideoTransitionStyle(style: VideoTransitionStyle)
+    suspend fun setCommentsEnabled(enabled: Boolean)
     fun putAiKey(apiKey: String?)
 }
 
@@ -180,6 +181,10 @@ private class StoreSettingsGateway(
 
     override suspend fun setVideoTransitionStyle(style: VideoTransitionStyle) {
         store.setVideoTransitionStyle(style)
+    }
+
+    override suspend fun setCommentsEnabled(enabled: Boolean) {
+        store.setCommentsEnabled(enabled)
     }
 
     override fun putAiKey(apiKey: String?) {
@@ -489,6 +494,15 @@ class SettingsViewModel internal constructor(
             optimistic = { it.copy(videoTransitionStyle = style) },
         ) {
             gateway.setVideoTransitionStyle(style)
+        }
+    }
+
+    fun setCommentsEnabled(enabled: Boolean) {
+        updateSetting(
+            fallbackError = "评论功能开关保存失败",
+            optimistic = { it.copy(commentsEnabled = enabled) },
+        ) {
+            gateway.setCommentsEnabled(enabled)
         }
     }
 

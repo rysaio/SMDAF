@@ -433,15 +433,18 @@ private fun discoverInfoGradient(ambient: Color, isDark: Boolean, ambientStrengt
     val titleBase = if (isDark) Color(0xFF212121) else Color(0xFFF5F5F7)
     val footerBase = if (isDark) Color(0xFF262729) else Color(0xFFFBFBFC)
     val strength = ambientStrength.coerceIn(0f, 1.5f)
+    val titleMix = if (isDark) 0.025f else 0.05f
+    val middleMix = if (isDark) 0.12f else 0.20f
+    val footerMix = if (isDark) 0.26f else 0.40f
     return Brush.verticalGradient(
         0f to titleBase,
-        0.28f to lerp(titleBase, ambient, 0.025f * strength),
+        0.28f to lerp(titleBase, ambient, titleMix * strength),
         0.62f to lerp(
             lerp(titleBase, footerBase, 0.42f),
             ambient,
-            (if (isDark) 0.12f else 0.09f) * strength,
+            middleMix * strength,
         ),
-        1f to lerp(footerBase, ambient, (if (isDark) 0.26f else 0.18f) * strength),
+        1f to lerp(footerBase, ambient, footerMix * strength),
     )
 }
 
@@ -705,7 +708,7 @@ internal fun tuneAmbientCoverColor(rawColor: Color, isDark: Boolean): Color {
     val targetL = if (isDark) {
         (0.20f + l * 0.07f).coerceIn(0.20f, 0.27f)
     } else {
-        (0.90f + l * 0.045f).coerceIn(0.90f, 0.945f)
+        (0.84f + l * 0.08f).coerceIn(0.86f, 0.89f)
     }
     return hslToColor(h = h, s = targetS, l = targetL)
 }

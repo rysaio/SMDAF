@@ -136,12 +136,68 @@ data class VideoDetail(
     }
 }
 
+data class CommentPicture(
+    val url: String,
+    val width: Int = 0,
+    val height: Int = 0,
+)
+
+enum class CommentSortMode(
+    val label: String,
+    val wbiMode: Int,
+    val legacySort: Int,
+) {
+    HOT("热门", wbiMode = 3, legacySort = 2),
+    LATEST("最新", wbiMode = 2, legacySort = 0),
+}
+
 data class DiscussionComment(
     val id: Long,
     val author: String,
     val text: String,
     val likeCount: Long,
     val createdAtEpochSeconds: Long,
+    val authorMid: Long = 0L,
+    val authorAvatar: String = "",
+    val hateCount: Long = 0L,
+    val replyCount: Int = 0,
+    val rootId: Long = 0L,
+    val parentId: Long = 0L,
+    val dialogId: Long = 0L,
+    val userAction: Int = 0,
+    val isTop: Boolean = false,
+    val upLiked: Boolean = false,
+    val location: String = "",
+    val pictures: List<CommentPicture> = emptyList(),
+    val emoteUrls: Map<String, String> = emptyMap(),
+) {
+    val isLiked: Boolean get() = userAction == 1
+    val isHated: Boolean get() = userAction == 2
+    val isReplyToSubReply: Boolean get() = rootId > 0L && parentId > 0L && parentId != rootId
+}
+
+data class CommentPage(
+    val comments: List<DiscussionComment>,
+    val totalCount: Int = 0,
+    val hasMore: Boolean = false,
+    val nextOffset: String = "",
+    val nextPage: Int = 2,
+    val rawCount: Int = comments.size,
+    val filteredOutCount: Int = 0,
+)
+
+data class CommentSubRepliesPage(
+    val root: DiscussionComment? = null,
+    val replies: List<DiscussionComment> = emptyList(),
+    val totalCount: Int = 0,
+    val hasMore: Boolean = false,
+    val page: Int = 1,
+)
+
+data class CommentReplyTarget(
+    val rootId: Long,
+    val parentId: Long,
+    val targetAuthor: String,
 )
 
 enum class FilterReason {
@@ -297,6 +353,7 @@ data class SmdafSettings(
     val sponsorBlockEnabled: Boolean = false,
     val sponsorBlockSkipMode: SponsorBlockSkipMode = SponsorBlockSkipMode.AUTO,
     val videoTransitionStyle: VideoTransitionStyle = VideoTransitionStyle.DEFAULT,
+    val commentsEnabled: Boolean = true,
 )
 
 data class FeedPage(

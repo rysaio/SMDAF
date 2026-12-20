@@ -1,6 +1,7 @@
 package com.smdaf.app.data.bilibili
 
 import java.io.IOException
+import com.smdaf.app.domain.CommentSortMode
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -311,6 +312,46 @@ class BilibiliProtocolTest {
         assertEquals("0", parsed!!["code"].toString())
         assertTrue(parsed["data"].toString().contains("upos-sz-mirrorcos"))
         assertNull(extractWebPlayinfoJson("<html><body>no playinfo</body></html>", json))
+    }
+
+    @Test
+    fun `commentsPage signs wbi falls back on risk control and write actions enforce csrf`() = runTest {
+        val urls = mutableListOf<okhttp3.HttpUrl>()
+        var failWbi = false
+        val client = OkHttpClient.Builder()
+            .cookieJar(object : okhttp3.CookieJar {
+                override fun saveFromResponse(url: okhttp3.HttpUrl, cookies: List<okhttp3.Cookie>) = Unit
+                override fun loadForRequest(url: okhttp3.HttpUrl) = listOf(
+                    okhttp3.Cookie.Builder().name("bili_jct").value("csrf_tok").domain("bilibili.com").path("/").build(),
+                )
+            })
+            .addInterceptor { chain ->
+                val url = chain.request().url.also(urls::add)
+                val body = when {
+                    url.encodedPath.endsWith("/spi") -> """{"code":0,"data":{"b_3":"B3"}}"""
+                    url.encodedPath.endsWith("/nav") -> """{"code":0,"data":{"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}"""
+                    url.encodedPath.endsWith("/wbi/main") -> if (failWbi) """{"code":-412}""" else """{"code":0,"data":{"cursor":{"all_count":12,"is_end":false,"pagination_reply":{"next_offset":"{\"pn\":2}"}},"replies":[{"rpid":11,"ctime":1,"member":{"mid":1,"uname":"甲"},"content":{"message":"内容"}}]}}"""
+                    url.encodedPath.endsWith("/x/v2/reply") -> """{"code":0,"data":{"page":{"num":1,"size":20,"count":1},"replies":[{"rpid":22,"ctime":2,"member":{"mid":2,"uname":"乙"},"content":{"message":"兜底"}}]}}"""
+                    url.encodedPath.endsWith("/reply/add") -> """{"code":0,"data":{"reply":{"rpid":777,"ctime":3,"member":{"mid":9,"uname":"我"},"content":{"message":"测试评论"}}}}"""
+                    else -> """{"code":0,"data":{}}"""
+                }
+                Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType())).build()
+            }.build()
+        val api = BilibiliApi(client, json)
+
+        val hot = api.commentsPage(123L, "BV1TEST", CommentSortMode.HOT)
+        assertEquals(12 to """{"pn":2}""", hot.totalCount to hot.nextOffset)
+        assertEquals("3", urls.last { it.encodedPath.endsWith("/wbi/main") }.queryParameter("mode"))
+
+        failWbi = true
+        assertEquals(22L, api.commentsPage(123L, "BV1TEST", CommentSortMode.LATEST).comments.single().id)
+        assertEquals("0", urls.last { it.encodedPath.endsWith("/x/v2/reply") }.queryParameter("sort"))
+
+        api.likeComment(10L, 20L, true, "BV1TEST")
+        api.hateComment(10L, 20L, true, "BV1TEST")
+        assertEquals(777L, api.postComment(10L, "测试评论", bvid = "BV1TEST")?.id)
+        assertTrue(runCatching { apiReturning("""{"code":0}""").postComment(1L, "你好") }.exceptionOrNull() is LoginRequiredException)
     }
 
     private fun apiReturning(body: String, status: Int = 200): BilibiliApi {

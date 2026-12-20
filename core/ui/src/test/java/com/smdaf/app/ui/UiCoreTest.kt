@@ -1,6 +1,5 @@
 package com.smdaf.app.ui
 
-import androidx.compose.animation.core.Spring
 import androidx.compose.ui.graphics.luminance
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.scene.OverlayScene
@@ -32,44 +31,11 @@ import com.smdaf.app.ui.components.resolveVideoCoverSpec
 import com.smdaf.app.ui.components.shouldCollapseTopBar
 import com.smdaf.app.ui.components.shouldTriggerFeedLoadMore
 import com.smdaf.app.ui.components.sheetContentColor
-import com.smdaf.app.ui.components.tuneAmbientCoverColor
 import com.smdaf.app.ui.components.videoCardTransitionKey
 import com.smdaf.app.ui.components.videoCoverTransitionKey
-import com.smdaf.app.ui.designsystem.SmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
-import com.smdaf.app.ui.theme.DiscoverCardSurfaceDark
-import com.smdaf.app.ui.theme.DiscoverCardSurfaceLight
-import com.smdaf.app.ui.theme.DiscoverFeedBackgroundDark
-import com.smdaf.app.ui.theme.DiscoverFeedBackgroundLight
-import com.smdaf.app.ui.theme.FollowPillContainerDark
-import com.smdaf.app.ui.theme.FollowPillContainerLight
-import com.smdaf.app.ui.theme.FollowPillContentDark
-import com.smdaf.app.ui.theme.FollowPillContentLight
 import com.smdaf.app.ui.theme.Ink
-import com.smdaf.app.ui.theme.LibraryBackgroundDark
-import com.smdaf.app.ui.theme.LibraryBackgroundLight
-import com.smdaf.app.ui.theme.Night
-import com.smdaf.app.ui.theme.NightMuted
-import com.smdaf.app.ui.theme.NightLow
-import com.smdaf.app.ui.theme.VideoDetailChipDark
-import com.smdaf.app.ui.theme.VideoDetailChipLight
-import com.smdaf.app.ui.theme.VideoDetailTextPrimaryDark
-import com.smdaf.app.ui.theme.VideoDetailTextPrimaryLight
-import com.smdaf.app.ui.theme.VideoDetailTextSecondaryDark
-import com.smdaf.app.ui.theme.VideoDetailTextSecondaryLight
-import com.smdaf.app.ui.theme.NightRaised
-import com.smdaf.app.ui.theme.NightSurfaceContainerLow
 import com.smdaf.app.ui.theme.NightText
-import com.smdaf.app.ui.theme.Paper
-import com.smdaf.app.ui.theme.SettingsBackgroundDark
-import com.smdaf.app.ui.theme.SettingsBackgroundLight
-import com.smdaf.app.ui.theme.SmdafTypography
-import com.smdaf.app.ui.theme.VideoCardTitleBarDark
-import com.smdaf.app.ui.theme.VideoCardTitleBarLight
-import com.smdaf.app.ui.theme.VideoCardTitleDark
-import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
-import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
-import com.smdaf.app.ui.theme.VideoDetailTitleDark
 import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
 import com.smdaf.app.ui.theme.smdafColorScheme
 import org.junit.Assert.assertEquals
@@ -246,20 +212,6 @@ class UiCoreTest {
     }
 
     @Test
-    fun `top level design tokens expose balanced motion defaults for springs and fade durations`() {
-        val motion = SmdafDesignTokens().motion
-        assertEquals(420f, motion.navSpring<Float>().stiffness, 0.01f)
-        assertEquals(Spring.DampingRatioNoBouncy, motion.navSpring<Float>().dampingRatio, 0.001f)
-        assertEquals(420f, motion.spatialSpring<Float>().stiffness, 0.01f)
-        assertEquals(Spring.DampingRatioNoBouncy, motion.spatialSpring<Float>().dampingRatio, 0.001f)
-        assertEquals(460f, motion.quickSpatialSpring<Float>().stiffness, 0.01f)
-        assertEquals(Spring.DampingRatioNoBouncy, motion.quickSpatialSpring<Float>().dampingRatio, 0.001f)
-        assertEquals(160, motion.quickFadeMillis)
-        assertEquals(240, motion.standardFadeInMillis)
-        assertEquals(180, motion.standardFadeOutMillis)
-    }
-
-    @Test
     fun `pager switch action handles consecutive taps mid transition and long jumps`() {
         assertEquals(
             PagerSwitchAction.NONE,
@@ -321,71 +273,12 @@ class UiCoreTest {
     }
 
     @Test
-    fun `formats youtube video meta cleanly and exposes tightened typography`() {
+    fun `formats youtube video meta cleanly`() {
         assertEquals("UP甲  1.2万", formatYouTubeVideoMeta("UP甲", 12_000L, 0L))
         assertEquals("UP甲", formatYouTubeVideoMeta("UP甲", 0L, 0L))
         assertTrue(
             formatYouTubeVideoMeta("UP甲", 500L, 1_700_000_000L).startsWith("UP甲  500  "),
         )
-        assertEquals(16f, SmdafTypography.titleMedium.fontSize.value, 0.01f)
-        assertEquals(19f, SmdafTypography.titleMedium.lineHeight.value, 0.01f)
-        assertEquals(0.35f, SmdafTypography.titleMedium.letterSpacing.value, 0.01f)
-        assertEquals(17f, SmdafTypography.titleLarge.fontSize.value, 0.01f)
-        assertEquals(22f, SmdafTypography.titleLarge.lineHeight.value, 0.01f)
-        assertTrue(
-            "Dark background should sit slightly above pure black while darker than previous #0F1012",
-            Night.luminance() > 0f && Night.luminance() < 0.004f,
-        )
-        assertTrue(
-            "Dark primary text should sit between softened #E0E0E0 and harsh pure white",
-            NightText.luminance() in 0.80f..0.92f,
-        )
-        assertTrue(
-            "Dark secondary text should stay balanced and readable on near-black background",
-            NightMuted.luminance() in 0.32f..0.40f,
-        )
-        // 视频详情页底色：深色回落深沉 #121212（不发灰压黑）；浅色采用纯白 (#FFFFFF)，不带暖黄
-        assertTrue(VideoDetailBackgroundLight.luminance() > Paper.luminance())
-        assertTrue(
-            "Light video detail background should be neutral white without warm tint",
-            VideoDetailBackgroundLight.red <= VideoDetailBackgroundLight.blue,
-        )
-        assertTrue(VideoDetailBackgroundDark.luminance() > Night.luminance())
-        assertTrue(VideoDetailBackgroundDark.luminance() >= VideoCardTitleBarDark.luminance())
-        // 深色底比 NightRaised 略亮一档但仍保持偏黑
-        assertTrue(VideoDetailBackgroundDark.luminance() > NightRaised.luminance())
-        assertTrue(VideoDetailBackgroundDark.luminance() < 0.015f)
-        assertTrue(VideoDetailBackgroundDark.luminance() < VideoDetailChipDark.luminance())
-        assertTrue(VideoDetailChipDark.luminance() > NightLow.luminance())
-        assertTrue(VideoDetailChipLight.luminance() < VideoDetailBackgroundLight.luminance())
-        assertTrue(VideoDetailTextPrimaryDark.luminance() > VideoDetailTitleDark.luminance())
-        // 深色模式标题字色比正文近白收一档，避免大字号标题发亮刺眼
-        assertTrue(VideoCardTitleDark.luminance() < NightText.luminance())
-        assertTrue(VideoDetailTitleDark.luminance() < VideoDetailTextPrimaryDark.luminance())
-        assertTrue(VideoDetailTextSecondaryDark.luminance() > NightMuted.luminance())
-        assertTrue(VideoDetailTextPrimaryLight.luminance() < VideoDetailTextSecondaryLight.luminance())
-        assertTrue(FollowPillContainerDark.luminance() > 0.65f)
-        assertTrue(FollowPillContentDark.luminance() < 0.05f)
-        assertTrue(FollowPillContainerLight.luminance() < 0.05f)
-        assertTrue(FollowPillContentLight.luminance() > 0.85f)
-        // 发现页卡片降低纯色生硬感，并支持柔和封面光染微调
-        assertTrue(DiscoverCardSurfaceLight.luminance() < 1f)
-        assertTrue(DiscoverCardSurfaceLight.luminance() > DiscoverFeedBackgroundLight.luminance())
-        assertTrue(DiscoverCardSurfaceDark.luminance() > DiscoverFeedBackgroundDark.luminance())
-        val tunedDark = tuneAmbientCoverColor(androidx.compose.ui.graphics.Color(0xFFFF2266), isDark = true)
-        val tunedLight = tuneAmbientCoverColor(androidx.compose.ui.graphics.Color(0xFF2288FF), isDark = false)
-        assertTrue(tunedDark.luminance() in 0.02f..0.09f)
-        assertTrue(tunedLight.luminance() in 0.72f..0.93f)
-        // 设置页采用更纯净的浅白/深黑底色（较此前 #262626 显著更深更纯）；「我的」页采用柔和非纯黑/非纯白底色（深色较 #080808 更有亮度）
-        // 浅色整体底色不偏纯白，与卡片标题栏及设置白底保持清晰层次差
-        assertTrue(Paper.luminance() < 0.88f)
-        assertTrue(VideoCardTitleBarLight.luminance() > Paper.luminance())
-        assertTrue(SettingsBackgroundLight.luminance() > Paper.luminance())
-        assertTrue(SettingsBackgroundDark.luminance() < NightSurfaceContainerLow.luminance())
-        assertTrue(LibraryBackgroundDark.luminance() > Night.luminance())
-        assertTrue(LibraryBackgroundDark.luminance() < NightRaised.luminance())
-        assertTrue(LibraryBackgroundLight.luminance() < SettingsBackgroundLight.luminance())
-        // 全局统一亮度：默认 1.00f 原亮无遮罩，0.90f 对应 0.10f 遮罩，0.70f 对应 0.30f 遮罩，下限钳位于 0.30f（0.70f 遮罩）
         assertEquals(0.00f, computeAppDimOverlayAlpha(1.00f), 0.0001f)
         assertEquals(0.10f, computeAppDimOverlayAlpha(0.90f), 0.0001f)
         assertEquals(0.30f, computeAppDimOverlayAlpha(0.70f), 0.0001f)

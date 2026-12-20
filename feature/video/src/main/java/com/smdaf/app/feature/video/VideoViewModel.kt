@@ -6,6 +6,10 @@ import com.smdaf.app.data.bilibili.LoginRequiredException
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.playlist.QueueRemoveResult
 import com.smdaf.app.domain.CommentFilterResult
+import com.smdaf.app.domain.CommentPage
+import com.smdaf.app.domain.CommentReplyTarget
+import com.smdaf.app.domain.CommentSortMode
+import com.smdaf.app.domain.CommentSubRepliesPage
 import com.smdaf.app.domain.CommentSummary
 import com.smdaf.app.domain.DiscussionComment
 import com.smdaf.app.domain.LibraryVideo
@@ -61,13 +65,34 @@ data class VideoUiState(
     val volumeEqualizerEnabled: Boolean = true,
     val videoCodecPreference: VideoCodecPreference = VideoCodecPreference.AUTO,
     val playerEngine: PlayerEngineType = PlayerEngineType.MEDIA3,
+    val commentsEnabled: Boolean = true,
+    val commentSortMode: CommentSortMode = CommentSortMode.HOT,
     val commentsVisible: Boolean = false,
     val commentsLoading: Boolean = false,
+    val commentsLoadingMore: Boolean = false,
     val commentsLoaded: Boolean = false,
     val comments: List<DiscussionComment> = emptyList(),
+    val commentsTotalCount: Int = 0,
+    val commentsHasMore: Boolean = false,
+    val commentsNextOffset: String = "",
+    val commentsNextPage: Int = 1,
     val rawCommentCount: Int = 0,
     val filteredCommentCount: Int = 0,
     val commentsError: String? = null,
+    val commentsErrorRequiresLogin: Boolean = false,
+    val commentSubmitting: Boolean = false,
+    val commentActionError: String? = null,
+    val commentRequiresLogin: Boolean = false,
+    val commentNotice: String? = null,
+    val replyTarget: CommentReplyTarget? = null,
+    val activeThreadRoot: DiscussionComment? = null,
+    val threadReplies: List<DiscussionComment> = emptyList(),
+    val threadTotalCount: Int = 0,
+    val threadLoading: Boolean = false,
+    val threadLoadingMore: Boolean = false,
+    val threadHasMore: Boolean = false,
+    val threadNextPage: Int = 1,
+    val threadError: String? = null,
     val summaryLoading: Boolean = false,
     val summary: CommentSummary? = null,
     val summaryError: String? = null,
@@ -124,6 +149,11 @@ class VideoViewModel(
     private val autoLoadRecommendations: Boolean = true,
     private val loadPlaybackForCid: (suspend (VideoDetail, Long, Boolean) -> PlaybackSource)? = null,
     private val initialCid: () -> Long = { 0L },
+    private val loadCommentsPage: (suspend (VideoDetail, CommentSortMode, String, Int) -> CommentPage)? = null,
+    private val loadSubRepliesPage: (suspend (VideoDetail, Long, Int) -> CommentSubRepliesPage)? = null,
+    private val likeCommentAction: (suspend (VideoDetail, Long, Boolean) -> Unit)? = null,
+    private val hateCommentAction: (suspend (VideoDetail, Long, Boolean) -> Unit)? = null,
+    private val postCommentAction: (suspend (VideoDetail, String, Long, Long) -> DiscussionComment?)? = null,
 ) : ViewModel() {
     constructor(
         bvid: String,
@@ -172,6 +202,9 @@ class VideoViewModel(
     private var followJob: Job? = null
     private val staffFollowJobs = mutableMapOf<Long, Job>()
     private var recommendJob: Job? = null
+    private var commentsJob: Job? = null
+    private var threadJob: Job? = null
+    private val commentReactionInFlight = mutableSetOf<Long>()
     private var localAspectModeOverride: PlayerAspectMode? = null
     private var lastGlobalAspectMode: PlayerAspectMode? = null
 
@@ -242,6 +275,10 @@ class VideoViewModel(
                     localAspectModeOverride = null
                 }
                 val effectiveAspectMode = localAspectModeOverride ?: settings.playerAspectMode
+                if (!settings.commentsEnabled) {
+                    commentsJob?.cancel()
+                    threadJob?.cancel()
+                }
                 mutableState.update {
                     it.copy(
                         playerSingleLoop = settings.playerSingleLoop,
@@ -256,6 +293,17 @@ class VideoViewModel(
                         volumeEqualizerEnabled = settings.volumeEqualizerEnabled,
                         videoCodecPreference = settings.videoCodecPreference,
                         playerEngine = settings.playerEngine,
+                        commentsEnabled = settings.commentsEnabled,
+                        commentsLoading = if (settings.commentsEnabled) it.commentsLoading else false,
+                        commentsLoadingMore = if (settings.commentsEnabled) it.commentsLoadingMore else false,
+                        activeThreadRoot = if (settings.commentsEnabled) it.activeThreadRoot else null,
+                        threadReplies = if (settings.commentsEnabled) it.threadReplies else emptyList(),
+                        threadLoading = if (settings.commentsEnabled) it.threadLoading else false,
+                        threadLoadingMore = if (settings.commentsEnabled) it.threadLoadingMore else false,
+                        threadError = if (settings.commentsEnabled) it.threadError else null,
+                        commentActionError = if (settings.commentsEnabled) it.commentActionError else null,
+                        commentRequiresLogin = if (settings.commentsEnabled) it.commentRequiresLogin else false,
+                        replyTarget = if (settings.commentsEnabled) it.replyTarget else null,
                     )
                 }
             }
@@ -265,6 +313,9 @@ class VideoViewModel(
 
     fun load() {
         if (loadJob?.isActive == true) return
+        commentsJob?.cancel()
+        threadJob?.cancel()
+        commentReactionInFlight.clear()
         loadJob = viewModelScope.launch {
             mutableState.update { current ->
                 VideoUiState(
@@ -285,6 +336,7 @@ class VideoViewModel(
                     volumeEqualizerEnabled = current.volumeEqualizerEnabled,
                     videoCodecPreference = current.videoCodecPreference,
                     playerEngine = current.playerEngine,
+                    commentsEnabled = current.commentsEnabled,
                     activePlaylist = current.activePlaylist,
                     activeNativeCollection = current.activeNativeCollection,
                 )
@@ -683,36 +735,323 @@ class VideoViewModel(
     }
 
     fun openComments() {
-        val current = mutableState.value
-        if (current.commentsLoading) return
-        val detail = current.detail ?: return
-        if (current.commentsLoaded) {
-            if (!current.commentsVisible) {
-                mutableState.update { it.copy(commentsVisible = true) }
-            }
-            return
+        val cur = mutableState.value
+        if (cur.commentsLoading) return
+        val detail = cur.detail ?: return
+        if (cur.commentsLoaded) {
+            if (!cur.commentsVisible) mutableState.update { it.copy(commentsVisible = true) }
+        } else {
+            loadComments(detail, cur.commentSortMode)
         }
-        loadComments(detail)
     }
 
     fun toggleComments() {
-        if (mutableState.value.commentsLoading) return
-        if (mutableState.value.commentsVisible) {
+        val cur = mutableState.value
+        if (cur.commentsLoading) return
+        if (cur.commentsVisible) {
             mutableState.update { it.copy(commentsVisible = false) }
-            return
+        } else {
+            openComments()
         }
-        val detail = mutableState.value.detail ?: return
-        if (mutableState.value.commentsLoaded) {
-            mutableState.update { it.copy(commentsVisible = true) }
-            return
-        }
-        loadComments(detail)
     }
 
     fun retryComments() {
-        if (mutableState.value.commentsLoading) return
+        val cur = mutableState.value
+        if (!cur.commentsLoading) cur.detail?.let { loadComments(it, cur.commentSortMode) }
+    }
+
+    fun refreshComments() {
+        val cur = mutableState.value
+        val detail = cur.detail ?: return
+        commentsJob?.cancel()
+        loadComments(detail, cur.commentSortMode)
+    }
+
+    fun switchCommentSort(mode: CommentSortMode) {
+        val cur = mutableState.value
+        if (cur.commentSortMode == mode && cur.commentsLoaded && cur.commentsError == null) return
+        commentsJob?.cancel()
+        mutableState.update {
+            it.copy(
+                commentSortMode = mode,
+                comments = emptyList(),
+                commentsLoaded = false,
+                commentsLoading = false,
+                commentsLoadingMore = false,
+                commentsHasMore = false,
+                commentsNextOffset = "",
+                commentsNextPage = 1,
+                rawCommentCount = 0,
+                filteredCommentCount = 0,
+                commentsError = null,
+                commentsErrorRequiresLogin = false,
+            )
+        }
+        cur.detail?.let { loadComments(it, mode) }
+    }
+
+    fun loadMoreComments() {
+        val cur = mutableState.value
+        val detail = cur.detail ?: return
+        val loader = loadCommentsPage ?: return
+        if (cur.commentsLoading || cur.commentsLoadingMore || !cur.commentsHasMore) return
+        val sortMode = cur.commentSortMode
+        val nextPage = cur.commentsNextPage.coerceAtLeast(2)
+        mutableState.update { it.copy(commentsLoadingMore = true, commentsError = null) }
+        commentsJob = viewModelScope.launch {
+            try {
+                val page = loader(detail, sortMode, cur.commentsNextOffset, nextPage)
+                mutableState.update { s ->
+                    if (s.commentSortMode != sortMode) return@update s
+                    s.copy(
+                        commentsLoadingMore = false,
+                        comments = (s.comments + page.comments).distinctBy { it.id },
+                        commentsTotalCount = page.totalCount.takeIf { it > 0 } ?: s.commentsTotalCount,
+                        commentsHasMore = page.hasMore,
+                        commentsNextOffset = page.nextOffset,
+                        commentsNextPage = if (page.nextPage > 0) page.nextPage else nextPage + 1,
+                        rawCommentCount = s.rawCommentCount + page.rawCount,
+                        filteredCommentCount = s.filteredCommentCount + page.filteredOutCount,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update {
+                    it.copy(
+                        commentsLoadingMore = false,
+                        commentActionError = e.message ?: "加载更多评论失败",
+                        commentRequiresLogin = e is LoginRequiredException,
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleCommentLike(comment: DiscussionComment) = toggleCommentReaction(comment, isLike = true)
+
+    fun toggleCommentHate(comment: DiscussionComment) = toggleCommentReaction(comment, isLike = false)
+
+    private fun toggleCommentReaction(comment: DiscussionComment, isLike: Boolean) {
+        if (comment.id <= 0L) return
         val detail = mutableState.value.detail ?: return
-        loadComments(detail)
+        val action = (if (isLike) likeCommentAction else hateCommentAction) ?: return
+        if (!commentReactionInFlight.add(comment.id)) return
+        val targetOn = if (isLike) !comment.isLiked else !comment.isHated
+        val prev = Triple(comment.likeCount, comment.hateCount, comment.userAction)
+        updateCommentById(comment.id) { applyReaction(it, isLike, targetOn) }
+        viewModelScope.launch {
+            try {
+                action(detail, comment.id, targetOn)
+            } catch (e: CancellationException) {
+                rollbackReaction(comment.id, prev)
+                throw e
+            } catch (e: Exception) {
+                rollbackReaction(comment.id, prev)
+                val fallback = when {
+                    e is LoginRequiredException && isLike -> "请先登录 B 站后再点赞"
+                    e is LoginRequiredException -> "请先登录 B 站后再操作"
+                    isLike -> "点赞操作失败"
+                    else -> "点踩操作失败"
+                }
+                mutableState.update {
+                    it.copy(commentActionError = e.message ?: fallback, commentRequiresLogin = e is LoginRequiredException)
+                }
+            } finally {
+                commentReactionInFlight.remove(comment.id)
+            }
+        }
+    }
+
+    private fun rollbackReaction(id: Long, prev: Triple<Long, Long, Int>) =
+        updateCommentById(id) { it.copy(likeCount = prev.first, hateCount = prev.second, userAction = prev.third) }
+
+    fun startReplyTo(comment: DiscussionComment) {
+        if (comment.id <= 0L) return
+        val rootId = if (comment.rootId > 0L) comment.rootId else comment.id
+        mutableState.update { it.copy(replyTarget = CommentReplyTarget(rootId, comment.id, comment.author)) }
+    }
+
+    fun clearReplyTarget() = mutableState.update { it.copy(replyTarget = null) }
+
+    fun submitComment(rawMessage: String, onSubmitted: () -> Unit = {}) {
+        val trimmed = rawMessage.trim()
+        val cur = mutableState.value
+        val detail = cur.detail ?: return
+        val action = postCommentAction ?: return
+        if (trimmed.isEmpty() || cur.commentSubmitting) return
+
+        val target = cur.replyTarget
+        val rootId = target?.rootId ?: cur.activeThreadRoot?.id ?: 0L
+        val parentId = target?.parentId ?: cur.activeThreadRoot?.id ?: 0L
+        val message = if (rootId > 0L && parentId != rootId && target != null && target.targetAuthor.isNotBlank() && !trimmed.startsWith("回复 @")) {
+            "回复 @${target.targetAuthor} :$trimmed"
+        } else {
+            trimmed
+        }
+
+        mutableState.update { it.copy(commentSubmitting = true, commentActionError = null, commentRequiresLogin = false) }
+        viewModelScope.launch {
+            try {
+                val created = action(detail, message, rootId, parentId) ?: DiscussionComment(
+                    id = -System.currentTimeMillis(),
+                    author = "我",
+                    text = message,
+                    likeCount = 0L,
+                    createdAtEpochSeconds = System.currentTimeMillis() / 1000L,
+                    rootId = rootId,
+                    parentId = parentId,
+                )
+                mutableState.update { s ->
+                    if (rootId == 0L) {
+                        val (pinned, rest) = s.comments.partition { it.isTop }
+                        val updated = (pinned + created + rest).distinctBy { it.id }
+                        s.copy(
+                            commentSubmitting = false,
+                            comments = updated,
+                            commentsLoaded = true,
+                            commentsTotalCount = (s.commentsTotalCount + 1).coerceAtLeast(updated.size),
+                            replyTarget = null,
+                            commentNotice = "评论已发布",
+                        )
+                    } else {
+                        val inThread = s.activeThreadRoot?.id == rootId
+                        val replies = if (inThread) {
+                            (s.threadReplies + created).distinctBy { it.id }.sortedWith(compareBy({ it.createdAtEpochSeconds }, { it.id }))
+                        } else {
+                            s.threadReplies
+                        }
+                        s.copy(
+                            commentSubmitting = false,
+                            comments = s.comments.map { if (it.id == rootId) it.copy(replyCount = it.replyCount + 1) else it },
+                            commentsTotalCount = s.commentsTotalCount + 1,
+                            activeThreadRoot = s.activeThreadRoot?.let { if (it.id == rootId) it.copy(replyCount = it.replyCount + 1) else it },
+                            threadReplies = replies,
+                            threadTotalCount = if (inThread) (s.threadTotalCount + 1).coerceAtLeast(replies.size) else s.threadTotalCount,
+                            replyTarget = null,
+                            commentNotice = "回复已发布",
+                        )
+                    }
+                }
+                onSubmitted()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val fallback = if (e is LoginRequiredException) "请先登录 B 站后再发表评论" else "发表评论失败"
+                mutableState.update {
+                    it.copy(commentSubmitting = false, commentActionError = e.message ?: fallback, commentRequiresLogin = e is LoginRequiredException)
+                }
+            }
+        }
+    }
+
+    fun openCommentThread(root: DiscussionComment) {
+        if (root.id <= 0L) return
+        val detail = mutableState.value.detail ?: return
+        threadJob?.cancel()
+        mutableState.update {
+            it.copy(
+                activeThreadRoot = root, threadReplies = emptyList(), threadTotalCount = root.replyCount,
+                threadLoading = true, threadLoadingMore = false, threadHasMore = false, threadNextPage = 1,
+                threadError = null, replyTarget = null,
+            )
+        }
+        fetchThreadPage(detail, root, page = 1, append = false)
+    }
+
+    fun retryThreadReplies() {
+        val cur = mutableState.value
+        val detail = cur.detail ?: return
+        val root = cur.activeThreadRoot ?: return
+        if (cur.threadLoading) return
+        threadJob?.cancel()
+        mutableState.update { it.copy(threadLoading = true, threadError = null) }
+        fetchThreadPage(detail, root, page = 1, append = false)
+    }
+
+    fun loadMoreThreadReplies() {
+        val cur = mutableState.value
+        val detail = cur.detail ?: return
+        val root = cur.activeThreadRoot ?: return
+        if (cur.threadLoading || cur.threadLoadingMore || !cur.threadHasMore) return
+        mutableState.update { it.copy(threadLoadingMore = true, threadError = null) }
+        fetchThreadPage(detail, root, page = cur.threadNextPage.coerceAtLeast(2), append = true)
+    }
+
+    fun closeCommentThread() {
+        threadJob?.cancel()
+        mutableState.update {
+            it.copy(
+                activeThreadRoot = null, threadReplies = emptyList(), threadTotalCount = 0,
+                threadLoading = false, threadLoadingMore = false, threadHasMore = false, threadNextPage = 1,
+                threadError = null, replyTarget = null,
+            )
+        }
+    }
+
+    fun clearCommentActionError() = mutableState.update { it.copy(commentActionError = null, commentRequiresLogin = false) }
+
+    fun clearCommentNotice() = mutableState.update { it.copy(commentNotice = null) }
+
+    private fun fetchThreadPage(detail: VideoDetail, root: DiscussionComment, page: Int, append: Boolean) {
+        val loader = loadSubRepliesPage ?: run {
+            mutableState.update { it.copy(threadLoading = false, threadLoadingMore = false, threadHasMore = false) }
+            return
+        }
+        threadJob = viewModelScope.launch {
+            try {
+                val res = loader(detail, root.id, page)
+                mutableState.update { s ->
+                    if (s.activeThreadRoot?.id != root.id) return@update s
+                    val merged = if (append) {
+                        (s.threadReplies + res.replies).distinctBy { it.id }.sortedWith(compareBy({ it.createdAtEpochSeconds }, { it.id }))
+                    } else {
+                        res.replies
+                    }
+                    s.copy(
+                        activeThreadRoot = res.root?.let { r -> r.copy(replyCount = maxOf(r.replyCount, res.totalCount, root.replyCount)) } ?: s.activeThreadRoot,
+                        threadReplies = merged,
+                        threadTotalCount = res.totalCount.coerceAtLeast(merged.size),
+                        threadLoading = false,
+                        threadLoadingMore = false,
+                        threadHasMore = res.hasMore,
+                        threadNextPage = res.page + 1,
+                        threadError = null,
+                    )
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                mutableState.update { s ->
+                    if (s.activeThreadRoot?.id != root.id) return@update s
+                    s.copy(threadLoading = false, threadLoadingMore = false, threadError = e.message ?: "楼中楼回复加载失败")
+                }
+            }
+        }
+    }
+
+    private fun applyReaction(c: DiscussionComment, isLike: Boolean, targetOn: Boolean): DiscussionComment {
+        val nextLikes = when {
+            isLike && targetOn && !c.isLiked -> c.likeCount + 1L
+            (isLike && !targetOn || !isLike && targetOn) && c.isLiked -> (c.likeCount - 1L).coerceAtLeast(0L)
+            else -> c.likeCount
+        }
+        val nextHates = when {
+            !isLike && targetOn && !c.isHated && c.hateCount > 0L -> c.hateCount + 1L
+            (!isLike && !targetOn || isLike && targetOn) && c.isHated && c.hateCount > 0L -> (c.hateCount - 1L).coerceAtLeast(0L)
+            else -> c.hateCount
+        }
+        return c.copy(likeCount = nextLikes, hateCount = nextHates, userAction = if (!targetOn) 0 else if (isLike) 1 else 2)
+    }
+
+    private fun updateCommentById(commentId: Long, transform: (DiscussionComment) -> DiscussionComment) {
+        mutableState.update { s ->
+            s.copy(
+                comments = s.comments.map { if (it.id == commentId) transform(it) else it },
+                activeThreadRoot = s.activeThreadRoot?.let { if (it.id == commentId) transform(it) else it },
+                threadReplies = s.threadReplies.map { if (it.id == commentId) transform(it) else it },
+            )
+        }
     }
 
     fun summarize() {
@@ -883,36 +1222,40 @@ class VideoViewModel(
         }
     }
 
-    private fun loadComments(detail: VideoDetail) {
+    private fun loadComments(detail: VideoDetail, sortMode: CommentSortMode = mutableState.value.commentSortMode) {
         mutableState.update {
-            it.copy(
-                commentsLoading = true,
-                commentsVisible = true,
-                commentsError = null,
-            )
+            it.copy(commentsLoading = true, commentsLoadingMore = false, commentsVisible = true, commentsError = null, commentsErrorRequiresLogin = false)
         }
-        viewModelScope.launch {
+        commentsJob = viewModelScope.launch {
             try {
-                val result = loadFilteredComments(detail)
-                mutableState.update {
-                    it.copy(
-                        commentsLoading = false,
-                        commentsLoaded = true,
-                        comments = result.kept,
-                        rawCommentCount = result.rawCount,
-                        filteredCommentCount = result.dropped.size,
-                        commentsError = null,
-                    )
+                val page = loadCommentsPage?.invoke(detail, sortMode, "", 1)
+                if (page != null) {
+                    mutableState.update { s ->
+                        if (s.commentSortMode != sortMode) return@update s
+                        s.copy(
+                            commentsLoading = false, commentsLoaded = true, comments = page.comments,
+                            commentsTotalCount = page.totalCount, commentsHasMore = page.hasMore,
+                            commentsNextOffset = page.nextOffset, commentsNextPage = if (page.nextPage > 0) page.nextPage else 2,
+                            rawCommentCount = page.rawCount, filteredCommentCount = page.filteredOutCount,
+                            commentsError = null, commentsErrorRequiresLogin = false,
+                        )
+                    }
+                } else {
+                    val res = loadFilteredComments(detail)
+                    mutableState.update {
+                        it.copy(
+                            commentsLoading = false, commentsLoaded = true, comments = res.kept,
+                            commentsTotalCount = res.rawCount, commentsHasMore = false,
+                            rawCommentCount = res.rawCount, filteredCommentCount = res.dropped.size,
+                            commentsError = null, commentsErrorRequiresLogin = false,
+                        )
+                    }
                 }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
                 mutableState.update {
-                    it.copy(
-                        commentsLoading = false,
-                        commentsLoaded = false,
-                        commentsError = error.message ?: "评论加载失败",
-                    )
+                    it.copy(commentsLoading = false, commentsLoaded = false, commentsError = e.message ?: "评论加载失败", commentsErrorRequiresLogin = e is LoginRequiredException)
                 }
             }
         }

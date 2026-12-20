@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandVertically
@@ -19,6 +20,9 @@ import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.rememberScrollableState
+import androidx.compose.foundation.gestures.scrollable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -33,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
@@ -44,6 +49,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
@@ -56,15 +62,24 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
@@ -78,7 +93,11 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.Placeholder
@@ -115,8 +134,13 @@ import com.smdaf.app.ui.components.LocalIsTopRoute
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SmdafBottomSheet
 import com.smdaf.app.ui.components.SmdafVerticalFeedList
+import com.smdaf.app.ui.components.SlideTabPager
 import com.smdaf.app.ui.components.YouTubeVideoCardSkeleton
+import com.smdaf.app.ui.components.computeHeaderScrollDelta
 import com.smdaf.app.ui.components.rememberFeedListState
+import com.smdaf.app.ui.components.switchToPage
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafShimmerBox
 import com.smdaf.app.ui.formatViewCount
@@ -333,6 +357,14 @@ fun VideoScreen(
                 cid = confirmedCid,
                 pages = activePages,
             )
+        }
+    }
+
+    LaunchedEffect(state.commentNotice) {
+        val notice = state.commentNotice
+        if (!notice.isNullOrBlank()) {
+            Toast.makeText(context, notice, Toast.LENGTH_SHORT).show()
+            viewModel.clearCommentNotice()
         }
     }
 
@@ -556,6 +588,7 @@ fun VideoScreen(
                     else -> {
                         YouTubeVideoDetailFeed(
                             bvid = viewModel.videoBvid,
+                            viewModel = viewModel,
                             state = state,
                             displayTitle = displayTitle,
                             displayCreatorName = displayCreatorName,
@@ -568,6 +601,8 @@ fun VideoScreen(
                             playlistExpanded = playlistExpanded,
                             scroll = detailScroll,
                             blockedAuthorMid = blockedAuthorMid,
+                            isTopRoute = isTopRoute,
+                            fullscreen = fullscreen,
                             onCollapsedHeaderHeightChanged = { heightPx -> collapsedHeaderHeightPx = heightPx },
                             onRetryDetail = viewModel::load,
                             onToggleDescriptionExpanded = { descriptionExpanded = !descriptionExpanded },
@@ -703,6 +738,7 @@ fun VideoScreen(
 @Composable
 private fun YouTubeVideoDetailFeed(
     bvid: String,
+    viewModel: VideoViewModel,
     state: VideoUiState,
     displayTitle: String,
     displayCreatorName: String,
@@ -715,6 +751,8 @@ private fun YouTubeVideoDetailFeed(
     playlistExpanded: Boolean,
     scroll: LazyListState,
     blockedAuthorMid: Long?,
+    isTopRoute: Boolean = true,
+    fullscreen: Boolean = false,
     onCollapsedHeaderHeightChanged: (Int) -> Unit,
     onRetryDetail: () -> Unit,
     onToggleDescriptionExpanded: () -> Unit,
@@ -740,14 +778,209 @@ private fun YouTubeVideoDetailFeed(
     onOpenAllPages: () -> Unit = {},
 ) {
     val activeNativeCollection = nativeCollection?.takeIf { it.orderedItems().isNotEmpty() }
-    SmdafVerticalFeedList(
-        state = scroll,
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 28.dp),
-        verticalArrangement = Arrangement.spacedBy(FEED_CARD_SPACING),
-        blockHorizontalDragClick = true,
-    ) {
-        item(key = "yt-detail-header", contentType = "detail-header") {
+    val detailHeaderSlot: @Composable () -> Unit = {
+        VideoDetailHeaderBlock(
+            bvid = bvid,
+            state = state,
+            displayTitle = displayTitle,
+            displayCreatorName = displayCreatorName,
+            displayCreatorId = displayCreatorId,
+            displayCreatorAvatar = displayCreatorAvatar,
+            displayPublishedAt = displayPublishedAt,
+            displayViewCount = displayViewCount,
+            descriptionExpanded = descriptionExpanded,
+            blockedAuthorMid = blockedAuthorMid,
+            onCollapsedHeaderHeightChanged = onCollapsedHeaderHeightChanged,
+            onRetryDetail = onRetryDetail,
+            onToggleDescriptionExpanded = onToggleDescriptionExpanded,
+            onSeekToTimestamp = onSeekToTimestamp,
+            onToggleLike = onToggleLike,
+            onToggleFavorite = onToggleFavorite,
+            onOpenFavoriteCategories = onOpenFavoriteCategories,
+            onToggleFollow = onToggleFollow,
+            onToggleFollowMember = onToggleFollowMember,
+            onClearFollowError = onClearFollowError,
+            onOpenUrl = onOpenUrl,
+            onOpenAuthor = onOpenAuthor,
+            onLogin = onLogin,
+        )
+    }
+
+    if (!state.commentsEnabled) {
+        SmdafVerticalFeedList(
+            state = scroll,
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = PaddingValues(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(FEED_CARD_SPACING),
+            blockHorizontalDragClick = true,
+        ) {
+            item(key = "yt-detail-header", contentType = "detail-header") { detailHeaderSlot() }
+            if (pages.size > 1) {
+                item(key = "video-pages-strip", contentType = "video-pages") {
+                    VideoPagesStrip(pages, activeCid, onSelectPage, onOpenAllPages)
+                }
+            }
+            if (activeNativeCollection != null) {
+                item(key = "intro-playlist", contentType = "playlist") {
+                    VideoPlaylistCard(activeNativeCollection, state.detail?.bvid ?: bvid, playlistExpanded, onTogglePlaylistExpanded, onSelectPlaylistItem, onTogglePlaylistReverse, onPlayCollectionInCurrentOrder)
+                }
+            }
+            item(key = "related-top-spacer", contentType = "spacer") { Spacer(Modifier.height(VIDEO_DETAIL_RELATED_TOP_SPACER_HEIGHT)) }
+            relatedVideoItems(state.detail?.bvid ?: bvid, state.recommendations, state.recommendationsLoading || (state.detail == null && state.error == null), state.recommendationsError, onRetryRecommendations, onOpenRecommendedVideo, onOpenAuthor)
+        }
+        return
+    }
+
+    val detailBg = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) VideoDetailBackgroundDark else VideoDetailBackgroundLight
+    val density = LocalDensity.current
+    val focusManager = LocalFocusManager.current
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val pinnedTolerancePx = with(density) { 8.dp.toPx() }
+    val pagerState = rememberPagerState(initialPage = 0, pageCount = { 2 })
+    val commentsListState = rememberFeedListState()
+    val threadListState = rememberFeedListState()
+    val scope = rememberCoroutineScope()
+    var headerHeightPx by remember(bvid) { mutableIntStateOf(0) }
+    var headerOffsetPx by remember(bvid) { mutableFloatStateOf(0f) }
+    var headerAnimJob by remember(bvid) { mutableStateOf<Job?>(null) }
+
+    val collapseHeaderForInput: () -> Unit = {
+        if (headerHeightPx > 0 && headerOffsetPx > -headerHeightPx.toFloat()) {
+            headerAnimJob?.cancel()
+            headerAnimJob = scope.launch {
+                animate(headerOffsetPx, -headerHeightPx.toFloat(), animationSpec = tween(180, easing = FastOutSlowInEasing)) { v, _ -> headerOffsetPx = v }
+            }
+        }
+    }
+
+    BackHandler(enabled = isTopRoute && !fullscreen && pagerState.currentPage == 1 && state.activeThreadRoot != null, onBack = viewModel::closeCommentThread)
+    LaunchedEffect(headerHeightPx) { if (headerHeightPx > 0) headerOffsetPx = headerOffsetPx.coerceIn(-headerHeightPx.toFloat(), 0f) }
+    LaunchedEffect(pagerState.targetPage, state.detail?.bvid) { if (pagerState.targetPage == 1 && state.detail != null) viewModel.openComments() }
+    LaunchedEffect(pagerState.currentPage) {
+        if (pagerState.currentPage != 1) {
+            focusManager.clearFocus()
+            keyboardController?.hide()
+        }
+    }
+    val imeBottomPx = WindowInsets.ime.getBottom(density)
+    LaunchedEffect(imeBottomPx > 0, pagerState.currentPage, headerHeightPx) {
+        if (imeBottomPx > 0 && pagerState.currentPage == 1 && headerHeightPx > 0 && headerOffsetPx > -headerHeightPx.toFloat()) {
+            headerAnimJob?.cancel()
+            headerOffsetPx = -headerHeightPx.toFloat()
+        }
+    }
+    LaunchedEffect(state.activeThreadRoot?.id) { if (state.activeThreadRoot != null) threadListState.scrollToItem(0) }
+
+    fun consumeHeaderDelta(deltaY: Float): Float {
+        if (headerHeightPx <= 0) return 0f
+        headerAnimJob?.cancel()
+        val (next, consumed) = computeHeaderScrollDelta(headerOffsetPx, deltaY, -headerHeightPx.toFloat())
+        headerOffsetPx = next
+        return consumed
+    }
+
+    val nestedScrollConnection = remember(bvid) {
+        object : NestedScrollConnection {
+            override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset =
+                if (available.y < 0f) Offset(0f, consumeHeaderDelta(available.y)) else Offset.Zero
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset =
+                if (available.y > 0f) Offset(0f, consumeHeaderDelta(available.y)) else Offset.Zero
+        }
+    }
+    val headerDragScrollState = rememberScrollableState(::consumeHeaderDelta)
+    val isTabBarPinned by remember(bvid, pinnedTolerancePx) {
+        derivedStateOf { headerHeightPx > 0 && headerOffsetPx <= -headerHeightPx + pinnedTolerancePx }
+    }
+
+    Column(Modifier.fillMaxSize().background(detailBg).nestedScroll(nestedScrollConnection)) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clipToBounds()
+                .scrollable(headerDragScrollState, Orientation.Vertical)
+                .layout { measurable, constraints ->
+                    val placeable = measurable.measure(constraints.copy(minHeight = 0, maxHeight = Constraints.Infinity))
+                    val collapsedHeight = (placeable.height + headerOffsetPx).roundToInt().coerceIn(0, constraints.maxHeight.coerceAtMost(placeable.height))
+                    layout(placeable.width, collapsedHeight) { placeable.placeRelative(0, headerOffsetPx.roundToInt()) }
+                },
+        ) {
+            Column(Modifier.fillMaxWidth().onSizeChanged { headerHeightPx = it.height }, verticalArrangement = Arrangement.spacedBy(FEED_CARD_SPACING)) {
+                detailHeaderSlot()
+                if (pages.size > 1) VideoPagesStrip(pages, activeCid, onSelectPage, onOpenAllPages)
+                if (activeNativeCollection != null) {
+                    VideoPlaylistCard(activeNativeCollection, state.detail?.bvid ?: bvid, playlistExpanded, onTogglePlaylistExpanded, onSelectPlaylistItem, onTogglePlaylistReverse, onPlayCollectionInCurrentOrder)
+                }
+                Spacer(Modifier.height(2.dp))
+            }
+        }
+
+        VideoDetailTabBar(
+            pagerState = pagerState,
+            commentCount = state.commentsTotalCount,
+            showScrollToTop = isTabBarPinned,
+            onSelectTab = { index ->
+                if (index == 1) viewModel.openComments()
+                scope.launch { pagerState.switchToPage(index) }
+            },
+            onScrollToTop = {
+                headerAnimJob?.cancel()
+                headerAnimJob = scope.launch {
+                    val activeList = if (pagerState.currentPage == 0) scroll else if (state.activeThreadRoot != null) threadListState else commentsListState
+                    launch { activeList.animateScrollToItem(0) }
+                    animate(headerOffsetPx, 0f, animationSpec = tween(240, easing = FastOutSlowInEasing)) { v, _ -> headerOffsetPx = v }
+                }
+            },
+            modifier = Modifier.scrollable(headerDragScrollState, Orientation.Vertical),
+        )
+
+        SlideTabPager(
+            pagerState = pagerState,
+            onPageSettled = { if (it == 1) viewModel.openComments() },
+            modifier = Modifier.weight(1f).fillMaxWidth(),
+        ) { page ->
+            if (page == 0) {
+                SmdafVerticalFeedList(
+                    state = scroll,
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
+                    verticalArrangement = Arrangement.spacedBy(FEED_CARD_SPACING),
+                    blockHorizontalDragClick = false,
+                ) {
+                    relatedVideoItems(state.detail?.bvid ?: bvid, state.recommendations, state.recommendationsLoading || (state.detail == null && state.error == null), state.recommendationsError, onRetryRecommendations, onOpenRecommendedVideo, onOpenAuthor)
+                }
+            } else {
+                VideoCommentsPane(bvid, state, viewModel, displayCreatorId, blockedAuthorMid, commentsListState, threadListState, collapseHeaderForInput, onOpenAuthor, onLogin)
+            }
+        }
+    }
+}
+
+@Composable
+private fun VideoDetailHeaderBlock(
+    bvid: String,
+    state: VideoUiState,
+    displayTitle: String,
+    displayCreatorName: String,
+    displayCreatorId: Long,
+    displayCreatorAvatar: String,
+    displayPublishedAt: Long,
+    displayViewCount: Long,
+    descriptionExpanded: Boolean,
+    blockedAuthorMid: Long?,
+    onCollapsedHeaderHeightChanged: (Int) -> Unit,
+    onRetryDetail: () -> Unit,
+    onToggleDescriptionExpanded: () -> Unit,
+    onSeekToTimestamp: (Long) -> Unit,
+    onToggleLike: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onOpenFavoriteCategories: () -> Unit,
+    onToggleFollow: () -> Unit,
+    onToggleFollowMember: (Long) -> Unit,
+    onClearFollowError: () -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onOpenAuthor: (Long, String, String) -> Unit,
+    onLogin: () -> Unit,
+) {
             val context = LocalContext.current
             val primaryTextColor = videoDetailPrimaryContentColor()
             val titleTextColor = videoDetailTitleColor()
@@ -1049,47 +1282,6 @@ private fun YouTubeVideoDetailFeed(
                         )
                     }
             }
-        }
-
-        if (pages.size > 1) {
-            item(key = "video-pages-strip", contentType = "video-pages") {
-                VideoPagesStrip(
-                    pages = pages,
-                    activeCid = activeCid,
-                    onSelectPage = onSelectPage,
-                    onOpenAllPages = onOpenAllPages,
-                )
-            }
-        }
-
-        if (activeNativeCollection != null) {
-            item(key = "intro-playlist", contentType = "playlist") {
-                VideoPlaylistCard(
-                    playlist = activeNativeCollection,
-                    currentBvid = state.detail?.bvid ?: bvid,
-                    expanded = playlistExpanded,
-                    onToggleExpanded = onTogglePlaylistExpanded,
-                    onSelectItem = onSelectPlaylistItem,
-                    onToggleReverse = onTogglePlaylistReverse,
-                    onPlayInCurrentOrder = onPlayCollectionInCurrentOrder,
-                )
-            }
-        }
-
-        item(key = "related-top-spacer", contentType = "spacer") {
-            Spacer(Modifier.height(VIDEO_DETAIL_RELATED_TOP_SPACER_HEIGHT))
-        }
-
-        relatedVideoItems(
-            parentBvid = state.detail?.bvid ?: bvid,
-            batch = state.recommendations,
-            loading = state.recommendationsLoading || (state.detail == null && state.error == null),
-            error = state.recommendationsError,
-            onRetry = onRetryRecommendations,
-            onOpenVideo = onOpenRecommendedVideo,
-            onOpenAuthor = onOpenAuthor,
-        )
-    }
 }
 
 /** 联合创作叠放头像最多展示人数。 */

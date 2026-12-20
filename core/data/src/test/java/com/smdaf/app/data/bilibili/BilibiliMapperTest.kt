@@ -585,6 +585,45 @@ class BilibiliMapperTest {
         assertEquals(0L, detail.staff[2].followerCount)
     }
 
+    @Test
+    fun `maps wbi comments page and chronological sub-replies`() {
+        val page = mapWbiCommentsPage(
+            json.parseToJsonElement(
+                """{"cursor":{"all_count":328,"is_end":false,"pagination_reply":{"next_offset":"{\"pn\":2}"}},""" +
+                    """"top":{"upper":{"rpid":9001,"like":42,"action":1,"rcount":5,"ctime":1700000100,"member":{"mid":"1001","uname":"UP主","avatar":"//example.invalid/up.jpg"},"content":{"message":"置顶"},"reply_control":{"location":"IP属地：上海"}}},""" +
+                    """"replies":[{"rpid":9002,"like":15,"hate":3,"action":2,"rcount":7,"ctime":1700000200,"member":{"mid":2002,"uname":"乙","avatar":"http://example.invalid/u2.jpg"},"content":{"message":"带图 [doge]","pictures":[{"img_src":"//example.invalid/p1.jpg","img_width":1200,"img_height":900}],"emote":{"[doge]":{"url":"http://example.invalid/doge.png"}}},"up_action":{"like":true}}]}""",
+            ).jsonObject,
+            isFirstPage = true,
+        )
+        assertEquals(328, page.totalCount)
+        assertEquals("""{"pn":2}""", page.nextOffset)
+        assertTrue(page.hasMore && page.comments[0].isTop && page.comments[0].isLiked && page.comments[0].location == "上海")
+        val second = page.comments[1]
+        assertEquals(3L to 7, second.hateCount to second.replyCount)
+        assertEquals("https://example.invalid/p1.jpg", second.pictures.single().url)
+        assertEquals("https://example.invalid/doge.png", second.emoteUrls["[doge]"])
+
+        val page2 = mapWbiCommentsPage(
+            json.parseToJsonElement("""{"cursor":{"is_end":true},"replies":[{"rpid":9003,"ctime":1,"member":{"mid":3,"uname":"丙"},"content":{"message":"次页"}}]}""").jsonObject,
+            isFirstPage = false,
+        )
+        assertEquals(0, page2.totalCount)
+        assertFalse(page2.hasMore)
+
+        val sub = mapSubRepliesPage(
+            json.parseToJsonElement(
+                """{"page":{"num":1,"size":20,"count":25},"root":{"rpid":100,"rcount":25,"ctime":10,"member":{"mid":1,"uname":"楼主"},"content":{"message":"原楼"}},""" +
+                    """"replies":[{"rpid":102,"root":100,"parent":101,"ctime":30,"member":{"mid":3,"uname":"B"},"content":{"message":"回复 @A :赞同"}},""" +
+                    """{"rpid":101,"root":100,"parent":100,"ctime":20,"member":{"mid":2,"uname":"A"},"content":{"message":"直回"}}]}""",
+            ).jsonObject,
+            requestedPage = 1,
+            pageSize = 20,
+        )
+        assertEquals(listOf(101L, 102L), sub.replies.map { it.id })
+        assertEquals(listOf(false, true), sub.replies.map { it.isReplyToSubReply })
+        assertTrue(sub.hasMore && sub.root?.id == 100L)
+    }
+
     private fun fixture(name: String): JsonObject {
         val content = checkNotNull(javaClass.getResource("/fixtures/bilibili/$name")).readText()
         return json.parseToJsonElement(content).jsonObject

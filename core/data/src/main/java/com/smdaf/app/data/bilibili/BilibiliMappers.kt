@@ -7,6 +7,9 @@ import com.smdaf.app.domain.AuthorDynamicType
 import com.smdaf.app.domain.AuthorDynamicsPage
 import com.smdaf.app.domain.AuthorProfile
 import com.smdaf.app.domain.AuthorVideosPage
+import com.smdaf.app.domain.CommentPage
+import com.smdaf.app.domain.CommentPicture
+import com.smdaf.app.domain.CommentSubRepliesPage
 import com.smdaf.app.domain.DiscussionComment
 import com.smdaf.app.domain.FeedPage
 import com.smdaf.app.domain.FollowedCreator
@@ -526,19 +529,88 @@ internal fun mapAuthorDynamics(data: JsonObject): AuthorDynamicsPage {
     )
 }
 
-internal fun mapReplies(data: JsonObject): List<DiscussionComment> =
-    (data["replies"] as? JsonArray).orEmpty().mapNotNull { element ->
-        val reply = element as? JsonObject ?: return@mapNotNull null
-        val member = reply.obj("member") ?: return@mapNotNull null
-        val content = reply.obj("content") ?: return@mapNotNull null
-        DiscussionComment(
-            id = reply.long("rpid"),
-            author = member.string("uname"),
-            text = content.string("message"),
-            likeCount = reply.long("like"),
-            createdAtEpochSeconds = reply.long("ctime"),
-        )
+internal fun mapSingleReply(reply: JsonObject, isTop: Boolean = false): DiscussionComment? {
+    val rpid = reply.long("rpid")
+    val member = reply.obj("member") ?: return null
+    val content = reply.obj("content") ?: return null
+    if (rpid <= 0L) return null
+    val pictures = (content["pictures"] as? JsonArray).orEmpty().mapNotNull { el ->
+        val pic = el as? JsonObject ?: return@mapNotNull null
+        val url = normalizeUrl(pic.string("img_src").ifBlank { pic.string("url") }).trim()
+        if (url.isBlank()) null else CommentPicture(url, pic.int("img_width").coerceAtLeast(0), pic.int("img_height").coerceAtLeast(0))
     }
+    val emoteUrls = (content["emote"] as? JsonObject).orEmpty().mapNotNull { (k, v) ->
+        val url = (v as? JsonObject)?.string("url")?.let(::normalizeUrl).orEmpty()
+        if (k.isNotBlank() && url.isNotBlank()) k to url else null
+    }.toMap()
+    val loc = reply.obj("reply_control")?.string("location").orEmpty().trim()
+        .removePrefix("IP属地：").removePrefix("IP属地:").trim()
+    return DiscussionComment(
+        id = rpid,
+        author = member.string("uname").trim(),
+        text = content.string("message"),
+        likeCount = reply.long("like").coerceAtLeast(0L),
+        createdAtEpochSeconds = reply.long("ctime").coerceAtLeast(0L),
+        authorMid = member["mid"]?.jsonPrimitive?.contentOrNull?.toLongOrNull() ?: 0L,
+        authorAvatar = normalizeUrl(member.string("avatar")),
+        hateCount = reply.long("hate").coerceAtLeast(0L),
+        replyCount = reply.int("rcount").takeIf { it > 0 } ?: reply.int("count").coerceAtLeast(0),
+        rootId = reply.long("root").coerceAtLeast(0L),
+        parentId = reply.long("parent").coerceAtLeast(0L),
+        dialogId = reply.long("dialog").coerceAtLeast(0L),
+        userAction = reply.int("action").coerceIn(0, 2),
+        isTop = isTop,
+        upLiked = reply.obj("up_action")?.get("like")?.jsonPrimitive?.booleanOrNull == true,
+        location = loc,
+        pictures = pictures,
+        emoteUrls = emoteUrls,
+    )
+}
+
+internal fun mapReplies(data: JsonObject): List<DiscussionComment> =
+    (data["replies"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let(::mapSingleReply) }
+
+internal fun mapWbiCommentsPage(data: JsonObject, isFirstPage: Boolean): CommentPage {
+    val regular = mapReplies(data)
+    val merged = (if (isFirstPage) extractTopReplies(data) + regular else regular).distinctBy { it.id }
+    val cursor = data.obj("cursor")
+    val isEnd = cursor?.get("is_end")?.jsonPrimitive?.booleanOrNull ?: regular.isEmpty()
+    val nextOffset = cursor?.obj("pagination_reply")?.string("next_offset").orEmpty()
+    val totalCount = cursor?.int("all_count")?.takeIf { it > 0 } ?: if (isFirstPage) merged.size else 0
+    return CommentPage(merged, totalCount, !isEnd && nextOffset.isNotBlank() && regular.isNotEmpty(), nextOffset, if (isFirstPage) 2 else 0, merged.size)
+}
+
+internal fun mapLegacyCommentsPage(data: JsonObject, requestedPage: Int, pageSize: Int): CommentPage {
+    val regular = mapReplies(data)
+    val merged = (if (requestedPage <= 1) extractTopReplies(data) + regular else regular).distinctBy { it.id }
+    val p = data.obj("page")
+    val count = p?.int("count") ?: 0
+    val size = p?.int("size")?.takeIf { it > 0 } ?: pageSize.coerceAtLeast(1)
+    val num = p?.int("num")?.takeIf { it > 0 } ?: requestedPage
+    val totalCount = p?.int("acount")?.takeIf { it > 0 } ?: count.takeIf { it > 0 } ?: if (requestedPage <= 1) merged.size else 0
+    return CommentPage(merged, totalCount, regular.isNotEmpty() && count > 0 && num * size < count, "", num + 1, merged.size)
+}
+
+internal fun mapSubRepliesPage(data: JsonObject, requestedPage: Int, pageSize: Int): CommentSubRepliesPage {
+    val replies = mapReplies(data).distinctBy { it.id }.sortedWith(compareBy({ it.createdAtEpochSeconds }, { it.id }))
+    val p = data.obj("page")
+    val count = p?.int("count") ?: replies.size
+    val size = p?.int("size")?.takeIf { it > 0 } ?: pageSize.coerceAtLeast(1)
+    val num = p?.int("num")?.takeIf { it > 0 } ?: requestedPage
+    return CommentSubRepliesPage(
+        root = data.obj("root")?.let(::mapSingleReply),
+        replies = replies,
+        totalCount = count.coerceAtLeast(replies.size),
+        hasMore = replies.isNotEmpty() && count > 0 && num * size < count,
+        page = num,
+    )
+}
+
+private fun extractTopReplies(data: JsonObject): List<DiscussionComment> = buildList {
+    (data["top_replies"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonObject)?.let { o -> mapSingleReply(o, true) } }.let(::addAll)
+    listOfNotNull(data.obj("top")?.obj("upper"), data.obj("top")?.obj("admin"), data.obj("upper")?.obj("top"))
+        .mapNotNull { mapSingleReply(it, true) }.let(::addAll)
+}.distinctBy { it.id }
 
 private fun mapSearchItem(element: JsonElement): SearchVideo? {
     val item = element as? JsonObject ?: return null

@@ -79,6 +79,18 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `commentsEnabled defaults to enabled and persists toggle`() = runTest {
+        val gateway = FakeSettingsGateway()
+        val viewModel = viewModel(gateway)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.settings.commentsEnabled)
+
+        viewModel.setCommentsEnabled(false)
+        advanceUntilIdle()
+        assertFalse(gateway.settings.value.commentsEnabled)
+    }
+
+    @Test
     fun `saving with blank key preserves existing key`() = runTest {
         val gateway = FakeSettingsGateway(initialKey = "existing-key")
         val viewModel = viewModel(gateway)
@@ -450,6 +462,10 @@ class SettingsViewModelTest {
 
         override suspend fun setVideoTransitionStyle(style: VideoTransitionStyle) {
             this.settings.value = this.settings.value.copy(videoTransitionStyle = style)
+        }
+
+        override suspend fun setCommentsEnabled(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(commentsEnabled = enabled)
         }
 
         override fun putAiKey(apiKey: String?) {

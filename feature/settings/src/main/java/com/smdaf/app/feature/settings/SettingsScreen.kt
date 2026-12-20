@@ -710,6 +710,12 @@ private fun PlaybackSettingsSection(
     Column(modifier = Modifier.fillMaxWidth()) {
         SettingsSectionLabel("常规")
         YouTubeSettingsSwitchRow(
+            title = "显示评论区",
+            subtitle = "在视频详情页显示相关推荐与评论切换栏；关闭后仅显示相关推荐",
+            checked = settings.commentsEnabled,
+            onCheckedChange = viewModel::setCommentsEnabled,
+        )
+        YouTubeSettingsSwitchRow(
             title = "进入视频直接播放",
             subtitle = "打开视频页后自动起播",
             checked = settings.autoPlayOnOpen,
