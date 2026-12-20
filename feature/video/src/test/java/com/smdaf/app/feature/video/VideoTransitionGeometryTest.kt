@@ -217,12 +217,13 @@ class VideoTransitionGeometryTest {
     @Test
     fun `video detail typography and related spacing scale match hierarchy`() {
         assertEquals(12f, VIDEO_DETAIL_HEADER_TOP_PADDING.value, 0.01f)
-        assertEquals(17f, VIDEO_DETAIL_TITLE_FONT_SIZE.value, 0.01f)
-        assertEquals(22f, VIDEO_DETAIL_TITLE_LINE_HEIGHT.value, 0.01f)
+        assertEquals(18.5f, VIDEO_DETAIL_TITLE_FONT_SIZE.value, 0.01f)
+        assertEquals(26f, VIDEO_DETAIL_TITLE_LINE_HEIGHT.value, 0.01f)
         assertEquals(FontWeight.SemiBold, VIDEO_DETAIL_TITLE_FONT_WEIGHT)
-        assertEquals(-0.15f, VIDEO_DETAIL_TITLE_LETTER_SPACING.value, 0.01f)
+        assertEquals(0.2f, VIDEO_DETAIL_TITLE_LETTER_SPACING.value, 0.01f)
+        assertEquals(19f, VIDEO_DETAIL_TITLE_LATIN_FONT_SIZE.value, 0.01f)
         assertEquals(FontWeight.Bold, VIDEO_DETAIL_TITLE_LATIN_FONT_WEIGHT)
-        assertEquals(-0.25f, VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING.value, 0.01f)
+        assertEquals(0f, VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING.value, 0.01f)
         assertEquals(36f, VIDEO_DETAIL_TITLE_FADE_WIDTH.value, 0.01f)
         assertEquals(12.5f, VIDEO_DETAIL_META_FONT_SIZE.value, 0.01f)
         assertEquals(16.5f, VIDEO_DETAIL_META_LINE_HEIGHT.value, 0.01f)
@@ -240,8 +241,9 @@ class VideoTransitionGeometryTest {
         assertEquals(listOf("Plus", "ChatGPT", "Skydive", "Windows", "1", "2"), spanned)
         styled.spanStyles.forEach { span ->
             assertEquals(com.smdaf.app.ui.theme.VideoDetailLatinTitleFontFamily, span.item.fontFamily)
+            assertEquals(19f, span.item.fontSize.value, 0.01f)
             assertEquals(FontWeight.Bold, span.item.fontWeight)
-            assertEquals(-0.25f, span.item.letterSpacing.value, 0.01f)
+            assertEquals(0f, span.item.letterSpacing.value, 0.01f)
         }
 
         val english = "Steal the Spotlight (ft. C!naH) - Honka"

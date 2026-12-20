@@ -145,14 +145,14 @@ import com.smdaf.app.ui.designsystem.withStrokeWidth
 import kotlin.math.roundToInt
 
 internal val VIDEO_DETAIL_HEADER_TOP_PADDING = 12.dp
-internal val VIDEO_DETAIL_TITLE_FONT_SIZE = 17.sp
-internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 22.sp
-// 对齐中文参考图的克制层级：比卡片标题 (Medium 16sp) 重一档但不走 Android CJK 易发糊发臃的 Bold (700)。
+internal val VIDEO_DETAIL_TITLE_FONT_SIZE = 18.5.sp
+internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 26.sp
+// 中文保持 SemiBold 并略放松字距与行高，避免拥挤发糊；英文/数字单独用长窄粗体 Roboto Condensed Bold，对齐参考图差异化效果。
 internal val VIDEO_DETAIL_TITLE_FONT_WEIGHT = FontWeight.SemiBold
-internal val VIDEO_DETAIL_TITLE_LETTER_SPACING = (-0.15).sp
-// 拉丁/数字单独绑定紧凑粗体 Roboto Condensed Bold 并收紧字距，对齐英文参考图字形与视觉密度，同时不加重中文笔画。
+internal val VIDEO_DETAIL_TITLE_LETTER_SPACING = 0.2.sp
+internal val VIDEO_DETAIL_TITLE_LATIN_FONT_SIZE = 19.sp
 internal val VIDEO_DETAIL_TITLE_LATIN_FONT_WEIGHT = FontWeight.Bold
-internal val VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING = (-0.25).sp
+internal val VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING = 0.sp
 internal val VIDEO_DETAIL_META_FONT_SIZE = 12.5.sp
 internal val VIDEO_DETAIL_META_LINE_HEIGHT = 16.5.sp
 internal val VIDEO_DETAIL_DESCRIPTION_FONT_SIZE = 11.5.sp
@@ -1658,6 +1658,7 @@ internal fun buildVideoDetailTitleAnnotatedString(title: String): AnnotatedStrin
         append(title)
         val latinStyle = SpanStyle(
             fontFamily = VideoDetailLatinTitleFontFamily,
+            fontSize = VIDEO_DETAIL_TITLE_LATIN_FONT_SIZE,
             fontWeight = VIDEO_DETAIL_TITLE_LATIN_FONT_WEIGHT,
             letterSpacing = VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING,
         )
@@ -1723,7 +1724,7 @@ private fun VideoDetailLoadingSkeleton(modifier: Modifier = Modifier) {
             ) {
                 SmdafShimmerBox(
                     shape = RoundedCornerShape(4.dp),
-                    modifier = Modifier.fillMaxWidth(0.84f).height(18.dp),
+                    modifier = Modifier.fillMaxWidth(0.84f).height(19.dp),
                 )
                 SmdafShimmerBox(
                     shape = RoundedCornerShape(4.dp),
