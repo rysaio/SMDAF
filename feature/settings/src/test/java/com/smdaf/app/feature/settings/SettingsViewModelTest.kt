@@ -181,7 +181,7 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `updates font scale notifications background playback single loop and aspect mode`() = runTest {
+    fun `updates app preferences and discover ambient strength`() = runTest {
         val gateway = FakeSettingsGateway()
         val viewModel = viewModel(gateway)
         advanceUntilIdle()
@@ -203,6 +203,7 @@ class SettingsViewModelTest {
         assertFalse(saved.enableWebPlayinfoFallback)
         assertFalse(saved.enableAppDiscoverPush)
         assertFalse(saved.discoverDualColumn)
+        assertEquals(1.00f, saved.discoverAmbientStrength, 0.001f)
         assertEquals(VideoCodecPreference.AUTO, saved.videoCodecPreference)
         assertEquals(PlayerEngineType.MEDIA3, saved.playerEngine)
 
@@ -229,6 +230,7 @@ class SettingsViewModelTest {
         viewModel.setEnableWebPlayinfoFallback(true)
         viewModel.setEnableAppDiscoverPush(true)
         viewModel.setDiscoverDualColumn(true)
+        viewModel.setDiscoverAmbientStrength(1.25f)
         advanceUntilIdle()
 
         val updated = viewModel.state.value.settings
@@ -254,6 +256,7 @@ class SettingsViewModelTest {
         assertTrue(updated.preferOfficialUposCdn)
         assertTrue(updated.enableWebPlayinfoFallback)
         assertTrue(updated.enableAppDiscoverPush)
+        assertEquals(1.25f, updated.discoverAmbientStrength, 0.001f)
         assertTrue(updated.discoverDualColumn)
 
         viewModel.setPlayerSingleLoop(true)
@@ -427,6 +430,10 @@ class SettingsViewModelTest {
 
         override suspend fun setDiscoverDualColumn(enabled: Boolean) {
             this.settings.value = this.settings.value.copy(discoverDualColumn = enabled)
+        }
+
+        override suspend fun setDiscoverAmbientStrength(strength: Float) {
+            this.settings.value = this.settings.value.copy(discoverAmbientStrength = strength)
         }
 
         override suspend fun setEnableAppDiscoverPush(enabled: Boolean) {
