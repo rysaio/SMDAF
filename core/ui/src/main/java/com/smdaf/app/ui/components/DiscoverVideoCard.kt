@@ -80,6 +80,7 @@ import com.smdaf.app.ui.theme.DiscoverCardTitleDark
 import com.smdaf.app.ui.theme.DiscoverCardTitleLight
 import com.smdaf.app.ui.theme.DiscoverFeedBackgroundDark
 import com.smdaf.app.ui.theme.DiscoverFeedBackgroundLight
+import com.smdaf.app.ui.theme.LocalDiscoverAmbientStrength
 import com.valentinilk.shimmer.ShimmerBounds
 import com.valentinilk.shimmer.rememberShimmer
 import kotlinx.coroutines.Dispatchers
@@ -125,7 +126,7 @@ private val DiscoverTitleTextStyle = TextStyle(
 
 private val DiscoverCreatorTextStyle = TextStyle(
     fontFamily = FontFamily.SansSerif,
-    fontWeight = FontWeight.Normal,
+    fontWeight = FontWeight.Medium,
     fontSize = 13.5.sp,
     lineHeight = 17.sp,
     letterSpacing = 0.sp,
@@ -185,6 +186,7 @@ fun DiscoverVideoCard(
     coverWidth: Dp = videoCardCoverWidth(),
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val ambientStrength = LocalDiscoverAmbientStrength.current
     val titleColor = if (isDark) DiscoverCardTitleDark else DiscoverCardTitleLight
     val metaColor = if (isDark) DiscoverCardMetaDark else DiscoverCardMetaLight
     val moreIconTint = if (isDark) Color(0xFFEAEAEA) else Color(0xFF1A1A1A)
@@ -326,7 +328,9 @@ fun DiscoverVideoCard(
                     .background(containerColor)
                     .then(
                         if (coverReady && cachedRawAmbientArgb != null) {
-                            Modifier.background(discoverInfoGradient(animatedAmbientColor, isDark))
+                            Modifier.background(
+                                discoverInfoGradient(animatedAmbientColor, isDark, ambientStrength),
+                            )
                         } else Modifier,
                     )
                     .indication(cardInteraction, LocalIndication.current)
@@ -425,14 +429,19 @@ fun DiscoverVideoCard(
     }
 }
 
-private fun discoverInfoGradient(ambient: Color, isDark: Boolean): Brush {
-    val titleBase = if (isDark) Color(0xFF181819) else Color(0xFFEDEDF0)
-    val footerBase = if (isDark) Color(0xFF242426) else Color(0xFFF5F5F7)
+private fun discoverInfoGradient(ambient: Color, isDark: Boolean, ambientStrength: Float): Brush {
+    val titleBase = if (isDark) Color(0xFF212121) else Color(0xFFF5F5F7)
+    val footerBase = if (isDark) Color(0xFF262729) else Color(0xFFFBFBFC)
+    val strength = ambientStrength.coerceIn(0f, 1.5f)
     return Brush.verticalGradient(
         0f to titleBase,
-        0.28f to lerp(titleBase, ambient, 0.025f),
-        0.62f to lerp(lerp(titleBase, footerBase, 0.42f), ambient, if (isDark) 0.12f else 0.09f),
-        1f to lerp(footerBase, ambient, if (isDark) 0.26f else 0.18f),
+        0.28f to lerp(titleBase, ambient, 0.025f * strength),
+        0.62f to lerp(
+            lerp(titleBase, footerBase, 0.42f),
+            ambient,
+            (if (isDark) 0.12f else 0.09f) * strength,
+        ),
+        1f to lerp(footerBase, ambient, (if (isDark) 0.26f else 0.18f) * strength),
     )
 }
 

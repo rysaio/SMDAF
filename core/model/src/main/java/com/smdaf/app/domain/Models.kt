@@ -293,6 +293,7 @@ data class SmdafSettings(
     val enableWebPlayinfoFallback: Boolean = false,
     val enableAppDiscoverPush: Boolean = false,
     val discoverDualColumn: Boolean = false,
+    val discoverAmbientStrength: Float = 1.00f,
     val sponsorBlockEnabled: Boolean = false,
     val sponsorBlockSkipMode: SponsorBlockSkipMode = SponsorBlockSkipMode.AUTO,
     val videoTransitionStyle: VideoTransitionStyle = VideoTransitionStyle.DEFAULT,

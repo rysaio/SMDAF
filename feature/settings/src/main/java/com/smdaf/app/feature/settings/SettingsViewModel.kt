@@ -57,6 +57,7 @@ internal interface SettingsGateway {
     suspend fun setPreferOfficialUposCdn(enabled: Boolean)
     suspend fun setEnableWebPlayinfoFallback(enabled: Boolean)
     suspend fun setDiscoverDualColumn(enabled: Boolean)
+    suspend fun setDiscoverAmbientStrength(strength: Float)
     suspend fun setEnableAppDiscoverPush(enabled: Boolean)
     suspend fun setSponsorBlockEnabled(enabled: Boolean)
     suspend fun setSponsorBlockSkipMode(mode: SponsorBlockSkipMode)
@@ -161,6 +162,9 @@ private class StoreSettingsGateway(
     }
 
     override suspend fun setDiscoverDualColumn(enabled: Boolean) = store.setDiscoverDualColumn(enabled)
+
+    override suspend fun setDiscoverAmbientStrength(strength: Float) =
+        store.setDiscoverAmbientStrength(strength)
 
     override suspend fun setEnableAppDiscoverPush(enabled: Boolean) {
         store.setEnableAppDiscoverPush(enabled)
@@ -439,6 +443,17 @@ class SettingsViewModel internal constructor(
             fallbackError = "发现页布局保存失败",
             optimistic = { it.copy(discoverDualColumn = enabled) },
         ) { gateway.setDiscoverDualColumn(enabled) }
+    }
+
+    fun setDiscoverAmbientStrength(strength: Float) {
+        val value = strength.coerceIn(
+            SettingsStore.MIN_DISCOVER_AMBIENT_STRENGTH,
+            SettingsStore.MAX_DISCOVER_AMBIENT_STRENGTH,
+        )
+        updateSetting(
+            fallbackError = "发现页光效强度保存失败",
+            optimistic = { it.copy(discoverAmbientStrength = value) },
+        ) { gateway.setDiscoverAmbientStrength(value) }
     }
 
     fun setEnableAppDiscoverPush(enabled: Boolean) {

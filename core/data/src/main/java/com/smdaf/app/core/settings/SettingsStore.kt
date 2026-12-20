@@ -54,6 +54,9 @@ class SettingsStore(private val context: Context) {
             preferOfficialUposCdn = values[PREFER_OFFICIAL_UPOS_CDN] ?: false,
             enableWebPlayinfoFallback = values[ENABLE_WEB_PLAYINFO_FALLBACK] ?: false,
             discoverDualColumn = values[DISCOVER_DUAL_COLUMN] ?: false,
+            discoverAmbientStrength = values[DISCOVER_AMBIENT_STRENGTH]?.toFloatOrNull()
+                ?.coerceIn(MIN_DISCOVER_AMBIENT_STRENGTH, MAX_DISCOVER_AMBIENT_STRENGTH)
+                ?: DEFAULT_DISCOVER_AMBIENT_STRENGTH,
             enableAppDiscoverPush = values[ENABLE_APP_DISCOVER_PUSH] ?: false,
             sponsorBlockEnabled = values[SPONSOR_BLOCK_ENABLED] ?: false,
             sponsorBlockSkipMode = parseSponsorBlockSkipMode(values[SPONSOR_BLOCK_SKIP_MODE]),
@@ -206,6 +209,13 @@ class SettingsStore(private val context: Context) {
         context.settingsDataStore.edit { it[DISCOVER_DUAL_COLUMN] = enabled }
     }
 
+    suspend fun setDiscoverAmbientStrength(strength: Float) {
+        context.settingsDataStore.edit {
+            it[DISCOVER_AMBIENT_STRENGTH] =
+                strength.coerceIn(MIN_DISCOVER_AMBIENT_STRENGTH, MAX_DISCOVER_AMBIENT_STRENGTH).toString()
+        }
+    }
+
     suspend fun setEnableAppDiscoverPush(enabled: Boolean) {
         context.settingsDataStore.edit {
             it[ENABLE_APP_DISCOVER_PUSH] = enabled
@@ -252,6 +262,9 @@ class SettingsStore(private val context: Context) {
         const val MIN_APP_BRIGHTNESS = 0.30f
         const val MAX_APP_BRIGHTNESS = 1.00f
         const val DEFAULT_APP_BRIGHTNESS = 1.00f
+        const val MIN_DISCOVER_AMBIENT_STRENGTH = 0.00f
+        const val MAX_DISCOVER_AMBIENT_STRENGTH = 1.50f
+        const val DEFAULT_DISCOVER_AMBIENT_STRENGTH = 1.00f
         const val MIN_PLAYBACK_SPEED = 0.25f
         const val MAX_PLAYBACK_SPEED = 3.00f
         const val DEFAULT_PLAYBACK_SPEED = 1.00f
@@ -280,6 +293,7 @@ class SettingsStore(private val context: Context) {
         private val PREFER_OFFICIAL_UPOS_CDN = booleanPreferencesKey("prefer_official_upos_cdn")
         private val ENABLE_WEB_PLAYINFO_FALLBACK = booleanPreferencesKey("enable_web_playinfo_fallback")
         private val DISCOVER_DUAL_COLUMN = booleanPreferencesKey("discover_dual_column")
+        private val DISCOVER_AMBIENT_STRENGTH = stringPreferencesKey("discover_ambient_strength")
         private val ENABLE_APP_DISCOVER_PUSH = booleanPreferencesKey("enable_app_discover_push")
         private val SPONSOR_BLOCK_ENABLED = booleanPreferencesKey("sponsor_block_enabled")
         private val SPONSOR_BLOCK_SKIP_MODE = stringPreferencesKey("sponsor_block_skip_mode")

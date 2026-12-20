@@ -66,6 +66,12 @@ val LocalAppBrightness = compositionLocalOf { SettingsStore.DEFAULT_APP_BRIGHTNE
 /** 拖动外观亮度滑块时的实时预览回调（松手后清除并交回持久化值），零磁盘高频写入。 */
 val LocalAppBrightnessPreview = staticCompositionLocalOf<(Float?) -> Unit> { {} }
 
+val LocalDiscoverAmbientStrength = compositionLocalOf {
+    SettingsStore.DEFAULT_DISCOVER_AMBIENT_STRENGTH
+}
+
+val LocalDiscoverAmbientStrengthPreview = staticCompositionLocalOf<(Float?) -> Unit> { {} }
+
 /**
  * 将全局应用亮度（0.30f..1.00f，默认 1.00f）换算为统一暗化遮罩透明度。
  * 1.00f 时透明度为 0f（原亮无遮罩），0.70f 时为 0.30f。

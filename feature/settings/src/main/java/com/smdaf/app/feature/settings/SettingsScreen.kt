@@ -82,6 +82,7 @@ import com.smdaf.app.ui.components.smdafNeutralSliderColors
 import com.smdaf.app.ui.components.smdafNeutralTextButtonColors
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.theme.LocalAppBrightnessPreview
+import com.smdaf.app.ui.theme.LocalDiscoverAmbientStrengthPreview
 import com.smdaf.app.ui.theme.SettingsBackgroundDark
 import com.smdaf.app.ui.theme.SettingsBackgroundLight
 import kotlin.math.abs
@@ -213,6 +214,7 @@ fun SettingsScreen(
                         SettingsCategory.DISCOVER -> DiscoverSettingsSection(
                             state = state,
                             onToggleDualColumn = viewModel::setDiscoverDualColumn,
+                            onAmbientStrengthChange = viewModel::setDiscoverAmbientStrength,
                             onToggleAppDiscoverPush = viewModel::setEnableAppDiscoverPush,
                         )
                     }
@@ -278,7 +280,8 @@ private fun SettingsCategoryIndex(
         YouTubeCategoryRow(
             icon = SmdafIcons.Discover,
             title = SettingsCategory.DISCOVER.label(),
-            summary = if (settings.discoverDualColumn) "双列布局" else "单列布局",
+            summary = "${if (settings.discoverDualColumn) "双列布局" else "单列布局"} · " +
+                "光效 ${(settings.discoverAmbientStrength * 100f).roundToInt()}%",
             onClick = { onOpenCategory(SettingsCategory.DISCOVER) },
         )
     }
@@ -288,9 +291,18 @@ private fun SettingsCategoryIndex(
 private fun DiscoverSettingsSection(
     state: SettingsUiState,
     onToggleDualColumn: (Boolean) -> Unit,
+    onAmbientStrengthChange: (Float) -> Unit,
     onToggleAppDiscoverPush: (Boolean) -> Unit,
 ) {
     val settings = state.settings
+    var sliderStrength by remember { mutableFloatStateOf(settings.discoverAmbientStrength) }
+    val setStrengthPreview = LocalDiscoverAmbientStrengthPreview.current
+    LaunchedEffect(settings.discoverAmbientStrength) {
+        sliderStrength = settings.discoverAmbientStrength
+    }
+    DisposableEffect(setStrengthPreview) {
+        onDispose { setStrengthPreview(null) }
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         YouTubeSettingsSwitchRow(
             title = "发现页双列布局",
@@ -298,6 +310,41 @@ private fun DiscoverSettingsSection(
             checked = settings.discoverDualColumn,
             onCheckedChange = onToggleDualColumn,
         )
+        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("卡片光效强度", fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    "${(sliderStrength * 100f).roundToInt()}%",
+                    fontSize = 14.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            Text(
+                "调整封面颜色在视频信息卡片上的显现强度",
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(top = 3.dp),
+            )
+            Slider(
+                value = sliderStrength,
+                onValueChange = {
+                    sliderStrength = it
+                    setStrengthPreview(it)
+                },
+                onValueChangeFinished = {
+                    onAmbientStrengthChange(sliderStrength)
+                    setStrengthPreview(null)
+                },
+                valueRange = SettingsStore.MIN_DISCOVER_AMBIENT_STRENGTH..
+                    SettingsStore.MAX_DISCOVER_AMBIENT_STRENGTH,
+                steps = 29,
+                colors = smdafNeutralSliderColors(),
+            )
+        }
         YouTubeSettingsSwitchRow(
             title = "应用推送",
             subtitle = "关闭时默认使用哔哩哔哩 App 端推荐；开启后切换为应用内置精选推送",
