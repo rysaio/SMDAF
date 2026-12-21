@@ -855,7 +855,18 @@ private fun YouTubeVideoDetailFeed(
 
     BackHandler(enabled = isTopRoute && !fullscreen && pagerState.currentPage == 1 && state.activeThreadRoot != null, onBack = viewModel::closeCommentThread)
     LaunchedEffect(headerHeightPx) { if (headerHeightPx > 0) headerOffsetPx = headerOffsetPx.coerceIn(-headerHeightPx.toFloat(), 0f) }
-    LaunchedEffect(pagerState.targetPage, state.detail?.bvid) { if (pagerState.targetPage == 1 && state.detail != null) viewModel.openComments() }
+    LaunchedEffect(pagerState.targetPage, state.detail?.bvid) {
+        if (pagerState.targetPage == 1 && state.detail != null) viewModel.openComments()
+    }
+    LaunchedEffect(pagerState.settledPage, pagerState.isScrollInProgress, state.detail?.bvid) {
+        if (!pagerState.isScrollInProgress && pagerState.settledPage == pagerState.targetPage) {
+            if (pagerState.settledPage == 0) {
+                viewModel.leaveComments()
+            } else if (state.detail != null) {
+                viewModel.openComments()
+            }
+        }
+    }
     LaunchedEffect(pagerState.currentPage) {
         if (pagerState.currentPage != 1) {
             focusManager.clearFocus()
@@ -935,7 +946,9 @@ private fun YouTubeVideoDetailFeed(
 
         SlideTabPager(
             pagerState = pagerState,
-            onPageSettled = { if (it == 1) viewModel.openComments() },
+            onPageSettled = { page ->
+                if (page == 1) viewModel.openComments() else viewModel.leaveComments()
+            },
             modifier = Modifier.weight(1f).fillMaxWidth(),
         ) { page ->
             if (page == 0) {

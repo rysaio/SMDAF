@@ -182,18 +182,15 @@ internal fun VideoDetailTabBar(
                         enter = fadeIn(tween(160)) + scaleIn(tween(160), initialScale = 0.92f),
                         exit = fadeOut(tween(120)) + scaleOut(tween(120), targetScale = 0.92f),
                     ) {
-                        Row(
+                        Box(
                             modifier = Modifier
-                                .height(28.dp)
+                                .size(28.dp)
                                 .clip(CircleShape)
                                 .background(chipColor)
-                                .clickable(onClick = onScrollToTop)
-                                .padding(horizontal = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                .clickable(onClick = onScrollToTop),
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(SmdafIcons.ScrollToTop.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE), "回到顶部", Modifier.size(14.dp), primaryText)
-                            Text("回顶", fontSize = 12.sp, lineHeight = 15.sp, fontWeight = FontWeight.Medium, color = primaryText, maxLines = 1)
                         }
                     }
                 }
@@ -346,8 +343,6 @@ private fun MainCommentsList(
         state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(bottom = 16.dp),
-        isRefreshing = state.commentsLoading && state.comments.isNotEmpty(),
-        onRefresh = viewModel::refreshComments,
         loadMoreEnabled = state.comments.isNotEmpty() && state.commentsHasMore && !state.commentsLoading && !state.commentsLoadingMore,
         loadMoreBuffer = 4,
         loadMoreMinVisibleIndex = 1,

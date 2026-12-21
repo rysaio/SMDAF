@@ -203,6 +203,8 @@ class VideoViewModel(
     private val staffFollowJobs = mutableMapOf<Long, Job>()
     private var recommendJob: Job? = null
     private var commentsJob: Job? = null
+    private var silentCommentsRefreshJob: Job? = null
+    private var commentsLoadedExtraPages = false
     private var threadJob: Job? = null
     private val commentReactionInFlight = mutableSetOf<Long>()
     private var localAspectModeOverride: PlayerAspectMode? = null
@@ -277,6 +279,7 @@ class VideoViewModel(
                 val effectiveAspectMode = localAspectModeOverride ?: settings.playerAspectMode
                 if (!settings.commentsEnabled) {
                     commentsJob?.cancel()
+                    silentCommentsRefreshJob?.cancel()
                     threadJob?.cancel()
                 }
                 mutableState.update {
@@ -314,6 +317,8 @@ class VideoViewModel(
     fun load() {
         if (loadJob?.isActive == true) return
         commentsJob?.cancel()
+        silentCommentsRefreshJob?.cancel()
+        commentsLoadedExtraPages = false
         threadJob?.cancel()
         commentReactionInFlight.clear()
         loadJob = viewModelScope.launch {
@@ -736,20 +741,27 @@ class VideoViewModel(
 
     fun openComments() {
         val cur = mutableState.value
-        if (cur.commentsLoading) return
+        if (cur.commentsLoading || !cur.commentsEnabled) return
         val detail = cur.detail ?: return
         if (cur.commentsLoaded) {
-            if (!cur.commentsVisible) mutableState.update { it.copy(commentsVisible = true) }
+            if (!cur.commentsVisible) {
+                mutableState.update { it.copy(commentsVisible = true) }
+                refreshCommentsSilently(detail, cur.commentSortMode)
+            }
         } else {
             loadComments(detail, cur.commentSortMode)
         }
+    }
+
+    fun leaveComments() {
+        mutableState.update { if (it.commentsVisible) it.copy(commentsVisible = false) else it }
     }
 
     fun toggleComments() {
         val cur = mutableState.value
         if (cur.commentsLoading) return
         if (cur.commentsVisible) {
-            mutableState.update { it.copy(commentsVisible = false) }
+            leaveComments()
         } else {
             openComments()
         }
@@ -764,6 +776,7 @@ class VideoViewModel(
         val cur = mutableState.value
         val detail = cur.detail ?: return
         commentsJob?.cancel()
+        silentCommentsRefreshJob?.cancel()
         loadComments(detail, cur.commentSortMode)
     }
 
@@ -771,6 +784,8 @@ class VideoViewModel(
         val cur = mutableState.value
         if (cur.commentSortMode == mode && cur.commentsLoaded && cur.commentsError == null) return
         commentsJob?.cancel()
+        silentCommentsRefreshJob?.cancel()
+        commentsLoadedExtraPages = false
         mutableState.update {
             it.copy(
                 commentSortMode = mode,
@@ -795,12 +810,14 @@ class VideoViewModel(
         val detail = cur.detail ?: return
         val loader = loadCommentsPage ?: return
         if (cur.commentsLoading || cur.commentsLoadingMore || !cur.commentsHasMore) return
+        silentCommentsRefreshJob?.cancel()
         val sortMode = cur.commentSortMode
         val nextPage = cur.commentsNextPage.coerceAtLeast(2)
         mutableState.update { it.copy(commentsLoadingMore = true, commentsError = null) }
         commentsJob = viewModelScope.launch {
             try {
                 val page = loader(detail, sortMode, cur.commentsNextOffset, nextPage)
+                commentsLoadedExtraPages = true
                 mutableState.update { s ->
                     if (s.commentSortMode != sortMode) return@update s
                     s.copy(
@@ -979,6 +996,8 @@ class VideoViewModel(
     }
 
     fun closeCommentThread() {
+        val cur = mutableState.value
+        val wasInThread = cur.activeThreadRoot != null
         threadJob?.cancel()
         mutableState.update {
             it.copy(
@@ -986,6 +1005,9 @@ class VideoViewModel(
                 threadLoading = false, threadLoadingMore = false, threadHasMore = false, threadNextPage = 1,
                 threadError = null, replyTarget = null,
             )
+        }
+        if (wasInThread && cur.commentsVisible && cur.commentsLoaded && cur.commentsEnabled) {
+            cur.detail?.let { refreshCommentsSilently(it, cur.commentSortMode) }
         }
     }
 
@@ -1223,6 +1245,8 @@ class VideoViewModel(
     }
 
     private fun loadComments(detail: VideoDetail, sortMode: CommentSortMode = mutableState.value.commentSortMode) {
+        silentCommentsRefreshJob?.cancel()
+        commentsLoadedExtraPages = false
         mutableState.update {
             it.copy(commentsLoading = true, commentsLoadingMore = false, commentsVisible = true, commentsError = null, commentsErrorRequiresLogin = false)
         }
@@ -1257,6 +1281,60 @@ class VideoViewModel(
                 mutableState.update {
                     it.copy(commentsLoading = false, commentsLoaded = false, commentsError = e.message ?: "评论加载失败", commentsErrorRequiresLogin = e is LoginRequiredException)
                 }
+            }
+        }
+    }
+
+    private fun refreshCommentsSilently(detail: VideoDetail, sortMode: CommentSortMode) {
+        val cur = mutableState.value
+        if (!cur.commentsEnabled || !cur.commentsLoaded || cur.commentsLoading || cur.commentsLoadingMore || silentCommentsRefreshJob?.isActive == true) {
+            return
+        }
+        silentCommentsRefreshJob = viewModelScope.launch {
+            try {
+                val page = loadCommentsPage?.invoke(detail, sortMode, "", 1)
+                if (page != null) {
+                    mutableState.update { s ->
+                        if (!s.commentsEnabled || s.commentSortMode != sortMode || !s.commentsLoaded || s.commentsLoading || s.commentsLoadingMore) {
+                            return@update s
+                        }
+                        if (commentsLoadedExtraPages) {
+                            val freshIds = page.comments.mapTo(HashSet(page.comments.size)) { it.id }
+                            val merged = (page.comments + s.comments.filter { it.id > 0L && it.id !in freshIds }).distinctBy { it.id }
+                            s.copy(
+                                comments = merged,
+                                commentsTotalCount = page.totalCount.takeIf { it > 0 } ?: s.commentsTotalCount,
+                            )
+                        } else {
+                            s.copy(
+                                comments = page.comments,
+                                commentsTotalCount = page.totalCount,
+                                commentsHasMore = page.hasMore,
+                                commentsNextOffset = page.nextOffset,
+                                commentsNextPage = if (page.nextPage > 0) page.nextPage else 2,
+                                rawCommentCount = page.rawCount,
+                                filteredCommentCount = page.filteredOutCount,
+                            )
+                        }
+                    }
+                } else {
+                    val res = loadFilteredComments(detail)
+                    mutableState.update { s ->
+                        if (!s.commentsEnabled || s.commentSortMode != sortMode || !s.commentsLoaded || s.commentsLoading || s.commentsLoadingMore) {
+                            return@update s
+                        }
+                        s.copy(
+                            comments = res.kept,
+                            commentsTotalCount = res.rawCount,
+                            rawCommentCount = res.rawCount,
+                            filteredCommentCount = res.dropped.size,
+                        )
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // 静默刷新失败时不打断当前评论列表，也不覆盖已有数据或展示错误提示
             }
         }
     }

@@ -91,26 +91,110 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `empty comments stay loaded after collapse and reopen`() = runTest {
-        var commentCalls = 0
+    fun `reopening comments or closing thread refreshes silently without hiding cached content`() = runTest {
+        var vmCalls = 0
+        var shouldFail = false
+        val first = comment(1)
+        val second = comment(2)
         val viewModel = viewModel(
             loadComments = {
-                commentCalls += 1
-                emptyComments()
+                vmCalls += 1
+                if (shouldFail) throw IOException("网络波动")
+                if (vmCalls == 1) CommentFilterResult(listOf(first), emptyList())
+                else CommentFilterResult(listOf(first, second), emptyList())
             },
         )
         advanceUntilIdle()
 
         viewModel.toggleComments()
         advanceUntilIdle()
+        assertEquals(1, vmCalls)
+        assertEquals(listOf(first), viewModel.state.value.comments)
+
+        // 退出并重进评论区：静默刷新，失败时保留旧数据且不展示错误
         viewModel.toggleComments()
         viewModel.toggleComments()
         advanceUntilIdle()
+        assertEquals(2, vmCalls)
+        assertEquals(listOf(first, second), viewModel.state.value.comments)
+        shouldFail = true
+        viewModel.leaveComments()
+        viewModel.openComments()
+        advanceUntilIdle()
+        assertEquals(3, vmCalls)
+        assertEquals(listOf(first, second), viewModel.state.value.comments)
+        assertNull(viewModel.state.value.commentsError)
 
-        assertEquals(1, commentCalls)
-        assertTrue(viewModel.state.value.commentsVisible)
-        assertTrue(viewModel.state.value.commentsLoaded)
-        assertTrue(viewModel.state.value.comments.isEmpty())
+        // 静默刷新期间不置 commentsLoading，原有列表保持可见；已翻页时合并首页并保留翻页数据与游标
+        var gatedCalls = 0
+        val refreshGate = CompletableDeferred<CommentPage>()
+        val page2Item = comment(3)
+        val gatedVm = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() },
+            summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadCommentsPage = { _, _, offset, _ ->
+                gatedCalls += 1
+                when {
+                    gatedCalls == 1 -> CommentPage(listOf(first), totalCount = 2, hasMore = true, nextOffset = "c2", nextPage = 2)
+                    offset == "c2" -> CommentPage(listOf(page2Item), totalCount = 2, hasMore = false, nextOffset = "", nextPage = 3)
+                    else -> refreshGate.await()
+                }
+            },
+        )
+        advanceUntilIdle()
+        gatedVm.openComments()
+        advanceUntilIdle()
+        gatedVm.loadMoreComments()
+        advanceUntilIdle()
+        assertEquals(listOf(first, page2Item), gatedVm.state.value.comments)
+
+        gatedVm.leaveComments()
+        gatedVm.openComments()
+        runCurrent()
+        assertFalse(gatedVm.state.value.commentsLoading)
+        assertEquals(listOf(first, page2Item), gatedVm.state.value.comments)
+        refreshGate.complete(CommentPage(listOf(first.copy(likeCount = 99L), second), totalCount = 3, hasMore = true, nextOffset = "new-c2", nextPage = 2))
+        advanceUntilIdle()
+        assertEquals(listOf(1L, 2L, 3L), gatedVm.state.value.comments.map { it.id })
+        assertEquals(99L, gatedVm.state.value.comments.first().likeCount)
+        assertEquals(3, gatedVm.state.value.commentsTotalCount)
+        assertFalse(gatedVm.state.value.commentsHasMore)
+
+        // 从楼内评论返回评论区主界面时也触发一次静默刷新
+        var threadBackRefreshes = 0
+        val root = DiscussionComment(100L, "楼主", "主评", 10L, 1000L, replyCount = 1)
+        val threadVm = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() },
+            summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadCommentsPage = { _, _, _, _ ->
+                threadBackRefreshes += 1
+                CommentPage(listOf(root.copy(replyCount = threadBackRefreshes)), totalCount = 1, hasMore = false)
+            },
+            loadSubRepliesPage = { _, _, _ -> CommentSubRepliesPage(root, emptyList(), 0, false, 1) },
+        )
+        advanceUntilIdle()
+        threadVm.openComments()
+        advanceUntilIdle()
+        assertEquals(1, threadBackRefreshes)
+        threadVm.openCommentThread(root)
+        advanceUntilIdle()
+        assertEquals(1, threadBackRefreshes)
+        threadVm.closeCommentThread()
+        advanceUntilIdle()
+        assertEquals(2, threadBackRefreshes)
+        assertEquals(2, threadVm.state.value.comments.single().replyCount)
     }
 
     @Test
