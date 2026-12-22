@@ -36,7 +36,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.pager.PagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -73,6 +72,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
@@ -120,6 +120,117 @@ private val EMOTE_PATTERN = Regex("\\[[^\\]]{1,32}]")
 private val REPLY_PREFIX_PATTERN = Regex("^(回复\\s+)?(@[\\p{L}\\p{N}_\\-\\u4E00-\\u9FFF]{1,32})(\\s*[:：])?")
 private val INLINE_MENTION_PATTERN = Regex("@[\\p{L}\\p{N}_\\-\\u4E00-\\u9FFF]{1,32}")
 private const val COMMENT_COLLAPSE_MAX_LINES = 6
+internal const val MAX_THREAD_VISUAL_DEPTH = 3
+private val THREAD_ROOT_SPINE_X = 23.dp
+private val THREAD_DEPTH0_AVATAR_START = 39.dp
+private val THREAD_DEPTH0_AVATAR_SIZE = 26.dp
+private val THREAD_SUB_AVATAR_SIZE = 24.dp
+private val THREAD_INDENT_STEP = 26.dp
+private val THREAD_ELBOW_RADIUS = 8.dp
+private val THREAD_AVATAR_CONNECT_GAP = 3.dp
+private val THREAD_TRUNK_TOP_GAP = 3.dp
+private val THREAD_LINE_WIDTH = 1.15.dp
+private val THREAD_TOP_PADDING = 10.dp
+private val THREAD_BOTTOM_PADDING = 6.dp
+
+internal data class ThreadedCommentNode(
+    val comment: DiscussionComment,
+    val depth: Int,
+    val visualDepth: Int,
+    val parentTrunkLevel: Int,
+    val parentTrunkContinuesBelow: Boolean,
+    val startsChildTrunkBelow: Boolean,
+    val passThroughTrunkLevels: List<Int>,
+)
+
+/**
+ * 将平铺的楼中楼回复列表重构为按回复关系聚合的树形顺序：
+ * - 优先挂在 `parentId` 对应的父评论下；若中间父评缺失但 `dialogId` 仍在当前列表中，则回退挂在 `dialogId` 下保持会话连续；
+ * - 其余无匹配父节点的孤立回复直接挂在楼主（`rootId`）下兜底展示；
+ * - 仅同一父评论下的直接子回复按时间升序排列（同秒时本地新建占位评论靠后）。
+ */
+internal fun buildThreadedCommentNodes(
+    rootId: Long,
+    replies: List<DiscussionComment>,
+): List<ThreadedCommentNode> {
+    if (replies.isEmpty()) return emptyList()
+    val chronologicalOrder = compareBy<DiscussionComment>(
+        { it.createdAtEpochSeconds },
+        { if (it.id < 0L) 1 else 0 },
+        { if (it.id < 0L) -it.id else it.id },
+    )
+    val uniqueReplies = replies.distinctBy { it.id }.let { list ->
+        if (rootId > 0L) list.filterNot { it.id == rootId } else list
+    }
+    if (uniqueReplies.isEmpty()) return emptyList()
+
+    val byId = uniqueReplies.associateBy { it.id }
+    val childrenByParent = LinkedHashMap<Long, MutableList<DiscussionComment>>()
+    fun addChild(parentKey: Long, child: DiscussionComment) {
+        childrenByParent.getOrPut(parentKey) { mutableListOf() }.add(child)
+    }
+
+    for (reply in uniqueReplies) {
+        val targetParent = when {
+            reply.parentId <= 0L || reply.parentId == rootId -> rootId
+            reply.parentId != reply.id && reply.parentId in byId -> reply.parentId
+            reply.dialogId > 0L && reply.dialogId != rootId && reply.dialogId != reply.id && reply.dialogId in byId -> reply.dialogId
+            else -> rootId
+        }
+        addChild(targetParent, reply)
+    }
+    childrenByParent.values.forEach { it.sortWith(chronologicalOrder) }
+
+    val ordered = ArrayList<Pair<DiscussionComment, Int>>(uniqueReplies.size)
+    val visited = HashSet<Long>(uniqueReplies.size)
+    fun visit(node: DiscussionComment, depth: Int) {
+        if (!visited.add(node.id)) return
+        ordered.add(node to depth)
+        childrenByParent[node.id]?.forEach { child -> visit(child, depth + 1) }
+    }
+
+    childrenByParent[rootId]?.forEach { child -> visit(child, 0) }
+    if (visited.size < uniqueReplies.size) {
+        uniqueReplies.filter { it.id !in visited }.sortedWith(chronologicalOrder).forEach { orphan ->
+            visit(orphan, 0)
+        }
+    }
+
+    val openTrunks = HashSet<Int>()
+    val result = arrayOfNulls<ThreadedCommentNode>(ordered.size)
+    for (i in ordered.lastIndex downTo 0) {
+        val (comment, depth) = ordered[i]
+        val visualDepth = depth.coerceAtMost(MAX_THREAD_VISUAL_DEPTH)
+        val parentTrunkLevel = (visualDepth - 1).coerceAtLeast(-1)
+        val parentContinues = parentTrunkLevel in openTrunks
+        val startsChildTrunk = visualDepth < MAX_THREAD_VISUAL_DEPTH && visualDepth in openTrunks
+        val passThrough = openTrunks.filter { it < parentTrunkLevel }.sorted()
+        result[i] = ThreadedCommentNode(
+            comment = comment,
+            depth = depth,
+            visualDepth = visualDepth,
+            parentTrunkLevel = parentTrunkLevel,
+            parentTrunkContinuesBelow = parentContinues,
+            startsChildTrunkBelow = startsChildTrunk,
+            passThroughTrunkLevels = passThrough,
+        )
+        openTrunks.remove(visualDepth)
+        openTrunks.add(parentTrunkLevel)
+    }
+    return result.filterNotNull()
+}
+
+private fun threadAvatarSize(visualDepth: Int): Dp =
+    if (visualDepth == 0) THREAD_DEPTH0_AVATAR_SIZE else THREAD_SUB_AVATAR_SIZE
+
+private fun threadAvatarStart(visualDepth: Int): Dp = when (visualDepth) {
+    0 -> THREAD_DEPTH0_AVATAR_START
+    else -> THREAD_DEPTH0_AVATAR_START + 27.dp + THREAD_INDENT_STEP * (visualDepth - 1)
+}
+
+private fun threadSpineX(level: Int): Dp =
+    if (level < 0) THREAD_ROOT_SPINE_X
+    else threadAvatarStart(level) + threadAvatarSize(level) / 2
 
 @Composable
 internal fun VideoDetailTabBar(
@@ -350,7 +461,7 @@ private fun MainCommentsList(
         blockHorizontalDragClick = false,
     ) {
         item(key = "comments-sort-bar", contentType = "comments-sort") {
-            CommentSortBar(state.commentSortMode, state.filteredCommentCount, viewModel::switchCommentSort)
+            CommentSortBar(state.commentSortMode, viewModel::switchCommentSort)
         }
         when {
             state.commentsLoading && state.comments.isEmpty() ->
@@ -373,7 +484,7 @@ private fun MainCommentsList(
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(
-                            text = if (state.filteredCommentCount > 0) "当前页低信息量评论已过滤（已筛除 ${state.filteredCommentCount} 条）" else "暂无评论，来发一条吧",
+                            text = "暂无评论，来发一条吧",
                             fontSize = 13.5.sp,
                             color = secondaryText,
                         )
@@ -427,7 +538,7 @@ private fun LazyListScope.commentListFooter(
 }
 
 @Composable
-private fun CommentSortBar(selectedSort: CommentSortMode, filteredCount: Int, onSelectSort: (CommentSortMode) -> Unit) {
+private fun CommentSortBar(selectedSort: CommentSortMode, onSelectSort: (CommentSortMode) -> Unit) {
     val primaryText = videoDetailPrimaryContentColor()
     val secondaryText = videoDetailSecondaryContentColor()
     val chipColor = videoDetailChipColor()
@@ -436,7 +547,7 @@ private fun CommentSortBar(selectedSort: CommentSortMode, filteredCount: Int, on
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+        horizontalArrangement = Arrangement.End,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CommentSortMode.entries.forEach { mode ->
@@ -452,9 +563,6 @@ private fun CommentSortBar(selectedSort: CommentSortMode, filteredCount: Int, on
                     Text(mode.label, fontSize = 12.5.sp, lineHeight = 16.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = if (selected) selectedTextColor else secondaryText)
                 }
             }
-        }
-        if (filteredCount > 0) {
-            Text("已过滤 $filteredCount 条", fontSize = 11.5.sp, color = secondaryText.copy(alpha = 0.78f), maxLines = 1)
         }
     }
 }
@@ -475,6 +583,10 @@ private fun CommentCard(
     avatarSize: Dp = 34.dp,
     horizontalPadding: Dp = 12.dp,
     verticalPadding: Dp = 10.dp,
+    avatarSpacing: Dp = 10.dp,
+    topPadding: Dp = verticalPadding,
+    bottomPadding: Dp = verticalPadding,
+    actionSpacing: Dp = 12.dp,
 ) {
     val primaryText = videoDetailPrimaryContentColor()
     val secondaryText = videoDetailSecondaryContentColor()
@@ -485,9 +597,12 @@ private fun CommentCard(
     val authorClick = if (canOpenAuthor) Modifier.clickable { onOpenAuthor(comment.authorMid, comment.author, comment.authorAvatar) } else Modifier
     val actionsEnabled = comment.id > 0L
 
-    Row(modifier.fillMaxWidth().padding(horizontal = horizontalPadding, vertical = verticalPadding), verticalAlignment = Alignment.Top) {
+    Row(
+        modifier.fillMaxWidth().padding(start = horizontalPadding, end = horizontalPadding, top = topPadding, bottom = bottomPadding),
+        verticalAlignment = Alignment.Top,
+    ) {
         Box(Modifier.clip(CircleShape).then(authorClick)) { AuthorAvatar(comment.authorAvatar, avatarSize) }
-        Spacer(Modifier.width(10.dp))
+        Spacer(Modifier.width(avatarSpacing))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
@@ -506,9 +621,8 @@ private fun CommentCard(
                 if (comment.isTop) CommentMiniBadge("置顶", chipColor, secondaryText)
             }
 
-            val timeLine = remember(comment.createdAtEpochSeconds, comment.location) {
-                val rel = relativePublishedTime(comment.createdAtEpochSeconds)
-                if (comment.location.isNotBlank()) "$rel · ${comment.location}" else rel
+            val timeLine = remember(comment.createdAtEpochSeconds) {
+                relativePublishedTime(comment.createdAtEpochSeconds)
             }
             Text(timeLine, fontSize = 11.5.sp, lineHeight = 15.sp, color = secondaryText, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 1.dp))
 
@@ -528,10 +642,10 @@ private fun CommentCard(
                     Spacer(Modifier.weight(1f))
                 }
                 CommentActionIconButton(SmdafIcons.ThumbUp, if (comment.likeCount > 0L) formatViewCount(comment.likeCount) else "", comment.isLiked, actionsEnabled, accentColor, secondaryText, if (comment.isLiked) "取消点赞" else "点赞", onToggleLike)
-                Spacer(Modifier.width(12.dp))
+                Spacer(Modifier.width(actionSpacing))
                 CommentActionIconButton(SmdafIcons.ThumbDown, if (comment.hateCount > 0L) formatViewCount(comment.hateCount) else "", comment.isHated, actionsEnabled, accentColor, secondaryText, if (comment.isHated) "取消踩" else "踩", onToggleHate)
-                Spacer(Modifier.width(12.dp))
-                CommentActionIconButton(SmdafIcons.Comment, "回复", false, actionsEnabled, accentColor, secondaryText, "回复评论", onReply)
+                Spacer(Modifier.width(actionSpacing))
+                CommentActionIconButton(SmdafIcons.Comment, "", false, actionsEnabled, accentColor, secondaryText, "回复评论", onReply)
             }
 
             if (showRepliesEntry && comment.replyCount > 0 && actionsEnabled) {
@@ -563,6 +677,9 @@ private fun CommentThreadView(
     val primaryText = videoDetailPrimaryContentColor()
     val secondaryText = videoDetailSecondaryContentColor()
     val dividerColor = videoDetailDividerColor()
+    val bgColor = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) VideoDetailBackgroundDark else VideoDetailBackgroundLight
+    val lineColor = remember(secondaryText, bgColor) { secondaryText.copy(alpha = 0.30f).compositeOver(bgColor) }
+    val threadedNodes = remember(root.id, state.threadReplies) { buildThreadedCommentNodes(root.id, state.threadReplies) }
     var opExpanded by remember(root.id) { mutableStateOf(false) }
 
     Column(Modifier.fillMaxSize()) {
@@ -584,7 +701,7 @@ private fun CommentThreadView(
         SmdafVerticalFeedList(
             state = listState,
             modifier = Modifier.weight(1f).fillMaxWidth(),
-            contentPadding = PaddingValues(top = 4.dp, bottom = 16.dp),
+            contentPadding = PaddingValues(top = 0.dp, bottom = 16.dp),
             loadMoreEnabled = state.threadReplies.isNotEmpty() && state.threadHasMore && !state.threadLoading && !state.threadLoadingMore,
             loadMoreBuffer = 4,
             loadMoreMinVisibleIndex = 1,
@@ -611,20 +728,13 @@ private fun CommentThreadView(
                         }
                     }
                 else -> {
-                    itemsIndexed(state.threadReplies, key = { _, it -> "sub-reply-${it.id}" }, contentType = { _, _ -> "sub-reply-item" }) { index, reply ->
-                        val next = state.threadReplies.getOrNull(index + 1)
-                        val isSub = reply.isReplyToSubReply
-                        val nextConnects = next != null && next.isReplyToSubReply && (
-                            next.parentId == reply.id || (reply.dialogId > 0L && next.dialogId == reply.dialogId) || (isSub && next.parentId == reply.parentId)
-                            )
+                    items(threadedNodes, key = { "sub-reply-${it.comment.id}" }, contentType = { "sub-reply-item" }) { node ->
+                        val reply = node.comment
                         SubReplyThreadItem(
-                            reply = reply,
-                            isReplyToSubReply = isSub,
-                            continuesLineBelow = isSub && nextConnects,
-                            startsLineBelow = !isSub && nextConnects,
+                            node = node,
                             videoCreatorId = videoCreatorId,
                             blockedAuthorMid = blockedAuthorMid,
-                            lineColor = secondaryText.copy(alpha = 0.34f),
+                            lineColor = lineColor,
                             onToggleLike = { viewModel.toggleCommentLike(reply) },
                             onToggleHate = { viewModel.toggleCommentHate(reply) },
                             onReply = { viewModel.startReplyTo(reply) },
@@ -688,10 +798,7 @@ private fun OpPinnedHeader(
 
 @Composable
 private fun SubReplyThreadItem(
-    reply: DiscussionComment,
-    isReplyToSubReply: Boolean,
-    continuesLineBelow: Boolean,
-    startsLineBelow: Boolean,
+    node: ThreadedCommentNode,
     videoCreatorId: Long,
     blockedAuthorMid: Long?,
     lineColor: Color,
@@ -701,47 +808,56 @@ private fun SubReplyThreadItem(
     onOpenAuthor: (Long, String, String) -> Unit,
     onPreviewImage: (String) -> Unit,
 ) {
-    val avatarSize = 30.dp
-    val topPadding = 10.dp
-    val gutter = 24.dp
+    val avatarSize = threadAvatarSize(node.visualDepth)
+    val avatarStart = threadAvatarStart(node.visualDepth)
 
     Box(
         modifier = Modifier.fillMaxWidth().drawBehind {
-            val strokePx = 1.25.dp.toPx()
-            val spineX = 10.dp.toPx()
-            val avatarCenterY = (topPadding + avatarSize / 2).toPx()
-            val r = 8.dp.toPx()
-            val endX = gutter.toPx() - 2.dp.toPx()
-            val stroke = Stroke(strokePx, cap = StrokeCap.Round, join = StrokeJoin.Round)
-            if (isReplyToSubReply) {
-                val bendY = (avatarCenterY - r).coerceAtLeast(0f)
-                val path = Path().apply {
-                    moveTo(spineX, 0f)
-                    lineTo(spineX, bendY)
-                    quadraticTo(spineX, avatarCenterY, (spineX + r).coerceAtMost(endX), avatarCenterY)
+            val strokePx = THREAD_LINE_WIDTH.toPx()
+            val parentX = threadSpineX(node.parentTrunkLevel).toPx()
+            val avatarCenterY = (THREAD_TOP_PADDING + avatarSize / 2).toPx()
+            val endX = (avatarStart - THREAD_AVATAR_CONNECT_GAP).toPx()
+            val r = THREAD_ELBOW_RADIUS.toPx().coerceAtMost((endX - parentX).coerceAtLeast(0f))
+            val bendY = (avatarCenterY - r).coerceAtLeast(0f)
+            val elbowStroke = Stroke(strokePx, cap = StrokeCap.Butt, join = StrokeJoin.Round)
+
+            // 1. 穿过左侧的祖先竖线（层级 < parentTrunkLevel）
+            for (level in node.passThroughTrunkLevels) {
+                val x = threadSpineX(level).toPx()
+                drawLine(lineColor, Offset(x, 0f), Offset(x, size.height), strokePx, StrokeCap.Butt)
+            }
+
+            // 2. 父级竖线与圆角折线连向本条头像左侧中心
+            if (node.parentTrunkContinuesBelow) {
+                drawLine(lineColor, Offset(parentX, 0f), Offset(parentX, size.height), strokePx, StrokeCap.Butt)
+                val branch = Path().apply {
+                    moveTo(parentX, bendY)
+                    quadraticTo(parentX, avatarCenterY, parentX + r, avatarCenterY)
                     lineTo(endX, avatarCenterY)
                 }
-                drawPath(path, lineColor, style = stroke)
-                if (continuesLineBelow) {
-                    drawLine(lineColor, Offset(spineX, bendY), Offset(spineX, size.height), strokePx, StrokeCap.Round)
+                drawPath(branch, lineColor, style = elbowStroke)
+            } else {
+                val elbow = Path().apply {
+                    moveTo(parentX, 0f)
+                    lineTo(parentX, bendY)
+                    quadraticTo(parentX, avatarCenterY, parentX + r, avatarCenterY)
+                    lineTo(endX, avatarCenterY)
                 }
-            } else if (startsLineBelow) {
-                val sx = (gutter + avatarSize / 2).toPx()
-                val sy = (topPadding + avatarSize + 2.dp).toPx().coerceAtMost(size.height)
-                val cy = (sy + r).coerceAtMost(size.height)
-                val path = Path().apply {
-                    moveTo(sx, sy)
-                    quadraticTo(sx, cy, (sx - r).coerceAtLeast(spineX), cy)
-                    lineTo((spineX + r).coerceAtMost(sx), cy)
-                    quadraticTo(spineX, cy, spineX, (cy + r).coerceAtMost(size.height))
-                    lineTo(spineX, size.height)
+                drawPath(elbow, lineColor, style = elbowStroke)
+            }
+
+            // 3. 若本条存在未超过最大缩进深度的子回复，从本条头像底边正中向下起一条子级竖线
+            if (node.startsChildTrunkBelow) {
+                val selfX = threadSpineX(node.visualDepth).toPx()
+                val startY = (THREAD_TOP_PADDING + avatarSize + THREAD_TRUNK_TOP_GAP).toPx()
+                if (startY < size.height) {
+                    drawLine(lineColor, Offset(selfX, startY), Offset(selfX, size.height), strokePx, StrokeCap.Round)
                 }
-                drawPath(path, lineColor, style = stroke)
             }
         },
     ) {
         CommentCard(
-            comment = reply,
+            comment = node.comment,
             videoCreatorId = videoCreatorId,
             blockedAuthorMid = blockedAuthorMid,
             showRepliesEntry = false,
@@ -751,10 +867,13 @@ private fun SubReplyThreadItem(
             onOpenThread = {},
             onOpenAuthor = onOpenAuthor,
             onPreviewImage = onPreviewImage,
-            modifier = Modifier.fillMaxWidth().padding(start = gutter, end = 12.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = avatarStart, end = 12.dp),
             avatarSize = avatarSize,
             horizontalPadding = 0.dp,
-            verticalPadding = topPadding,
+            topPadding = THREAD_TOP_PADDING,
+            bottomPadding = THREAD_BOTTOM_PADDING,
+            avatarSpacing = 8.dp,
+            actionSpacing = 8.dp,
         )
     }
 }

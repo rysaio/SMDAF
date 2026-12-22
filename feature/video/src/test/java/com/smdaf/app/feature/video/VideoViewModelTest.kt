@@ -1306,6 +1306,76 @@ class VideoViewModelTest {
         assertEquals(listOf(200L), vm.state.value.comments.map { it.id })
     }
 
+    @Test
+    fun `buildThreadedCommentNodes groups reply chains chronologically and computes continuous trunk lines`() {
+        val rootId = 100L
+        val a = DiscussionComment(101L, "A", "直回A", 0L, 10L, rootId = rootId, parentId = rootId)
+        val b = DiscussionComment(102L, "B", "直回B", 0L, 20L, rootId = rootId, parentId = rootId)
+        val c = DiscussionComment(103L, "C", "回复A-1", 0L, 30L, rootId = rootId, parentId = 101L, dialogId = 103L)
+        val d = DiscussionComment(104L, "D", "回复C", 0L, 40L, rootId = rootId, parentId = 103L, dialogId = 103L)
+        val e = DiscussionComment(105L, "E", "回复A-2", 0L, 50L, rootId = rootId, parentId = 101L, dialogId = 105L)
+        val f = DiscussionComment(106L, "F", "回复B", 0L, 60L, rootId = rootId, parentId = 102L, dialogId = 106L)
+        val g = DiscussionComment(107L, "G", "回复D-深度3", 0L, 70L, rootId = rootId, parentId = 104L, dialogId = 103L)
+        val h = DiscussionComment(108L, "H", "回复G-超深钳位", 0L, 80L, rootId = rootId, parentId = 107L, dialogId = 103L)
+        val i = DiscussionComment(109L, "I", "父评已删但dialog指向C", 0L, 90L, rootId = rootId, parentId = 999L, dialogId = 103L)
+        val orphan = DiscussionComment(110L, "O", "孤立回复", 0L, 25L, rootId = rootId, parentId = 888L, dialogId = 888L)
+
+        // 乱序输入，验证：按回复关系聚组，同父回复按时间顺序排列
+        val nodes = buildThreadedCommentNodes(rootId, listOf(orphan, h, i, g, f, e, d, c, b, a))
+        assertEquals(
+            listOf(101L, 103L, 104L, 107L, 108L, 109L, 105L, 102L, 106L, 110L),
+            nodes.map { it.comment.id },
+        )
+
+        val byId = nodes.associateBy { it.comment.id }
+        // A: depth 0，有子回复 C/E 且下方还有 B/O，故 root(-1) 延续，自身 0 号竖线启动
+        assertEquals(0, byId[101L]!!.visualDepth)
+        assertTrue(byId[101L]!!.parentTrunkContinuesBelow)
+        assertTrue(byId[101L]!!.startsChildTrunkBelow)
+        assertEquals(emptyList<Int>(), byId[101L]!!.passThroughTrunkLevels)
+
+        // C: depth 1，下方有同级 E（0 号延续）与子回复 D/I（1 号启动），左侧穿过 root(-1)
+        assertEquals(1, byId[103L]!!.visualDepth)
+        assertTrue(byId[103L]!!.parentTrunkContinuesBelow)
+        assertTrue(byId[103L]!!.startsChildTrunkBelow)
+        assertEquals(listOf(-1), byId[103L]!!.passThroughTrunkLevels)
+
+        // G(depth 3 -> vd=3) 与 H(depth 4 -> vd=3): 钳位后共享 2 号父竖线，G 不另起 3 号竖线且 2 号竖线延续至 H
+        assertEquals(3, byId[107L]!!.depth)
+        assertEquals(3, byId[107L]!!.visualDepth)
+        assertFalse(byId[107L]!!.startsChildTrunkBelow)
+        assertTrue(byId[107L]!!.parentTrunkContinuesBelow)
+        assertEquals(4, byId[108L]!!.depth)
+        assertEquals(3, byId[108L]!!.visualDepth)
+        assertFalse(byId[108L]!!.parentTrunkContinuesBelow)
+        assertEquals(listOf(-1, 0, 1), byId[108L]!!.passThroughTrunkLevels)
+
+        // I 通过 dialogId 挂回 C，位于 D 之后（时间 90 > 40），为 C 的最后一个直子，1 号竖线终止
+        assertEquals(2, byId[109L]!!.visualDepth)
+        assertFalse(byId[109L]!!.parentTrunkContinuesBelow)
+        assertEquals(listOf(-1, 0), byId[109L]!!.passThroughTrunkLevels)
+
+        // 末尾孤立回复 O 挂在 root 下，无任何延续竖线
+        assertEquals(0, byId[110L]!!.visualDepth)
+        assertFalse(byId[110L]!!.parentTrunkContinuesBelow)
+        assertFalse(byId[110L]!!.startsChildTrunkBelow)
+        assertEquals(emptyList<Int>(), byId[110L]!!.passThroughTrunkLevels)
+    }
+
+    @Test
+    fun `buildThreadedCommentNodes handles cycles and same-second local placeholders without dropping replies`() {
+        val rootId = 500L
+        val serverSameSec = DiscussionComment(501L, "甲", "同秒服务器", 0L, 100L, rootId = rootId, parentId = rootId)
+        val localPlaceholder = DiscussionComment(-100L, "我", "刚发送", 0L, 100L, rootId = rootId, parentId = rootId)
+        val cycleA = DiscussionComment(502L, "环A", "A", 0L, 110L, rootId = rootId, parentId = 503L)
+        val cycleB = DiscussionComment(503L, "环B", "B", 0L, 120L, rootId = rootId, parentId = 502L)
+
+        val nodes = buildThreadedCommentNodes(rootId, listOf(localPlaceholder, cycleB, serverSameSec, cycleA))
+        assertEquals(listOf(501L, -100L, 502L, 503L), nodes.map { it.comment.id })
+        assertEquals(0, nodes[2].depth)
+        assertEquals(1, nodes[3].depth)
+    }
+
     private fun viewModel(
         loadDetail: suspend (String) -> VideoDetail = { DETAIL },
         loadPlayback: suspend (VideoDetail) -> PlaybackSource = { SOURCE },

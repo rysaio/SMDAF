@@ -1089,22 +1089,6 @@ private fun VideoDetailHeaderBlock(
                                 .padding(start = 12.dp, end = 12.dp, top = 8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
-                            Text(
-                                text = bvid,
-                                fontSize = 11.sp,
-                                lineHeight = 14.sp,
-                                letterSpacing = 0.2.sp,
-                                color = secondaryTextColor.copy(alpha = 0.85f),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(videoDetailChipColor())
-                                    .clickable {
-                                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                        clipboard?.setPrimaryClip(ClipData.newPlainText("BV号", bvid))
-                                        Toast.makeText(context, "已复制 $bvid", Toast.LENGTH_SHORT).show()
-                                    }
-                                    .padding(horizontal = 7.dp, vertical = 3.dp),
-                            )
                             val desc = state.detail?.description?.trim().orEmpty()
                             val descriptionTextColor = secondaryTextColor.copy(alpha = 0.90f)
                             if (desc.isNotBlank()) {
@@ -1133,6 +1117,18 @@ private fun VideoDetailHeaderBlock(
                                     modifier = Modifier.fillMaxWidth(),
                                 )
                             }
+                            Text(
+                                text = bvid,
+                                fontSize = 11.sp,
+                                lineHeight = 14.sp,
+                                letterSpacing = 0.2.sp,
+                                color = secondaryTextColor.copy(alpha = 0.85f),
+                                modifier = Modifier.clickable {
+                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(ClipData.newPlainText("BV号", bvid))
+                                    Toast.makeText(context, "已复制 $bvid", Toast.LENGTH_SHORT).show()
+                                },
+                            )
                         }
                     }
 
