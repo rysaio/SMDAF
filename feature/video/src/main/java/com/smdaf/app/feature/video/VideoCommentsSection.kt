@@ -114,6 +114,7 @@ import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
 import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
 import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
+import com.smdaf.app.ui.theme.clampedControlSp
 import kotlin.math.abs
 
 private val EMOTE_PATTERN = Regex("\\[[^\\]]{1,32}]")
@@ -277,8 +278,8 @@ internal fun VideoDetailTabBar(
                             ) {
                                 Text(
                                     text = title,
-                                    fontSize = 14.sp,
-                                    lineHeight = 18.sp,
+                                    fontSize = clampedControlSp(14f),
+                                    lineHeight = clampedControlSp(18f),
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                     color = if (selected) primaryText else secondaryText,
                                     maxLines = 1,
@@ -560,7 +561,7 @@ private fun CommentSortBar(selectedSort: CommentSortMode, onSelectSort: (Comment
                         .padding(horizontal = 12.dp, vertical = 5.dp),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(mode.label, fontSize = 12.5.sp, lineHeight = 16.sp, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = if (selected) selectedTextColor else secondaryText)
+                    Text(mode.label, fontSize = clampedControlSp(12.5f), lineHeight = clampedControlSp(16f), fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal, color = if (selected) selectedTextColor else secondaryText, maxLines = 1, softWrap = false)
                 }
             }
         }

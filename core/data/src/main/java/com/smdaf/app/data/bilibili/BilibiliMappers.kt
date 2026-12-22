@@ -7,6 +7,7 @@ import com.smdaf.app.domain.AuthorDynamicType
 import com.smdaf.app.domain.AuthorDynamicsPage
 import com.smdaf.app.domain.AuthorProfile
 import com.smdaf.app.domain.AuthorVideosPage
+import com.smdaf.app.domain.BilibiliFavoriteFolder
 import com.smdaf.app.domain.CommentPage
 import com.smdaf.app.domain.CommentPicture
 import com.smdaf.app.domain.CommentSubRepliesPage
@@ -22,6 +23,7 @@ import com.smdaf.app.domain.SearchVideo
 import com.smdaf.app.domain.SubscriptionVideo
 import com.smdaf.app.domain.VideoChapter
 import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.domain.VideoInteractionState
 import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.domain.VideoSeasonInfo
 import com.smdaf.app.domain.VideoStaffMember
@@ -926,4 +928,57 @@ internal fun normalizeUrl(value: String): String = when {
     value.startsWith("//") -> "https:$value"
     value.startsWith("http://") -> value.replaceFirst("http://", "https://")
     else -> value
+}
+
+internal fun mapVideoInteractionState(data: JsonObject): VideoInteractionState {
+    fun flag(vararg keys: String): Boolean {
+        for (key in keys) {
+            val primitive = data[key]?.jsonPrimitive ?: continue
+            primitive.booleanOrNull?.let { return it }
+            primitive.intOrNull?.let { return it != 0 }
+        }
+        return false
+    }
+    return VideoInteractionState(
+        isLiked = flag("like"),
+        isDisliked = flag("dislike"),
+        isFavorited = flag("favorite", "fav"),
+    )
+}
+
+internal fun mapFavoriteFolders(data: JsonObject): List<BilibiliFavoriteFolder> {
+    val items = (data["list"] as? JsonArray).orEmpty()
+    val mapped = items.mapNotNull { el ->
+        val obj = el as? JsonObject ?: return@mapNotNull null
+        val id = obj.long("id")
+        val title = obj.string("title").trim()
+        if (id <= 0L || title.isEmpty()) return@mapNotNull null
+        val attr = obj.int("attr")
+        BilibiliFavoriteFolder(
+            id = id,
+            title = title,
+            mediaCount = obj.int("media_count").coerceAtLeast(0),
+            isFavorited = obj.int("fav_state") == 1,
+            // B 站收藏夹 attr bit 1：0 表示默认收藏夹，1 表示自建收藏夹。
+            isDefault = (attr and 2) == 0,
+        )
+    }
+    if (mapped.isNotEmpty() && mapped.none { it.isDefault }) {
+        return mapped.mapIndexed { idx, folder ->
+            if (idx == 0) folder.copy(isDefault = true) else folder
+        }
+    }
+    return mapped
+}
+
+internal fun mapCreatedFavoriteFolder(data: JsonObject, fallbackTitle: String): BilibiliFavoriteFolder {
+    val id = data.long("id")
+    val title = data.string("title").trim().ifBlank { fallbackTitle.trim() }
+    return BilibiliFavoriteFolder(
+        id = id,
+        title = title,
+        mediaCount = data.int("media_count").coerceAtLeast(0),
+        isFavorited = false,
+        isDefault = false,
+    )
 }

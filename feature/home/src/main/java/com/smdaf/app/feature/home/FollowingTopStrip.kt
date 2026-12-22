@@ -60,6 +60,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.smdaf.app.ui.components.AuthorAvatar
+import com.smdaf.app.ui.theme.clampedControlSp
 import com.smdaf.app.ui.components.DoubleTapTracker
 import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.designsystem.FollowingFeedHazeKey
@@ -206,10 +207,11 @@ internal fun FollowingTopStrip(
         ) {
             Text(
                 text = "全部",
-                fontSize = 13.sp,
+                fontSize = clampedControlSp(13f),
                 fontWeight = FontWeight.Medium,
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1,
+                softWrap = false,
                 modifier = Modifier.padding(end = 13.dp),
             )
         }

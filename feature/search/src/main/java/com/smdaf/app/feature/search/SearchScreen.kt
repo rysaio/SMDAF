@@ -65,6 +65,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafFlatCard
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.theme.fixedControlSp
 
 @Composable
 fun SearchScreen(
@@ -223,8 +224,11 @@ internal fun SearchSubmitButton(enabled: Boolean = true, onClick: () -> Unit) {
         ) {
             Text(
                 text = "搜索",
-                fontSize = 13.sp,
+                fontSize = fixedControlSp(13f),
+                lineHeight = fixedControlSp(16.25f),
                 fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                softWrap = false,
             )
         }
     }

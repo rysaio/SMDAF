@@ -43,6 +43,7 @@ import com.smdaf.app.domain.FollowedCreator
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.SmdafBottomSheet
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.theme.fixedControlSp
 
 @Composable
 internal fun SubscriptionCreatorRow(
@@ -126,9 +127,12 @@ internal fun SubscriptionCreatorRow(
                 } else if (isFollowed) {
                     Text(
                         text = "已关注",
-                        fontSize = 12.sp,
+                        fontSize = fixedControlSp(12f),
+                        lineHeight = fixedControlSp(15f),
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                     Icon(
                         imageVector = SmdafIcons.ChevronDown,
@@ -139,9 +143,12 @@ internal fun SubscriptionCreatorRow(
                 } else {
                     Text(
                         text = "+ 关注",
-                        fontSize = 12.sp,
+                        fontSize = fixedControlSp(12f),
+                        lineHeight = fixedControlSp(15f),
                         fontWeight = FontWeight.Medium,
                         color = MaterialTheme.colorScheme.onPrimary,
+                        maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }

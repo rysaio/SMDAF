@@ -624,6 +624,37 @@ class BilibiliMapperTest {
         assertTrue(sub.hasMore && sub.root?.id == 100L)
     }
 
+    @Test
+    fun `maps video interaction relation and favorite folders cleanly`() {
+        val relationBool = mapVideoInteractionState(
+            json.parseToJsonElement("""{"like":true,"dislike":false,"favorite":true,"coin":2}""").jsonObject,
+        )
+        assertTrue(relationBool.isLiked && !relationBool.isDisliked && relationBool.isFavorited)
+
+        val relationInt = mapVideoInteractionState(
+            json.parseToJsonElement("""{"like":0,"dislike":1,"fav":0}""").jsonObject,
+        )
+        assertTrue(!relationInt.isLiked && relationInt.isDisliked && !relationInt.isFavorited)
+
+        val folders = mapFavoriteFolders(
+            json.parseToJsonElement(
+                """{"count":2,"list":[""" +
+                    """{"id":101,"title":"默认收藏夹","attr":0,"fav_state":1,"media_count":12},""" +
+                    """{"id":202,"title":"稍后再看精选","attr":2,"fav_state":0,"media_count":4}]}""",
+            ).jsonObject,
+        )
+        assertEquals(2, folders.size)
+        assertTrue(folders[0].isDefault && folders[0].isFavorited && folders[0].mediaCount == 12)
+        assertTrue(!folders[1].isDefault && !folders[1].isFavorited && folders[1].id == 202L)
+
+        val created = mapCreatedFavoriteFolder(
+            json.parseToJsonElement("""{"id":303,"title":"新番合集","media_count":0}""").jsonObject,
+            fallbackTitle = "回退名",
+        )
+        assertEquals(303L, created.id)
+        assertEquals("新番合集", created.title)
+    }
+
     private fun fixture(name: String): JsonObject {
         val content = checkNotNull(javaClass.getResource("/fixtures/bilibili/$name")).readText()
         return json.parseToJsonElement(content).jsonObject

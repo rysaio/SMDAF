@@ -2,6 +2,7 @@ package com.smdaf.app.ui.components
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -14,6 +15,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -32,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.smdaf.app.domain.BilibiliFavoriteFolder
 import com.smdaf.app.ui.designsystem.SmdafIcons
 
 @Composable
@@ -42,8 +45,12 @@ fun FavoriteCategorySheet(
     onCreateCategory: (String) -> Unit,
     onRemoveFavorite: () -> Unit,
     onDismiss: () -> Unit,
+    bilibiliFolders: List<BilibiliFavoriteFolder> = emptyList(),
+    foldersLoading: Boolean = false,
+    onToggleBilibiliFolder: ((BilibiliFavoriteFolder) -> Unit)? = null,
 ) {
     var newCategory by remember { mutableStateOf("") }
+    val useRemoteFolders = onToggleBilibiliFolder != null && (foldersLoading || bilibiliFolders.isNotEmpty())
 
     SmdafBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -57,7 +64,7 @@ fun FavoriteCategorySheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = "选择收藏分类",
+                    text = if (useRemoteFolders) "选择 B 站收藏夹" else "选择收藏分类",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -72,23 +79,44 @@ fun FavoriteCategorySheet(
             }
 
             Spacer(Modifier.height(6.dp))
-            CategorySelectRow(
-                label = "默认收藏",
-                selected = currentCategory.isBlank(),
-                onClick = {
-                    onSelectCategory("")
-                    onDismiss()
-                },
-            )
-            categories.forEach { cat ->
+            if (useRemoteFolders) {
+                if (foldersLoading && bilibiliFolders.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 18.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                    }
+                } else {
+                    bilibiliFolders.forEach { folder ->
+                        CategorySelectRow(
+                            label = if (folder.mediaCount > 0) "${folder.title}（${folder.mediaCount}）" else folder.title,
+                            selected = folder.isFavorited,
+                            onClick = { onToggleBilibiliFolder(folder) },
+                        )
+                    }
+                }
+            } else {
                 CategorySelectRow(
-                    label = cat,
-                    selected = currentCategory == cat,
+                    label = "默认收藏",
+                    selected = currentCategory.isBlank(),
                     onClick = {
-                        onSelectCategory(cat)
+                        onSelectCategory("")
                         onDismiss()
                     },
                 )
+                categories.forEach { cat ->
+                    CategorySelectRow(
+                        label = cat,
+                        selected = currentCategory == cat,
+                        onClick = {
+                            onSelectCategory(cat)
+                            onDismiss()
+                        },
+                    )
+                }
             }
 
             Spacer(Modifier.height(12.dp))
@@ -102,7 +130,7 @@ fun FavoriteCategorySheet(
                     onValueChange = { newCategory = it },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
-                    placeholder = { Text("新建分类名称", fontSize = 13.sp) },
+                    placeholder = { Text(if (useRemoteFolders) "新建 B 站收藏夹" else "新建分类名称", fontSize = 13.sp) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
                         onDone = {

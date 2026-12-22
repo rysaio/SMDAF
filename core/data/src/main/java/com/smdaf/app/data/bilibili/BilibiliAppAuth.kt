@@ -104,6 +104,7 @@ class BilibiliAppAuth(
     private val sessionStore: BilibiliAppSessionStorage,
     private val cookieSink: (List<BilibiliAuthCookie>, List<String>) -> Unit = ::writeToAndroidCookieManager,
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
+    private val appApiBaseUrl: String = "https://app.bilibili.com",
 ) {
     suspend fun requestQrAuth(): BilibiliAppQrAuth = withContext(Dispatchers.IO) {
         val signed = BilibiliAppSigner.sign(
@@ -147,6 +148,39 @@ class BilibiliAppAuth(
 
     fun clearAppSession() {
         sessionStore.clear()
+    }
+
+    /**
+     * B 站 App 端视频点踩 / 取消点踩（Web 端无点踩接口，必须走 `app.bilibili.com/x/v2/view/dislike` + `access_key` 签名）：
+     * 参数语义：`dislike = "0"` 表示执行点踩，`"1"` 表示取消点踩。
+     */
+    suspend fun dislikeVideo(aid: Long, dislike: Boolean) = withContext(Dispatchers.IO) {
+        require(aid > 0L) { "缺少有效的视频 AV 号" }
+        val session = sessionStore.read()?.takeIf { it.isUsable(nowSeconds()) }
+            ?: throw LoginRequiredException("视频点踩需要完成 App 端授权，请重新登录 B 站")
+        val signed = BilibiliAppSigner.sign(
+            params = mapOf(
+                "access_key" to session.accessKey,
+                "aid" to aid.toString(),
+                "dislike" to if (dislike) "0" else "1",
+                "mobi_app" to "android",
+                "platform" to "android",
+            ),
+            nowSeconds = nowSeconds(),
+        )
+        val root = postForm(
+            url = "${appApiBaseUrl.trimEnd('/')}/x/v2/view/dislike",
+            form = signed,
+        )
+        val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
+        if (code != 0) {
+            if (code == -101 || code == -111 || code == -2) {
+                throw LoginRequiredException("App 端授权已失效，请重新登录 B 站")
+            }
+            if (code == 65006 && dislike) return@withContext
+            val msg = root["message"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            throw BilibiliApiException(msg.ifBlank { "点踩操作失败（$code）" }, code)
+        }
     }
 
     private fun postForm(url: String, form: Map<String, String>): JsonObject {

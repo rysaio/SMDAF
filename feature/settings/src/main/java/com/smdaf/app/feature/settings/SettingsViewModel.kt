@@ -35,7 +35,6 @@ internal interface SettingsGateway {
     val hasAiKey: Boolean
 
     suspend fun saveAi(endpoint: String, model: String)
-    suspend fun setFontScale(fontScale: Float)
     suspend fun setAppBrightness(brightness: Float)
     suspend fun setAutoCollapseBars(enabled: Boolean)
     suspend fun setNotificationsEnabled(enabled: Boolean)
@@ -76,10 +75,6 @@ private class StoreSettingsGateway(
 
     override suspend fun saveAi(endpoint: String, model: String) {
         store.saveAi(endpoint, model)
-    }
-
-    override suspend fun setFontScale(fontScale: Float) {
-        store.setFontScale(fontScale)
     }
 
     override suspend fun setAppBrightness(brightness: Float) {
@@ -235,16 +230,6 @@ class SettingsViewModel internal constructor(
             }
         }
         refreshAccount()
-    }
-
-    fun updateFontScale(fontScale: Float) {
-        val clamped = fontScale.coerceIn(SettingsStore.MIN_FONT_SCALE, SettingsStore.MAX_FONT_SCALE)
-        updateSetting(
-            fallbackError = "字号配置保存失败",
-            optimistic = { it.copy(fontScale = clamped) },
-        ) {
-            gateway.setFontScale(clamped)
-        }
     }
 
     fun updateAppBrightness(brightness: Float) {

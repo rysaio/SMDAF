@@ -99,6 +99,8 @@ import com.smdaf.app.ui.components.videoCoverTransitionKey
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafFlatCard
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.theme.clampedControlSp
+import com.smdaf.app.ui.theme.fixedControlSp
 import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
 import kotlin.math.roundToInt
@@ -370,9 +372,11 @@ fun AuthorScreen(
                                                         )
                                                         Text(
                                                             text = "顺序播放全部",
-                                                            fontSize = 12.sp,
+                                                            fontSize = clampedControlSp(12f),
                                                             fontWeight = FontWeight.Medium,
                                                             color = MaterialTheme.colorScheme.primary,
+                                                            maxLines = 1,
+                                                            softWrap = false,
                                                         )
                                                     }
                                                 }
@@ -922,7 +926,8 @@ private fun YouTubeSubscribeButton(
                 }
                 Text(
                     text = if (isFollowed) "已关注" else "关注",
-                    fontSize = 13.sp,
+                    fontSize = fixedControlSp(13f),
+                    lineHeight = fixedControlSp(16.25f),
                     fontWeight = FontWeight.SemiBold,
                     color = contentColor,
                     maxLines = 1,

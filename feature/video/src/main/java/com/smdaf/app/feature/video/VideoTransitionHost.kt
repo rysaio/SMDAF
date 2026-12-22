@@ -431,7 +431,7 @@ internal fun VideoTransitionHost(
     contentController(controller)
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val closeVeilColor = if (isDark) Color(0xFF2E2F34) else Color(0xFFEAECEF)
+    val closeVeilColor = if (isDark) Color(0xFF282828) else Color(0xFFECECEC)
     val backgroundColor = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
     val veilColor = if (phase == VideoOverlayPhase.EXPANDING) backgroundColor else closeVeilColor
     val appBrightness = LocalAppBrightness.current

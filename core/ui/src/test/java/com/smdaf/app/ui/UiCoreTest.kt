@@ -37,6 +37,7 @@ import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.theme.Ink
 import com.smdaf.app.ui.theme.NightText
 import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
+import com.smdaf.app.ui.theme.computeClampedControlDp
 import com.smdaf.app.ui.theme.smdafColorScheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -283,6 +284,9 @@ class UiCoreTest {
         assertEquals(0.10f, computeAppDimOverlayAlpha(0.90f), 0.0001f)
         assertEquals(0.30f, computeAppDimOverlayAlpha(0.70f), 0.0001f)
         assertEquals(0.70f, computeAppDimOverlayAlpha(0.10f), 0.0001f)
+        assertEquals(16f * 0.95f, computeClampedControlDp(16f, fontScale = 0.70f), 0.001f)
+        assertEquals(16f, computeClampedControlDp(16f, fontScale = 1.00f), 0.001f)
+        assertEquals(16f * 1.05f, computeClampedControlDp(16f, fontScale = 1.50f), 0.001f)
     }
 
     @Test

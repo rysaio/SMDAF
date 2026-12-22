@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.smdaf.app.data.bilibili.LoginRequiredException
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.playlist.QueueRemoveResult
+import com.smdaf.app.domain.BilibiliFavoriteFolder
 import com.smdaf.app.domain.CommentFilterResult
 import com.smdaf.app.domain.CommentPage
 import com.smdaf.app.domain.CommentReplyTarget
@@ -22,6 +23,7 @@ import com.smdaf.app.domain.RecommendationBatch
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.domain.VideoInteractionState
 import com.smdaf.app.feature.video.player.ui.playerTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -51,8 +53,13 @@ data class VideoUiState(
     val staffFollowLoadingMids: Set<Long> = emptySet(),
     val isFavorite: Boolean = false,
     val isLiked: Boolean = false,
+    val isDisliked: Boolean = false,
     val favoriteCategory: String = "",
     val availableCategories: List<String> = emptyList(),
+    val bilibiliFavoriteFolders: List<BilibiliFavoriteFolder> = emptyList(),
+    val favoriteFoldersLoading: Boolean = false,
+    val interactionNotice: String? = null,
+    val interactionRequiresLogin: Boolean = false,
     val playerSingleLoop: Boolean = false,
     val playerListLoop: Boolean = false,
     val autoPlayOnOpen: Boolean = true,
@@ -154,6 +161,13 @@ class VideoViewModel(
     private val likeCommentAction: (suspend (VideoDetail, Long, Boolean) -> Unit)? = null,
     private val hateCommentAction: (suspend (VideoDetail, Long, Boolean) -> Unit)? = null,
     private val postCommentAction: (suspend (VideoDetail, String, Long, Long) -> DiscussionComment?)? = null,
+    private val loadVideoRelation: (suspend (VideoDetail) -> VideoInteractionState)? = null,
+    private val likeVideoRemote: (suspend (VideoDetail, Boolean) -> Unit)? = null,
+    private val dislikeVideoRemote: (suspend (VideoDetail, Boolean) -> Unit)? = null,
+    private val loadFavoriteFoldersRemote: (suspend (VideoDetail) -> List<BilibiliFavoriteFolder>)? = null,
+    private val dealFavoriteRemote: (suspend (VideoDetail, List<Long>, List<Long>) -> Unit)? = null,
+    private val unfavAllRemote: (suspend (VideoDetail) -> Unit)? = null,
+    private val createFavoriteFolderRemote: (suspend (String) -> BilibiliFavoriteFolder)? = null,
 ) : ViewModel() {
     constructor(
         bvid: String,
@@ -207,6 +221,10 @@ class VideoViewModel(
     private var commentsLoadedExtraPages = false
     private var threadJob: Job? = null
     private val commentReactionInFlight = mutableSetOf<Long>()
+    private var likeInFlight = false
+    private var dislikeInFlight = false
+    private var favoriteInFlight = false
+    private var remoteRelationLoaded = false
     private var localAspectModeOverride: PlayerAspectMode? = null
     private var lastGlobalAspectMode: PlayerAspectMode? = null
 
@@ -249,12 +267,16 @@ class VideoViewModel(
         }
         viewModelScope.launch {
             isFavoriteFlow.collect { favored ->
-                mutableState.update { it.copy(isFavorite = favored) }
+                if (!remoteRelationLoaded) {
+                    mutableState.update { it.copy(isFavorite = favored) }
+                }
             }
         }
         viewModelScope.launch {
             isLikedFlow.collect { liked ->
-                mutableState.update { it.copy(isLiked = liked) }
+                if (!remoteRelationLoaded) {
+                    mutableState.update { it.copy(isLiked = liked) }
+                }
             }
         }
         viewModelScope.launch {
@@ -321,12 +343,17 @@ class VideoViewModel(
         commentsLoadedExtraPages = false
         threadJob?.cancel()
         commentReactionInFlight.clear()
+        likeInFlight = false
+        dislikeInFlight = false
+        favoriteInFlight = false
+        remoteRelationLoaded = false
         loadJob = viewModelScope.launch {
             mutableState.update { current ->
                 VideoUiState(
                     loading = true,
                     isFavorite = current.isFavorite,
                     isLiked = current.isLiked,
+                    isDisliked = current.isDisliked,
                     favoriteCategory = current.favoriteCategory,
                     availableCategories = current.availableCategories,
                     playerSingleLoop = current.playerSingleLoop,
@@ -388,6 +415,21 @@ class VideoViewModel(
             launch {
                 runCatching { recordHistory(detail.toLibraryVideo(System.currentTimeMillis())) }
             }
+            if (loadVideoRelation != null) {
+                launch {
+                    val relation = runCatching { loadVideoRelation.invoke(detail) }.getOrNull()
+                    if (relation != null) {
+                        remoteRelationLoaded = true
+                        mutableState.update { current ->
+                            current.copy(
+                                isLiked = if (likeInFlight) current.isLiked else relation.isLiked,
+                                isDisliked = if (dislikeInFlight) current.isDisliked else relation.isDisliked,
+                                isFavorite = if (favoriteInFlight) current.isFavorite else relation.isFavorited,
+                            )
+                        }
+                    }
+                }
+            }
             if (autoLoadRecommendations && (loadRecommendationsProgressive != null || loadRecommendations != null)) {
                 fetchRecommendations(detail, forceRefresh = false)
             }
@@ -431,17 +473,220 @@ class VideoViewModel(
     fun toggleFavorite() {
         val current = mutableState.value
         val detail = current.detail ?: return
+        if (favoriteInFlight) return
         val target = !current.isFavorite
-        mutableState.update { it.copy(isFavorite = target) }
+        val hasRemote = dealFavoriteRemote != null || unfavAllRemote != null
+        favoriteInFlight = true
+        mutableState.update {
+            it.copy(
+                isFavorite = target,
+                interactionNotice = null,
+                interactionRequiresLogin = false,
+            )
+        }
         viewModelScope.launch {
-            runCatching {
-                saveFavoriteWithCategory(
-                    detail.toLibraryVideo(System.currentTimeMillis(), current.favoriteCategory),
-                    target,
-                    current.favoriteCategory,
+            try {
+                if (hasRemote) {
+                    if (target) {
+                        val folders = current.bilibiliFavoriteFolders.ifEmpty {
+                            loadFavoriteFoldersRemote?.invoke(detail).orEmpty()
+                        }
+                        val defaultFolder = folders.firstOrNull { it.isDefault } ?: folders.firstOrNull()
+                            ?: throw IllegalStateException("未找到可用的 B 站收藏夹")
+                        dealFavoriteRemote?.invoke(detail, listOf(defaultFolder.id), emptyList())
+                        val updatedFolders = folders.map { folder ->
+                            if (folder.id == defaultFolder.id && !folder.isFavorited) {
+                                folder.copy(isFavorited = true, mediaCount = folder.mediaCount + 1)
+                            } else {
+                                folder
+                            }
+                        }
+                        remoteRelationLoaded = true
+                        mutableState.update {
+                            it.copy(
+                                isFavorite = true,
+                                bilibiliFavoriteFolders = updatedFolders,
+                            )
+                        }
+                        runCatching {
+                            saveFavoriteWithCategory(
+                                detail.toLibraryVideo(System.currentTimeMillis(), defaultFolder.title),
+                                true,
+                                defaultFolder.title,
+                            )
+                        }
+                    } else {
+                        if (unfavAllRemote != null) {
+                            unfavAllRemote.invoke(detail)
+                        } else {
+                            val folders = current.bilibiliFavoriteFolders.ifEmpty {
+                                loadFavoriteFoldersRemote?.invoke(detail).orEmpty()
+                            }
+                            val delIds = folders.filter { it.isFavorited }.map { it.id }
+                                .ifEmpty {
+                                    listOfNotNull(
+                                        (folders.firstOrNull { it.isDefault } ?: folders.firstOrNull())?.id,
+                                    )
+                                }
+                            if (delIds.isNotEmpty()) {
+                                dealFavoriteRemote?.invoke(detail, emptyList(), delIds)
+                            }
+                        }
+                        remoteRelationLoaded = true
+                        mutableState.update { state ->
+                            state.copy(
+                                isFavorite = false,
+                                bilibiliFavoriteFolders = state.bilibiliFavoriteFolders.map { folder ->
+                                    if (folder.isFavorited) {
+                                        folder.copy(isFavorited = false, mediaCount = (folder.mediaCount - 1).coerceAtLeast(0))
+                                    } else {
+                                        folder
+                                    }
+                                },
+                            )
+                        }
+                        runCatching {
+                            saveFavoriteWithCategory(
+                                detail.toLibraryVideo(System.currentTimeMillis(), ""),
+                                false,
+                                "",
+                            )
+                        }
+                    }
+                } else {
+                    saveFavoriteWithCategory(
+                        detail.toLibraryVideo(System.currentTimeMillis(), current.favoriteCategory),
+                        target,
+                        current.favoriteCategory,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: LoginRequiredException) {
+                mutableState.update {
+                    it.copy(
+                        isFavorite = !target,
+                        interactionNotice = error.message ?: "请先登录 B 站后再操作收藏",
+                        interactionRequiresLogin = true,
+                    )
+                }
+            } catch (error: Exception) {
+                mutableState.update {
+                    it.copy(
+                        isFavorite = !target,
+                        interactionNotice = error.message ?: if (target) "收藏失败" else "取消收藏失败",
+                        interactionRequiresLogin = false,
+                    )
+                }
+            } finally {
+                favoriteInFlight = false
+            }
+        }
+    }
+
+    fun loadFavoriteFolders() {
+        val detail = mutableState.value.detail ?: return
+        val loader = loadFavoriteFoldersRemote ?: return
+        mutableState.update { it.copy(favoriteFoldersLoading = true) }
+        viewModelScope.launch {
+            try {
+                val folders = loader.invoke(detail)
+                remoteRelationLoaded = true
+                mutableState.update { state ->
+                    state.copy(
+                        bilibiliFavoriteFolders = folders,
+                        favoriteFoldersLoading = false,
+                        isFavorite = if (favoriteInFlight) state.isFavorite else folders.any { it.isFavorited },
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: LoginRequiredException) {
+                mutableState.update {
+                    it.copy(
+                        favoriteFoldersLoading = false,
+                        interactionNotice = error.message ?: "请先登录 B 站后再管理收藏夹",
+                        interactionRequiresLogin = true,
+                    )
+                }
+            } catch (error: Exception) {
+                mutableState.update {
+                    it.copy(
+                        favoriteFoldersLoading = false,
+                        interactionNotice = error.message ?: "加载 B 站收藏夹失败",
+                        interactionRequiresLogin = false,
+                    )
+                }
+            }
+        }
+    }
+
+    fun toggleBilibiliFavoriteFolder(folder: BilibiliFavoriteFolder) {
+        val current = mutableState.value
+        val detail = current.detail ?: return
+        val dealRemote = dealFavoriteRemote ?: return
+        if (favoriteInFlight) return
+        val targetInFolder = !folder.isFavorited
+        val prevFolders = current.bilibiliFavoriteFolders
+        val prevFavorite = current.isFavorite
+        val optimisticFolders = prevFolders.map { item ->
+            if (item.id == folder.id) {
+                item.copy(
+                    isFavorited = targetInFolder,
+                    mediaCount = (item.mediaCount + if (targetInFolder) 1 else -1).coerceAtLeast(0),
                 )
-            }.onFailure {
-                mutableState.update { it.copy(isFavorite = !target) }
+            } else {
+                item
+            }
+        }
+        val optimisticFav = optimisticFolders.any { it.isFavorited }
+        favoriteInFlight = true
+        mutableState.update {
+            it.copy(
+                bilibiliFavoriteFolders = optimisticFolders,
+                isFavorite = optimisticFav,
+                interactionNotice = null,
+                interactionRequiresLogin = false,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                dealRemote.invoke(
+                    detail,
+                    if (targetInFolder) listOf(folder.id) else emptyList(),
+                    if (!targetInFolder) listOf(folder.id) else emptyList(),
+                )
+                remoteRelationLoaded = true
+                val primaryTitle = optimisticFolders.firstOrNull { it.isFavorited }?.title.orEmpty()
+                runCatching {
+                    saveFavoriteWithCategory(
+                        detail.toLibraryVideo(System.currentTimeMillis(), primaryTitle),
+                        optimisticFav,
+                        primaryTitle,
+                    )
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: LoginRequiredException) {
+                mutableState.update {
+                    it.copy(
+                        bilibiliFavoriteFolders = prevFolders,
+                        isFavorite = prevFavorite,
+                        interactionNotice = error.message ?: "请先登录 B 站后再操作收藏",
+                        interactionRequiresLogin = true,
+                    )
+                }
+            } catch (error: Exception) {
+                mutableState.update {
+                    it.copy(
+                        bilibiliFavoriteFolders = prevFolders,
+                        isFavorite = prevFavorite,
+                        interactionNotice = error.message ?: "更新收藏夹失败",
+                        interactionRequiresLogin = false,
+                    )
+                }
+            } finally {
+                favoriteInFlight = false
             }
         }
     }
@@ -449,15 +694,107 @@ class VideoViewModel(
     fun toggleLike() {
         val current = mutableState.value
         val detail = current.detail ?: return
+        if (likeInFlight) return
         val target = !current.isLiked
-        mutableState.update { it.copy(isLiked = target) }
+        val prevDisliked = current.isDisliked
+        likeInFlight = true
+        mutableState.update {
+            it.copy(
+                isLiked = target,
+                isDisliked = if (target) false else it.isDisliked,
+                interactionNotice = null,
+                interactionRequiresLogin = false,
+            )
+        }
         viewModelScope.launch {
-            runCatching {
-                saveLiked(detail.toLibraryVideo(System.currentTimeMillis()), target)
-            }.onFailure {
-                mutableState.update { it.copy(isLiked = !target) }
+            try {
+                if (likeVideoRemote != null) {
+                    likeVideoRemote.invoke(detail, target)
+                    remoteRelationLoaded = true
+                    runCatching {
+                        saveLiked(detail.toLibraryVideo(System.currentTimeMillis()), target)
+                    }
+                } else {
+                    saveLiked(detail.toLibraryVideo(System.currentTimeMillis()), target)
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: LoginRequiredException) {
+                mutableState.update {
+                    it.copy(
+                        isLiked = !target,
+                        isDisliked = prevDisliked,
+                        interactionNotice = error.message ?: "请先登录 B 站后再点赞",
+                        interactionRequiresLogin = true,
+                    )
+                }
+            } catch (error: Exception) {
+                mutableState.update {
+                    it.copy(
+                        isLiked = !target,
+                        isDisliked = prevDisliked,
+                        interactionNotice = error.message ?: if (target) "点赞失败" else "取消点赞失败",
+                        interactionRequiresLogin = false,
+                    )
+                }
+            } finally {
+                likeInFlight = false
             }
         }
+    }
+
+    fun toggleDislike() {
+        val current = mutableState.value
+        val detail = current.detail ?: return
+        if (dislikeInFlight) return
+        val target = !current.isDisliked
+        val prevLiked = current.isLiked
+        dislikeInFlight = true
+        mutableState.update {
+            it.copy(
+                isDisliked = target,
+                isLiked = if (target) false else it.isLiked,
+                interactionNotice = null,
+                interactionRequiresLogin = false,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                dislikeVideoRemote?.invoke(detail, target)
+                remoteRelationLoaded = true
+                if (target && prevLiked) {
+                    runCatching {
+                        saveLiked(detail.toLibraryVideo(System.currentTimeMillis()), false)
+                    }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: LoginRequiredException) {
+                mutableState.update {
+                    it.copy(
+                        isDisliked = !target,
+                        isLiked = prevLiked,
+                        interactionNotice = error.message ?: "视频点踩需要完成 App 端授权",
+                        interactionRequiresLogin = true,
+                    )
+                }
+            } catch (error: Exception) {
+                mutableState.update {
+                    it.copy(
+                        isDisliked = !target,
+                        isLiked = prevLiked,
+                        interactionNotice = error.message ?: if (target) "点踩失败" else "取消点踩失败",
+                        interactionRequiresLogin = false,
+                    )
+                }
+            } finally {
+                dislikeInFlight = false
+            }
+        }
+    }
+
+    fun clearInteractionNotice() {
+        mutableState.update { it.copy(interactionNotice = null, interactionRequiresLogin = false) }
     }
 
     fun selectFavoriteCategory(category: String) {
@@ -488,6 +825,52 @@ class VideoViewModel(
         val trimmed = name.trim()
         if (trimmed.isBlank()) return
         val detail = mutableState.value.detail ?: return
+        if (createFavoriteFolderRemote != null && dealFavoriteRemote != null) {
+            viewModelScope.launch {
+                try {
+                    val created = createFavoriteFolderRemote.invoke(trimmed)
+                    if (created.id > 0L) {
+                        dealFavoriteRemote.invoke(detail, listOf(created.id), emptyList())
+                        remoteRelationLoaded = true
+                        val added = created.copy(isFavorited = true, mediaCount = created.mediaCount.coerceAtLeast(1))
+                        mutableState.update { state ->
+                            state.copy(
+                                isFavorite = true,
+                                favoriteCategory = added.title,
+                                bilibiliFavoriteFolders = (state.bilibiliFavoriteFolders.filterNot { it.id == added.id } + added),
+                                interactionNotice = "已收藏到「${added.title}」",
+                                interactionRequiresLogin = false,
+                            )
+                        }
+                        runCatching {
+                            createCategoryAction(added.title)
+                            saveFavoriteWithCategory(
+                                detail.toLibraryVideo(System.currentTimeMillis(), added.title),
+                                true,
+                                added.title,
+                            )
+                        }
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: LoginRequiredException) {
+                    mutableState.update {
+                        it.copy(
+                            interactionNotice = error.message ?: "请先登录 B 站后再新建收藏夹",
+                            interactionRequiresLogin = true,
+                        )
+                    }
+                } catch (error: Exception) {
+                    mutableState.update {
+                        it.copy(
+                            interactionNotice = error.message ?: "新建收藏夹失败",
+                            interactionRequiresLogin = false,
+                        )
+                    }
+                }
+            }
+            return
+        }
         val updatedList = (mutableState.value.availableCategories + trimmed).distinct()
         mutableState.update {
             it.copy(

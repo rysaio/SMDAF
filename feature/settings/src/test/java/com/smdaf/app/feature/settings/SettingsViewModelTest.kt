@@ -199,7 +199,6 @@ class SettingsViewModelTest {
         advanceUntilIdle()
 
         val saved = viewModel.state.value.settings
-        assertEquals(0.95f, saved.fontScale, 0.001f)
         assertEquals(1.00f, saved.appBrightness, 0.001f)
         assertEquals(1.00f, saved.playerPlaybackSpeed, 0.001f)
         assertFalse(saved.autoCollapseBars)
@@ -219,7 +218,6 @@ class SettingsViewModelTest {
         assertEquals(VideoCodecPreference.AUTO, saved.videoCodecPreference)
         assertEquals(PlayerEngineType.MEDIA3, saved.playerEngine)
 
-        viewModel.updateFontScale(2.0f)
         viewModel.updateAppBrightness(0.62f)
         viewModel.setAutoCollapseBars(true)
         viewModel.setNotificationsEnabled(false)
@@ -246,7 +244,6 @@ class SettingsViewModelTest {
         advanceUntilIdle()
 
         val updated = viewModel.state.value.settings
-        assertEquals(1.30f, updated.fontScale, 0.001f)
         assertEquals(0.62f, updated.appBrightness, 0.001f)
         assertTrue(updated.autoCollapseBars)
         assertFalse(updated.notificationsEnabled)
@@ -348,10 +345,6 @@ class SettingsViewModelTest {
                 aiEndpoint = endpoint,
                 aiModel = model,
             )
-        }
-
-        override suspend fun setFontScale(fontScale: Float) {
-            this.settings.value = this.settings.value.copy(fontScale = fontScale)
         }
 
         override suspend fun setAppBrightness(brightness: Float) {

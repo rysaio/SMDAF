@@ -38,6 +38,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.smdaf.app.ui.theme.clampedControlSp
 
 private val IosGreenLight = Color(0xFF34C759)
 private val IosGreenDark = Color(0xFF30D158)
@@ -156,8 +157,13 @@ fun SmdafChoiceChip(
     ) {
         Text(
             text = label,
-            style = MaterialTheme.typography.labelLarge,
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontSize = clampedControlSp(13.5f),
+                lineHeight = clampedControlSp(18f),
+            ),
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
         )
     }

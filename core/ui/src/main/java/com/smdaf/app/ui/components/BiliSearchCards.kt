@@ -59,6 +59,7 @@ import com.smdaf.app.ui.theme.FollowPillContainerDark
 import com.smdaf.app.ui.theme.FollowPillContainerLight
 import com.smdaf.app.ui.theme.FollowPillContentDark
 import com.smdaf.app.ui.theme.FollowPillContentLight
+import com.smdaf.app.ui.theme.fixedControlSp
 import com.valentinilk.shimmer.ShimmerBounds
 import com.valentinilk.shimmer.rememberShimmer
 
@@ -349,8 +350,12 @@ fun BiliSearchCreatorCard(
                 } else {
                     Text(
                         text = if (isFollowing) "已关注" else "+ 关注",
-                        style = typography.labelMedium,
+                        style = typography.labelMedium.copy(
+                            fontSize = fixedControlSp(12f),
+                            lineHeight = fixedControlSp(15f),
+                        ),
                         maxLines = 1,
+                        softWrap = false,
                     )
                 }
             }
@@ -369,7 +374,10 @@ private fun SearchBadge(text: String, color: Color, shape: RoundedCornerShape = 
         Text(
             text = text,
             modifier = Modifier.padding(horizontal = 3.5.dp, vertical = 1.dp),
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 9.5.sp, lineHeight = 11.sp),
+            style = MaterialTheme.typography.labelSmall.copy(
+                fontSize = fixedControlSp(9.5f),
+                lineHeight = fixedControlSp(11f),
+            ),
             maxLines = 1,
             softWrap = false,
         )

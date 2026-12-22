@@ -26,9 +26,6 @@ class SettingsStore(private val context: Context) {
         SmdafSettings(
             aiEndpoint = values[AI_ENDPOINT].orEmpty(),
             aiModel = values[AI_MODEL].orEmpty(),
-            fontScale = values[FONT_SCALE]?.toFloatOrNull()
-                ?.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)
-                ?: DEFAULT_FONT_SCALE,
             appBrightness = values[APP_BRIGHTNESS]?.toFloatOrNull()
                 ?.coerceIn(MIN_APP_BRIGHTNESS, MAX_APP_BRIGHTNESS)
                 ?: DEFAULT_APP_BRIGHTNESS,
@@ -69,20 +66,6 @@ class SettingsStore(private val context: Context) {
         context.settingsDataStore.edit {
             it[AI_ENDPOINT] = endpoint.trim()
             it[AI_MODEL] = model.trim()
-        }
-    }
-
-    suspend fun saveAppearance(fontScale: Float, notificationsEnabled: Boolean, backgroundPlayback: Boolean) {
-        context.settingsDataStore.edit {
-            it[FONT_SCALE] = fontScale.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE).toString()
-            it[NOTIFICATIONS] = notificationsEnabled
-            it[BACKGROUND_PLAYBACK] = backgroundPlayback
-        }
-    }
-
-    suspend fun setFontScale(fontScale: Float) {
-        context.settingsDataStore.edit {
-            it[FONT_SCALE] = fontScale.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE).toString()
         }
     }
 
@@ -263,9 +246,6 @@ class SettingsStore(private val context: Context) {
         PlayerEngineType.entries.firstOrNull { it.name == raw } ?: PlayerEngineType.MEDIA3
 
     companion object {
-        const val MIN_FONT_SCALE = 0.85f
-        const val MAX_FONT_SCALE = 1.30f
-        const val DEFAULT_FONT_SCALE = 0.95f
         const val MIN_APP_BRIGHTNESS = 0.30f
         const val MAX_APP_BRIGHTNESS = 1.00f
         const val DEFAULT_APP_BRIGHTNESS = 1.00f
@@ -278,7 +258,6 @@ class SettingsStore(private val context: Context) {
 
         private val AI_ENDPOINT = stringPreferencesKey("ai_endpoint")
         private val AI_MODEL = stringPreferencesKey("ai_model")
-        private val FONT_SCALE = stringPreferencesKey("font_scale")
         private val APP_BRIGHTNESS = stringPreferencesKey("app_brightness")
         private val AUTO_COLLAPSE_BARS = booleanPreferencesKey("auto_collapse_bars")
         private val NOTIFICATIONS = booleanPreferencesKey("notifications_enabled")

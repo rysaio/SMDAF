@@ -220,7 +220,7 @@ class VideoTransitionGeometryTest {
         assertEquals(18.5f, VIDEO_DETAIL_TITLE_FONT_SIZE.value, 0.01f)
         assertEquals(26f, VIDEO_DETAIL_TITLE_LINE_HEIGHT.value, 0.01f)
         assertEquals(FontWeight.SemiBold, VIDEO_DETAIL_TITLE_FONT_WEIGHT)
-        assertEquals(0.2f, VIDEO_DETAIL_TITLE_LETTER_SPACING.value, 0.01f)
+        assertEquals(0f, VIDEO_DETAIL_TITLE_LETTER_SPACING.value, 0.01f)
         assertEquals(19f, VIDEO_DETAIL_TITLE_LATIN_FONT_SIZE.value, 0.01f)
         assertEquals(FontWeight.Bold, VIDEO_DETAIL_TITLE_LATIN_FONT_WEIGHT)
         assertEquals(0f, VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING.value, 0.01f)
@@ -230,6 +230,10 @@ class VideoTransitionGeometryTest {
         assertEquals(11.5f, VIDEO_DETAIL_DESCRIPTION_FONT_SIZE.value, 0.01f)
         assertEquals(16.5f, VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT.value, 0.01f)
         assertEquals(18f, VIDEO_DETAIL_RELATED_TOP_SPACING.value, 0.01f)
+        assertEquals(23f, VIDEO_DETAIL_ACTION_ICON_SIZE.value, 0.01f)
+        assertEquals(38f, VIDEO_DETAIL_ACTION_HEIGHT.value, 0.01f)
+        assertEquals(31f, STAFF_STACK_STEP.value, 0.01f)
+        assertTrue("Multi-staff avatar overlap should stay modest", STAFF_STACK_AVATAR_SIZE.value - STAFF_STACK_STEP.value <= 6f)
     }
 
     @Test

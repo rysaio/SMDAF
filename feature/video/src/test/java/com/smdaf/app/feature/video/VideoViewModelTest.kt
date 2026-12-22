@@ -4,6 +4,7 @@ import com.smdaf.app.data.bilibili.LoginRequiredException
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackPart
 import com.smdaf.app.data.playlist.PlaybackQueueStore
+import com.smdaf.app.domain.BilibiliFavoriteFolder
 import com.smdaf.app.domain.CommentFilterResult
 import com.smdaf.app.domain.CommentPage
 import com.smdaf.app.domain.CommentSortMode
@@ -21,6 +22,7 @@ import com.smdaf.app.domain.RecommendationCandidate
 import com.smdaf.app.domain.RecommendedVideo
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.domain.VideoInteractionState
 import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.domain.VideoSeasonInfo
 import com.smdaf.app.domain.VideoStaffMember
@@ -1392,6 +1394,95 @@ class VideoViewModelTest {
     )
 
     private fun emptyComments() = CommentFilterResult(emptyList(), emptyList())
+
+    @Test
+    fun `remote video like dislike and favorite sync state handle mutual exclusion and rollback on login errors`() = runTest {
+        val likeCalls = mutableListOf<Boolean>()
+        val dislikeCalls = mutableListOf<Boolean>()
+        val dealCalls = mutableListOf<Pair<List<Long>, List<Long>>>()
+        var unfavAllCalls = 0
+        var failDislikeWithLogin = false
+        val folders = listOf(
+            BilibiliFavoriteFolder(id = 1001L, title = "默认收藏夹", mediaCount = 5, isFavorited = false, isDefault = true),
+            BilibiliFavoriteFolder(id = 1002L, title = "音乐", mediaCount = 2, isFavorited = false, isDefault = false),
+        )
+
+        val vm = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { CommentFilterResult(emptyList(), emptyList()) },
+            summarizeDiscussion = { CommentSummary("", 0, "") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadVideoRelation = { VideoInteractionState(isLiked = true, isDisliked = false, isFavorited = false) },
+            likeVideoRemote = { _, like -> likeCalls += like },
+            dislikeVideoRemote = { _, dislike ->
+                if (failDislikeWithLogin) throw LoginRequiredException("需要 App 端授权")
+                dislikeCalls += dislike
+            },
+            loadFavoriteFoldersRemote = { folders },
+            dealFavoriteRemote = { _, addIds, delIds -> dealCalls += addIds to delIds },
+            unfavAllRemote = { unfavAllCalls += 1 },
+            createFavoriteFolderRemote = { title -> BilibiliFavoriteFolder(id = 2001L, title = title) },
+        )
+        advanceUntilIdle()
+
+        // 远端关系拉取后直接回填已点赞状态
+        assertTrue(vm.state.value.isLiked)
+        assertFalse(vm.state.value.isDisliked)
+        assertFalse(vm.state.value.isFavorite)
+
+        // 点踩与点赞互斥：点踩成功自动取消赞
+        vm.toggleDislike()
+        advanceUntilIdle()
+        assertEquals(listOf(true), dislikeCalls)
+        assertTrue(vm.state.value.isDisliked)
+        assertFalse(vm.state.value.isLiked)
+
+        // 点赞与点踩互斥：再次点赞自动取消踩
+        vm.toggleLike()
+        advanceUntilIdle()
+        assertEquals(listOf(true), likeCalls)
+        assertTrue(vm.state.value.isLiked)
+        assertFalse(vm.state.value.isDisliked)
+
+        // 点踩遇登录/授权异常时完整回滚状态并提示登录
+        failDislikeWithLogin = true
+        vm.toggleDislike()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.isDisliked)
+        assertTrue(vm.state.value.isLiked)
+        assertTrue(vm.state.value.interactionRequiresLogin)
+        assertEquals("需要 App 端授权", vm.state.value.interactionNotice)
+
+        // 一键收藏自动写入默认收藏夹；再点取消收藏走 unfavAll
+        vm.toggleFavorite()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.isFavorite)
+        assertEquals(listOf(listOf(1001L) to emptyList<Long>()), dealCalls)
+
+        vm.toggleFavorite()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.isFavorite)
+        assertEquals(1, unfavAllCalls)
+
+        // 加载收藏夹并单独切换指定收藏夹 + 新建远端收藏夹
+        vm.loadFavoriteFolders()
+        advanceUntilIdle()
+        assertEquals(2, vm.state.value.bilibiliFavoriteFolders.size)
+
+        vm.toggleBilibiliFavoriteFolder(vm.state.value.bilibiliFavoriteFolders[1])
+        advanceUntilIdle()
+        assertTrue(vm.state.value.isFavorite)
+        assertEquals(listOf(1002L) to emptyList<Long>(), dealCalls.last())
+
+        vm.createAndSelectCategory("学习资料")
+        advanceUntilIdle()
+        assertEquals(listOf(2001L) to emptyList<Long>(), dealCalls.last())
+        assertTrue(vm.state.value.bilibiliFavoriteFolders.any { it.id == 2001L && it.isFavorited })
+    }
 
     private fun comment(id: Long) = DiscussionComment(
         id = id,

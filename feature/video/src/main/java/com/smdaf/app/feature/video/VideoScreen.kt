@@ -165,15 +165,16 @@ import com.smdaf.app.ui.theme.VideoDetailTextPrimaryLight
 import com.smdaf.app.ui.theme.VideoDetailTextSecondaryDark
 import com.smdaf.app.ui.theme.VideoDetailTextSecondaryLight
 import com.smdaf.app.ui.theme.VideoDetailTitleDark
+import com.smdaf.app.ui.theme.fixedControlSp
 import com.smdaf.app.ui.designsystem.withStrokeWidth
 import kotlin.math.roundToInt
 
 internal val VIDEO_DETAIL_HEADER_TOP_PADDING = 12.dp
 internal val VIDEO_DETAIL_TITLE_FONT_SIZE = 18.5.sp
 internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 26.sp
-// 中文保持 SemiBold 并略放松字距与行高，避免拥挤发糊；英文/数字单独用长窄粗体 Roboto Condensed Bold，对齐参考图差异化效果。
+// 中文使用系统 CJK 字体保持 SemiBold 与默认字距；英文/数字使用 Barlow Semi Condensed Bold 对齐参考图微收窄方圆字形。
 internal val VIDEO_DETAIL_TITLE_FONT_WEIGHT = FontWeight.SemiBold
-internal val VIDEO_DETAIL_TITLE_LETTER_SPACING = 0.2.sp
+internal val VIDEO_DETAIL_TITLE_LETTER_SPACING = 0.sp
 internal val VIDEO_DETAIL_TITLE_LATIN_FONT_SIZE = 19.sp
 internal val VIDEO_DETAIL_TITLE_LATIN_FONT_WEIGHT = FontWeight.Bold
 internal val VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING = 0.sp
@@ -182,11 +183,11 @@ internal val VIDEO_DETAIL_META_LINE_HEIGHT = 16.5.sp
 internal val VIDEO_DETAIL_DESCRIPTION_FONT_SIZE = 11.5.sp
 internal val VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT = 16.5.sp
 internal val VIDEO_DETAIL_RELATED_TOP_SPACING = 18.dp
-internal val VIDEO_DETAIL_ACTION_HEIGHT = 34.dp
+internal val VIDEO_DETAIL_ACTION_HEIGHT = 38.dp
 /** 详情区线性图标描边（24 视口单位）：兼顾清晰度与克制感，避免过粗抢标题重心。 */
 internal const val VIDEO_DETAIL_ICON_STROKE = 2.05f
-/** 赞/收藏/分享等互动图标尺寸。 */
-internal val VIDEO_DETAIL_ACTION_ICON_SIZE = 19.dp
+/** 赞/踩/收藏/分享等纯图标互动尺寸（对齐参考图约 21dp 视觉墨高）。 */
+internal val VIDEO_DETAIL_ACTION_ICON_SIZE = 23.dp
 internal val VIDEO_DETAIL_ACTION_LABEL_FONT_SIZE = 13.sp
 internal val VIDEO_DETAIL_ACTION_LABEL_LINE_HEIGHT = 17.sp
 /** 单行主标题折叠时的右侧渐隐宽度（对齐参考图无箭头全宽标题的柔和淡出）。 */
@@ -365,6 +366,14 @@ fun VideoScreen(
         if (!notice.isNullOrBlank()) {
             Toast.makeText(context, notice, Toast.LENGTH_SHORT).show()
             viewModel.clearCommentNotice()
+        }
+    }
+
+    LaunchedEffect(state.interactionNotice, state.interactionRequiresLogin) {
+        val notice = state.interactionNotice
+        if (!notice.isNullOrBlank() && !state.interactionRequiresLogin) {
+            Toast.makeText(context, notice, Toast.LENGTH_SHORT).show()
+            viewModel.clearInteractionNotice()
         }
     }
 
@@ -615,8 +624,13 @@ fun VideoScreen(
                                 Toast.makeText(context, "已跳转至 ${playerTime(targetMs)}", Toast.LENGTH_SHORT).show()
                             },
                             onToggleLike = viewModel::toggleLike,
+                            onToggleDislike = viewModel::toggleDislike,
                             onToggleFavorite = viewModel::toggleFavorite,
-                            onOpenFavoriteCategories = { categorySheetVisible = true },
+                            onOpenFavoriteCategories = {
+                                viewModel.loadFavoriteFolders()
+                                categorySheetVisible = true
+                            },
+                            onClearInteractionNotice = viewModel::clearInteractionNotice,
                             onToggleFollow = viewModel::toggleFollow,
                             onToggleFollowMember = viewModel::toggleFollowFor,
                             onClearFollowError = viewModel::clearFollowError,
@@ -727,6 +741,9 @@ fun VideoScreen(
         FavoriteCategorySheet(
             currentCategory = state.favoriteCategory,
             categories = state.availableCategories,
+            bilibiliFolders = state.bilibiliFavoriteFolders,
+            foldersLoading = state.favoriteFoldersLoading,
+            onToggleBilibiliFolder = viewModel::toggleBilibiliFavoriteFolder,
             onSelectCategory = viewModel::selectFavoriteCategory,
             onCreateCategory = viewModel::createAndSelectCategory,
             onRemoveFavorite = viewModel::toggleFavorite,
@@ -758,8 +775,10 @@ private fun YouTubeVideoDetailFeed(
     onToggleDescriptionExpanded: () -> Unit,
     onSeekToTimestamp: (Long) -> Unit,
     onToggleLike: () -> Unit,
+    onToggleDislike: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenFavoriteCategories: () -> Unit,
+    onClearInteractionNotice: () -> Unit,
     onToggleFollow: () -> Unit,
     onToggleFollowMember: (Long) -> Unit,
     onClearFollowError: () -> Unit,
@@ -795,8 +814,10 @@ private fun YouTubeVideoDetailFeed(
             onToggleDescriptionExpanded = onToggleDescriptionExpanded,
             onSeekToTimestamp = onSeekToTimestamp,
             onToggleLike = onToggleLike,
+            onToggleDislike = onToggleDislike,
             onToggleFavorite = onToggleFavorite,
             onOpenFavoriteCategories = onOpenFavoriteCategories,
+            onClearInteractionNotice = onClearInteractionNotice,
             onToggleFollow = onToggleFollow,
             onToggleFollowMember = onToggleFollowMember,
             onClearFollowError = onClearFollowError,
@@ -985,8 +1006,10 @@ private fun VideoDetailHeaderBlock(
     onToggleDescriptionExpanded: () -> Unit,
     onSeekToTimestamp: (Long) -> Unit,
     onToggleLike: () -> Unit,
+    onToggleDislike: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenFavoriteCategories: () -> Unit,
+    onClearInteractionNotice: () -> Unit,
     onToggleFollow: () -> Unit,
     onToggleFollowMember: (Long) -> Unit,
     onClearFollowError: () -> Unit,
@@ -1135,7 +1158,7 @@ private fun VideoDetailHeaderBlock(
                     Spacer(Modifier.height(14.dp))
 
                     // 2. 互动区：首行为创作者（单 UP：头像 + 昵称 + 紧随关注胶囊；联合投稿：叠放头像，点击弹出创作团队面板），
-                    //    次行统一为轻量赞/收藏/分享操作行。
+                    //    次行统一为纯图标赞/踩/收藏/分享从左至右全宽分布操作行。
                     if (hasMultiStaff) {
                         var staffSheetVisible by remember { mutableStateOf(false) }
                         Row(
@@ -1221,44 +1244,45 @@ private fun VideoDetailHeaderBlock(
                     }
 
                     Spacer(Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            // 配合按钮内部 6dp 横向 padding，使首个图标视觉左缘与标题/头像严格对齐在 12dp。
-                            .padding(horizontal = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        DetailLikeAndFavoriteActions(
-                            isLiked = state.isLiked,
-                            isFavorite = state.isFavorite,
-                            contentColor = primaryTextColor.copy(alpha = 0.88f),
-                            onToggleLike = onToggleLike,
-                            onToggleFavorite = onToggleFavorite,
-                            onOpenFavoriteCategories = onOpenFavoriteCategories,
-                        )
-                        DetailInlineActionButton(
-                            selected = false,
-                            icon = SmdafIcons.Share,
-                            label = "分享",
-                            contentDescription = "分享视频链接",
-                            onClick = {
-                                val shareText = buildBilibiliShareText(displayTitle, bvid)
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, shareText)
-                                    if (displayTitle.isNotBlank()) {
-                                        putExtra(Intent.EXTRA_SUBJECT, displayTitle)
-                                    }
+                    DetailVideoInteractionActions(
+                        isLiked = state.isLiked,
+                        isDisliked = state.isDisliked,
+                        isFavorite = state.isFavorite,
+                        contentColor = primaryTextColor.copy(alpha = 0.88f),
+                        onToggleLike = onToggleLike,
+                        onToggleDislike = onToggleDislike,
+                        onToggleFavorite = onToggleFavorite,
+                        onOpenFavoriteCategories = onOpenFavoriteCategories,
+                        onShare = {
+                            val shareText = buildBilibiliShareText(displayTitle, bvid)
+                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                                if (displayTitle.isNotBlank()) {
+                                    putExtra(Intent.EXTRA_SUBJECT, displayTitle)
                                 }
-                                runCatching {
-                                    context.startActivity(Intent.createChooser(shareIntent, "分享视频"))
-                                }.onFailure {
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    clipboard?.setPrimaryClip(ClipData.newPlainText("视频链接", shareText))
-                                    Toast.makeText(context, "已复制视频链接", Toast.LENGTH_SHORT).show()
-                                }
+                            }
+                            runCatching {
+                                context.startActivity(Intent.createChooser(shareIntent, "分享视频"))
+                            }.onFailure {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("视频链接", shareText))
+                                Toast.makeText(context, "已复制视频链接", Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                    )
+
+                    if (state.interactionNotice != null && state.interactionRequiresLogin) {
+                        Spacer(Modifier.height(10.dp))
+                        MessagePanel(
+                            title = "需要登录 B 站账号",
+                            detail = state.interactionNotice.orEmpty(),
+                            actionLabel = "去登录",
+                            onAction = {
+                                onClearInteractionNotice()
+                                onLogin()
                             },
+                            modifier = Modifier.padding(horizontal = 14.dp),
                         )
                     }
 
@@ -1295,9 +1319,10 @@ private fun VideoDetailHeaderBlock(
 
 /** 联合创作叠放头像最多展示人数。 */
 private const val STAFF_STACK_MAX_AVATARS = 4
-private val STAFF_STACK_AVATAR_SIZE = 36.dp
+internal val STAFF_STACK_AVATAR_SIZE = 36.dp
 private val STAFF_STACK_RING_WIDTH = 2.dp
-private val STAFF_STACK_STEP = 26.dp
+/** 联合创作叠放头像步进：相对 36dp 头像仅重叠 5dp，减少遮挡同时保持成组层次。 */
+internal val STAFF_STACK_STEP = 31.dp
 
 /**
  * B 站风格联合创作（多 UP）叠放头像：
@@ -1652,7 +1677,8 @@ private fun DetailFollowButton(
     val height = if (compact) 26.dp else 32.dp
     val minWidth = if (compact) 50.dp else 58.dp
     val horizontalPad = if (compact) 11.dp else 13.dp
-    val fontSize = if (compact) 11.5.sp else 13.sp
+    val fontSize = fixedControlSp(if (compact) 11.5f else 13f)
+    val lineHeight = fixedControlSp(if (compact) 14.5f else 16.25f)
 
     Surface(
         onClick = onClick,
@@ -1678,11 +1704,12 @@ private fun DetailFollowButton(
                 Text(
                     text = if (followed) "已关注" else "关注",
                     fontSize = fontSize,
-                    lineHeight = fontSize * 1.25f,
+                    lineHeight = lineHeight,
                     fontWeight = FontWeight.SemiBold,
                     letterSpacing = (-0.1).sp,
                     color = contentColor,
                     maxLines = 1,
+                    softWrap = false,
                 )
             }
         }
@@ -1690,27 +1717,39 @@ private fun DetailFollowButton(
 }
 
 @Composable
-private fun DetailLikeAndFavoriteActions(
+private fun DetailVideoInteractionActions(
     isLiked: Boolean,
+    isDisliked: Boolean,
     isFavorite: Boolean,
     contentColor: Color,
     onToggleLike: () -> Unit,
+    onToggleDislike: () -> Unit,
     onToggleFavorite: () -> Unit,
     onOpenFavoriteCategories: () -> Unit,
+    onShare: () -> Unit,
 ) {
     Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            // 左右各留 5dp 配合按钮内部 7dp 水平内边距，使首尾图标视觉边缘与页面 12dp 左右边距对齐，整行从左铺满至右。
+            .padding(horizontal = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        DetailInlineActionButton(
+        DetailInlineActionIconButton(
             selected = isLiked,
             icon = SmdafIcons.ThumbUp,
-            label = if (isLiked) "已赞" else "赞",
             contentDescription = if (isLiked) "取消点赞" else "点赞",
             onClick = onToggleLike,
         )
+        DetailInlineActionIconButton(
+            selected = isDisliked,
+            icon = SmdafIcons.ThumbDown,
+            contentDescription = if (isDisliked) "取消点踩" else "点踩",
+            onClick = onToggleDislike,
+        )
         Row(
-            modifier = Modifier.height(32.dp),
+            modifier = Modifier.height(VIDEO_DETAIL_ACTION_HEIGHT),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             val favTint = if (isFavorite) {
@@ -1718,14 +1757,13 @@ private fun DetailLikeAndFavoriteActions(
             } else {
                 contentColor
             }
-            Row(
+            Box(
                 modifier = Modifier
                     .fillMaxHeight()
-                    .clip(RoundedCornerShape(8.dp))
+                    .clip(RoundedCornerShape(10.dp))
                     .clickable(onClick = onToggleFavorite)
-                    .padding(horizontal = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                    .padding(start = 7.dp, end = if (isFavorite) 2.dp else 7.dp),
+                contentAlignment = Alignment.Center,
             ) {
                 Icon(
                     imageVector = SmdafIcons.Star.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
@@ -1733,42 +1771,39 @@ private fun DetailLikeAndFavoriteActions(
                     tint = favTint,
                     modifier = Modifier.size(VIDEO_DETAIL_ACTION_ICON_SIZE),
                 )
-                Text(
-                    text = if (isFavorite) "已藏" else "收藏",
-                    fontSize = VIDEO_DETAIL_ACTION_LABEL_FONT_SIZE,
-                    lineHeight = VIDEO_DETAIL_ACTION_LABEL_LINE_HEIGHT,
-                    fontWeight = if (isFavorite) FontWeight.Medium else FontWeight.Normal,
-                    color = favTint,
-                    maxLines = 1,
-                )
             }
             if (isFavorite) {
                 Box(
                     modifier = Modifier
                         .fillMaxHeight()
-                        .clip(RoundedCornerShape(6.dp))
+                        .clip(RoundedCornerShape(8.dp))
                         .clickable(onClick = onOpenFavoriteCategories)
-                        .padding(horizontal = 5.dp),
+                        .padding(start = 2.dp, end = 6.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Icon(
                         imageVector = SmdafIcons.ChevronDown.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
-                        contentDescription = "选择收藏分类",
+                        contentDescription = "选择收藏夹",
                         tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                        modifier = Modifier.size(14.dp),
+                        modifier = Modifier.size(16.dp),
                     )
                 }
             }
         }
+        DetailInlineActionIconButton(
+            selected = false,
+            icon = SmdafIcons.Share,
+            contentDescription = "分享视频链接",
+            onClick = onShare,
+        )
     }
 }
 
-/** 无底色平铺轻操作项（用于赞/收藏等低噪点互动按钮）。 */
+/** 无底色纯图标互动按键（赞 / 踩 / 分享）。 */
 @Composable
-private fun DetailInlineActionButton(
+private fun DetailInlineActionIconButton(
     selected: Boolean,
     icon: androidx.compose.ui.graphics.vector.ImageVector,
-    label: String,
     contentDescription: String,
     onClick: () -> Unit,
 ) {
@@ -1777,28 +1812,19 @@ private fun DetailInlineActionButton(
     } else {
         videoDetailPrimaryContentColor().copy(alpha = 0.88f)
     }
-    Row(
+    Box(
         modifier = Modifier
-            .height(32.dp)
-            .clip(RoundedCornerShape(8.dp))
+            .height(VIDEO_DETAIL_ACTION_HEIGHT)
+            .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 6.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(5.dp),
+            .padding(horizontal = 7.dp),
+        contentAlignment = Alignment.Center,
     ) {
         Icon(
             imageVector = icon.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
             contentDescription = contentDescription,
             tint = contentColor,
             modifier = Modifier.size(VIDEO_DETAIL_ACTION_ICON_SIZE),
-        )
-        Text(
-            text = label,
-            fontSize = VIDEO_DETAIL_ACTION_LABEL_FONT_SIZE,
-            lineHeight = VIDEO_DETAIL_ACTION_LABEL_LINE_HEIGHT,
-            fontWeight = if (selected) FontWeight.Medium else FontWeight.Normal,
-            color = contentColor,
-            maxLines = 1,
         )
     }
 }

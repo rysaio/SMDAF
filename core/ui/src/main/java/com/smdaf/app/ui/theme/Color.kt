@@ -39,12 +39,11 @@ val DiscoverCardMetaLight = Color(0xFF606060)
 val DiscoverCardMetaDark = Color(0xFFAAAAAA)
 
 // 视频详情页与下方平铺相关推荐统一底色：
-// 深色见下方 VideoDetailBackgroundDark；浅色纯白 #FFFFFF，文字/表面/分割线对齐 YouTube 浅色的零色相中性灰（去掉偏蓝冷灰，避免整体发灰发闷）
+// 深色采用零色偏纯中性深灰 #111111；浅色纯白 #FFFFFF，文字/表面/分割线均保持零色相中性灰（对齐参考图，去掉偏蓝冷灰）
 val VideoDetailBackgroundLight = Color(0xFFFFFFFF)
-// 深色底从 #121212 提一档到 #17181A（仍偏黑，不压死）
-val VideoDetailBackgroundDark = Color(0xFF17181A)
+val VideoDetailBackgroundDark = Color(0xFF111111)
 val VideoDetailChipLight = Color(0xFFF2F2F2)
-val VideoDetailChipDark = Color(0xFF2A2B2E)
+val VideoDetailChipDark = Color(0xFF262626)
 val VideoDetailTextPrimaryLight = Color(0xFF0F0F0F)
 val VideoDetailTextPrimaryDark = Color(0xFFF1F1F1)
 
@@ -56,11 +55,11 @@ val VideoDetailTextSecondaryDark = Color(0xFFAAAAAA)
 // 视频详情页超链接蓝字、轻表面卡片与柔和分割线
 val VideoDetailLinkBlueLight = Color(0xFF1A6FD1)
 val VideoDetailLinkBlueDark = Color(0xFF64AEFF)
-// 合集/分P 轻表面卡与参考图评论卡同档 #F2F2F2（与 Chip 统一）
+// 合集/分P 轻表面卡与参考图评论卡同档 #F2F2F2（浅色）/ 纯中性深灰 #1C1C1C（深色）
 val VideoDetailPageCardLight = Color(0xFFF2F2F2)
-val VideoDetailPageCardDark = Color(0xFF222326)
+val VideoDetailPageCardDark = Color(0xFF1C1C1C)
 val VideoDetailDividerLight = Color(0xFFE5E5E5)
-val VideoDetailDividerDark = Color(0xFF2A2B2E)
+val VideoDetailDividerDark = Color(0xFF262626)
 val FollowPillContainerLight = Color(0xFF0F0F0F)
 // 黑底胶囊内白字收一档到 #F6F6F6（对齐参考图），避免纯白字在纯黑底上刺眼晕光
 val FollowPillContentLight = Color(0xFFF6F6F6)

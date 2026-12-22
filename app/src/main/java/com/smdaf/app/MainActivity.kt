@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
                 LocalDiscoverAmbientStrength provides effectiveDiscoverAmbientStrength,
                 LocalDiscoverAmbientStrengthPreview provides { previewDiscoverAmbientStrength = it },
             ) {
-                SmdafTheme(fontScale = settings.fontScale) {
+                SmdafTheme {
                     AppUpdateHost(currentVersion = BuildConfig.VERSION_NAME) {
                         val checkForUpdate = rememberAppUpdateChecker()
                         SmdafApp(

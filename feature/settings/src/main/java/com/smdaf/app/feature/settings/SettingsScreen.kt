@@ -88,15 +88,6 @@ import com.smdaf.app.ui.theme.SettingsBackgroundLight
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-private data class FontPreset(val label: String, val scale: Float)
-
-private val FONT_PRESETS = listOf(
-    FontPreset("小", 0.85f),
-    FontPreset("标准", SettingsStore.DEFAULT_FONT_SCALE),
-    FontPreset("偏大", 1.08f),
-    FontPreset("大", 1.20f),
-)
-
 private data class BrightnessPreset(val label: String, val brightness: Float)
 
 private val BRIGHTNESS_PRESETS = listOf(
@@ -188,11 +179,9 @@ fun SettingsScreen(
                             onLogout = viewModel::logout,
                         )
                         SettingsCategory.APPEARANCE -> AppearanceSettingsSection(
-                            fontScale = state.settings.fontScale,
                             appBrightness = state.settings.appBrightness,
                             autoCollapseBars = state.settings.autoCollapseBars,
                             videoTransitionStyle = state.settings.videoTransitionStyle,
-                            onFontScaleChange = viewModel::updateFontScale,
                             onAppBrightnessChange = viewModel::updateAppBrightness,
                             onAutoCollapseBarsChange = viewModel::setAutoCollapseBars,
                             onVideoTransitionStyleChange = viewModel::setVideoTransitionStyle,
@@ -258,7 +247,7 @@ private fun SettingsCategoryIndex(
         YouTubeCategoryRow(
             icon = SmdafIcons.Palette,
             title = "外观",
-            summary = "${fontScaleLabel(settings.fontScale)} · 亮度 ${(settings.appBrightness * 100f).roundToInt()}%",
+            summary = "亮度 ${(settings.appBrightness * 100f).roundToInt()}% · ${settings.videoTransitionStyle.label}",
             onClick = { onOpenCategory(SettingsCategory.APPEARANCE) },
         )
         YouTubeCategoryRow(
@@ -475,26 +464,20 @@ private fun AccountSettingsSection(
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun AppearanceSettingsSection(
-    fontScale: Float,
     appBrightness: Float,
     autoCollapseBars: Boolean,
     videoTransitionStyle: VideoTransitionStyle,
-    onFontScaleChange: (Float) -> Unit,
     onAppBrightnessChange: (Float) -> Unit,
     onAutoCollapseBarsChange: (Boolean) -> Unit,
     onVideoTransitionStyleChange: (VideoTransitionStyle) -> Unit,
 ) {
-    var sliderFontScale by remember { mutableFloatStateOf(fontScale) }
     var sliderBrightness by remember { mutableFloatStateOf(appBrightness) }
     val setBrightnessPreview = LocalAppBrightnessPreview.current
-    LaunchedEffect(fontScale) { sliderFontScale = fontScale }
     LaunchedEffect(appBrightness) { sliderBrightness = appBrightness }
     DisposableEffect(setBrightnessPreview) {
         onDispose { setBrightnessPreview(null) }
     }
     val colors = MaterialTheme.colorScheme
-    val percent = (sliderFontScale * 100f).roundToInt()
-    val presetLabel = fontScaleLabel(sliderFontScale)
     val brightnessPercent = (sliderBrightness * 100f).roundToInt()
 
     Column(modifier = Modifier.fillMaxWidth()) {
@@ -570,81 +553,6 @@ private fun AppearanceSettingsSection(
                             sliderBrightness = preset.brightness
                             setBrightnessPreview(null)
                             onAppBrightnessChange(preset.brightness)
-                        },
-                    )
-                }
-            }
-        }
-
-        SettingsSectionDivider()
-        SettingsSectionLabel("显示与字号")
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 8.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "全应用字体大小",
-                    fontSize = 16.sp,
-                    color = colors.onSurface,
-                )
-                Text(
-                    text = "$presetLabel · $percent%",
-                    fontSize = 14.sp,
-                    color = colors.onSurfaceVariant,
-                    fontWeight = FontWeight.Medium,
-                )
-            }
-            val isDark = colors.background.luminance() < 0.5f
-            Surface(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 12.dp),
-                color = if (isDark) Color.White.copy(alpha = 0.07f) else colors.surfaceVariant.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(12.dp),
-            ) {
-                Column(Modifier.padding(14.dp)) {
-                    Text(
-                        text = "示例标题：视频播放界面默认字号效果预览",
-                        fontSize = (15f * (sliderFontScale / fontScale.coerceAtLeast(0.01f))).sp,
-                        lineHeight = (21f * (sliderFontScale / fontScale.coerceAtLeast(0.01f))).sp,
-                        color = colors.onSurface,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        text = "标题、简介与列表文字字号预览",
-                        fontSize = (13f * (sliderFontScale / fontScale.coerceAtLeast(0.01f))).sp,
-                        lineHeight = (18f * (sliderFontScale / fontScale.coerceAtLeast(0.01f))).sp,
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-            }
-            Slider(
-                value = sliderFontScale,
-                onValueChange = { sliderFontScale = it },
-                onValueChangeFinished = { onFontScaleChange(sliderFontScale) },
-                valueRange = SettingsStore.MIN_FONT_SCALE..SettingsStore.MAX_FONT_SCALE,
-                colors = smdafNeutralSliderColors(),
-                modifier = Modifier.padding(top = 8.dp),
-            )
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-                modifier = Modifier.padding(top = 4.dp),
-            ) {
-                FONT_PRESETS.forEach { preset ->
-                    SmdafChoiceChip(
-                        label = preset.label,
-                        selected = abs(fontScale - preset.scale) < 0.03f,
-                        onClick = {
-                            sliderFontScale = preset.scale
-                            onFontScaleChange(preset.scale)
                         },
                     )
                 }
@@ -1377,11 +1285,4 @@ private fun SettingsNoticeBanner(
             )
         }
     }
-}
-
-private fun fontScaleLabel(scale: Float): String = when {
-    scale < 0.90f -> "小"
-    scale < 1.02f -> "标准"
-    scale < 1.14f -> "偏大"
-    else -> "大"
 }

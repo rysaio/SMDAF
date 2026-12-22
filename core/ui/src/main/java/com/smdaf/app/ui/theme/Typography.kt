@@ -1,22 +1,56 @@
 package com.smdaf.app.ui.theme
 
 import androidx.compose.material3.Typography
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.PlatformTextStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.LineHeightStyle
+import androidx.compose.ui.unit.TextUnit
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.smdaf.app.core.ui.R
 
 /**
- * 视频详情页主标题英文/数字专用字体（Apache 2.0，Roboto Condensed Bold，~110KB）：
- * 对齐参考图中 YouTube Sans 紧凑修长、偏重且锐利的拉丁字形，中文字符仍回退系统无衬线字体避免过重发糊。
+ * 视频详情页主标题英文/数字专用字体（OFL，Barlow Semi Condensed Bold）：
+ * 约 90% 微收窄比例 + 方圆字怀 + 高 x-height，对齐参考图拉丁标题气质，中文字符仍走系统无衬线字体。
  */
 val VideoDetailLatinTitleFontFamily = FontFamily(
-    Font(resId = R.font.roboto_condensed_bold, weight = FontWeight.Bold),
+    Font(resId = R.font.barlow_semi_condensed_bold, weight = FontWeight.Bold),
 )
+
+/**
+ * 控件内部固定视觉字号（忽略系统 `fontScale`，按 `dp` 等效换算为 `sp`）：
+ * 适用于固定高度关注胶囊与紧凑按键，避免随系统字号调大裁切或调小发虚。
+ */
+@Composable
+fun fixedControlSp(dpSize: Float): TextUnit = with(LocalDensity.current) { dpSize.dp.toSp() }
+
+/** 纯函数计算受限缩放后的等效 `dp` 字号，供单测校验边界钳制。 */
+fun computeClampedControlDp(
+    baseSp: Float,
+    fontScale: Float,
+    minScale: Float = 0.95f,
+    maxScale: Float = 1.05f,
+): Float = baseSp * fontScale.coerceIn(minScale, maxScale)
+
+/**
+ * 顶栏药丸、筛选芯片与紧凑标签的受限字号：
+ * 保留极克制的系统字号响应（默认钳制在 `[0.95f, 1.05f]`），防止「发现」「关注」等胶囊或按钮剧烈变形。
+ */
+@Composable
+fun clampedControlSp(
+    baseSp: Float,
+    minScale: Float = 0.95f,
+    maxScale: Float = 1.05f,
+): TextUnit {
+    val density = LocalDensity.current
+    val effectiveDp = computeClampedControlDp(baseSp, density.fontScale, minScale, maxScale)
+    return with(density) { effectiveDp.dp.toSp() }
+}
 
 private val SmdafPlatformTextStyle = PlatformTextStyle(includeFontPadding = false)
 private val SmdafLineHeightStyle = LineHeightStyle(

@@ -4,6 +4,8 @@ import com.smdaf.app.domain.AuthorCollectionsPage
 import com.smdaf.app.domain.AuthorDynamicsPage
 import com.smdaf.app.domain.AuthorProfile
 import com.smdaf.app.domain.AuthorVideosPage
+import com.smdaf.app.domain.BilibiliFavoriteFolder
+import com.smdaf.app.domain.BilibiliIdCodec
 import com.smdaf.app.domain.CommentPage
 import com.smdaf.app.domain.CommentSortMode
 import com.smdaf.app.domain.CommentSubRepliesPage
@@ -18,6 +20,7 @@ import com.smdaf.app.domain.SearchCreator
 import com.smdaf.app.domain.SearchVideo
 import com.smdaf.app.domain.VideoChapter
 import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.domain.VideoInteractionState
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -734,10 +737,133 @@ class BilibiliApi(
             ((root["data"] as? JsonObject)?.get("reply") as? JsonObject)?.let(::mapSingleReply)
         }
 
+    suspend fun videoRelation(bvid: String, aid: Long = 0L): VideoInteractionState = withContext(Dispatchers.IO) {
+        val cleanBvid = bvid.trim()
+        val resolvedAid = aid.takeIf { it > 0L } ?: BilibiliIdCodec.bvidToAid(cleanBvid)
+        val query = buildMap {
+            if (cleanBvid.isNotEmpty()) put("bvid", cleanBvid)
+            if (resolvedAid > 0L) put("aid", resolvedAid.toString())
+        }
+        val data = getDataObject(
+            path = "x/web-interface/archive/relation",
+            query = query,
+            referer = videoReferer(cleanBvid),
+        )
+        mapVideoInteractionState(data)
+    }
+
+    suspend fun likeVideo(bvid: String, aid: Long = 0L, like: Boolean) = withContext(Dispatchers.IO) {
+        val cleanBvid = bvid.trim()
+        val resolvedAid = aid.takeIf { it > 0L } ?: BilibiliIdCodec.bvidToAid(cleanBvid)
+        val fields = buildMap {
+            if (cleanBvid.isNotEmpty()) put("bvid", cleanBvid)
+            if (resolvedAid > 0L) put("aid", resolvedAid.toString())
+            put("like", if (like) "1" else "2")
+        }
+        postBilibiliForm(
+            path = "x/web-interface/archive/like",
+            fields = fields,
+            referer = videoReferer(cleanBvid),
+            loginRequiredMessage = "请先登录 B 站后再点赞",
+            fallbackError = if (like) "点赞失败" else "取消点赞失败",
+            ignoredCodes = if (like) setOf(65006) else setOf(65004),
+        )
+        Unit
+    }
+
+    suspend fun createdFavoriteFolders(upMid: Long = 0L, rid: Long = 0L): List<BilibiliFavoriteFolder> =
+        withContext(Dispatchers.IO) {
+            val mid = upMid.takeIf { it > 0L }
+                ?: cachedAccount()?.takeIf { it.isLogin && it.mid > 0L }?.mid
+                ?: nav().takeIf { it.isLogin && it.mid > 0L }?.mid
+                ?: throw LoginRequiredException("请先登录 B 站后再操作收藏")
+            val query = buildMap {
+                put("up_mid", mid.toString())
+                if (rid > 0L) {
+                    put("rid", rid.toString())
+                    put("type", "2")
+                }
+            }
+            val root = execute(
+                path = "x/v3/fav/folder/created/list-all",
+                query = query,
+                referer = "https://space.bilibili.com/$mid/favlist",
+                requireSuccess = true,
+            )
+            val data = root["data"] as? JsonObject ?: return@withContext emptyList()
+            mapFavoriteFolders(data)
+        }
+
+    suspend fun dealFavoriteResource(
+        aid: Long,
+        addFolderIds: List<Long> = emptyList(),
+        delFolderIds: List<Long> = emptyList(),
+        bvid: String = "",
+    ) = withContext(Dispatchers.IO) {
+        val resolvedAid = aid.takeIf { it > 0L } ?: BilibiliIdCodec.bvidToAid(bvid)
+        require(resolvedAid > 0L) { "缺少有效的视频 AV 号" }
+        val fields = buildMap {
+            put("rid", resolvedAid.toString())
+            put("type", "2")
+            put("add_media_ids", addFolderIds.filter { it > 0L }.distinct().joinToString(","))
+            put("del_media_ids", delFolderIds.filter { it > 0L }.distinct().joinToString(","))
+        }
+        postBilibiliForm(
+            path = "x/v3/fav/resource/deal",
+            fields = fields,
+            referer = videoReferer(bvid),
+            loginRequiredMessage = "请先登录 B 站后再操作收藏",
+            fallbackError = "收藏操作失败",
+        )
+        Unit
+    }
+
+    suspend fun unfavAllResource(aid: Long, bvid: String = "") = withContext(Dispatchers.IO) {
+        val resolvedAid = aid.takeIf { it > 0L } ?: BilibiliIdCodec.bvidToAid(bvid)
+        require(resolvedAid > 0L) { "缺少有效的视频 AV 号" }
+        postBilibiliForm(
+            path = "x/v3/fav/resource/unfav-all",
+            fields = mapOf(
+                "rid" to resolvedAid.toString(),
+                "type" to "2",
+            ),
+            referer = videoReferer(bvid),
+            loginRequiredMessage = "请先登录 B 站后再操作收藏",
+            fallbackError = "取消收藏失败",
+        )
+        Unit
+    }
+
+    suspend fun createFavoriteFolder(title: String, privacy: Int = 0): BilibiliFavoriteFolder =
+        withContext(Dispatchers.IO) {
+            val trimmed = title.trim()
+            require(trimmed.isNotEmpty()) { "收藏夹名称不能为空" }
+            val root = postBilibiliForm(
+                path = "x/v3/fav/folder/add",
+                fields = mapOf(
+                    "title" to trimmed,
+                    "privacy" to privacy.coerceIn(0, 1).toString(),
+                ),
+                referer = DEFAULT_REFERER,
+                loginRequiredMessage = "请先登录 B 站后再新建收藏夹",
+                fallbackError = "创建收藏夹失败",
+            )
+            val data = root["data"] as? JsonObject
+                ?: throw BilibiliApiException("创建收藏夹响应缺少数据")
+            mapCreatedFavoriteFolder(data, fallbackTitle = trimmed)
+        }
+
     private fun videoReferer(bvid: String): String =
         bvid.trim().takeIf { it.isNotEmpty() }?.let { "https://www.bilibili.com/video/$it/" } ?: DEFAULT_REFERER
 
-    private fun postBilibiliForm(path: String, fields: Map<String, String>, referer: String, loginRequiredMessage: String, fallbackError: String): JsonObject {
+    private fun postBilibiliForm(
+        path: String,
+        fields: Map<String, String>,
+        referer: String,
+        loginRequiredMessage: String,
+        fallbackError: String,
+        ignoredCodes: Set<Int> = emptySet(),
+    ): JsonObject {
         val csrf = client.cookieJar.loadForRequest(BILIBILI_API_BASE)
             .firstOrNull { it.name == "bili_jct" && it.value.isNotBlank() }?.value
             ?: throw LoginRequiredException(loginRequiredMessage)
@@ -764,7 +890,7 @@ class BilibiliApi(
             throw BilibiliApiException("无法解析哔哩哔哩响应", cause = e)
         }
         val code = root["code"]?.jsonPrimitive?.intOrNull ?: -1
-        if (code != 0) {
+        if (code != 0 && code !in ignoredCodes) {
             if (code == -101 || code == -111) throw LoginRequiredException("登录状态已失效，请重新登录 B 站")
             throw BilibiliApiException(root["message"]?.jsonPrimitive?.contentOrNull.orEmpty().ifBlank { "$fallbackError（$code）" }, code)
         }

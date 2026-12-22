@@ -15,9 +15,7 @@ import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
 import com.smdaf.app.core.settings.SettingsStore
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
@@ -94,7 +92,6 @@ fun Modifier.brightnessDimOverlay(dimAlpha: Float): Modifier =
 @Composable
 fun SmdafTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    fontScale: Float = SettingsStore.DEFAULT_FONT_SCALE,
     content: @Composable () -> Unit,
 ) {
     val colors = smdafColorScheme(darkTheme)
@@ -109,13 +106,7 @@ fun SmdafTheme(
         }
     }
 
-    val baseDensity = LocalDensity.current
-    val clampedScale = fontScale.coerceIn(SettingsStore.MIN_FONT_SCALE, SettingsStore.MAX_FONT_SCALE)
     CompositionLocalProvider(
-        LocalDensity provides Density(
-            density = baseDensity.density,
-            fontScale = baseDensity.fontScale * clampedScale,
-        ),
         LocalSmdafDesignTokens provides SmdafDesignTokens(),
         LocalContentColor provides colors.onBackground,
     ) {

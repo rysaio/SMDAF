@@ -326,7 +326,6 @@ data class DeviceCodecReport(
 data class SmdafSettings(
     val aiEndpoint: String = "",
     val aiModel: String = "",
-    val fontScale: Float = 0.95f,
     val appBrightness: Float = 1.00f,
     val autoCollapseBars: Boolean = false,
     val notificationsEnabled: Boolean = true,
@@ -366,5 +365,21 @@ data class AppFailure(
     val title: String,
     val detail: String,
     val recoverable: Boolean = true,
+)
+
+/** B 站视频稿件当前账号的互动关系状态（来自 `x/web-interface/archive/relation`）。 */
+data class VideoInteractionState(
+    val isLiked: Boolean = false,
+    val isDisliked: Boolean = false,
+    val isFavorited: Boolean = false,
+)
+
+/** B 站用户创建的收藏夹条目（来自 `x/v3/fav/folder/created/list-all`）。 */
+data class BilibiliFavoriteFolder(
+    val id: Long,
+    val title: String,
+    val mediaCount: Int = 0,
+    val isFavorited: Boolean = false,
+    val isDefault: Boolean = false,
 )
 
