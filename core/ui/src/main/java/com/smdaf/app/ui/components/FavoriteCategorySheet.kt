@@ -30,12 +30,15 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.smdaf.app.domain.BilibiliFavoriteFolder
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.theme.FavoriteRemoveRedDark
+import com.smdaf.app.ui.theme.FavoriteRemoveRedLight
 
 @Composable
 fun FavoriteCategorySheet(
@@ -51,6 +54,8 @@ fun FavoriteCategorySheet(
 ) {
     var newCategory by remember { mutableStateOf("") }
     val useRemoteFolders = onToggleBilibiliFolder != null && (foldersLoading || bilibiliFolders.isNotEmpty())
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val removeFavoriteColor = if (isDark) FavoriteRemoveRedDark else FavoriteRemoveRedLight
 
     SmdafBottomSheet(onDismissRequest = onDismiss) {
         Column(
@@ -64,7 +69,7 @@ fun FavoriteCategorySheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
                 Text(
-                    text = if (useRemoteFolders) "选择 B 站收藏夹" else "选择收藏分类",
+                    text = if (useRemoteFolders) "选择收藏夹" else "选择收藏分类",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -74,7 +79,7 @@ fun FavoriteCategorySheet(
                         onDismiss()
                     },
                 ) {
-                    Text("取消收藏", color = MaterialTheme.colorScheme.error)
+                    Text("取消收藏", color = removeFavoriteColor)
                 }
             }
 
@@ -130,7 +135,7 @@ fun FavoriteCategorySheet(
                     onValueChange = { newCategory = it },
                     modifier = Modifier.weight(1f),
                     singleLine = true,
-                    placeholder = { Text(if (useRemoteFolders) "新建 B 站收藏夹" else "新建分类名称", fontSize = 13.sp) },
+                    placeholder = { Text(if (useRemoteFolders) "新建收藏夹" else "新建分类名称", fontSize = 13.sp) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                     keyboardActions = KeyboardActions(
                         onDone = {

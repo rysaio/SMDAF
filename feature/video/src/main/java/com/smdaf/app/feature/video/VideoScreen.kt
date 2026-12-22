@@ -9,8 +9,11 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.updateTransition
 import androidx.compose.animation.expandVertically
@@ -75,6 +78,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
@@ -84,10 +88,13 @@ import androidx.compose.ui.zIndex
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -145,6 +152,22 @@ import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafShimmerBox
 import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
+import com.smdaf.app.ui.theme.ActionDislikeEndDark
+import com.smdaf.app.ui.theme.ActionDislikeEndLight
+import com.smdaf.app.ui.theme.ActionDislikeStartDark
+import com.smdaf.app.ui.theme.ActionDislikeStartLight
+import com.smdaf.app.ui.theme.ActionFavoriteEndDark
+import com.smdaf.app.ui.theme.ActionFavoriteEndLight
+import com.smdaf.app.ui.theme.ActionFavoriteStartDark
+import com.smdaf.app.ui.theme.ActionFavoriteStartLight
+import com.smdaf.app.ui.theme.ActionLikeEndDark
+import com.smdaf.app.ui.theme.ActionLikeEndLight
+import com.smdaf.app.ui.theme.ActionLikeStartDark
+import com.smdaf.app.ui.theme.ActionLikeStartLight
+import com.smdaf.app.ui.theme.ActionShareEndDark
+import com.smdaf.app.ui.theme.ActionShareEndLight
+import com.smdaf.app.ui.theme.ActionShareStartDark
+import com.smdaf.app.ui.theme.ActionShareStartLight
 import com.smdaf.app.ui.theme.FollowPillContainerDark
 import com.smdaf.app.ui.theme.FollowPillContainerLight
 import com.smdaf.app.ui.theme.FollowPillContentDark
@@ -167,16 +190,19 @@ import com.smdaf.app.ui.theme.VideoDetailTextSecondaryLight
 import com.smdaf.app.ui.theme.VideoDetailTitleDark
 import com.smdaf.app.ui.theme.fixedControlSp
 import com.smdaf.app.ui.designsystem.withStrokeWidth
+import kotlin.math.PI
+import kotlin.math.cos
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 internal val VIDEO_DETAIL_HEADER_TOP_PADDING = 12.dp
 internal val VIDEO_DETAIL_TITLE_FONT_SIZE = 18.5.sp
 internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 26.sp
-// 中文使用系统 CJK 字体保持 SemiBold 与默认字距；英文/数字使用 Barlow Semi Condensed Bold 对齐参考图微收窄方圆字形。
+// 中文使用系统 CJK 字体保持 SemiBold 与默认字距；英文/数字使用 Barlow Semi Condensed SemiBold 对齐参考图字形与笔画墨量。
 internal val VIDEO_DETAIL_TITLE_FONT_WEIGHT = FontWeight.SemiBold
 internal val VIDEO_DETAIL_TITLE_LETTER_SPACING = 0.sp
 internal val VIDEO_DETAIL_TITLE_LATIN_FONT_SIZE = 19.sp
-internal val VIDEO_DETAIL_TITLE_LATIN_FONT_WEIGHT = FontWeight.Bold
+internal val VIDEO_DETAIL_TITLE_LATIN_FONT_WEIGHT = FontWeight.SemiBold
 internal val VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING = 0.sp
 internal val VIDEO_DETAIL_META_FONT_SIZE = 12.5.sp
 internal val VIDEO_DETAIL_META_LINE_HEIGHT = 16.5.sp
@@ -374,6 +400,11 @@ fun VideoScreen(
         if (!notice.isNullOrBlank() && !state.interactionRequiresLogin) {
             Toast.makeText(context, notice, Toast.LENGTH_SHORT).show()
             viewModel.clearInteractionNotice()
+        }
+    }
+    LaunchedEffect(state.interactionRequiresLogin) {
+        if (state.interactionRequiresLogin) {
+            categorySheetVisible = false
         }
     }
 
@@ -625,9 +656,12 @@ fun VideoScreen(
                             },
                             onToggleLike = viewModel::toggleLike,
                             onToggleDislike = viewModel::toggleDislike,
-                            onToggleFavorite = viewModel::toggleFavorite,
-                            onOpenFavoriteCategories = {
-                                viewModel.loadFavoriteFolders()
+                            onFavoriteClick = {
+                                if (!state.isFavorite) {
+                                    viewModel.favoriteAndLoadFolders()
+                                } else {
+                                    viewModel.loadFavoriteFolders()
+                                }
                                 categorySheetVisible = true
                             },
                             onClearInteractionNotice = viewModel::clearInteractionNotice,
@@ -776,8 +810,7 @@ private fun YouTubeVideoDetailFeed(
     onSeekToTimestamp: (Long) -> Unit,
     onToggleLike: () -> Unit,
     onToggleDislike: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onOpenFavoriteCategories: () -> Unit,
+    onFavoriteClick: () -> Unit,
     onClearInteractionNotice: () -> Unit,
     onToggleFollow: () -> Unit,
     onToggleFollowMember: (Long) -> Unit,
@@ -815,8 +848,7 @@ private fun YouTubeVideoDetailFeed(
             onSeekToTimestamp = onSeekToTimestamp,
             onToggleLike = onToggleLike,
             onToggleDislike = onToggleDislike,
-            onToggleFavorite = onToggleFavorite,
-            onOpenFavoriteCategories = onOpenFavoriteCategories,
+            onFavoriteClick = onFavoriteClick,
             onClearInteractionNotice = onClearInteractionNotice,
             onToggleFollow = onToggleFollow,
             onToggleFollowMember = onToggleFollowMember,
@@ -1007,8 +1039,7 @@ private fun VideoDetailHeaderBlock(
     onSeekToTimestamp: (Long) -> Unit,
     onToggleLike: () -> Unit,
     onToggleDislike: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onOpenFavoriteCategories: () -> Unit,
+    onFavoriteClick: () -> Unit,
     onClearInteractionNotice: () -> Unit,
     onToggleFollow: () -> Unit,
     onToggleFollowMember: (Long) -> Unit,
@@ -1248,11 +1279,9 @@ private fun VideoDetailHeaderBlock(
                         isLiked = state.isLiked,
                         isDisliked = state.isDisliked,
                         isFavorite = state.isFavorite,
-                        contentColor = primaryTextColor.copy(alpha = 0.88f),
                         onToggleLike = onToggleLike,
                         onToggleDislike = onToggleDislike,
-                        onToggleFavorite = onToggleFavorite,
-                        onOpenFavoriteCategories = onOpenFavoriteCategories,
+                        onFavoriteClick = onFavoriteClick,
                         onShare = {
                             val shareText = buildBilibiliShareText(displayTitle, bvid)
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
@@ -1716,115 +1745,356 @@ private fun DetailFollowButton(
     }
 }
 
+private val VIDEO_DETAIL_ACTION_BAR_HEIGHT = 44.dp
+private val VIDEO_DETAIL_ACTION_BAR_RADIUS = 18.dp
+private val VIDEO_DETAIL_ACTIVE_PILL_WIDTH = 56.dp
+private val VIDEO_DETAIL_ACTIVE_PILL_HEIGHT = 34.dp
+private val VIDEO_DETAIL_ACTIVE_PILL_RADIUS = 13.dp
+private const val ACTION_SPARKLE_COUNT = 6
+
 @Composable
 private fun DetailVideoInteractionActions(
     isLiked: Boolean,
     isDisliked: Boolean,
     isFavorite: Boolean,
-    contentColor: Color,
     onToggleLike: () -> Unit,
     onToggleDislike: () -> Unit,
-    onToggleFavorite: () -> Unit,
-    onOpenFavoriteCategories: () -> Unit,
+    onFavoriteClick: () -> Unit,
     onShare: () -> Unit,
 ) {
-    Row(
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val likeStart = if (isDark) ActionLikeStartDark else ActionLikeStartLight
+    val likeEnd = if (isDark) ActionLikeEndDark else ActionLikeEndLight
+    val dislikeStart = if (isDark) ActionDislikeStartDark else ActionDislikeStartLight
+    val dislikeEnd = if (isDark) ActionDislikeEndDark else ActionDislikeEndLight
+    val favoriteStart = if (isDark) ActionFavoriteStartDark else ActionFavoriteStartLight
+    val favoriteEnd = if (isDark) ActionFavoriteEndDark else ActionFavoriteEndLight
+    val shareStart = if (isDark) ActionShareStartDark else ActionShareStartLight
+    val shareEnd = if (isDark) ActionShareEndDark else ActionShareEndLight
+
+    val barShape = RoundedCornerShape(VIDEO_DETAIL_ACTION_BAR_RADIUS)
+    val bridgeColors = remember(isDark) {
+        listOf(
+            likeStart,
+            likeEnd,
+            dislikeStart,
+            dislikeEnd,
+            favoriteStart,
+            favoriteEnd,
+            shareStart,
+            shareEnd,
+        )
+    }
+
+    Box(
         modifier = Modifier
             .fillMaxWidth()
-            // 左右各留 5dp 配合按钮内部 7dp 水平内边距，使首尾图标视觉边缘与页面 12dp 左右边距对齐，整行从左铺满至右。
-            .padding(horizontal = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
+            .padding(horizontal = 12.dp)
+            .height(VIDEO_DETAIL_ACTION_BAR_HEIGHT)
+            .clip(barShape)
+            .drawWithCache {
+                val washBrush = Brush.horizontalGradient(
+                    colors = bridgeColors.map { it.copy(alpha = if (isDark) 0.11f else 0.065f) },
+                )
+                val borderBrush = Brush.horizontalGradient(
+                    colors = bridgeColors.map { it.copy(alpha = if (isDark) 0.24f else 0.16f) },
+                )
+                val strokePx = 0.7.dp.toPx()
+                val corner = CornerRadius(VIDEO_DETAIL_ACTION_BAR_RADIUS.toPx())
+                val inset = strokePx / 2f
+                val strokeSize = Size(
+                    width = (size.width - strokePx).coerceAtLeast(0f),
+                    height = (size.height - strokePx).coerceAtLeast(0f),
+                )
+                onDrawBehind {
+                    drawRoundRect(brush = washBrush, cornerRadius = corner)
+                    drawRoundRect(
+                        brush = borderBrush,
+                        topLeft = Offset(inset, inset),
+                        size = strokeSize,
+                        cornerRadius = CornerRadius((corner.x - inset).coerceAtLeast(0f)),
+                        style = Stroke(width = strokePx),
+                    )
+                }
+            },
     ) {
-        DetailInlineActionIconButton(
-            selected = isLiked,
-            icon = SmdafIcons.ThumbUp,
-            contentDescription = if (isLiked) "取消点赞" else "点赞",
-            onClick = onToggleLike,
-        )
-        DetailInlineActionIconButton(
-            selected = isDisliked,
-            icon = SmdafIcons.ThumbDown,
-            contentDescription = if (isDisliked) "取消点踩" else "点踩",
-            onClick = onToggleDislike,
-        )
         Row(
-            modifier = Modifier.height(VIDEO_DETAIL_ACTION_HEIGHT),
+            modifier = Modifier.fillMaxSize(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            val favTint = if (isFavorite) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                contentColor
-            }
-            Box(
-                modifier = Modifier
-                    .fillMaxHeight()
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onToggleFavorite)
-                    .padding(start = 7.dp, end = if (isFavorite) 2.dp else 7.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = SmdafIcons.Star.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
-                    contentDescription = if (isFavorite) "取消收藏" else "收藏",
-                    tint = favTint,
-                    modifier = Modifier.size(VIDEO_DETAIL_ACTION_ICON_SIZE),
+            Box(modifier = Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                DetailGradientActionButton(
+                    selected = isLiked,
+                    icon = SmdafIcons.ThumbUpFilled,
+                    startColor = likeStart,
+                    endColor = likeEnd,
+                    isDark = isDark,
+                    contentDescription = if (isLiked) "取消点赞" else "点赞",
+                    tiltDegrees = -12f,
+                    onClick = onToggleLike,
                 )
             }
-            if (isFavorite) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .clip(RoundedCornerShape(8.dp))
-                        .clickable(onClick = onOpenFavoriteCategories)
-                        .padding(start = 2.dp, end = 6.dp),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = SmdafIcons.ChevronDown.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
-                        contentDescription = "选择收藏夹",
-                        tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.85f),
-                        modifier = Modifier.size(16.dp),
+            Box(modifier = Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                DetailGradientActionButton(
+                    selected = isDisliked,
+                    icon = SmdafIcons.ThumbDownFilled,
+                    startColor = dislikeStart,
+                    endColor = dislikeEnd,
+                    isDark = isDark,
+                    contentDescription = if (isDisliked) "取消点踩" else "点踩",
+                    tiltDegrees = 12f,
+                    onClick = onToggleDislike,
+                )
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                DetailGradientActionButton(
+                    selected = isFavorite,
+                    icon = SmdafIcons.StarFilled,
+                    startColor = favoriteStart,
+                    endColor = favoriteEnd,
+                    isDark = isDark,
+                    contentDescription = if (isFavorite) "管理收藏夹" else "收藏",
+                    tiltDegrees = -14f,
+                    sparkleBurst = true,
+                    pulseWhenSelectedTap = true,
+                    onClick = onFavoriteClick,
+                )
+            }
+            Box(modifier = Modifier.weight(1f).fillMaxHeight(), contentAlignment = Alignment.Center) {
+                DetailGradientActionButton(
+                    selected = false,
+                    icon = SmdafIcons.ShareFilled,
+                    startColor = shareStart,
+                    endColor = shareEnd,
+                    isDark = isDark,
+                    contentDescription = "分享视频链接",
+                    nudgeRight = true,
+                    pulseWhenSelectedTap = true,
+                    onClick = onShare,
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 实心渐变互动按键：
+ * - 常规态呈现柔和关联渐变色彩，选中态平滑显现同色系胶囊底与微描边；
+ * - 状态切换与点击仅在原位执行缩放、轻摆、光环/星芒动效，不发生布局位移。
+ */
+@Composable
+private fun DetailGradientActionButton(
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    startColor: Color,
+    endColor: Color,
+    isDark: Boolean,
+    contentDescription: String,
+    tiltDegrees: Float = 0f,
+    sparkleBurst: Boolean = false,
+    nudgeRight: Boolean = false,
+    pulseWhenSelectedTap: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val activeProgress by animateFloatAsState(
+        targetValue = if (selected) 1f else 0f,
+        animationSpec = spring(dampingRatio = 0.70f, stiffness = 420f),
+        label = "actionActive",
+    )
+    val popScale = remember { Animatable(1f) }
+    val tiltAngle = remember { Animatable(0f) }
+    val nudgeProgress = remember { Animatable(0f) }
+    val burstProgress = remember { Animatable(0f) }
+    var prevSelected by remember { mutableStateOf(selected) }
+    var tapPulseNonce by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(selected) {
+        if (selected && !prevSelected) {
+            launch {
+                burstProgress.snapTo(0f)
+                burstProgress.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
+                burstProgress.snapTo(0f)
+            }
+            launch {
+                popScale.snapTo(0.86f)
+                popScale.animateTo(
+                    if (sparkleBurst) 1.28f else 1.22f,
+                    spring(dampingRatio = 0.46f, stiffness = 680f),
+                )
+                popScale.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 460f))
+            }
+            if (tiltDegrees != 0f) {
+                launch {
+                    tiltAngle.snapTo(0f)
+                    tiltAngle.animateTo(tiltDegrees, tween(110, easing = FastOutSlowInEasing))
+                    tiltAngle.animateTo(-tiltDegrees * 0.36f, tween(110, easing = FastOutSlowInEasing))
+                    tiltAngle.animateTo(0f, spring(dampingRatio = 0.62f, stiffness = 420f))
+                }
+            }
+        } else if (!selected && prevSelected) {
+            popScale.animateTo(0.88f, tween(80))
+            popScale.animateTo(1f, spring(dampingRatio = 0.68f, stiffness = 460f))
+        }
+        prevSelected = selected
+    }
+
+    LaunchedEffect(tapPulseNonce) {
+        if (tapPulseNonce == 0) return@LaunchedEffect
+        launch {
+            burstProgress.snapTo(0f)
+            burstProgress.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
+            burstProgress.snapTo(0f)
+        }
+        launch {
+            popScale.snapTo(0.92f)
+            popScale.animateTo(1.15f, spring(dampingRatio = 0.50f, stiffness = 640f))
+            popScale.animateTo(1f, spring(dampingRatio = 0.66f, stiffness = 460f))
+        }
+        if (nudgeRight) {
+            launch {
+                nudgeProgress.snapTo(0f)
+                nudgeProgress.animateTo(1f, tween(110, easing = FastOutSlowInEasing))
+                nudgeProgress.animateTo(0f, spring(dampingRatio = 0.58f, stiffness = 420f))
+            }
+        }
+    }
+
+    val iconAlpha = if (isDark) {
+        0.88f + 0.12f * activeProgress
+    } else {
+        0.84f + 0.16f * activeProgress
+    }
+    val density = LocalDensity.current
+    val maxNudgePx = with(density) { 4.5.dp.toPx() }
+    val pillShape = RoundedCornerShape(VIDEO_DETAIL_ACTIVE_PILL_RADIUS)
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(horizontal = 4.dp, vertical = 4.dp)
+            .clip(pillShape)
+            .clickable {
+                if (pulseWhenSelectedTap && (selected || nudgeRight)) {
+                    tapPulseNonce += 1
+                }
+                onClick()
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        // 选中态同色系渐变胶囊底与微描边（独立缩放淡入，不挤压相邻按键）
+        Box(
+            modifier = Modifier
+                .size(width = VIDEO_DETAIL_ACTIVE_PILL_WIDTH, height = VIDEO_DETAIL_ACTIVE_PILL_HEIGHT)
+                .graphicsLayer {
+                    val scale = 0.84f + 0.16f * activeProgress
+                    scaleX = scale
+                    scaleY = scale
+                    alpha = activeProgress
+                }
+                .drawWithCache {
+                    val fillBrush = Brush.linearGradient(
+                        colors = listOf(
+                            startColor.copy(alpha = if (isDark) 0.27f else 0.16f),
+                            endColor.copy(alpha = if (isDark) 0.23f else 0.14f),
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    )
+                    val rimBrush = Brush.linearGradient(
+                        colors = listOf(
+                            startColor.copy(alpha = if (isDark) 0.56f else 0.40f),
+                            endColor.copy(alpha = if (isDark) 0.48f else 0.34f),
+                        ),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    )
+                    val strokePx = 0.9.dp.toPx()
+                    val corner = CornerRadius(VIDEO_DETAIL_ACTIVE_PILL_RADIUS.toPx())
+                    val inset = strokePx / 2f
+                    val strokeSize = Size(
+                        width = (size.width - strokePx).coerceAtLeast(0f),
+                        height = (size.height - strokePx).coerceAtLeast(0f),
+                    )
+                    onDrawBehind {
+                        drawRoundRect(brush = fillBrush, cornerRadius = corner)
+                        drawRoundRect(
+                            brush = rimBrush,
+                            topLeft = Offset(inset, inset),
+                            size = strokeSize,
+                            cornerRadius = CornerRadius((corner.x - inset).coerceAtLeast(0f)),
+                            style = Stroke(width = strokePx),
+                        )
+                    }
+                },
+        )
+
+        // 原位点击扩散光环与收藏星芒粒子
+        Canvas(modifier = Modifier.size(44.dp)) {
+            val t = burstProgress.value
+            if (t <= 0.001f || t >= 0.999f) return@Canvas
+            val center = Offset(size.width / 2f, size.height / 2f)
+            val fade = (1f - t).coerceIn(0f, 1f)
+            val eased = 1f - (1f - t) * (1f - t)
+            val ringRadius = (9.dp.toPx() + 11.5.dp.toPx() * eased)
+            val ringStroke = (1.8.dp.toPx() * fade).coerceAtLeast(0.4f)
+            drawCircle(
+                brush = Brush.linearGradient(
+                    colors = listOf(startColor, endColor),
+                    start = Offset(center.x - ringRadius, center.y - ringRadius),
+                    end = Offset(center.x + ringRadius, center.y + ringRadius),
+                ),
+                radius = ringRadius,
+                center = center,
+                alpha = fade * if (isDark) 0.65f else 0.50f,
+                style = Stroke(width = ringStroke),
+            )
+            if (sparkleBurst) {
+                val dotDistance = 10.dp.toPx() + 10.dp.toPx() * eased
+                val dotRadius = 2.1.dp.toPx() * fade
+                for (i in 0 until ACTION_SPARKLE_COUNT) {
+                    val angle = (-PI / 2.0) + i * (2.0 * PI / ACTION_SPARKLE_COUNT)
+                    val dotCenter = Offset(
+                        x = center.x + (cos(angle) * dotDistance).toFloat(),
+                        y = center.y + (sin(angle) * dotDistance).toFloat(),
+                    )
+                    drawCircle(
+                        color = if (i % 2 == 0) startColor else endColor,
+                        radius = dotRadius,
+                        center = dotCenter,
+                        alpha = fade * 0.92f,
                     )
                 }
             }
         }
-        DetailInlineActionIconButton(
-            selected = false,
-            icon = SmdafIcons.Share,
-            contentDescription = "分享视频链接",
-            onClick = onShare,
-        )
-    }
-}
 
-/** 无底色纯图标互动按键（赞 / 踩 / 分享）。 */
-@Composable
-private fun DetailInlineActionIconButton(
-    selected: Boolean,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    contentDescription: String,
-    onClick: () -> Unit,
-) {
-    val contentColor = if (selected) {
-        MaterialTheme.colorScheme.primary
-    } else {
-        videoDetailPrimaryContentColor().copy(alpha = 0.88f)
-    }
-    Box(
-        modifier = Modifier
-            .height(VIDEO_DETAIL_ACTION_HEIGHT)
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 7.dp),
-        contentAlignment = Alignment.Center,
-    ) {
         Icon(
-            imageVector = icon.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
+            imageVector = icon,
             contentDescription = contentDescription,
-            tint = contentColor,
-            modifier = Modifier.size(VIDEO_DETAIL_ACTION_ICON_SIZE),
+            tint = Color.White,
+            modifier = Modifier
+                .size(VIDEO_DETAIL_ACTION_ICON_SIZE)
+                .graphicsLayer {
+                    scaleX = popScale.value
+                    scaleY = popScale.value
+                    rotationZ = tiltAngle.value
+                    translationX = nudgeProgress.value * maxNudgePx
+                    compositingStrategy = CompositingStrategy.Offscreen
+                }
+                .drawWithCache {
+                    val brush = Brush.linearGradient(
+                        colors = listOf(startColor, endColor),
+                        start = Offset.Zero,
+                        end = Offset(size.width, size.height),
+                    )
+                    onDrawWithContent {
+                        drawContent()
+                        drawRect(
+                            brush = brush,
+                            alpha = iconAlpha,
+                            blendMode = BlendMode.SrcIn,
+                        )
+                    }
+                },
         )
     }
 }

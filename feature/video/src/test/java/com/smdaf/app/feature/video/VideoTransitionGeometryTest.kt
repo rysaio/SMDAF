@@ -222,7 +222,7 @@ class VideoTransitionGeometryTest {
         assertEquals(FontWeight.SemiBold, VIDEO_DETAIL_TITLE_FONT_WEIGHT)
         assertEquals(0f, VIDEO_DETAIL_TITLE_LETTER_SPACING.value, 0.01f)
         assertEquals(19f, VIDEO_DETAIL_TITLE_LATIN_FONT_SIZE.value, 0.01f)
-        assertEquals(FontWeight.Bold, VIDEO_DETAIL_TITLE_LATIN_FONT_WEIGHT)
+        assertEquals(FontWeight.SemiBold, VIDEO_DETAIL_TITLE_LATIN_FONT_WEIGHT)
         assertEquals(0f, VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING.value, 0.01f)
         assertEquals(36f, VIDEO_DETAIL_TITLE_FADE_WIDTH.value, 0.01f)
         assertEquals(12.5f, VIDEO_DETAIL_META_FONT_SIZE.value, 0.01f)
@@ -237,7 +237,7 @@ class VideoTransitionGeometryTest {
     }
 
     @Test
-    fun `video detail title applies bold tight font spans only to latin and digits`() {
+    fun `video detail title applies semibold barlow font spans only to latin and digits`() {
         val mixed = "Plus 用户狂欢? ChatGPT Skydive 登陆 Windows，1 月 2 日"
         val styled = buildVideoDetailTitleAnnotatedString(mixed)
         assertEquals(mixed, styled.text)
@@ -246,7 +246,7 @@ class VideoTransitionGeometryTest {
         styled.spanStyles.forEach { span ->
             assertEquals(com.smdaf.app.ui.theme.VideoDetailLatinTitleFontFamily, span.item.fontFamily)
             assertEquals(19f, span.item.fontSize.value, 0.01f)
-            assertEquals(FontWeight.Bold, span.item.fontWeight)
+            assertEquals(FontWeight.SemiBold, span.item.fontWeight)
             assertEquals(0f, span.item.letterSpacing.value, 0.01f)
         }
 

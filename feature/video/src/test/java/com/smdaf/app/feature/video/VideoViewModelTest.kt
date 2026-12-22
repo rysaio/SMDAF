@@ -1484,6 +1484,101 @@ class VideoViewModelTest {
         assertTrue(vm.state.value.bilibiliFavoriteFolders.any { it.id == 2001L && it.isFavorited })
     }
 
+    @Test
+    fun `favoriteAndLoadFolders ensures default folder once and rolls back on login error`() = runTest {
+        val dealCalls = mutableListOf<Pair<List<Long>, List<Long>>>()
+        var folderLoadCalls = 0
+        var remoteFolders = listOf(
+            BilibiliFavoriteFolder(id = 1001L, title = "默认收藏夹", mediaCount = 5, isFavorited = false, isDefault = true),
+            BilibiliFavoriteFolder(id = 1002L, title = "音乐", mediaCount = 2, isFavorited = false, isDefault = false),
+        )
+        var failWithLogin = false
+
+        val vm = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { CommentFilterResult(emptyList(), emptyList()) },
+            summarizeDiscussion = { CommentSummary("", 0, "") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadFavoriteFoldersRemote = {
+                folderLoadCalls += 1
+                if (failWithLogin) throw LoginRequiredException("需要登录")
+                remoteFolders
+            },
+            dealFavoriteRemote = { _, addIds, delIds -> dealCalls += addIds to delIds },
+        )
+        advanceUntilIdle()
+
+        // 未收藏时单次调用：只拉取一次收藏夹并加入默认收藏夹
+        vm.favoriteAndLoadFolders()
+        advanceUntilIdle()
+        assertEquals(1, folderLoadCalls)
+        assertEquals(listOf(listOf(1001L) to emptyList<Long>()), dealCalls)
+        assertTrue(vm.state.value.isFavorite)
+        assertFalse(vm.state.value.favoriteFoldersLoading)
+        assertTrue(vm.state.value.bilibiliFavoriteFolders.first { it.isDefault }.isFavorited)
+        assertEquals(6, vm.state.value.bilibiliFavoriteFolders.first { it.isDefault }.mediaCount)
+
+        // 已收藏时再次点击：只刷新收藏夹列表，不重复写入
+        remoteFolders = listOf(
+            BilibiliFavoriteFolder(id = 1001L, title = "默认收藏夹", mediaCount = 6, isFavorited = true, isDefault = true),
+            BilibiliFavoriteFolder(id = 1002L, title = "音乐", mediaCount = 2, isFavorited = false, isDefault = false),
+        )
+        vm.favoriteAndLoadFolders()
+        advanceUntilIdle()
+        assertEquals(2, folderLoadCalls)
+        assertEquals(1, dealCalls.size)
+        assertTrue(vm.state.value.isFavorite)
+
+        // 远端已在其他收藏夹收藏时，不重复写入默认收藏夹
+        val vmAlreadyRemote = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { CommentFilterResult(emptyList(), emptyList()) },
+            summarizeDiscussion = { CommentSummary("", 0, "") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadFavoriteFoldersRemote = {
+                listOf(
+                    BilibiliFavoriteFolder(id = 1001L, title = "默认收藏夹", mediaCount = 5, isFavorited = false, isDefault = true),
+                    BilibiliFavoriteFolder(id = 1002L, title = "音乐", mediaCount = 3, isFavorited = true, isDefault = false),
+                )
+            },
+            dealFavoriteRemote = { _, addIds, delIds -> dealCalls += addIds to delIds },
+        )
+        advanceUntilIdle()
+        vmAlreadyRemote.favoriteAndLoadFolders()
+        advanceUntilIdle()
+        assertEquals(1, dealCalls.size)
+        assertTrue(vmAlreadyRemote.state.value.isFavorite)
+
+        // 登录异常时回滚状态并关闭加载态
+        failWithLogin = true
+        val vmUnauth = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { CommentFilterResult(emptyList(), emptyList()) },
+            summarizeDiscussion = { CommentSummary("", 0, "") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadFavoriteFoldersRemote = { throw LoginRequiredException("需要登录") },
+            dealFavoriteRemote = { _, addIds, delIds -> dealCalls += addIds to delIds },
+        )
+        advanceUntilIdle()
+        vmUnauth.favoriteAndLoadFolders()
+        advanceUntilIdle()
+        assertFalse(vmUnauth.state.value.isFavorite)
+        assertFalse(vmUnauth.state.value.favoriteFoldersLoading)
+        assertTrue(vmUnauth.state.value.interactionRequiresLogin)
+    }
+
     private fun comment(id: Long) = DiscussionComment(
         id = id,
         author = "用户",

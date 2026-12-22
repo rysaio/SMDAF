@@ -15,11 +15,11 @@ import androidx.compose.ui.unit.sp
 import com.smdaf.app.core.ui.R
 
 /**
- * 视频详情页主标题英文/数字专用字体（OFL，Barlow Semi Condensed Bold）：
- * 约 90% 微收窄比例 + 方圆字怀 + 高 x-height，对齐参考图拉丁标题气质，中文字符仍走系统无衬线字体。
+ * 视频详情页主标题英文/数字专用字体（OFL，Barlow Semi Condensed SemiBold）：
+ * 约 90% 微收窄比例 + 方圆字怀 + 高 x-height，600 字重竖干/横杠墨量对齐参考图（并避免 700 过粗失衡），中文字符仍走系统无衬线字体。
  */
 val VideoDetailLatinTitleFontFamily = FontFamily(
-    Font(resId = R.font.barlow_semi_condensed_bold, weight = FontWeight.Bold),
+    Font(resId = R.font.barlow_semi_condensed_semibold, weight = FontWeight.SemiBold),
 )
 
 /**

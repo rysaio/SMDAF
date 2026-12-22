@@ -584,6 +584,95 @@ class VideoViewModel(
         }
     }
 
+    /** 收藏按钮入口：未收藏时先加入默认收藏夹再同步收藏夹列表，避免并发拉取造成旧状态覆盖。 */
+    fun favoriteAndLoadFolders() {
+        val current = mutableState.value
+        val detail = current.detail ?: return
+        if (current.isFavorite) {
+            loadFavoriteFolders()
+            return
+        }
+        if (favoriteInFlight) return
+        val hasRemote = dealFavoriteRemote != null || unfavAllRemote != null
+        favoriteInFlight = true
+        mutableState.update {
+            it.copy(
+                isFavorite = true,
+                favoriteFoldersLoading = hasRemote && loadFavoriteFoldersRemote != null,
+                interactionNotice = null,
+                interactionRequiresLogin = false,
+            )
+        }
+        viewModelScope.launch {
+            try {
+                if (hasRemote) {
+                    val folders = loadFavoriteFoldersRemote?.invoke(detail)
+                        ?: current.bilibiliFavoriteFolders
+                    val defaultFolder = folders.firstOrNull { it.isDefault } ?: folders.firstOrNull()
+                        ?: throw IllegalStateException("未找到可用的 B 站收藏夹")
+                    val alreadyInAnyFolder = folders.any { it.isFavorited }
+                    val updatedFolders = if (alreadyInAnyFolder) {
+                        folders
+                    } else {
+                        dealFavoriteRemote?.invoke(detail, listOf(defaultFolder.id), emptyList())
+                        folders.map { folder ->
+                            if (folder.id == defaultFolder.id) {
+                                folder.copy(isFavorited = true, mediaCount = folder.mediaCount + 1)
+                            } else {
+                                folder
+                            }
+                        }
+                    }
+                    val primaryFolder = updatedFolders.firstOrNull { it.isFavorited } ?: defaultFolder
+                    remoteRelationLoaded = true
+                    mutableState.update {
+                        it.copy(
+                            isFavorite = true,
+                            bilibiliFavoriteFolders = updatedFolders,
+                            favoriteFoldersLoading = false,
+                        )
+                    }
+                    runCatching {
+                        saveFavoriteWithCategory(
+                            detail.toLibraryVideo(System.currentTimeMillis(), primaryFolder.title),
+                            true,
+                            primaryFolder.title,
+                        )
+                    }
+                } else {
+                    saveFavoriteWithCategory(
+                        detail.toLibraryVideo(System.currentTimeMillis(), current.favoriteCategory),
+                        true,
+                        current.favoriteCategory,
+                    )
+                    mutableState.update { it.copy(favoriteFoldersLoading = false) }
+                }
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: LoginRequiredException) {
+                mutableState.update {
+                    it.copy(
+                        isFavorite = false,
+                        favoriteFoldersLoading = false,
+                        interactionNotice = error.message ?: "请先登录 B 站后再操作收藏",
+                        interactionRequiresLogin = true,
+                    )
+                }
+            } catch (error: Exception) {
+                mutableState.update {
+                    it.copy(
+                        isFavorite = false,
+                        favoriteFoldersLoading = false,
+                        interactionNotice = error.message ?: "收藏失败",
+                        interactionRequiresLogin = false,
+                    )
+                }
+            } finally {
+                favoriteInFlight = false
+            }
+        }
+    }
+
     fun loadFavoriteFolders() {
         val detail = mutableState.value.detail ?: return
         val loader = loadFavoriteFoldersRemote ?: return
