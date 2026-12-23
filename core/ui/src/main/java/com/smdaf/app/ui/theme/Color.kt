@@ -77,26 +77,6 @@ val LibraryBackgroundDark = Color(0xFF0F0F0F)
 val ErrorLight = Color(0xFFE53935)
 val ErrorDark = Color(0xFFFF6B6B)
 
-// 视频详情互动栏（赞 → 踩 → 收藏 → 分享）渐变色彩令牌：
-// 以 YouTube 红 (#FF0033) 为左端锚点，经珊瑚陶红过渡到暖琥珀金收藏星，再由柔和青苔薄荷衔接青蓝分享箭头，保持中等饱和度与按键间色彩关联。
-val ActionLikeStartLight = Color(0xFFFF0033)
-val ActionLikeEndLight = Color(0xFFDA2B36)
-val ActionDislikeStartLight = Color(0xFFD0472F)
-val ActionDislikeEndLight = Color(0xFFBF622B)
-val ActionFavoriteStartLight = Color(0xFFBE7D27)
-val ActionFavoriteEndLight = Color(0xFFB48E27)
-val ActionShareStartLight = Color(0xFF2E8A74)
-val ActionShareEndLight = Color(0xFF2E88A3)
-
-val ActionLikeStartDark = Color(0xFFFF0033)
-val ActionLikeEndDark = Color(0xFFE24B55)
-val ActionDislikeStartDark = Color(0xFFD8644F)
-val ActionDislikeEndDark = Color(0xFFD67943)
-val ActionFavoriteStartDark = Color(0xFFD89941)
-val ActionFavoriteEndDark = Color(0xFFD6B03D)
-val ActionShareStartDark = Color(0xFF41B99D)
-val ActionShareEndDark = Color(0xFF48ADCB)
-
 // 收藏夹面板右上角「取消收藏」清晰红字（浅色深红高对比，深色避免偏粉）
 val FavoriteRemoveRedLight = Color(0xFFE52236)
 val FavoriteRemoveRedDark = Color(0xFFFF334B)

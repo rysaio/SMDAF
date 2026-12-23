@@ -230,8 +230,8 @@ class VideoTransitionGeometryTest {
         assertEquals(11.5f, VIDEO_DETAIL_DESCRIPTION_FONT_SIZE.value, 0.01f)
         assertEquals(16.5f, VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT.value, 0.01f)
         assertEquals(18f, VIDEO_DETAIL_RELATED_TOP_SPACING.value, 0.01f)
-        assertEquals(23f, VIDEO_DETAIL_ACTION_ICON_SIZE.value, 0.01f)
-        assertEquals(38f, VIDEO_DETAIL_ACTION_HEIGHT.value, 0.01f)
+        assertEquals(26f, VIDEO_DETAIL_ACTION_ICON_SIZE.value, 0.01f)
+        assertEquals(42f, VIDEO_DETAIL_ACTION_HEIGHT.value, 0.01f)
         assertEquals(31f, STAFF_STACK_STEP.value, 0.01f)
         assertTrue("Multi-staff avatar overlap should stay modest", STAFF_STACK_AVATAR_SIZE.value - STAFF_STACK_STEP.value <= 6f)
     }

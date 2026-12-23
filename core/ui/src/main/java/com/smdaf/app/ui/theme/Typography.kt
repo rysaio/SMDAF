@@ -22,6 +22,27 @@ val VideoDetailLatinTitleFontFamily = FontFamily(
     Font(resId = R.font.barlow_semi_condensed_semibold, weight = FontWeight.SemiBold),
 )
 
+/** 系统字号放大时的温和阻尼系数（仅作用于 > 1.0 的系统字体缩放，不影响默认 1.0 字号）。 */
+const val APP_FONT_SCALE_UP_DAMPING = 0.35f
+
+/** 应用内字体缩放上限，防止系统「超大/特大」字号把卡片与标题撑破。 */
+const val APP_FONT_SCALE_MAX = 1.14f
+
+/**
+ * 全局系统大字号阻尼换算：
+ * - `systemFontScale <= 1.0f`（默认或更小）原样透传，严格不改变默认字体大小；
+ * - `systemFontScale > 1.0f`（系统调大字体）仅保留温和增幅并封顶，兼顾可读性与版面稳定。
+ */
+fun computeDampedAppFontScale(
+    systemFontScale: Float,
+    upDamping: Float = APP_FONT_SCALE_UP_DAMPING,
+    maxScale: Float = APP_FONT_SCALE_MAX,
+): Float {
+    if (!systemFontScale.isFinite() || systemFontScale <= 0f) return 1f
+    if (systemFontScale <= 1f) return systemFontScale
+    return (1f + (systemFontScale - 1f) * upDamping).coerceAtMost(maxScale)
+}
+
 /**
  * 控件内部固定视觉字号（忽略系统 `fontScale`，按 `dp` 等效换算为 `sp`）：
  * 适用于固定高度关注胶囊与紧凑按键，避免随系统字号调大裁切或调小发虚。

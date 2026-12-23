@@ -34,10 +34,12 @@ import com.smdaf.app.ui.components.sheetContentColor
 import com.smdaf.app.ui.components.videoCardTransitionKey
 import com.smdaf.app.ui.components.videoCoverTransitionKey
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.theme.APP_FONT_SCALE_MAX
 import com.smdaf.app.ui.theme.Ink
 import com.smdaf.app.ui.theme.NightText
 import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
 import com.smdaf.app.ui.theme.computeClampedControlDp
+import com.smdaf.app.ui.theme.computeDampedAppFontScale
 import com.smdaf.app.ui.theme.smdafColorScheme
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -291,6 +293,17 @@ class UiCoreTest {
         assertEquals(16f * 0.95f, computeClampedControlDp(16f, fontScale = 0.70f), 0.001f)
         assertEquals(16f, computeClampedControlDp(16f, fontScale = 1.00f), 0.001f)
         assertEquals(16f * 1.05f, computeClampedControlDp(16f, fontScale = 1.50f), 0.001f)
+
+        // 全局大字号阻尼：默认(1.0)与偏小原样透传，系统调大后温和增长并封顶
+        assertEquals(0.85f, computeDampedAppFontScale(0.85f), 0.0001f)
+        assertEquals(1.00f, computeDampedAppFontScale(1.00f), 0.0001f)
+        assertEquals(1.0525f, computeDampedAppFontScale(1.15f), 0.0001f)
+        assertEquals(1.07f, computeDampedAppFontScale(1.20f), 0.0001f)
+        assertEquals(1.105f, computeDampedAppFontScale(1.30f), 0.0001f)
+        assertEquals(APP_FONT_SCALE_MAX, computeDampedAppFontScale(1.50f), 0.0001f)
+        assertEquals(APP_FONT_SCALE_MAX, computeDampedAppFontScale(2.00f), 0.0001f)
+        assertEquals(1.00f, computeDampedAppFontScale(Float.NaN), 0.0001f)
+        assertEquals(1.00f, computeDampedAppFontScale(0f), 0.0001f)
     }
 
     @Test

@@ -11,11 +11,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.unit.Density
 import androidx.core.view.WindowCompat
 import com.smdaf.app.core.settings.SettingsStore
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
@@ -95,6 +98,15 @@ fun SmdafTheme(
     content: @Composable () -> Unit,
 ) {
     val colors = smdafColorScheme(darkTheme)
+    val baseDensity = LocalDensity.current
+    val dampedFontScale = computeDampedAppFontScale(baseDensity.fontScale)
+    val appDensity = remember(baseDensity, dampedFontScale) {
+        if (dampedFontScale == baseDensity.fontScale) {
+            baseDensity
+        } else {
+            Density(density = baseDensity.density, fontScale = dampedFontScale)
+        }
+    }
     val view = LocalView.current
     if (!view.isInEditMode) {
         LaunchedEffect(view, darkTheme) {
@@ -107,6 +119,7 @@ fun SmdafTheme(
     }
 
     CompositionLocalProvider(
+        LocalDensity provides appDensity,
         LocalSmdafDesignTokens provides SmdafDesignTokens(),
         LocalContentColor provides colors.onBackground,
     ) {
