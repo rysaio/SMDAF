@@ -430,7 +430,7 @@ class BilibiliApi(
             .header("Accept", "application/json")
             .build()
         val body = try {
-            awaitCall(client.newCall(request)).use { response ->
+            awaitCall(client.newCall(request)) { response ->
                 if (!response.isSuccessful) {
                     val mappedCode = if (response.code == 412) -412 else response.code
                     throw BilibiliApiException("哔哩哔哩接口返回 HTTP ${response.code}", mappedCode)
@@ -610,8 +610,8 @@ class BilibiliApi(
             .header("Accept-Language", "zh-CN,zh;q=0.9")
             .build()
         val html = try {
-            awaitCall(client.newCall(request)).use { response ->
-                if (!response.isSuccessful) return@use null
+            awaitCall(client.newCall(request)) { response ->
+                if (!response.isSuccessful) return@awaitCall null
                 response.body?.string()
             }
         } catch (_: IOException) {
@@ -1046,7 +1046,7 @@ class BilibiliApi(
             .build()
 
         val body = try {
-            awaitCall(client.newCall(request)).use { response ->
+            awaitCall(client.newCall(request)) { response ->
                 if (!response.isSuccessful) {
                     val mappedCode = if (response.code == 412) -412 else response.code
                     throw BilibiliApiException("哔哩哔哩接口返回 HTTP ${response.code}", mappedCode)
@@ -1086,22 +1086,15 @@ class BilibiliApi(
     }
 }
 
-internal suspend fun awaitCall(call: Call): Response = suspendCancellableCoroutine { continuation ->
+internal suspend fun <T> awaitCall(call: Call, read: (Response) -> T): T = suspendCancellableCoroutine { continuation ->
     continuation.invokeOnCancellation { call.cancel() }
     call.enqueue(object : Callback {
         override fun onFailure(call: Call, e: IOException) {
-            try {
-                continuation.resumeWithException(e)
-            } catch (_: Throwable) {
-            }
+            continuation.resumeWithException(e)
         }
 
         override fun onResponse(call: Call, response: Response) {
-            try {
-                continuation.resume(response) { _, value, _ -> value.close() }
-            } catch (_: Throwable) {
-                response.close()
-            }
+            continuation.resumeWith(runCatching { response.use(read) })
         }
     })
 }

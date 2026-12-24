@@ -515,6 +515,23 @@ class BilibiliAppSearchTest {
     }
 
     @Test
+    fun `guest feed denial does not retry the same guest request`() = runBlocking {
+        val requests = AtomicInteger()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requests.incrementAndGet()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body("""{"code":-403}""".toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val sessions = object : BilibiliAppSessionStorage {
+            override fun read(): BilibiliAppSession? = null
+            override fun save(session: BilibiliAppSession?) = Unit
+        }
+        val result = runCatching { BilibiliAppSearchClient(client, json, sessions).fetchAppFeed() }
+        assertEquals(-403, (result.exceptionOrNull() as BilibiliApiException).code)
+        assertEquals(1, requests.get())
+    }
+
+    @Test
     fun `fetchAppFeed falls back to guest and skips login probe during cooldown until expiry`() = runTest {
         var now = 100_000L
         val withAccessKey = mutableListOf<Boolean>()

@@ -426,6 +426,37 @@ class PlaybackSelectorTest {
     }
 
     @Test
+    fun `quick switches share the probe limit and drop metrics from the previous network`() = runTest {
+        var now = 0L
+        val health = CdnHealthTracker(nowMs = { now })
+        var active = 0
+        val optimizer = CdnRouteOptimizer(
+            health,
+            CdnUrlProbe { _, _ ->
+                active++
+                try { kotlinx.coroutines.awaitCancellation() } finally { active-- }
+            },
+            probeScope = backgroundScope,
+        )
+        repeat(3) { video ->
+            val urls = (1..5).map { "https://cdn-$video-$it.bilivideo.com/test" }
+            optimizer.optimize(PlaybackSource.Progressive(listOf(PlaybackPart(urls, 1000)), "test"))
+        }
+        testScheduler.runCurrent()
+        assertEquals(5, active)
+        val routes = listOf("https://upos-sz-mirrorali.bilivideo.com/1", "https://cdn.bilivideo.com/1")
+        health.recordSuccess("cdn.bilivideo.com", 2)
+        assertEquals(routes.last(), health.rankUrls(routes).first())
+        now += 600_000
+        assertEquals(routes, health.rankUrls(routes))
+        health.recordSuccess("cdn.bilivideo.com", 2)
+        optimizer.onNetworkChanged()
+        testScheduler.runCurrent()
+        assertEquals(0, active)
+        assertEquals(routes, health.rankUrls(routes))
+    }
+
+    @Test
     fun `background probe scope returns immediately dedups in-flight hosts and records health`() = runTest {
         val gate = CompletableDeferred<Unit>()
         val started = CompletableDeferred<Unit>()

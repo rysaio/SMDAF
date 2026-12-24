@@ -11,7 +11,11 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
+import okhttp3.ResponseBody.Companion.asResponseBody
 import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
+import okio.ForwardingSource
+import okio.buffer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -51,6 +55,34 @@ class BilibiliCallCancellationTest {
             assertTrue("expected CancellationException but was $error", error is CancellationException)
             assertTrue("okhttp call was not canceled", callRef.get().isCanceled())
             assertTrue("cancellation took ${elapsedMs}ms", elapsedMs < 500)
+        } finally {
+            release.countDown()
+        }
+    }
+
+    @Test
+    fun `cancellation interrupts a stalled body after headers arrive`() = runBlocking {
+        val reading = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val call = AtomicReference<Call>()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            call.set(chain.call())
+            val source = object : ForwardingSource(Buffer()) {
+                override fun read(sink: Buffer, byteCount: Long): Long {
+                    reading.countDown()
+                    release.await(2, TimeUnit.SECONDS)
+                    return -1
+                }
+            }
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(source.buffer().asResponseBody()).build()
+        }.build()
+        try {
+            val request = async(Dispatchers.Default) { BilibiliApi(client, json).relatedVideos("BV17x411w7KC") }
+            assertTrue(reading.await(2, TimeUnit.SECONDS))
+            request.cancel()
+            assertTrue(call.get().isCanceled())
+            assertTrue(withTimeoutOrNull(500) { request.join() } != null)
         } finally {
             release.countDown()
         }

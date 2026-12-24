@@ -100,9 +100,9 @@ class BilibiliSearchRepository(
         page: Int = 1,
         recallSource: RecallSource = RecallSource.TAG_SEARCH,
     ): List<RecommendationCandidate> {
-        val key = "rec|${query.trim()}|$order|$page|${recallSource.ordinal}"
-        recCandidatesCache.get(key)?.let { return it }
         val epoch = recCacheEpoch.get()
+        val key = "rec|$epoch|${query.trim()}|$order|$page|${recallSource.ordinal}"
+        recCandidatesCache.get(key)?.let { return it }
         return coalesce(inFlightRec, key) {
             fetchRecommendationCandidates(query, order, page, recallSource).also {
                 if (epoch == recCacheEpoch.get() && cacheTtlMs > 0L && recCacheTtlMs > 0L) {

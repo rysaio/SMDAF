@@ -2,6 +2,7 @@
 
 package com.smdaf.app.data.bilibili
 
+import com.smdaf.app.core.security.BilibiliAppSession
 import com.smdaf.app.core.security.BilibiliAppSessionStorage
 import com.smdaf.app.domain.BilibiliIdCodec
 import com.smdaf.app.domain.RecallSource
@@ -176,21 +177,15 @@ class BilibiliAppSearchClient(
             "qn" to "64",
         )
         val now = nowSeconds()
-        val accessKey = sessionStore.read()?.takeIf { it.isUsable(now) }?.accessKey.orEmpty()
-        val guestOnly = guestCooldown?.let { it.first == accessKey && now < it.second } == true
-        val data = if (guestOnly) {
-            executeSignedRest(path = "x/v2/feed/index", params = params, preferAndroidKey = true, allowSession = false)
-        } else {
-            try {
-                executeSignedRest(path = "x/v2/feed/index", params = params, preferAndroidKey = true)
-            } catch (error: BilibiliApiException) {
-                // 若部分账号/网络对 Android Key + TV access_key 返回鉴权错误，自动降级为游客态重试一次
-                if (error.code == -3 || error.code == -101 || error.code == -403) {
-                    executeSignedRest(path = "x/v2/feed/index", params = params, preferAndroidKey = true, allowSession = false)
-                        .also { guestCooldown = accessKey to (nowSeconds() + GUEST_COOLDOWN_SECONDS) }
-                } else {
-                    throw error
-                }
+        val session = sessionStore.read()?.takeIf { it.isUsable(now) }?.takeUnless { account ->
+            guestCooldown?.let { it.first == account.accessKey && now < it.second } == true
+        }
+        val data = try {
+            executeSignedRest("x/v2/feed/index", params, preferAndroidKey = true, session = session)
+        } catch (error: BilibiliApiException) {
+            if (session == null || error.code !in setOf(-3, -101, -403)) throw error
+            executeSignedRest("x/v2/feed/index", params, preferAndroidKey = true, session = null).also {
+                guestCooldown = session.accessKey to (nowSeconds() + GUEST_COOLDOWN_SECONDS)
             }
         }
         parseAppFeed(data)
@@ -261,7 +256,7 @@ class BilibiliAppSearchClient(
             .build()
 
         val responseBytes = try {
-            awaitCall(fastClient.newCall(req)).use { res ->
+            awaitCall(fastClient.newCall(req)) { res ->
                 if (!res.isSuccessful) throw BilibiliApiException("App gRPC 返回 HTTP ${res.code}", res.code)
                 res.header("grpc-status")?.toIntOrNull()?.takeIf { it != 0 }?.let { status ->
                     throw BilibiliApiException(decodeGrpcMessage(res.header("grpc-message")).ifBlank { "App gRPC 状态异常（$status）" }, status)
@@ -283,10 +278,9 @@ class BilibiliAppSearchClient(
         path: String,
         params: Map<String, String>,
         preferAndroidKey: Boolean = false,
-        allowSession: Boolean = true,
+        session: BilibiliAppSession? = sessionStore.read()?.takeIf { it.isUsable(nowSeconds()) },
     ): JsonObject {
         val now = nowSeconds()
-        val session = if (allowSession) sessionStore.read()?.takeIf { it.isUsable(now) } else null
         val useTvKey = session != null && !preferAndroidKey
         val signed = BilibiliAppSigner.sign(
             params = LinkedHashMap<String, String>(params.size + 6).apply {
@@ -312,7 +306,7 @@ class BilibiliAppSearchClient(
             .header("Accept", "application/json")
             .build()
         val rawBody = try {
-            awaitCall(fastClient.newCall(req)).use { res ->
+            awaitCall(fastClient.newCall(req)) { res ->
                 if (!res.isSuccessful) throw BilibiliApiException("App 接口返回 HTTP ${res.code}", res.code)
                 res.body?.string().orEmpty()
             }

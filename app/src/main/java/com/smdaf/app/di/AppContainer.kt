@@ -65,6 +65,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
+import okhttp3.Dns
 import okhttp3.OkHttpClient
 
 class AppContainer(context: Context) {
@@ -132,18 +133,17 @@ class AppContainer(context: Context) {
     internal val httpClient = OkHttpClient.Builder()
         .dispatcher(
             Dispatcher().apply {
-                maxRequests = 96
-                maxRequestsPerHost = 24
+                maxRequests = 48
+                maxRequestsPerHost = 12
             },
         )
-        .connectionPool(ConnectionPool(24, 5, TimeUnit.MINUTES))
+        .connectionPool(ConnectionPool(10, 2, TimeUnit.MINUTES))
         .cookieJar(BilibiliCookieJar(cookieManager))
         .dns(buildBilibiliDns())
         .connectTimeout(20, TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .writeTimeout(30, TimeUnit.SECONDS)
         .callTimeout(45, TimeUnit.SECONDS)
-        .pingInterval(30, TimeUnit.SECONDS)
         .build()
 
     private fun readWebBuvid3(): String =
@@ -249,7 +249,7 @@ class AppContainer(context: Context) {
         initialUseAppPush = false,
     )
     val commentFilter = CommentQualityFilter()
-    val summarizer = AiCommentSummarizer(settings, secrets, httpClient, json)
+    val summarizer = AiCommentSummarizer(settings, secrets, httpClient.newBuilder().dns(Dns.SYSTEM).build(), json)
     val discussions = DiscussionService(bilibiliApi, commentFilter, summarizer)
 
     private val dnsInvalidationTracker = BilibiliNetworkDnsTracker()
@@ -294,27 +294,29 @@ class AppContainer(context: Context) {
     }
 
     private fun registerDnsInvalidation(context: Context) {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.N) return
+        fun resetNetwork() {
+            clearBilibiliDnsCache()
+            playbackRuntime.cdnOptimizer.onNetworkChanged()
+        }
         runCatching {
             val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager ?: return
             manager.registerDefaultNetworkCallback(object : ConnectivityManager.NetworkCallback() {
                 override fun onAvailable(network: Network) {
-                    if (dnsInvalidationTracker.onAvailable(network.toString())) clearBilibiliDnsCache()
+                    if (dnsInvalidationTracker.onAvailable(network.toString())) resetNetwork()
                 }
 
                 override fun onLost(network: Network) {
-                    if (dnsInvalidationTracker.onLost(network.toString())) clearBilibiliDnsCache()
+                    if (dnsInvalidationTracker.onLost(network.toString())) resetNetwork()
                 }
 
                 override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
-                    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return
                     val signature = buildNetworkDnsSignature(
                         linkProperties.dnsServers.mapNotNull { it.hostAddress },
-                        linkProperties.isPrivateDnsActive,
-                        linkProperties.privateDnsServerName,
+                        Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && linkProperties.isPrivateDnsActive,
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) linkProperties.privateDnsServerName else null,
                     )
                     if (dnsInvalidationTracker.onLinkPropertiesChanged(network.toString(), signature)) {
-                        clearBilibiliDnsCache()
+                        resetNetwork()
                     }
                 }
             })

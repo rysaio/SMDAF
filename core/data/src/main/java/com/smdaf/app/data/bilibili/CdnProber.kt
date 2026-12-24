@@ -2,8 +2,11 @@ package com.smdaf.app.data.bilibili
 
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -13,7 +16,6 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.Response
 import java.io.IOException
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlin.coroutines.resume
 
@@ -106,7 +108,13 @@ class CdnRouteOptimizer(
     @Volatile
     var preferOfficialUposMirrors: Boolean = false
 
-    private val probingHosts = ConcurrentHashMap.newKeySet<String>()
+    private val probingHosts = mutableSetOf<String>()
+    private val probeJobs = mutableSetOf<Job>()
+
+    fun onNetworkChanged() = synchronized(probingHosts) {
+        probeJobs.toList().forEach { it.cancel() }
+        health.clear()
+    }
 
     suspend fun optimize(source: PlaybackSource): PlaybackSource {
         val prepared = expandMirrorsIfEnabled(source)
@@ -129,10 +137,18 @@ class CdnRouteOptimizer(
         targets: List<Pair<String, String>>,
         headers: Map<String, String>,
     ) {
-        val claimed = targets.filter { probingHosts.add(it.first) }
-        if (claimed.isEmpty()) return
-        val job = scope.launch { probeHosts(claimed, headers) }
-        job.invokeOnCompletion { claimed.forEach { probingHosts.remove(it.first) } }
+        synchronized(probingHosts) {
+            val claimed = targets.filter { probingHosts.size < maxConcurrentProbes && probingHosts.add(it.first) }
+            if (claimed.isEmpty()) return
+            val job = scope.launch { probeHosts(claimed, headers) }
+            probeJobs.add(job)
+            job.invokeOnCompletion {
+                synchronized(probingHosts) {
+                    claimed.forEach { probingHosts.remove(it.first) }
+                    probeJobs.remove(job)
+                }
+            }
+        }
     }
 
     private fun rankUrls(prepared: PlaybackSource): PlaybackSource {
@@ -242,10 +258,14 @@ class CdnRouteOptimizer(
         }
     }
 
-    private fun recordResult(host: String, result: CdnProbeResult) {
-        when (result) {
-            is CdnProbeResult.Success -> health.recordSuccess(host, result.latencyMs)
-            is CdnProbeResult.Failure -> health.recordFailure(host, result.statusCode)
+    private suspend fun recordResult(host: String, result: CdnProbeResult) {
+        val context = currentCoroutineContext()
+        synchronized(probingHosts) {
+            context.ensureActive()
+            when (result) {
+                is CdnProbeResult.Success -> health.recordSuccess(host, result.latencyMs)
+                is CdnProbeResult.Failure -> health.recordFailure(host, result.statusCode)
+            }
         }
     }
 

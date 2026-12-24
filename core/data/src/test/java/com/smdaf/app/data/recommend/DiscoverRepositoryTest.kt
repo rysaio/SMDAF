@@ -593,6 +593,30 @@ class DiscoverRepositoryTest {
     }
 
     @Test
+    fun `leaving discovery or switching account stops the unused feed request`() = runBlocking {
+        for (switchAccount in listOf(false, true)) {
+            val started = CompletableDeferred<Unit>()
+            val stopped = CompletableDeferred<Unit>()
+            val repo = DiscoverRepository(
+                fetchOfficial = { _, _, _ -> emptyList() },
+                fetchSearch = { _, _, _, _ -> emptyList() },
+                contextLoader = { DiscoverRepository.DiscoveryContext() },
+                seenStore = FakeSeenTracker(),
+                initialUseAppPush = false,
+                fetchWebFeed = {
+                    started.complete(Unit)
+                    try { kotlinx.coroutines.awaitCancellation() } finally { stopped.complete(Unit) }
+                },
+            )
+            val refresh = launch { repo.refresh(force = true) }
+            started.await()
+            if (switchAccount) repo.clearSession() else refresh.cancel()
+            withTimeout(1000) { stopped.await(); refresh.join() }
+            assertTrue(refresh.isCancelled)
+        }
+    }
+
+    @Test
     fun `web feed timeout falls back to app feed quickly`() = runBlocking {
         val repo = DiscoverRepository(
             fetchOfficial = { _, _, _ -> emptyList() },

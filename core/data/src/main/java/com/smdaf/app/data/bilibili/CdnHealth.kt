@@ -204,7 +204,10 @@ class CdnHealthTracker(
         var lastProbedAtMs: Long = 0L,
         var consecutiveFailures: Int = 0,
         var cooldownUntilMs: Long = 0L,
-    )
+    ) {
+        fun recentLatency(now: Long, ttl: Long): Double? =
+            ewmaLatencyMs?.takeIf { consecutiveFailures == 0 && now - lastProbedAtMs in 0L..ttl }
+    }
 
     private val statsByHost = object : LinkedHashMap<String, HostStats>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, HostStats>?): Boolean = size > 256
@@ -216,10 +219,11 @@ class CdnHealthTracker(
         if (normalized.isEmpty()) return
         val sample = latencyMs.coerceAtLeast(1L).toDouble()
         val entry = statsByHost.getOrPut(normalized) { HostStats() }
-        entry.ewmaLatencyMs = entry.ewmaLatencyMs?.let { old ->
+        val now = nowMs()
+        entry.ewmaLatencyMs = entry.recentLatency(now, probeTtlMs)?.let { old ->
             EWMA_ALPHA * sample + (1.0 - EWMA_ALPHA) * old
         } ?: sample
-        entry.lastProbedAtMs = nowMs()
+        entry.lastProbedAtMs = now
         entry.consecutiveFailures = 0
         entry.cooldownUntilMs = 0L
     }
@@ -247,10 +251,7 @@ class CdnHealthTracker(
     fun isFresh(host: String): Boolean {
         val normalized = host.trimEnd('.').lowercase()
         val entry = statsByHost[normalized] ?: return false
-        val now = nowMs()
-        return entry.ewmaLatencyMs != null &&
-            entry.cooldownUntilMs <= now &&
-            (now - entry.lastProbedAtMs) in 0L..probeTtlMs
+        return entry.recentLatency(nowMs(), probeTtlMs) != null
     }
 
     @Synchronized
@@ -262,27 +263,16 @@ class CdnHealthTracker(
     @Synchronized
     fun rankUrls(urls: List<String>): List<String> {
         if (urls.size <= 1) return urls
+        data class Route(val url: String, val tier: CdnTier, val cooling: Boolean, val latency: Double)
         val now = nowMs()
-        return urls.withIndex()
-            .sortedWith(
-                compareBy<IndexedValue<String>>(
-                    { item ->
-                        val stats = statsByHost[CdnClassifier.hostOf(item.value)]
-                        stats != null && stats.cooldownUntilMs > now
-                    },
-                    { item -> CdnClassifier.classify(item.value) == CdnTier.PCDN },
-                    { item ->
-                        val stats = statsByHost[CdnClassifier.hostOf(item.value)]
-                        stats?.ewmaLatencyMs == null
-                    },
-                    { item ->
-                        statsByHost[CdnClassifier.hostOf(item.value)]?.ewmaLatencyMs ?: Double.MAX_VALUE
-                    },
-                    { item -> CdnClassifier.classify(item.value).rank },
-                    { item -> item.index },
-                ),
+        return urls.map { url ->
+            val stats = statsByHost[CdnClassifier.hostOf(url)]
+            Route(
+                url, CdnClassifier.classify(url), stats != null && stats.cooldownUntilMs > now,
+                stats?.recentLatency(now, probeTtlMs) ?: Double.MAX_VALUE,
             )
-            .map { it.value }
+        }.sortedWith(compareBy<Route>({ it.cooling }, { it.tier == CdnTier.PCDN }, { it.latency }, { it.tier.rank }))
+            .map { it.url }
     }
 
     @Synchronized
