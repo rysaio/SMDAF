@@ -143,6 +143,7 @@ internal class SheetEntry {
     var heightFraction: Float? by mutableStateOf(null)
     var floating: Boolean by mutableStateOf(false)
     var darkSurface: Boolean by mutableStateOf(false)
+    var containerColor: Color? by mutableStateOf(null)
     var scrollable: Boolean by mutableStateOf(true)
     var dismissing: Boolean by mutableStateOf(false)
 }
@@ -169,6 +170,7 @@ fun SmdafBottomSheet(
     heightFraction: Float? = null,
     floating: Boolean = false,
     darkSurface: Boolean = false,
+    containerColor: Color? = null,
     scrollable: Boolean = true,
     content: @Composable ColumnScope.() -> Unit,
 ) {
@@ -181,6 +183,7 @@ fun SmdafBottomSheet(
             this.heightFraction = heightFraction
             this.floating = floating
             this.darkSurface = darkSurface
+            this.containerColor = containerColor
             this.scrollable = scrollable
         }
     }
@@ -195,6 +198,7 @@ fun SmdafBottomSheet(
         entry.heightFraction = heightFraction
         entry.floating = floating
         entry.darkSurface = darkSurface
+        entry.containerColor = containerColor
         entry.scrollable = scrollable
     }
 }
@@ -345,7 +349,7 @@ private fun SheetLayer(entry: SheetEntry, onRemoved: () -> Unit) {
             }
         }
         val colorScheme = MaterialTheme.colorScheme
-        val surfaceColor = if (entry.darkSurface) YOUTUBE_DARK_SHEET_SURFACE else colorScheme.surfaceContainerLow
+        val surfaceColor = entry.containerColor ?: if (entry.darkSurface) YOUTUBE_DARK_SHEET_SURFACE else colorScheme.surfaceContainerLow
         val contentColor = if (entry.darkSurface) YOUTUBE_DARK_SHEET_CONTENT else sheetContentColor(colorScheme)
         val handleColor = if (entry.darkSurface) {
             Color.White.copy(alpha = 0.28f)

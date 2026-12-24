@@ -1,8 +1,10 @@
 package com.smdaf.app.feature.library
 
-import com.smdaf.app.navigation.LibrarySubPage
-
-import androidx.compose.foundation.background
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -10,7 +12,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -20,16 +21,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -43,23 +45,35 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.smdaf.app.domain.LibraryVideo
-import com.smdaf.app.ui.components.FadingTitle
+import com.smdaf.app.navigation.LibrarySubPage
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.EmptyCanvas
+import com.smdaf.app.ui.components.FadingTitle
+import com.smdaf.app.ui.components.FavoriteCategorySheet
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SharedVideoCover
+import com.smdaf.app.ui.components.SmdafBottomSheet
 import com.smdaf.app.ui.components.rememberVideoCoverClick
 import com.smdaf.app.ui.components.videoCoverTransitionKey
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.relativePublishedTime
+import com.smdaf.app.ui.theme.FavoriteRemoveRedDark
+import com.smdaf.app.ui.theme.FavoriteRemoveRedLight
 import com.smdaf.app.ui.theme.LibraryBackgroundDark
 import com.smdaf.app.ui.theme.LibraryBackgroundLight
+import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
+import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
+import com.smdaf.app.ui.theme.VideoDetailPageCardDark
+import com.smdaf.app.ui.theme.VideoDetailPageCardLight
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -78,6 +92,7 @@ internal fun LibrarySubPageView(
     onSelectCategory: (String?) -> Unit,
     onAssignCategory: (String, String) -> Unit,
     onCreateCategory: () -> Unit,
+    onCreateAndAssignCategory: (String, String) -> Unit,
     onDeleteCategory: (String) -> Unit,
     onRemoveLiked: (String) -> Unit,
     onClearLiked: () -> Unit,
@@ -147,6 +162,7 @@ internal fun LibrarySubPageView(
                 transitionScene = "library-sub:HISTORY",
                 videos = state.history,
                 timePrefix = "浏览于",
+                removeActionLabel = "删除此条浏览记录",
                 emptyTitle = "暂无浏览记录",
                 padding = innerPadding,
                 onOpenVideo = onOpenVideo,
@@ -157,6 +173,7 @@ internal fun LibrarySubPageView(
                 transitionScene = "library-sub:LIKED",
                 videos = state.likedVideos,
                 timePrefix = "赞于",
+                removeActionLabel = "从赞过列表移除",
                 emptyTitle = "暂无赞过的视频",
                 padding = innerPadding,
                 onOpenVideo = onOpenVideo,
@@ -170,6 +187,7 @@ internal fun LibrarySubPageView(
                 onOpenAuthor = onOpenAuthor,
                 onSelectCategory = onSelectCategory,
                 onAssignCategory = onAssignCategory,
+                onCreateAndAssignCategory = onCreateAndAssignCategory,
                 onDeleteCategory = onDeleteCategory,
                 onRemove = onRemoveFavorite,
             )
@@ -191,6 +209,7 @@ private fun VideoListSubPage(
     transitionScene: String,
     videos: List<LibraryVideo>,
     timePrefix: String,
+    removeActionLabel: String,
     emptyTitle: String,
     padding: PaddingValues,
     onOpenVideo: (String, String) -> Unit,
@@ -206,13 +225,14 @@ private fun VideoListSubPage(
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(padding),
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-        verticalArrangement = Arrangement.spacedBy(2.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         items(videos, key = { it.bvid }) { video ->
             LibraryVideoRow(
                 video = video,
                 transitionScene = transitionScene,
                 timePrefix = timePrefix,
+                removeActionLabel = removeActionLabel,
                 onClick = { onOpenVideo(video.bvid, video.coverUrl) },
                 onCreatorClick = if (video.creatorId > 0L) {
                     { onOpenAuthor(video.creatorId, video.creatorName, "") }
@@ -233,102 +253,104 @@ private fun FavoritesSubPage(
     onOpenAuthor: (Long, String, String) -> Unit,
     onSelectCategory: (String?) -> Unit,
     onAssignCategory: (String, String) -> Unit,
+    onCreateAndAssignCategory: (String, String) -> Unit,
     onDeleteCategory: (String) -> Unit,
     onRemove: (String) -> Unit,
 ) {
     val shown = state.filteredFavorites
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val cardBg = if (isDark) VideoDetailPageCardDark else VideoDetailPageCardLight
+    val removeColor = if (isDark) FavoriteRemoveRedDark else FavoriteRemoveRedLight
+    var categoryTargetVideo by remember { mutableStateOf<LibraryVideo?>(null) }
+
     Column(modifier = Modifier.fillMaxSize().padding(padding)) {
         FavoriteCategoryFilterRow(
             categories = state.favoriteCategories,
             selectedCategory = state.selectedCategory,
+            favorites = state.favorites,
             onSelect = onSelectCategory,
             modifier = Modifier.padding(vertical = 8.dp),
         )
         val activeCustomCategory = state.selectedCategory?.takeIf { it.isNotBlank() }
         if (activeCustomCategory != null) {
-            Row(
+            Surface(
+                color = cardBg,
+                shape = RoundedCornerShape(10.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
+                    .padding(horizontal = 14.dp, vertical = 4.dp),
             ) {
-                Text(
-                    text = "分类：$activeCustomCategory (${shown.size})",
-                    fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-                TextButton(
-                    onClick = { onDeleteCategory(activeCustomCategory) },
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                    modifier = Modifier.height(28.dp),
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
-                    Text("删除此分类", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
+                    Text(
+                        text = "$activeCustomCategory · ${shown.size} 个视频",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onDeleteCategory(activeCustomCategory) }
+                            .padding(horizontal = 10.dp, vertical = 5.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = "删除分类",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = removeColor,
+                        )
+                    }
                 }
             }
         }
 
         if (shown.isEmpty()) {
             EmptyCanvas(
-                title = if (state.favorites.isEmpty()) "暂无收藏" else "暂无视频",
+                title = if (state.favorites.isEmpty()) "暂无收藏" else "该分类下暂无视频",
             )
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
+                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 items(shown, key = { it.bvid }) { video ->
-                    var menuExpanded by remember(video.bvid) { mutableStateOf(false) }
                     LibraryVideoRow(
                         video = video,
                         transitionScene = "library-sub:FAVORITES",
-                        timePrefix = if (video.category.isNotBlank()) "${video.category} · 收藏于" else "收藏于",
+                        timePrefix = "收藏于",
+                        categoryTag = video.category.takeIf { it.isNotBlank() && state.selectedCategory == null },
+                        removeActionLabel = "移出收藏夹",
                         onClick = { onOpenVideo(video.bvid, video.coverUrl) },
                         onCreatorClick = if (video.creatorId > 0L) {
                             { onOpenAuthor(video.creatorId, video.creatorName, "") }
                         } else {
                             null
                         },
-                        trailingContent = {
-                            if (state.favoriteCategories.isNotEmpty()) {
-                                Box {
-                                    TextButton(
-                                        onClick = { menuExpanded = true },
-                                        contentPadding = PaddingValues(horizontal = 6.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(28.dp),
-                                    ) {
-                                        Text("分类", fontSize = 11.5.sp)
-                                    }
-                                    DropdownMenu(
-                                        expanded = menuExpanded,
-                                        onDismissRequest = { menuExpanded = false },
-                                    ) {
-                                        DropdownMenuItem(
-                                            text = { Text("默认收藏") },
-                                            onClick = {
-                                                onAssignCategory(video.bvid, "")
-                                                menuExpanded = false
-                                            },
-                                        )
-                                        state.favoriteCategories.forEach { cat ->
-                                            DropdownMenuItem(
-                                                text = { Text(cat) },
-                                                onClick = {
-                                                    onAssignCategory(video.bvid, cat)
-                                                    menuExpanded = false
-                                                },
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        },
+                        onChangeCategory = { categoryTargetVideo = video },
                         onRemove = { onRemove(video.bvid) },
                     )
                 }
             }
         }
+    }
+
+    categoryTargetVideo?.let { target ->
+        FavoriteCategorySheet(
+            currentCategory = target.category,
+            categories = state.favoriteCategories,
+            onSelectCategory = { cat -> onAssignCategory(target.bvid, cat) },
+            onCreateCategory = { name -> onCreateAndAssignCategory(target.bvid, name) },
+            onRemoveFavorite = { onRemove(target.bvid) },
+            onDismiss = { categoryTargetVideo = null },
+        )
     }
 }
 
@@ -468,111 +490,258 @@ private fun LibraryVideoRow(
     video: LibraryVideo,
     transitionScene: String,
     timePrefix: String,
+    removeActionLabel: String,
     onClick: () -> Unit,
     onCreatorClick: (() -> Unit)?,
     onRemove: () -> Unit,
-    trailingContent: (@Composable () -> Unit)? = null,
+    categoryTag: String? = null,
+    onChangeCategory: (() -> Unit)? = null,
 ) {
     val transitionKey = videoCoverTransitionKey(transitionScene, video.bvid)
     val handleClick = rememberVideoCoverClick(
         bvid = video.bvid,
         transitionKey = transitionKey,
         coverUrl = video.coverUrl,
-        widthDp = 144.dp,
-        heightDp = 81.dp,
+        widthDp = 148.dp,
+        heightDp = 83.dp,
         onClick = onClick,
     )
+    var optionsVisible by remember(video.bvid) { mutableStateOf(false) }
+    val coverBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
+    val badgeBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f)
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(10.dp))
             .clickable(onClick = handleClick)
-            .padding(horizontal = 2.dp, vertical = 7.dp),
+            .padding(start = 2.dp, end = 0.dp, top = 7.dp, bottom = 7.dp),
         verticalAlignment = Alignment.Top,
     ) {
         SharedVideoCover(
             coverUrl = video.coverUrl,
-            widthDp = 144.dp,
-            heightDp = 81.dp,
+            widthDp = 148.dp,
+            heightDp = 83.dp,
             shape = RoundedCornerShape(8.dp),
             transitionKey = transitionKey,
             durationText = video.durationText,
             compactBadge = true,
-            modifier = Modifier.width(144.dp),
+            badgePadding = 5.dp,
+            modifier = Modifier
+                .width(148.dp)
+                .border(0.5.dp, coverBorderColor, RoundedCornerShape(8.dp)),
         )
         Spacer(Modifier.width(11.dp))
         Column(
             modifier = Modifier
                 .weight(1f)
-                .heightIn(min = 81.dp),
+                .heightIn(min = 83.dp),
             verticalArrangement = Arrangement.SpaceBetween,
         ) {
             FadingTitle(
                 text = video.title,
-                fontSize = 14.sp,
-                lineHeight = 19.sp,
-                fontWeight = FontWeight.Medium,
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontSize = 14.sp,
+                    lineHeight = 19.sp,
+                    letterSpacing = (-0.15).sp,
+                    fontWeight = FontWeight.Medium,
+                ),
                 maxLines = 2,
             )
-            Column(modifier = Modifier.padding(top = 4.dp)) {
-                if (onCreatorClick != null && video.creatorName.isNotBlank()) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .clickable(onClick = onCreatorClick)
-                            .padding(vertical = 1.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
+            Column(
+                modifier = Modifier.padding(top = 5.dp),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    if (video.creatorName.isNotBlank()) {
                         Text(
                             text = video.creatorName,
                             fontSize = 12.sp,
                             lineHeight = 16.sp,
-                            color = MaterialTheme.colorScheme.primary,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        Icon(
-                            imageVector = SmdafIcons.ChevronRight,
-                            contentDescription = "进入作者主页",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp),
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .then(
+                                    if (onCreatorClick != null) {
+                                        Modifier
+                                            .clip(RoundedCornerShape(4.dp))
+                                            .clickable(onClick = onCreatorClick)
+                                    } else {
+                                        Modifier
+                                    },
+                                ),
                         )
                     }
-                } else if (video.creatorName.isNotBlank()) {
-                    Text(
-                        text = video.creatorName,
-                        fontSize = 12.sp,
-                        lineHeight = 16.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                    if (!categoryTag.isNullOrBlank()) {
+                        Surface(
+                            color = badgeBg,
+                            shape = RoundedCornerShape(4.dp),
+                        ) {
+                            Text(
+                                text = categoryTag,
+                                fontSize = 10.sp,
+                                lineHeight = 13.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                                softWrap = false,
+                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
+                            )
+                        }
+                    }
                 }
                 if (video.viewedAtEpochMillis > 0L) {
                     Text(
                         text = "$timePrefix ${relativePublishedTime(video.viewedAtEpochMillis / 1000L)}",
-                        fontSize = 11.sp,
-                        lineHeight = 14.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 2.dp),
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
             }
         }
-        if (trailingContent != null) {
-            trailingContent()
-        }
         IconButton(
-            onClick = onRemove,
+            onClick = { optionsVisible = true },
             modifier = Modifier.size(32.dp),
         ) {
             Icon(
-                imageVector = SmdafIcons.Trash,
-                contentDescription = "移除记录",
+                imageVector = SmdafIcons.MoreVertical,
+                contentDescription = "更多选项",
                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.size(17.dp),
+                modifier = Modifier.size(18.dp),
             )
         }
+    }
+
+    if (optionsVisible) {
+        LibraryVideoOptionsSheet(
+            video = video,
+            removeActionLabel = removeActionLabel,
+            onCreatorClick = onCreatorClick,
+            onChangeCategory = onChangeCategory,
+            onRemove = onRemove,
+            onDismiss = { optionsVisible = false },
+        )
+    }
+}
+
+@Composable
+private fun LibraryVideoOptionsSheet(
+    video: LibraryVideo,
+    removeActionLabel: String,
+    onCreatorClick: (() -> Unit)?,
+    onChangeCategory: (() -> Unit)?,
+    onRemove: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val sheetBg = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
+    val dangerColor = if (isDark) FavoriteRemoveRedDark else FavoriteRemoveRedLight
+
+    SmdafBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = sheetBg,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
+        ) {
+            FadingTitle(
+                text = video.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+            )
+            Spacer(Modifier.height(6.dp))
+
+            if (onChangeCategory != null) {
+                LibraryOptionRow(
+                    icon = SmdafIcons.StarOutline,
+                    label = if (video.category.isNotBlank()) "更改收藏分类（当前：${video.category}）" else "更改收藏分类",
+                    onClick = {
+                        onDismiss()
+                        onChangeCategory()
+                    },
+                )
+            }
+
+            if (onCreatorClick != null && video.creatorId > 0L) {
+                LibraryOptionRow(
+                    icon = SmdafIcons.Profile,
+                    label = if (video.creatorName.isNotBlank()) "前往 ${video.creatorName} 的主页" else "前往 UP 主主页",
+                    onClick = {
+                        onDismiss()
+                        onCreatorClick()
+                    },
+                )
+            }
+
+            LibraryOptionRow(
+                icon = SmdafIcons.Copy,
+                label = "复制 BV 号（${video.bvid}）",
+                onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("BV号", video.bvid))
+                    Toast.makeText(context, "已复制 ${video.bvid}", Toast.LENGTH_SHORT).show()
+                    onDismiss()
+                },
+            )
+
+            LibraryOptionRow(
+                icon = SmdafIcons.Trash,
+                label = removeActionLabel,
+                tint = dangerColor,
+                onClick = {
+                    onDismiss()
+                    onRemove()
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun LibraryOptionRow(
+    icon: ImageVector,
+    label: String,
+    tint: Color = MaterialTheme.colorScheme.onSurface,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
     }
 }

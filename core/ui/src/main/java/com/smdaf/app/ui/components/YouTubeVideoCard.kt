@@ -41,18 +41,23 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Fill
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.data.library.LibraryStore
 import com.smdaf.app.data.playlist.EnqueueNextResult
@@ -66,6 +71,8 @@ import com.smdaf.app.ui.relativePublishedTime
 import com.smdaf.app.ui.theme.VideoCardTitleBarDark
 import com.smdaf.app.ui.theme.VideoCardTitleBarLight
 import com.smdaf.app.ui.theme.VideoCardTitleDark
+import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
+import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
 import com.valentinilk.shimmer.ShimmerBounds
 import com.valentinilk.shimmer.rememberShimmer
 import kotlinx.coroutines.flow.flowOf
@@ -79,10 +86,22 @@ val LocalEnqueuePlayNext = staticCompositionLocalOf<((PlaylistItem) -> EnqueueNe
 
 /** 全宽视频卡片封面比例（标准 `16:9`，与播放页非全屏默认画布严格 1:1 等宽等高）。 */
 internal const val YOUTUBE_CARD_COVER_ASPECT_RATIO = 16f / 9f
-private val YOUTUBE_CARD_AVATAR_SIZE = 34.dp
-/** 头像与标题栏整体微沉 2dp，与上方视频封面拉开更舒展的呼吸感。 */
-private val YOUTUBE_CARD_AVATAR_TOP_OFFSET = 1.5.dp
-private val YOUTUBE_CARD_TITLE_TOP_OFFSET = 2.dp
+private val YOUTUBE_CARD_AVATAR_SIZE = 36.dp
+private val YOUTUBE_CARD_AVATAR_TOP_OFFSET = 1.dp
+private val YOUTUBE_CARD_TITLE_TOP_OFFSET = 0.dp
+
+private val YouTubeCardTitleStyle = TextStyle(
+    fontFamily = FontFamily.SansSerif,
+    fontWeight = FontWeight.Medium,
+    fontSize = 15.5.sp,
+    lineHeight = 21.sp,
+    letterSpacing = (-0.15).sp,
+    platformStyle = PlatformTextStyle(includeFontPadding = false),
+    lineHeightStyle = LineHeightStyle(
+        alignment = LineHeightStyle.Alignment.Center,
+        trim = LineHeightStyle.Trim.Both,
+    ),
+)
 
 private val YouTubeCardShape = RoundedCornerShape(
     topStart = 0.dp,
@@ -137,8 +156,8 @@ fun YouTubeVideoCard(
     containerColor: Color = youTubeVideoCardContainerColor(),
     shape: Shape = YouTubeCardShape,
     showCreatorAvatar: Boolean = true,
-    infoTopPadding: Dp = if (showCreatorAvatar) 5.5.dp else 6.dp,
-    infoBottomPadding: Dp = if (showCreatorAvatar) 10.5.dp else 10.dp,
+    infoTopPadding: Dp = if (showCreatorAvatar) 10.dp else 9.dp,
+    infoBottomPadding: Dp = if (showCreatorAvatar) 14.dp else 12.dp,
     titleColor: Color = videoCardTitleColor(),
     metaColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
@@ -206,8 +225,8 @@ fun YouTubeVideoCard(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(
-                        start = if (showCreatorAvatar) 10.dp else 12.dp,
-                        end = 12.dp,
+                        start = 12.dp,
+                        end = 6.dp,
                         top = infoTopPadding,
                         bottom = infoBottomPadding,
                     ),
@@ -217,14 +236,12 @@ fun YouTubeVideoCard(
                     Box(
                         modifier = Modifier
                             .padding(top = YOUTUBE_CARD_AVATAR_TOP_OFFSET)
+                            .clip(CircleShape)
                             .then(
                                 if (onCreatorClick != null && creatorId > 0L) {
-                                    Modifier
-                                        .clip(CircleShape)
-                                        .clickable(onClick = onCreatorClick)
-                                        .padding(2.dp)
+                                    Modifier.clickable(onClick = onCreatorClick)
                                 } else {
-                                    Modifier.padding(2.dp)
+                                    Modifier
                                 },
                             ),
                         contentAlignment = Alignment.Center,
@@ -235,7 +252,7 @@ fun YouTubeVideoCard(
                         )
                     }
 
-                    Spacer(Modifier.width(8.dp))
+                    Spacer(Modifier.width(10.dp))
                 }
 
                 Column(
@@ -243,18 +260,18 @@ fun YouTubeVideoCard(
                         .weight(1f)
                         .padding(
                             top = if (showCreatorAvatar) YOUTUBE_CARD_TITLE_TOP_OFFSET else 0.dp,
-                            end = 6.dp,
+                            end = 4.dp,
                         ),
                 ) {
                     FadingTitle(
                         text = title,
-                        style = MaterialTheme.typography.titleMedium,
+                        style = YouTubeCardTitleStyle,
                         color = titleColor,
                         maxLines = 2,
                     )
                     val cleanCreator = creatorName.trim()
                     if (cleanCreator.isNotEmpty() || formattedViews.isNotEmpty() || formattedTime.isNotEmpty()) {
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(5.dp))
                         YouTubeVideoMetaRow(
                             creatorName = cleanCreator,
                             formattedViews = formattedViews,
@@ -266,15 +283,13 @@ fun YouTubeVideoCard(
 
                 IconButton(
                     onClick = { optionsSheetVisible = true },
-                    modifier = Modifier
-                        .padding(top = if (showCreatorAvatar) 5.dp else 0.dp)
-                        .size(32.dp),
+                    modifier = Modifier.size(32.dp),
                 ) {
                     Icon(
                         imageVector = SmdafIcons.MoreVertical,
                         contentDescription = "更多选项",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp),
+                        tint = titleColor.copy(alpha = 0.78f),
+                        modifier = Modifier.size(19.dp),
                     )
                 }
             }
@@ -359,14 +374,17 @@ private fun PlayCountTriangleIcon(
             val w = size.width
             val h = size.height
             val path = Path().apply {
-                moveTo(w * 0.20f, h * 0.14f)
-                lineTo(w * 0.88f, h * 0.50f)
-                lineTo(w * 0.20f, h * 0.86f)
+                moveTo(w * 0.22f, h * 0.14f)
+                lineTo(w * 0.86f, h * 0.50f)
+                lineTo(w * 0.22f, h * 0.86f)
                 close()
             }
-            val stroke = Stroke(width = w * 0.12f, join = StrokeJoin.Round)
+            val stroke = Stroke(
+                width = (w * 0.13f).coerceAtLeast(1.1f),
+                join = StrokeJoin.Round,
+                cap = StrokeCap.Round,
+            )
             onDrawBehind {
-                drawPath(path = path, color = color, style = Fill)
                 drawPath(path = path, color = color, style = stroke)
             }
         },
@@ -519,7 +537,9 @@ fun VideoCardOptionsSheet(
         return
     }
 
-    SmdafBottomSheet(onDismissRequest = onDismiss) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val sheetBg = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
+    SmdafBottomSheet(onDismissRequest = onDismiss, containerColor = sheetBg) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -569,7 +589,7 @@ fun VideoCardOptionsSheet(
 
             if (libraryStore != null) {
                 OptionSheetRow(
-                    icon = SmdafIcons.Star,
+                    icon = if (isFavorite) SmdafIcons.StarFilled else SmdafIcons.StarOutline,
                     label = when {
                         !isFavorite -> "收藏视频 / 选择收藏分类"
                         !currentCategory.isNullOrBlank() -> "已收藏（${currentCategory.orEmpty()}）· 更改分类"

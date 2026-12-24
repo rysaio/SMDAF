@@ -264,16 +264,18 @@ fun VideoDurationBadge(
     Text(
         text = text,
         modifier = modifier
-            .clip(RoundedCornerShape(5.dp))
-            .background(Color.Black.copy(alpha = 0.58f))
+            .clip(RoundedCornerShape(if (compact) 4.dp else 6.dp))
+            .background(Color.Black.copy(alpha = 0.78f))
             .padding(
-                horizontal = if (compact) 4.dp else 6.dp,
+                horizontal = if (compact) 4.5.dp else 6.dp,
                 vertical = if (compact) 1.5.dp else 2.5.dp,
             ),
         color = Color.White,
         fontSize = clampedControlSp(if (compact) 10f else 11f),
-        lineHeight = clampedControlSp(if (compact) 12f else 13f),
-        fontWeight = FontWeight.Medium,
+        lineHeight = clampedControlSp(if (compact) 12f else 13.5f),
+        fontWeight = FontWeight.SemiBold,
+        maxLines = 1,
+        softWrap = false,
     )
 }
 

@@ -8,18 +8,12 @@ import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.updateTransition
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -58,6 +52,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -90,10 +85,10 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -139,7 +134,6 @@ import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SmdafBottomSheet
 import com.smdaf.app.ui.components.SmdafVerticalFeedList
 import com.smdaf.app.ui.components.SlideTabPager
-import com.smdaf.app.ui.components.YouTubeVideoCardSkeleton
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
 import com.smdaf.app.ui.components.rememberFeedListState
 import com.smdaf.app.ui.components.switchToPage
@@ -171,36 +165,37 @@ import com.smdaf.app.ui.theme.VideoDetailTextSecondaryLight
 import com.smdaf.app.ui.theme.VideoDetailTitleDark
 import com.smdaf.app.ui.theme.fixedControlSp
 import com.smdaf.app.ui.designsystem.withStrokeWidth
+import java.time.Instant
+import java.time.ZoneId
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
 
 internal val VIDEO_DETAIL_HEADER_TOP_PADDING = 12.dp
-internal val VIDEO_DETAIL_TITLE_FONT_SIZE = 18.5.sp
-internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 26.sp
-// 中文使用系统 CJK 字体保持 SemiBold 与默认字距；英文/数字使用 Barlow Semi Condensed SemiBold 对齐参考图字形与笔画墨量。
-internal val VIDEO_DETAIL_TITLE_FONT_WEIGHT = FontWeight.SemiBold
-internal val VIDEO_DETAIL_TITLE_LETTER_SPACING = 0.sp
-internal val VIDEO_DETAIL_TITLE_LATIN_FONT_SIZE = 19.sp
+internal val VIDEO_DETAIL_TITLE_FONT_SIZE = 19.sp
+internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 24.sp
+// 标题字体家族固定：中文使用系统 CJK 字体 Bold 搭配紧凑字距与行距；英文/数字保持 Barlow Semi Condensed SemiBold。
+internal val VIDEO_DETAIL_TITLE_FONT_WEIGHT = FontWeight.Bold
+internal val VIDEO_DETAIL_TITLE_LETTER_SPACING = (-0.3).sp
+internal val VIDEO_DETAIL_TITLE_LATIN_FONT_SIZE = 19.5.sp
 internal val VIDEO_DETAIL_TITLE_LATIN_FONT_WEIGHT = FontWeight.SemiBold
-internal val VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING = 0.sp
+internal val VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING = (-0.15).sp
 internal val VIDEO_DETAIL_META_FONT_SIZE = 12.5.sp
 internal val VIDEO_DETAIL_META_LINE_HEIGHT = 16.5.sp
-internal val VIDEO_DETAIL_DESCRIPTION_FONT_SIZE = 11.5.sp
-internal val VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT = 16.5.sp
-internal val VIDEO_DETAIL_RELATED_TOP_SPACING = 18.dp
-internal val VIDEO_DETAIL_ACTION_HEIGHT = 42.dp
+internal val VIDEO_DETAIL_DESCRIPTION_FONT_SIZE = 13.sp
+internal val VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT = 19.5.sp
+internal val VIDEO_DETAIL_RELATED_TOP_SPACING = 12.dp
+internal val VIDEO_DETAIL_ACTION_HEIGHT = 38.dp
 /** 详情区线性图标描边（24 视口单位）：兼顾清晰度与克制感，避免过粗抢标题重心。 */
 internal const val VIDEO_DETAIL_ICON_STROKE = 2.05f
-/** 赞/踩/收藏/分享等纯图标互动尺寸。 */
-internal val VIDEO_DETAIL_ACTION_ICON_SIZE = 26.dp
+/** 赞/踩/收藏/分享/更多单排紧凑线框互动图标尺寸（对齐 YouTube 样式）。 */
+internal val VIDEO_DETAIL_ACTION_ICON_SIZE = 22.dp
+internal val VIDEO_DETAIL_ACTION_BUTTON_WIDTH = 38.dp
 internal val VIDEO_DETAIL_ACTION_LABEL_FONT_SIZE = 13.sp
 internal val VIDEO_DETAIL_ACTION_LABEL_LINE_HEIGHT = 17.sp
 /** 单行主标题折叠时的右侧渐隐宽度（对齐参考图无箭头全宽标题的柔和淡出）。 */
 internal val VIDEO_DETAIL_TITLE_FADE_WIDTH = 36.dp
-private val VIDEO_DETAIL_RELATED_TOP_SPACER_HEIGHT = VIDEO_DETAIL_RELATED_TOP_SPACING - FEED_CARD_SPACING * 2
-private val VIDEO_DETAIL_SKELETON_RELATED_EXTRA_SPACING = VIDEO_DETAIL_RELATED_TOP_SPACING - FEED_CARD_SPACING
 
 /** 判定退出视频页时是否应保留底栏 MiniPlayer 续播：仅在开关开启且当前视频处于播放/就绪态时保留。 */
 fun shouldKeepMiniPlayerOnExit(
@@ -260,7 +255,10 @@ fun VideoScreen(
     var playbackQueueVisible by remember(viewModel) { mutableStateOf(false) }
     var pagesSheetVisible by remember(viewModel) { mutableStateOf(false) }
     var categorySheetVisible by remember(viewModel) { mutableStateOf(false) }
-    var descriptionExpanded by remember(viewModel) { mutableStateOf(false) }
+    var descriptionSheetVisible by remember(viewModel) { mutableStateOf(false) }
+    var moreSheetVisible by remember(viewModel) { mutableStateOf(false) }
+    var relatedSheetVisible by remember(viewModel) { mutableStateOf(false) }
+    var staffSheetVisible by remember(viewModel) { mutableStateOf(false) }
     var playlistExpanded by remember(viewModel) { mutableStateOf(false) }
     var collectionReverseOverride by remember(viewModel) { mutableStateOf<Boolean?>(null) }
     var detailTopPx by remember(viewModel) { mutableStateOf<Int?>(null) }
@@ -271,10 +269,18 @@ fun VideoScreen(
     val delegatedFullscreenActive = externallyManagedFullscreen && fullscreen
     val localUiFullscreen = fullscreen && !delegatedFullscreenActive
     val detailScroll = rememberFeedListState()
-    val enterFullscreenAction: (Boolean) -> Unit = { portrait ->
+    val dismissDetailSheets = {
         playerSettingsVisible = false
         playbackQueueVisible = false
+        pagesSheetVisible = false
         categorySheetVisible = false
+        descriptionSheetVisible = false
+        moreSheetVisible = false
+        relatedSheetVisible = false
+        staffSheetVisible = false
+    }
+    val enterFullscreenAction: (Boolean) -> Unit = { portrait ->
+        dismissDetailSheets()
         if (externallyManagedFullscreen) {
             onEnterFullscreen(portrait)
         } else {
@@ -282,9 +288,7 @@ fun VideoScreen(
         }
     }
     val exitFullscreenAction: () -> Unit = {
-        playerSettingsVisible = false
-        playbackQueueVisible = false
-        categorySheetVisible = false
+        dismissDetailSheets()
         if (externallyManagedFullscreen) {
             onExitFullscreen()
         } else {
@@ -293,9 +297,7 @@ fun VideoScreen(
     }
     val latestExitFullscreen by rememberUpdatedState(exitFullscreenAction)
     LaunchedEffect(fullscreen, fullscreenPortrait) {
-        playerSettingsVisible = false
-        playbackQueueVisible = false
-        categorySheetVisible = false
+        dismissDetailSheets()
     }
 
     val effectivePlaceholderKey = transitionSeed.coverPlaceholderKey.ifBlank { coverPlaceholderKey }
@@ -455,6 +457,57 @@ fun VideoScreen(
                 }
             }
         }
+    }
+
+    val handleSeekToTimestamp: (Long) -> Unit = { targetMs ->
+        val host = activePlayback
+        if (host != null) {
+            host.seekVideo(viewModel.videoBvid, targetMs, autoPlay = true)
+            if (!host.hasStartedVideo(viewModel.videoBvid)) {
+                playStartSignal += 1
+            }
+            Toast.makeText(context, "已跳转至 ${playerTime(targetMs)}", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val handleOpenUrl: (String) -> Unit = { rawUrl ->
+        val uri = runCatching { Uri.parse(rawUrl) }.getOrNull()
+        if (uri != null) {
+            val intent = Intent(Intent.ACTION_VIEW, uri).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            runCatching {
+                context.startActivity(intent)
+            }.onFailure {
+                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                clipboard?.setPrimaryClip(ClipData.newPlainText("链接", rawUrl))
+                Toast.makeText(context, "无法打开链接，已复制到剪贴板", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val handleShareCurrentVideo: () -> Unit = {
+        val shareText = buildBilibiliShareText(displayTitle, viewModel.videoBvid)
+        val shareIntent = Intent(Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(Intent.EXTRA_TEXT, shareText)
+            if (displayTitle.isNotBlank()) {
+                putExtra(Intent.EXTRA_SUBJECT, displayTitle)
+            }
+        }
+        runCatching {
+            context.startActivity(Intent.createChooser(shareIntent, "分享视频"))
+        }.onFailure {
+            val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+            clipboard?.setPrimaryClip(ClipData.newPlainText("视频链接", shareText))
+            Toast.makeText(context, "已复制视频链接", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val handleOpenFavoriteSheet: () -> Unit = {
+        if (!state.isFavorite) {
+            viewModel.favoriteAndLoadFolders()
+        } else {
+            viewModel.loadFavoriteFolders()
+        }
+        categorySheetVisible = true
     }
 
     val latestOnFolded by rememberUpdatedState(onFolded)
@@ -618,7 +671,6 @@ fun VideoScreen(
                             displayPublishedAt = displayPublishedAt,
                             displayViewCount = displayViewCount,
                             nativeCollection = nativeCollection,
-                            descriptionExpanded = descriptionExpanded,
                             playlistExpanded = playlistExpanded,
                             scroll = detailScroll,
                             blockedAuthorMid = blockedAuthorMid,
@@ -626,42 +678,22 @@ fun VideoScreen(
                             fullscreen = fullscreen,
                             onCollapsedHeaderHeightChanged = { heightPx -> collapsedHeaderHeightPx = heightPx },
                             onRetryDetail = viewModel::load,
-                            onToggleDescriptionExpanded = { descriptionExpanded = !descriptionExpanded },
-                            onSeekToTimestamp = { targetMs ->
-                                val host = activePlayback ?: return@YouTubeVideoDetailFeed
-                                host.seekVideo(viewModel.videoBvid, targetMs, autoPlay = true)
-                                if (!host.hasStartedVideo(viewModel.videoBvid)) {
-                                    playStartSignal += 1
+                            onOpenDescription = { descriptionSheetVisible = true },
+                            onOpenMore = { moreSheetVisible = true },
+                            onOpenStaffSheet = { staffSheetVisible = true },
+                            onOpenRelatedSheet = {
+                                if (state.recommendationsError != null && state.recommendations == null) {
+                                    viewModel.retryRecommendations()
                                 }
-                                Toast.makeText(context, "已跳转至 ${playerTime(targetMs)}", Toast.LENGTH_SHORT).show()
+                                relatedSheetVisible = true
                             },
                             onToggleLike = viewModel::toggleLike,
                             onToggleDislike = viewModel::toggleDislike,
-                            onFavoriteClick = {
-                                if (!state.isFavorite) {
-                                    viewModel.favoriteAndLoadFolders()
-                                } else {
-                                    viewModel.loadFavoriteFolders()
-                                }
-                                categorySheetVisible = true
-                            },
+                            onFavoriteClick = handleOpenFavoriteSheet,
+                            onShare = handleShareCurrentVideo,
                             onClearInteractionNotice = viewModel::clearInteractionNotice,
                             onToggleFollow = viewModel::toggleFollow,
-                            onToggleFollowMember = viewModel::toggleFollowFor,
                             onClearFollowError = viewModel::clearFollowError,
-                            onOpenUrl = { rawUrl ->
-                                val uri = runCatching { Uri.parse(rawUrl) }.getOrNull() ?: return@YouTubeVideoDetailFeed
-                                val intent = Intent(Intent.ACTION_VIEW, uri).apply {
-                                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                                }
-                                runCatching {
-                                    context.startActivity(intent)
-                                }.onFailure {
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    clipboard?.setPrimaryClip(ClipData.newPlainText("链接", rawUrl))
-                                    Toast.makeText(context, "无法打开链接，已复制到剪贴板", Toast.LENGTH_SHORT).show()
-                                }
-                            },
                             onOpenAuthor = onOpenAuthor,
                             onLogin = onLogin,
                             onTogglePlaylistExpanded = {
@@ -703,8 +735,6 @@ fun VideoScreen(
                                     onSwitchVideo(item.bvid, item.coverUrl, shouldAutoPlay)
                                 }
                             },
-                            onRetryRecommendations = viewModel::retryRecommendations,
-                            onOpenRecommendedVideo = onOpenVideo,
                             pages = activePages,
                             activeCid = activeCid,
                             onSelectPage = { page ->
@@ -765,6 +795,116 @@ fun VideoScreen(
             onDismiss = { categorySheetVisible = false },
         )
     }
+
+    val staffMembers = state.detail?.staff.orEmpty()
+    val hasMultiStaff = staffMembers.size > 1
+    if (staffSheetVisible && hasMultiStaff && !fullscreen && isTopRoute) {
+        VideoStaffSheet(
+            staff = staffMembers,
+            primaryCreatorMid = displayCreatorId,
+            blockedAuthorMid = blockedAuthorMid,
+            staffFollowStates = state.staffFollowStates,
+            staffFollowLoadingMids = state.staffFollowLoadingMids,
+            primaryFollowed = state.isFollowed,
+            primaryFollowLoading = state.followLoading,
+            onOpenAuthor = { mid, name, avatar ->
+                staffSheetVisible = false
+                onOpenAuthor(mid, name, avatar)
+            },
+            onToggleFollowMember = viewModel::toggleFollowFor,
+            onDismiss = { staffSheetVisible = false },
+        )
+    }
+
+    if (descriptionSheetVisible && !fullscreen && isTopRoute) {
+        VideoDescriptionSheet(
+            bvid = viewModel.videoBvid,
+            title = displayTitle,
+            creatorName = displayCreatorName,
+            creatorId = displayCreatorId,
+            creatorAvatar = displayCreatorAvatar,
+            hasMultiStaff = hasMultiStaff,
+            blockedAuthorMid = blockedAuthorMid,
+            likeCount = state.detail?.stat?.like ?: 0L,
+            viewCount = displayViewCount,
+            publishedAtEpochSeconds = displayPublishedAt,
+            description = state.detail?.description?.trim().orEmpty(),
+            durationSeconds = state.detail?.durationSeconds ?: 0L,
+            anchorTopPx = detailTopPx,
+            onOpenAuthor = {
+                descriptionSheetVisible = false
+                if (hasMultiStaff) {
+                    staffSheetVisible = true
+                } else if (displayCreatorId > 0L && displayCreatorId != blockedAuthorMid) {
+                    onOpenAuthor(displayCreatorId, displayCreatorName, displayCreatorAvatar)
+                }
+            },
+            onSeekToTimestamp = handleSeekToTimestamp,
+            onOpenUrl = handleOpenUrl,
+            onDismiss = { descriptionSheetVisible = false },
+        )
+    }
+
+    if (moreSheetVisible && !fullscreen && isTopRoute) {
+        VideoDetailMoreSheet(
+            bvid = viewModel.videoBvid,
+            title = displayTitle,
+            creatorName = displayCreatorName,
+            creatorId = displayCreatorId,
+            hasMultiStaff = hasMultiStaff,
+            blockedAuthorMid = blockedAuthorMid,
+            isFavorite = state.isFavorite,
+            favoriteCategory = state.favoriteCategory,
+            pagesCount = activePages.size,
+            onOpenDescription = {
+                moreSheetVisible = false
+                descriptionSheetVisible = true
+            },
+            onOpenAuthor = {
+                moreSheetVisible = false
+                if (hasMultiStaff) {
+                    staffSheetVisible = true
+                } else if (displayCreatorId > 0L && displayCreatorId != blockedAuthorMid) {
+                    onOpenAuthor(displayCreatorId, displayCreatorName, displayCreatorAvatar)
+                }
+            },
+            onFavoriteClick = {
+                moreSheetVisible = false
+                handleOpenFavoriteSheet()
+            },
+            onShare = {
+                moreSheetVisible = false
+                handleShareCurrentVideo()
+            },
+            onOpenPlaybackQueue = {
+                moreSheetVisible = false
+                playbackQueueVisible = true
+            },
+            onOpenAllPages = {
+                moreSheetVisible = false
+                pagesSheetVisible = true
+            },
+            onOpenSettings = {
+                moreSheetVisible = false
+                onOpenSettings()
+            },
+            onDismiss = { moreSheetVisible = false },
+        )
+    }
+
+    if (relatedSheetVisible && !fullscreen && isTopRoute) {
+        RelatedRecommendationsSheet(
+            parentBvid = state.detail?.bvid ?: viewModel.videoBvid,
+            batch = state.recommendations,
+            loading = state.recommendationsLoading || (state.detail == null && state.error == null),
+            error = state.recommendationsError,
+            anchorTopPx = detailTopPx,
+            onRetry = viewModel::retryRecommendations,
+            onOpenVideo = onOpenVideo,
+            onOpenAuthor = onOpenAuthor,
+            onDismiss = { relatedSheetVisible = false },
+        )
+    }
 }
 
 @Composable
@@ -779,7 +919,6 @@ private fun YouTubeVideoDetailFeed(
     displayPublishedAt: Long,
     displayViewCount: Long,
     nativeCollection: PlaybackPlaylist?,
-    descriptionExpanded: Boolean,
     playlistExpanded: Boolean,
     scroll: LazyListState,
     blockedAuthorMid: Long?,
@@ -787,33 +926,32 @@ private fun YouTubeVideoDetailFeed(
     fullscreen: Boolean = false,
     onCollapsedHeaderHeightChanged: (Int) -> Unit,
     onRetryDetail: () -> Unit,
-    onToggleDescriptionExpanded: () -> Unit,
-    onSeekToTimestamp: (Long) -> Unit,
+    onOpenDescription: () -> Unit,
+    onOpenMore: () -> Unit,
+    onOpenStaffSheet: () -> Unit,
+    onOpenRelatedSheet: () -> Unit,
     onToggleLike: () -> Unit,
     onToggleDislike: () -> Unit,
     onFavoriteClick: () -> Unit,
+    onShare: () -> Unit,
     onClearInteractionNotice: () -> Unit,
     onToggleFollow: () -> Unit,
-    onToggleFollowMember: (Long) -> Unit,
     onClearFollowError: () -> Unit,
-    onOpenUrl: (String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit,
     onLogin: () -> Unit,
     onTogglePlaylistExpanded: () -> Unit,
     onTogglePlaylistReverse: () -> Unit,
     onPlayCollectionInCurrentOrder: () -> Unit,
     onSelectPlaylistItem: (PlaylistItem) -> Unit,
-    onRetryRecommendations: () -> Unit,
-    onOpenRecommendedVideo: (String, String) -> Unit,
     pages: List<VideoPage> = emptyList(),
     activeCid: Long = 0L,
     onSelectPage: (VideoPage) -> Unit = {},
     onOpenAllPages: () -> Unit = {},
 ) {
     val activeNativeCollection = nativeCollection?.takeIf { it.orderedItems().isNotEmpty() }
+    val recommendationsLoading = state.recommendationsLoading || (state.detail == null && state.error == null)
     val detailHeaderSlot: @Composable () -> Unit = {
         VideoDetailHeaderBlock(
-            bvid = bvid,
             state = state,
             displayTitle = displayTitle,
             displayCreatorName = displayCreatorName,
@@ -821,20 +959,19 @@ private fun YouTubeVideoDetailFeed(
             displayCreatorAvatar = displayCreatorAvatar,
             displayPublishedAt = displayPublishedAt,
             displayViewCount = displayViewCount,
-            descriptionExpanded = descriptionExpanded,
             blockedAuthorMid = blockedAuthorMid,
             onCollapsedHeaderHeightChanged = onCollapsedHeaderHeightChanged,
             onRetryDetail = onRetryDetail,
-            onToggleDescriptionExpanded = onToggleDescriptionExpanded,
-            onSeekToTimestamp = onSeekToTimestamp,
+            onOpenDescription = onOpenDescription,
+            onOpenMore = onOpenMore,
+            onOpenStaffSheet = onOpenStaffSheet,
             onToggleLike = onToggleLike,
             onToggleDislike = onToggleDislike,
             onFavoriteClick = onFavoriteClick,
+            onShare = onShare,
             onClearInteractionNotice = onClearInteractionNotice,
             onToggleFollow = onToggleFollow,
-            onToggleFollowMember = onToggleFollowMember,
             onClearFollowError = onClearFollowError,
-            onOpenUrl = onOpenUrl,
             onOpenAuthor = onOpenAuthor,
             onLogin = onLogin,
         )
@@ -859,8 +996,14 @@ private fun YouTubeVideoDetailFeed(
                     VideoPlaylistCard(activeNativeCollection, state.detail?.bvid ?: bvid, playlistExpanded, onTogglePlaylistExpanded, onSelectPlaylistItem, onTogglePlaylistReverse, onPlayCollectionInCurrentOrder)
                 }
             }
-            item(key = "related-top-spacer", contentType = "spacer") { Spacer(Modifier.height(VIDEO_DETAIL_RELATED_TOP_SPACER_HEIGHT)) }
-            relatedVideoItems(state.detail?.bvid ?: bvid, state.recommendations, state.recommendationsLoading || (state.detail == null && state.error == null), state.recommendationsError, onRetryRecommendations, onOpenRecommendedVideo, onOpenAuthor)
+            item(key = "related-recommendations-banner", contentType = "related-banner") {
+                RelatedRecommendationsBanner(
+                    batch = state.recommendations,
+                    loading = recommendationsLoading,
+                    error = state.recommendationsError,
+                    onClick = onOpenRelatedSheet,
+                )
+            }
         }
         return
     }
@@ -989,11 +1132,18 @@ private fun YouTubeVideoDetailFeed(
                 SmdafVerticalFeedList(
                     state = scroll,
                     modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp),
+                    contentPadding = PaddingValues(top = 12.dp, bottom = 28.dp),
                     verticalArrangement = Arrangement.spacedBy(FEED_CARD_SPACING),
                     blockHorizontalDragClick = false,
                 ) {
-                    relatedVideoItems(state.detail?.bvid ?: bvid, state.recommendations, state.recommendationsLoading || (state.detail == null && state.error == null), state.recommendationsError, onRetryRecommendations, onOpenRecommendedVideo, onOpenAuthor)
+                    item(key = "related-recommendations-banner", contentType = "related-banner") {
+                        RelatedRecommendationsBanner(
+                            batch = state.recommendations,
+                            loading = recommendationsLoading,
+                            error = state.recommendationsError,
+                            onClick = onOpenRelatedSheet,
+                        )
+                    }
                 }
             } else {
                 VideoCommentsPane(bvid, state, viewModel, displayCreatorId, blockedAuthorMid, commentsListState, threadListState, collapseHeaderForInput, onOpenAuthor, onLogin)
@@ -1004,7 +1154,6 @@ private fun YouTubeVideoDetailFeed(
 
 @Composable
 private fun VideoDetailHeaderBlock(
-    bvid: String,
     state: VideoUiState,
     displayTitle: String,
     displayCreatorName: String,
@@ -1012,327 +1161,220 @@ private fun VideoDetailHeaderBlock(
     displayCreatorAvatar: String,
     displayPublishedAt: Long,
     displayViewCount: Long,
-    descriptionExpanded: Boolean,
     blockedAuthorMid: Long?,
     onCollapsedHeaderHeightChanged: (Int) -> Unit,
     onRetryDetail: () -> Unit,
-    onToggleDescriptionExpanded: () -> Unit,
-    onSeekToTimestamp: (Long) -> Unit,
+    onOpenDescription: () -> Unit,
+    onOpenMore: () -> Unit,
+    onOpenStaffSheet: () -> Unit,
     onToggleLike: () -> Unit,
     onToggleDislike: () -> Unit,
     onFavoriteClick: () -> Unit,
+    onShare: () -> Unit,
     onClearInteractionNotice: () -> Unit,
     onToggleFollow: () -> Unit,
-    onToggleFollowMember: (Long) -> Unit,
     onClearFollowError: () -> Unit,
-    onOpenUrl: (String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit,
     onLogin: () -> Unit,
 ) {
-            val context = LocalContext.current
-            val primaryTextColor = videoDetailPrimaryContentColor()
-            val titleTextColor = videoDetailTitleColor()
-            val secondaryTextColor = videoDetailSecondaryContentColor()
-            val staffMembers = state.detail?.staff.orEmpty()
-            val hasMultiStaff = staffMembers.size > 1
-            val descTransition = updateTransition(targetState = descriptionExpanded, label = "desc-expand")
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .onGloballyPositioned { coords ->
-                        if (coords.isAttached && !descTransition.currentState && !descTransition.targetState) {
-                            onCollapsedHeaderHeightChanged(coords.size.height)
-                        }
-                    }
-                    .padding(
-                        top = VIDEO_DETAIL_HEADER_TOP_PADDING,
-                        bottom = 14.dp,
-                    ),
-            ) {
-                    // 1. 全宽主标题（无右侧箭头，单行尾部柔和渐隐）+ 元信息与内联「更多/收起」（对齐中/英文参考图）。
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 12.dp)
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable(onClick = onToggleDescriptionExpanded),
-                    ) {
-                        val styledTitle = remember(displayTitle) {
-                            buildVideoDetailTitleAnnotatedString(displayTitle)
-                        }
-                        FadingTitle(
-                            text = styledTitle,
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontSize = VIDEO_DETAIL_TITLE_FONT_SIZE,
-                                lineHeight = VIDEO_DETAIL_TITLE_LINE_HEIGHT,
-                                fontWeight = VIDEO_DETAIL_TITLE_FONT_WEIGHT,
-                                letterSpacing = VIDEO_DETAIL_TITLE_LETTER_SPACING,
-                            ),
-                            color = titleTextColor,
-                            maxLines = if (descriptionExpanded) Int.MAX_VALUE else 1,
-                            fadeWidth = VIDEO_DETAIL_TITLE_FADE_WIDTH,
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                        Spacer(Modifier.height(8.dp))
-                        val metaSummary = buildDetailMetaAnnotatedString(
-                            creatorName = "",
-                            viewCount = displayViewCount,
-                            publishedAtEpochSeconds = displayPublishedAt,
-                            creatorColor = titleTextColor,
-                            metaColor = secondaryTextColor,
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            Text(
-                                text = metaSummary,
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = VIDEO_DETAIL_META_FONT_SIZE,
-                                    lineHeight = VIDEO_DETAIL_META_LINE_HEIGHT,
-                                ),
-                                maxLines = if (descriptionExpanded) Int.MAX_VALUE else 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f),
-                            )
-                            Text(
-                                text = if (descriptionExpanded) "收起" else "更多",
-                                style = MaterialTheme.typography.bodySmall.copy(
-                                    fontSize = VIDEO_DETAIL_META_FONT_SIZE,
-                                    lineHeight = VIDEO_DETAIL_META_LINE_HEIGHT,
-                                    fontWeight = FontWeight.Medium,
-                                ),
-                                color = primaryTextColor.copy(alpha = 0.90f),
-                                maxLines = 1,
-                            )
-                        }
-                    }
+    val primaryTextColor = videoDetailPrimaryContentColor()
+    val titleTextColor = videoDetailTitleColor()
+    val secondaryTextColor = videoDetailSecondaryContentColor()
+    val staffMembers = state.detail?.staff.orEmpty()
+    val hasMultiStaff = staffMembers.size > 1
 
-                    descTransition.AnimatedVisibility(
-                        visible = { it },
-                        enter = expandVertically(
-                            animationSpec = tween(durationMillis = 200, easing = FastOutSlowInEasing),
-                        ) + fadeIn(animationSpec = tween(durationMillis = 160)),
-                        exit = shrinkVertically(
-                            animationSpec = tween(durationMillis = 180, easing = FastOutSlowInEasing),
-                        ) + fadeOut(animationSpec = tween(durationMillis = 120)),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 12.dp, end = 12.dp, top = 8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp),
-                        ) {
-                            val desc = state.detail?.description?.trim().orEmpty()
-                            val descriptionTextColor = secondaryTextColor.copy(alpha = 0.90f)
-                            if (desc.isNotBlank()) {
-                                val durationSeconds = state.detail?.durationSeconds ?: 0L
-                                val timestampColor = MaterialTheme.colorScheme.primary
-                                val urlLinkColor = videoDetailLinkBlueColor()
-                                val latestOnSeek by rememberUpdatedState(onSeekToTimestamp)
-                                val latestOnOpenUrl by rememberUpdatedState(onOpenUrl)
-                                val annotatedDesc = remember(desc, durationSeconds, timestampColor, urlLinkColor) {
-                                    buildDescriptionAnnotatedString(
-                                        description = desc,
-                                        durationSeconds = durationSeconds,
-                                        timestampLinkColor = timestampColor,
-                                        urlLinkColor = urlLinkColor,
-                                        onSeekToTimestamp = { targetMs -> latestOnSeek(targetMs) },
-                                        onOpenUrl = { url -> latestOnOpenUrl(url) },
-                                    )
-                                }
-                                Text(
-                                    text = annotatedDesc,
-                                    style = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = VIDEO_DETAIL_DESCRIPTION_FONT_SIZE,
-                                        lineHeight = VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT,
-                                    ),
-                                    color = descriptionTextColor,
-                                    modifier = Modifier.fillMaxWidth(),
-                                )
-                            }
-                            Text(
-                                text = bvid,
-                                fontSize = 11.sp,
-                                lineHeight = 14.sp,
-                                letterSpacing = 0.2.sp,
-                                color = secondaryTextColor.copy(alpha = 0.85f),
-                                modifier = Modifier.clickable {
-                                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                    clipboard?.setPrimaryClip(ClipData.newPlainText("BV号", bvid))
-                                    Toast.makeText(context, "已复制 $bvid", Toast.LENGTH_SHORT).show()
-                                },
-                            )
-                        }
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-
-                    // 2. 互动区：首行为创作者（单 UP：头像 + 昵称 + 紧随关注胶囊；联合投稿：叠放头像，点击弹出创作团队面板），
-                    //    次行统一为纯图标赞/踩/收藏/分享从左至右全宽分布操作行。
-                    if (hasMultiStaff) {
-                        var staffSheetVisible by remember { mutableStateOf(false) }
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            VideoStaffAvatarStack(
-                                staff = staffMembers,
-                                onClick = { staffSheetVisible = true },
-                            )
-                        }
-                        if (staffSheetVisible) {
-                            VideoStaffSheet(
-                                staff = staffMembers,
-                                primaryCreatorMid = displayCreatorId,
-                                blockedAuthorMid = blockedAuthorMid,
-                                staffFollowStates = state.staffFollowStates,
-                                staffFollowLoadingMids = state.staffFollowLoadingMids,
-                                primaryFollowed = state.isFollowed,
-                                primaryFollowLoading = state.followLoading,
-                                onOpenAuthor = { mid, name, avatar ->
-                                    staffSheetVisible = false
-                                    onOpenAuthor(mid, name, avatar)
-                                },
-                                onToggleFollowMember = onToggleFollowMember,
-                                onDismiss = { staffSheetVisible = false },
-                            )
-                        }
-                    } else {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            val canOpenAuthor = displayCreatorId > 0L && displayCreatorId != blockedAuthorMid
-                            Row(
-                                modifier = Modifier
-                                    .weight(1f, fill = false)
-                                    .clip(RoundedCornerShape(18.dp))
-                                    .then(
-                                        if (canOpenAuthor) {
-                                            Modifier.clickable {
-                                                onOpenAuthor(displayCreatorId, displayCreatorName, displayCreatorAvatar)
-                                            }
-                                        } else {
-                                            Modifier
-                                        },
-                                    )
-                                    .padding(end = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                            ) {
-                                AuthorAvatar(
-                                    avatarUrl = displayCreatorAvatar,
-                                    size = 36.dp,
-                                )
-                                if (displayCreatorName.isNotBlank()) {
-                                    Text(
-                                        text = displayCreatorName,
-                                        fontSize = 14.sp,
-                                        lineHeight = 18.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        letterSpacing = (-0.1).sp,
-                                        color = primaryTextColor.copy(alpha = 0.92f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-
-                            if (displayCreatorId > 0L) {
-                                Spacer(Modifier.width(12.dp))
-                                DetailFollowButton(
-                                    followed = state.isFollowed,
-                                    loading = state.followLoading,
-                                    onClick = onToggleFollow,
-                                )
-                            }
-                        }
-                    }
-
-                    Spacer(Modifier.height(14.dp))
-                    DetailVideoInteractionActions(
-                        isLiked = state.isLiked,
-                        isDisliked = state.isDisliked,
-                        isFavorite = state.isFavorite,
-                        onToggleLike = onToggleLike,
-                        onToggleDislike = onToggleDislike,
-                        onFavoriteClick = onFavoriteClick,
-                        onShare = {
-                            val shareText = buildBilibiliShareText(displayTitle, bvid)
-                            val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                type = "text/plain"
-                                putExtra(Intent.EXTRA_TEXT, shareText)
-                                if (displayTitle.isNotBlank()) {
-                                    putExtra(Intent.EXTRA_SUBJECT, displayTitle)
-                                }
-                            }
-                            runCatching {
-                                context.startActivity(Intent.createChooser(shareIntent, "分享视频"))
-                            }.onFailure {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                clipboard?.setPrimaryClip(ClipData.newPlainText("视频链接", shareText))
-                                Toast.makeText(context, "已复制视频链接", Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                    )
-
-                    if (state.interactionNotice != null && state.interactionRequiresLogin) {
-                        Spacer(Modifier.height(10.dp))
-                        MessagePanel(
-                            title = "需要登录 B 站账号",
-                            detail = state.interactionNotice.orEmpty(),
-                            actionLabel = "去登录",
-                            onAction = {
-                                onClearInteractionNotice()
-                                onLogin()
-                            },
-                            modifier = Modifier.padding(horizontal = 14.dp),
-                        )
-                    }
-
-                    if (state.followError != null) {
-                        Spacer(Modifier.height(10.dp))
-                        MessagePanel(
-                            title = "关注操作未完成",
-                            detail = state.followError.orEmpty(),
-                            actionLabel = if (state.followRequiresLogin) "去登录" else "关闭",
-                            onAction = {
-                                if (state.followRequiresLogin) {
-                                    onClearFollowError()
-                                    onLogin()
-                                } else {
-                                    onClearFollowError()
-                                }
-                            },
-                            modifier = Modifier.padding(horizontal = 14.dp),
-                        )
-                    }
-
-                    if (state.error != null && state.detail == null) {
-                        Spacer(Modifier.height(10.dp))
-                        MessagePanel(
-                            title = "详情加载失败",
-                            detail = state.error.orEmpty(),
-                            actionLabel = "重试",
-                            onAction = onRetryDetail,
-                            modifier = Modifier.padding(horizontal = 14.dp),
-                        )
-                    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { coords ->
+                if (coords.isAttached) {
+                    onCollapsedHeaderHeightChanged(coords.size.height)
+                }
             }
+            .padding(
+                top = VIDEO_DETAIL_HEADER_TOP_PADDING,
+                bottom = 8.dp,
+            ),
+    ) {
+        // 1. 全宽单行渐隐主标题 + 紧凑元信息（@UP主名  观看次数  时间  更多），点击弹出简介详情面板
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onOpenDescription),
+        ) {
+            val styledTitle = remember(displayTitle) {
+                buildVideoDetailTitleAnnotatedString(displayTitle)
+            }
+            FadingTitle(
+                text = styledTitle,
+                style = MaterialTheme.typography.titleLarge.copy(
+                    fontSize = VIDEO_DETAIL_TITLE_FONT_SIZE,
+                    lineHeight = VIDEO_DETAIL_TITLE_LINE_HEIGHT,
+                    fontWeight = VIDEO_DETAIL_TITLE_FONT_WEIGHT,
+                    letterSpacing = VIDEO_DETAIL_TITLE_LETTER_SPACING,
+                ),
+                color = titleTextColor,
+                maxLines = 1,
+                fadeWidth = VIDEO_DETAIL_TITLE_FADE_WIDTH,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(5.dp))
+            val metaSummary = remember(
+                displayCreatorName,
+                displayViewCount,
+                displayPublishedAt,
+                titleTextColor,
+                secondaryTextColor,
+            ) {
+                buildDetailMetaAnnotatedString(
+                    creatorName = displayCreatorName,
+                    viewCount = displayViewCount,
+                    publishedAtEpochSeconds = displayPublishedAt,
+                    creatorColor = titleTextColor,
+                    metaColor = secondaryTextColor,
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FadingTitle(
+                    text = metaSummary,
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = VIDEO_DETAIL_META_FONT_SIZE,
+                        lineHeight = VIDEO_DETAIL_META_LINE_HEIGHT,
+                    ),
+                    maxLines = 1,
+                    fadeWidth = 20.dp,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                Text(
+                    text = "更多",
+                    style = MaterialTheme.typography.bodySmall.copy(
+                        fontSize = VIDEO_DETAIL_META_FONT_SIZE,
+                        lineHeight = VIDEO_DETAIL_META_LINE_HEIGHT,
+                        fontWeight = FontWeight.Medium,
+                    ),
+                    color = primaryTextColor.copy(alpha = 0.92f),
+                    maxLines = 1,
+                    softWrap = false,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(12.dp))
+
+        // 2. 单排创作者与互动区（对齐 YouTube 样式）：左侧头像 + 关注胶囊（或联合投稿叠放头像），右侧 4 个线框互动按键 + 三点更多
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 12.dp, end = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (hasMultiStaff) {
+                VideoStaffAvatarStack(
+                    staff = staffMembers,
+                    onClick = onOpenStaffSheet,
+                )
+            } else {
+                val canOpenAuthor = displayCreatorId > 0L && displayCreatorId != blockedAuthorMid
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .then(
+                            if (canOpenAuthor) {
+                                Modifier.clickable {
+                                    onOpenAuthor(displayCreatorId, displayCreatorName, displayCreatorAvatar)
+                                }
+                            } else {
+                                Modifier
+                            },
+                        ),
+                ) {
+                    AuthorAvatar(
+                        avatarUrl = displayCreatorAvatar,
+                        size = 36.dp,
+                    )
+                }
+
+                if (displayCreatorId > 0L) {
+                    Spacer(Modifier.width(9.dp))
+                    DetailFollowButton(
+                        followed = state.isFollowed,
+                        loading = state.followLoading,
+                        onClick = onToggleFollow,
+                    )
+                }
+            }
+
+            Spacer(Modifier.weight(1f))
+
+            DetailVideoInteractionActions(
+                isLiked = state.isLiked,
+                isDisliked = state.isDisliked,
+                isFavorite = state.isFavorite,
+                onToggleLike = onToggleLike,
+                onToggleDislike = onToggleDislike,
+                onFavoriteClick = onFavoriteClick,
+                onShare = onShare,
+                onOpenMore = onOpenMore,
+            )
+        }
+
+        if (state.interactionNotice != null && state.interactionRequiresLogin) {
+            Spacer(Modifier.height(10.dp))
+            MessagePanel(
+                title = "需要登录 B 站账号",
+                detail = state.interactionNotice.orEmpty(),
+                actionLabel = "去登录",
+                onAction = {
+                    onClearInteractionNotice()
+                    onLogin()
+                },
+                modifier = Modifier.padding(horizontal = 14.dp),
+            )
+        }
+
+        if (state.followError != null) {
+            Spacer(Modifier.height(10.dp))
+            MessagePanel(
+                title = "关注操作未完成",
+                detail = state.followError.orEmpty(),
+                actionLabel = if (state.followRequiresLogin) "去登录" else "关闭",
+                onAction = {
+                    if (state.followRequiresLogin) {
+                        onClearFollowError()
+                        onLogin()
+                    } else {
+                        onClearFollowError()
+                    }
+                },
+                modifier = Modifier.padding(horizontal = 14.dp),
+            )
+        }
+
+        if (state.error != null && state.detail == null) {
+            Spacer(Modifier.height(10.dp))
+            MessagePanel(
+                title = "详情加载失败",
+                detail = state.error.orEmpty(),
+                actionLabel = "重试",
+                onAction = onRetryDetail,
+                modifier = Modifier.padding(horizontal = 14.dp),
+            )
+        }
+    }
 }
 
 /** 联合创作叠放头像最多展示人数。 */
 private const val STAFF_STACK_MAX_AVATARS = 4
-internal val STAFF_STACK_AVATAR_SIZE = 36.dp
+internal val STAFF_STACK_AVATAR_SIZE = 32.dp
 private val STAFF_STACK_RING_WIDTH = 2.dp
-/** 联合创作叠放头像步进：相对 36dp 头像仅重叠 5dp，减少遮挡同时保持成组层次。 */
-internal val STAFF_STACK_STEP = 31.dp
+/** 联合创作叠放头像步进：相对 32dp 头像重叠 6dp，适配单排右侧 5 个互动图标。 */
+internal val STAFF_STACK_STEP = 26.dp
 
 /**
  * B 站风格联合创作（多 UP）叠放头像：
@@ -1685,8 +1727,8 @@ private fun DetailFollowButton(
         else -> FollowPillContentLight
     }
     val height = if (compact) 26.dp else 32.dp
-    val minWidth = if (compact) 50.dp else 58.dp
-    val horizontalPad = if (compact) 11.dp else 13.dp
+    val minWidth = if (compact) 50.dp else 56.dp
+    val horizontalPad = if (compact) 11.dp else 14.dp
     val fontSize = fixedControlSp(if (compact) 11.5f else 13f)
     val lineHeight = fixedControlSp(if (compact) 14.5f else 16.25f)
 
@@ -1737,63 +1779,60 @@ private fun DetailVideoInteractionActions(
     onToggleDislike: () -> Unit,
     onFavoriteClick: () -> Unit,
     onShare: () -> Unit,
+    onOpenMore: () -> Unit,
 ) {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            DetailInlineActionIconButton(
-                selected = isLiked,
-                icon = SmdafIcons.ThumbUpFilled,
-                contentDescription = if (isLiked) "取消点赞" else "点赞",
-                tiltDegrees = -12f,
-                onClick = onToggleLike,
-            )
-        }
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            DetailInlineActionIconButton(
-                selected = isDisliked,
-                icon = SmdafIcons.ThumbDownFilled,
-                contentDescription = if (isDisliked) "取消点踩" else "点踩",
-                tiltDegrees = 12f,
-                onClick = onToggleDislike,
-            )
-        }
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            DetailInlineActionIconButton(
-                selected = isFavorite,
-                icon = SmdafIcons.StarFilled,
-                contentDescription = if (isFavorite) "管理收藏夹" else "收藏",
-                tiltDegrees = -14f,
-                sparkleBurst = true,
-                pulseWhenSelectedTap = true,
-                onClick = onFavoriteClick,
-            )
-        }
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            DetailInlineActionIconButton(
-                selected = false,
-                icon = SmdafIcons.ShareFilled,
-                contentDescription = "分享视频链接",
-                nudgeRight = true,
-                pulseWhenSelectedTap = true,
-                onClick = onShare,
-            )
-        }
+        DetailInlineActionIconButton(
+            selected = isLiked,
+            icon = if (isLiked) SmdafIcons.ThumbUpFilled else SmdafIcons.ThumbUpOutline,
+            contentDescription = if (isLiked) "取消点赞" else "点赞",
+            tiltDegrees = -12f,
+            onClick = onToggleLike,
+        )
+        DetailInlineActionIconButton(
+            selected = isDisliked,
+            icon = if (isDisliked) SmdafIcons.ThumbDownFilled else SmdafIcons.ThumbDownOutline,
+            contentDescription = if (isDisliked) "取消点踩" else "点踩",
+            tiltDegrees = 12f,
+            onClick = onToggleDislike,
+        )
+        DetailInlineActionIconButton(
+            selected = isFavorite,
+            icon = if (isFavorite) SmdafIcons.StarFilled else SmdafIcons.StarOutline,
+            contentDescription = if (isFavorite) "管理收藏夹" else "收藏",
+            tiltDegrees = -14f,
+            sparkleBurst = true,
+            pulseWhenSelectedTap = true,
+            onClick = onFavoriteClick,
+        )
+        DetailInlineActionIconButton(
+            selected = false,
+            icon = SmdafIcons.ShareOutline,
+            contentDescription = "分享视频链接",
+            nudgeRight = true,
+            pulseWhenSelectedTap = true,
+            onClick = onShare,
+        )
+        DetailInlineActionIconButton(
+            selected = false,
+            icon = SmdafIcons.MoreHorizontalDots,
+            contentDescription = "更多选项",
+            onClick = onOpenMore,
+        )
     }
 }
 
 /**
- * 无底框纯实心图标互动按键（赞 / 踩 / 收藏 / 分享）：
- * 常规态保持中性单色，选中态切换为主题主色并在原位执行缩放/轻摆/扩散动效，不发生位移。
+ * YouTube 风格单排线框互动按键（赞 / 踩 / 收藏 / 分享 / 更多）：
+ * 常规态保持干净线框，选中态切为实心主题色并原位播放轻摆/扩散动效。
  */
 @Composable
 private fun DetailInlineActionIconButton(
     selected: Boolean,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    icon: ImageVector,
     contentDescription: String,
     tiltDegrees: Float = 0f,
     sparkleBurst: Boolean = false,
@@ -1802,7 +1841,7 @@ private fun DetailInlineActionIconButton(
     onClick: () -> Unit,
 ) {
     val activeColor = MaterialTheme.colorScheme.primary
-    val inactiveColor = videoDetailPrimaryContentColor().copy(alpha = 0.88f)
+    val inactiveColor = videoDetailPrimaryContentColor().copy(alpha = 0.94f)
     val iconTint by animateColorAsState(
         targetValue = if (selected) activeColor else inactiveColor,
         animationSpec = tween(180),
@@ -1826,7 +1865,7 @@ private fun DetailInlineActionIconButton(
             launch {
                 popScale.snapTo(0.86f)
                 popScale.animateTo(
-                    if (sparkleBurst) 1.26f else 1.20f,
+                    if (sparkleBurst) 1.24f else 1.18f,
                     spring(dampingRatio = 0.46f, stiffness = 680f),
                 )
                 popScale.animateTo(1f, spring(dampingRatio = 0.62f, stiffness = 460f))
@@ -1868,19 +1907,18 @@ private fun DetailInlineActionIconButton(
     }
 
     val density = LocalDensity.current
-    val maxNudgePx = with(density) { 4.5.dp.toPx() }
+    val maxNudgePx = with(density) { 4.dp.toPx() }
 
     Box(
         modifier = Modifier
-            .height(VIDEO_DETAIL_ACTION_HEIGHT)
-            .clip(RoundedCornerShape(10.dp))
+            .size(width = VIDEO_DETAIL_ACTION_BUTTON_WIDTH, height = VIDEO_DETAIL_ACTION_HEIGHT)
+            .clip(CircleShape)
             .clickable {
                 if (pulseWhenSelectedTap && (selected || nudgeRight)) {
                     tapPulseNonce += 1
                 }
                 onClick()
-            }
-            .padding(horizontal = 12.dp),
+            },
         contentAlignment = Alignment.Center,
     ) {
         Canvas(modifier = Modifier.size(VIDEO_DETAIL_ACTION_HEIGHT)) {
@@ -1889,8 +1927,8 @@ private fun DetailInlineActionIconButton(
             val center = Offset(size.width / 2f, size.height / 2f)
             val fade = (1f - t).coerceIn(0f, 1f)
             val eased = 1f - (1f - t) * (1f - t)
-            val ringRadius = 10.dp.toPx() + 10.5.dp.toPx() * eased
-            val ringStroke = (1.6.dp.toPx() * fade).coerceAtLeast(0.4f)
+            val ringRadius = 8.dp.toPx() + 9.dp.toPx() * eased
+            val ringStroke = (1.5.dp.toPx() * fade).coerceAtLeast(0.4f)
             drawCircle(
                 color = burstColor,
                 radius = ringRadius,
@@ -1899,8 +1937,8 @@ private fun DetailInlineActionIconButton(
                 style = Stroke(width = ringStroke),
             )
             if (sparkleBurst) {
-                val dotDistance = 11.dp.toPx() + 9.5.dp.toPx() * eased
-                val dotRadius = 2.dp.toPx() * fade
+                val dotDistance = 9.dp.toPx() + 8.dp.toPx() * eased
+                val dotRadius = 1.8.dp.toPx() * fade
                 for (i in 0 until ACTION_SPARKLE_COUNT) {
                     val angle = (-PI / 2.0) + i * (2.0 * PI / ACTION_SPARKLE_COUNT)
                     val dotCenter = Offset(
@@ -1929,6 +1967,422 @@ private fun DetailInlineActionIconButton(
                     rotationZ = tiltAngle.value
                     translationX = nudgeProgress.value * maxNudgePx
                 },
+        )
+    }
+}
+
+/**
+ * YouTube 风格视频简介详情弹层（对齐参考图一）：
+ * 从播放器底部弹出，包含完整多行标题、关闭按钮、UP 主行、赞/观看次数/日期统计三列与圆角简介正文卡。
+ */
+@Composable
+private fun VideoDescriptionSheet(
+    bvid: String,
+    title: String,
+    creatorName: String,
+    creatorId: Long,
+    creatorAvatar: String,
+    hasMultiStaff: Boolean,
+    blockedAuthorMid: Long?,
+    likeCount: Long,
+    viewCount: Long,
+    publishedAtEpochSeconds: Long,
+    description: String,
+    durationSeconds: Long,
+    anchorTopPx: Int?,
+    onOpenAuthor: () -> Unit,
+    onSeekToTimestamp: (Long) -> Unit,
+    onOpenUrl: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val sheetBg = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
+    val titleColor = videoDetailTitleColor()
+    val primaryText = videoDetailPrimaryContentColor()
+    val secondaryText = videoDetailSecondaryContentColor()
+    val cardBg = videoDetailPageCardColor()
+    val dividerColor = videoDetailDividerColor()
+    val timestampColor = MaterialTheme.colorScheme.primary
+    val urlLinkColor = videoDetailLinkBlueColor()
+    val latestOnSeek by rememberUpdatedState(onSeekToTimestamp)
+    val latestOnOpenUrl by rememberUpdatedState(onOpenUrl)
+    val canOpenAuthor = hasMultiStaff || (creatorId > 0L && creatorId != blockedAuthorMid)
+
+    val dateParts = remember(publishedAtEpochSeconds) {
+        if (publishedAtEpochSeconds <= 0L) {
+            null
+        } else {
+            val zoned = Instant.ofEpochSecond(publishedAtEpochSeconds).atZone(ZoneId.systemDefault())
+            "${zoned.monthValue}月${zoned.dayOfMonth}日" to "${zoned.year}年"
+        }
+    }
+
+    SmdafBottomSheet(
+        onDismissRequest = onDismiss,
+        anchorTopPx = anchorTopPx,
+        containerColor = sheetBg,
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.Top,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                val styledTitle = remember(title) { buildVideoDetailTitleAnnotatedString(title) }
+                Text(
+                    text = styledTitle,
+                    style = MaterialTheme.typography.titleLarge.copy(
+                        fontSize = VIDEO_DETAIL_TITLE_FONT_SIZE,
+                        lineHeight = VIDEO_DETAIL_TITLE_LINE_HEIGHT,
+                        fontWeight = VIDEO_DETAIL_TITLE_FONT_WEIGHT,
+                        letterSpacing = VIDEO_DETAIL_TITLE_LETTER_SPACING,
+                    ),
+                    color = titleColor,
+                    modifier = Modifier.weight(1f),
+                )
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = SmdafIcons.Close.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
+                        contentDescription = "关闭简介",
+                        tint = primaryText,
+                        modifier = Modifier.size(20.dp),
+                    )
+                }
+            }
+
+            if (creatorName.isNotBlank()) {
+                Spacer(Modifier.height(14.dp))
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .then(if (canOpenAuthor) Modifier.clickable(onClick = onOpenAuthor) else Modifier)
+                        .padding(vertical = 2.dp, horizontal = 2.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    AuthorAvatar(avatarUrl = creatorAvatar, size = 28.dp)
+                    Text(
+                        text = creatorName,
+                        fontSize = 15.sp,
+                        lineHeight = 20.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = primaryText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+            }
+
+            if (likeCount > 0L || viewCount > 0L || dateParts != null) {
+                Spacer(Modifier.height(18.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (likeCount > 0L) {
+                        DescriptionStatColumn(
+                            value = formatViewCount(likeCount),
+                            label = "赞",
+                            primaryColor = titleColor,
+                            secondaryColor = secondaryText,
+                        )
+                    }
+                    if (viewCount > 0L) {
+                        DescriptionStatColumn(
+                            value = formatViewCount(viewCount),
+                            label = "观看次数",
+                            primaryColor = titleColor,
+                            secondaryColor = secondaryText,
+                        )
+                    }
+                    if (dateParts != null) {
+                        DescriptionStatColumn(
+                            value = dateParts.first,
+                            label = dateParts.second,
+                            primaryColor = titleColor,
+                            secondaryColor = secondaryText,
+                        )
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+
+            Surface(
+                color = cardBg,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    if (description.isNotBlank()) {
+                        val annotatedDesc = remember(description, durationSeconds, timestampColor, urlLinkColor) {
+                            buildDescriptionAnnotatedString(
+                                description = description,
+                                durationSeconds = durationSeconds,
+                                timestampLinkColor = timestampColor,
+                                urlLinkColor = urlLinkColor,
+                                onSeekToTimestamp = { targetMs -> latestOnSeek(targetMs) },
+                                onOpenUrl = { url -> latestOnOpenUrl(url) },
+                            )
+                        }
+                        Text(
+                            text = annotatedDesc,
+                            style = MaterialTheme.typography.bodyMedium.copy(
+                                fontSize = VIDEO_DETAIL_DESCRIPTION_FONT_SIZE,
+                                lineHeight = VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT,
+                            ),
+                            color = primaryText.copy(alpha = 0.90f),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    } else {
+                        Text(
+                            text = "暂无视频简介",
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            color = secondaryText,
+                        )
+                    }
+
+                    HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
+
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .clickable {
+                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                                clipboard?.setPrimaryClip(ClipData.newPlainText("BV号", bvid))
+                                Toast.makeText(context, "已复制 $bvid", Toast.LENGTH_SHORT).show()
+                            }
+                            .padding(vertical = 2.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Icon(
+                            imageVector = SmdafIcons.Copy,
+                            contentDescription = "复制 BV 号",
+                            tint = secondaryText,
+                            modifier = Modifier.size(14.dp),
+                        )
+                        Text(
+                            text = bvid,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            letterSpacing = 0.2.sp,
+                            color = secondaryText,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun DescriptionStatColumn(
+    value: String,
+    label: String,
+    primaryColor: Color,
+    secondaryColor: Color,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(3.dp),
+    ) {
+        Text(
+            text = value,
+            fontSize = 18.sp,
+            lineHeight = 22.sp,
+            fontWeight = FontWeight.Bold,
+            letterSpacing = (-0.2).sp,
+            color = primaryColor,
+            maxLines = 1,
+        )
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            lineHeight = 16.sp,
+            color = secondaryColor,
+            maxLines = 1,
+        )
+    }
+}
+
+/** 详情页互动行右侧 `•••` 弹出的更多操作面板。 */
+@Composable
+private fun VideoDetailMoreSheet(
+    bvid: String,
+    title: String,
+    creatorName: String,
+    creatorId: Long,
+    hasMultiStaff: Boolean,
+    blockedAuthorMid: Long?,
+    isFavorite: Boolean,
+    favoriteCategory: String,
+    pagesCount: Int,
+    onOpenDescription: () -> Unit,
+    onOpenAuthor: () -> Unit,
+    onFavoriteClick: () -> Unit,
+    onShare: () -> Unit,
+    onOpenPlaybackQueue: () -> Unit,
+    onOpenAllPages: () -> Unit,
+    onOpenSettings: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val context = LocalContext.current
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val sheetBg = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
+    val canOpenAuthor = hasMultiStaff || (creatorId > 0L && creatorId != blockedAuthorMid)
+
+    SmdafBottomSheet(onDismissRequest = onDismiss, containerColor = sheetBg) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
+        ) {
+            if (title.isNotBlank()) {
+                FadingTitle(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 2,
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+                )
+                Spacer(Modifier.height(8.dp))
+                HorizontalDivider(
+                    thickness = 0.5.dp,
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                )
+                Spacer(Modifier.height(6.dp))
+            }
+
+            DetailMoreSheetRow(
+                icon = SmdafIcons.Comment,
+                label = "视频简介与详情",
+                onClick = onOpenDescription,
+            )
+
+            if (canOpenAuthor) {
+                DetailMoreSheetRow(
+                    icon = SmdafIcons.Profile,
+                    label = when {
+                        hasMultiStaff -> "查看创作团队"
+                        creatorName.isNotBlank() -> "前往 $creatorName 的主页"
+                        else -> "前往 UP 主主页"
+                    },
+                    onClick = onOpenAuthor,
+                )
+            }
+
+            DetailMoreSheetRow(
+                icon = if (isFavorite) SmdafIcons.StarFilled else SmdafIcons.StarOutline,
+                label = when {
+                    !isFavorite -> "收藏到收藏夹"
+                    favoriteCategory.isNotBlank() -> "已收藏（$favoriteCategory）· 管理收藏夹"
+                    else -> "已收藏 · 管理收藏夹"
+                },
+                highlighted = isFavorite,
+                onClick = onFavoriteClick,
+            )
+
+            DetailMoreSheetRow(
+                icon = SmdafIcons.ShareOutline,
+                label = "分享视频",
+                onClick = onShare,
+            )
+
+            DetailMoreSheetRow(
+                icon = SmdafIcons.ListVideo,
+                label = "播放队列",
+                onClick = onOpenPlaybackQueue,
+            )
+
+            if (pagesCount > 1) {
+                DetailMoreSheetRow(
+                    icon = SmdafIcons.Layers,
+                    label = "分集选集（共 ${pagesCount}P）",
+                    onClick = onOpenAllPages,
+                )
+            }
+
+            DetailMoreSheetRow(
+                icon = SmdafIcons.Copy,
+                label = "复制 BV 号（$bvid）",
+                onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("BV号", bvid))
+                    Toast.makeText(context, "已复制 $bvid", Toast.LENGTH_SHORT).show()
+                    onDismiss()
+                },
+            )
+
+            DetailMoreSheetRow(
+                icon = SmdafIcons.Copy,
+                label = "复制视频链接",
+                onClick = {
+                    val url = "https://www.bilibili.com/video/$bvid"
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                    clipboard?.setPrimaryClip(ClipData.newPlainText("视频链接", url))
+                    Toast.makeText(context, "已复制视频链接", Toast.LENGTH_SHORT).show()
+                    onDismiss()
+                },
+            )
+
+            DetailMoreSheetRow(
+                icon = SmdafIcons.Settings,
+                label = "播放与全局设置",
+                onClick = onOpenSettings,
+            )
+        }
+    }
+}
+
+@Composable
+private fun DetailMoreSheetRow(
+    icon: ImageVector,
+    label: String,
+    highlighted: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 13.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = tint,
+            modifier = Modifier.size(20.dp),
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodyLarge,
+            fontWeight = if (highlighted) FontWeight.Medium else FontWeight.Normal,
+            color = tint,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
         )
     }
 }
@@ -2032,57 +2486,51 @@ internal fun buildDetailMetaLine(
     if (publishedAtEpochSeconds > 0L) add(relativePublishedTime(publishedAtEpochSeconds))
 }.joinToString("  ")
 
-/** 视频详情未带预填数据时的首屏骨架。 */
+/** 视频详情未带预填数据时的首屏骨架（对齐单排创作者+互动与相关推荐横幅布局）。 */
 @Composable
 private fun VideoDetailLoadingSkeleton(modifier: Modifier = Modifier) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val detailBackgroundColor = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
     Column(
         modifier = modifier,
-        verticalArrangement = Arrangement.spacedBy(FEED_CARD_SPACING),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(
-                        start = 12.dp,
-                        end = 12.dp,
-                        top = VIDEO_DETAIL_HEADER_TOP_PADDING,
-                        bottom = 8.dp,
-                    ),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(
+                    start = 12.dp,
+                    end = 12.dp,
+                    top = VIDEO_DETAIL_HEADER_TOP_PADDING,
+                    bottom = 2.dp,
+                ),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            SmdafShimmerBox(
+                shape = RoundedCornerShape(4.dp),
+                modifier = Modifier.fillMaxWidth(0.84f).height(20.dp),
+            )
+            SmdafShimmerBox(
+                shape = RoundedCornerShape(4.dp),
+                modifier = Modifier.fillMaxWidth(0.58f).height(13.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(9.dp),
             ) {
-                SmdafShimmerBox(
-                    shape = RoundedCornerShape(4.dp),
-                    modifier = Modifier.fillMaxWidth(0.84f).height(19.dp),
-                )
-                SmdafShimmerBox(
-                    shape = RoundedCornerShape(4.dp),
-                    modifier = Modifier.fillMaxWidth(0.55f).height(12.5.dp),
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    SmdafShimmerBox(shape = CircleShape, modifier = Modifier.size(36.dp))
-                    SmdafShimmerBox(shape = CircleShape, modifier = Modifier.width(68.dp).height(VIDEO_DETAIL_ACTION_HEIGHT))
-                    Spacer(Modifier.weight(1f))
-                    SmdafShimmerBox(shape = RoundedCornerShape(4.dp), modifier = Modifier.width(44.dp).height(16.dp))
-                    SmdafShimmerBox(shape = RoundedCornerShape(4.dp), modifier = Modifier.width(52.dp).height(16.dp))
+                SmdafShimmerBox(shape = CircleShape, modifier = Modifier.size(36.dp))
+                SmdafShimmerBox(shape = CircleShape, modifier = Modifier.width(62.dp).height(32.dp))
+                Spacer(Modifier.weight(1f))
+                repeat(5) {
+                    SmdafShimmerBox(shape = CircleShape, modifier = Modifier.size(24.dp))
                 }
             }
-            Spacer(Modifier.height(VIDEO_DETAIL_SKELETON_RELATED_EXTRA_SPACING))
         }
-        repeat(2) {
-            YouTubeVideoCardSkeleton(
-                containerColor = detailBackgroundColor,
-                shape = RectangleShape,
-                infoTopPadding = VIDEO_DETAIL_RELATED_INFO_TOP_PADDING,
-                infoBottomPadding = VIDEO_DETAIL_RELATED_INFO_BOTTOM_PADDING,
-                modifier = Modifier.padding(bottom = VIDEO_DETAIL_RELATED_ITEM_EXTRA_SPACING),
-            )
-        }
+        SmdafShimmerBox(
+            shape = RoundedCornerShape(12.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .height(62.dp),
+        )
     }
 }

@@ -2,6 +2,8 @@ package com.smdaf.app.ui.designsystem
 
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.dp
@@ -96,6 +98,7 @@ object SmdafIcons {
     val ScrollToTop: ImageVector get() = Lucide.ArrowUpToLine
     val ShieldCheck: ImageVector get() = Lucide.ShieldCheck
     val MoreHorizontal: ImageVector get() = Lucide.Ellipsis
+    val MoreHorizontalDots: ImageVector get() = moreHorizontalDotsVector
     val MoreVertical: ImageVector get() = Lucide.EllipsisVertical
     val Minimize: ImageVector get() = Lucide.ChevronDown
     val Copy: ImageVector get() = Lucide.Copy
@@ -113,6 +116,10 @@ object SmdafIcons {
     val Lock: ImageVector get() = Lucide.Lock
     val Unlock: ImageVector get() = Lucide.LockOpen
     val Share: ImageVector get() = Lucide.Share2
+    val ThumbUpOutline: ImageVector get() = thumbUpOutlineVector
+    val ThumbDownOutline: ImageVector get() = thumbDownOutlineVector
+    val StarOutline: ImageVector get() = starOutlineVector
+    val ShareOutline: ImageVector get() = shareOutlineVector
     val ThumbUpFilled: ImageVector get() = thumbUpFilledVector
     val ThumbDownFilled: ImageVector get() = thumbDownFilledVector
     val StarFilled: ImageVector get() = starFilledVector
@@ -121,6 +128,186 @@ object SmdafIcons {
 }
 
 private val solidBlack = SolidColor(Color.Black)
+private const val ACTION_OUTLINE_STROKE = 1.85f
+
+/** YouTube 风格实心三点更多图标（清晰均匀的水平三圆点，避免小尺寸细描边发虚）。 */
+private val moreHorizontalDotsVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Smdaf.MoreHorizontalDots",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        val r = 1.65f
+        for (cx in floatArrayOf(5.5f, 12.0f, 18.5f)) {
+            path(fill = solidBlack) {
+                moveTo(cx - r, 12.0f)
+                curveTo(cx - r, 12.0f - r, cx, 12.0f - r, cx, 12.0f - r)
+                curveTo(cx + r, 12.0f - r, cx + r, 12.0f, cx + r, 12.0f)
+                curveTo(cx + r, 12.0f + r, cx, 12.0f + r, cx, 12.0f + r)
+                curveTo(cx - r, 12.0f + r, cx - r, 12.0f, cx - r, 12.0f)
+                close()
+            }
+        }
+    }.build()
+}
+
+/** YouTube 风格线框点赞拇指（单一封闭外轮廓 + 单线分隔袖口，无重叠描边）。 */
+private val thumbUpOutlineVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Smdaf.ThumbUpOutline",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = solidBlack,
+            strokeLineWidth = ACTION_OUTLINE_STROKE,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(7.2f, 10.4f)
+            lineTo(4.0f, 10.4f)
+            quadTo(2.8f, 10.4f, 2.8f, 11.6f)
+            lineTo(2.8f, 18.8f)
+            quadTo(2.8f, 20.0f, 4.0f, 20.0f)
+            lineTo(16.9f, 20.0f)
+            curveTo(18.3f, 20.0f, 19.5f, 19.1f, 19.8f, 17.75f)
+            lineTo(21.0f, 12.2f)
+            curveTo(21.35f, 10.6f, 20.2f, 9.2f, 18.55f, 9.2f)
+            lineTo(13.3f, 9.2f)
+            lineTo(14.0f, 6.45f)
+            curveTo(14.35f, 5.1f, 14.15f, 4.0f, 13.4f, 3.45f)
+            curveTo(12.6f, 2.85f, 11.35f, 3.0f, 10.95f, 3.85f)
+            curveTo(10.05f, 6.2f, 8.5f, 8.75f, 7.2f, 10.4f)
+            close()
+        }
+        path(
+            stroke = solidBlack,
+            strokeLineWidth = ACTION_OUTLINE_STROKE,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(7.2f, 10.4f)
+            lineTo(7.2f, 20.0f)
+        }
+    }.build()
+}
+
+/** YouTube 风格线框点踩拇指（ThumbUpOutline 沿 y=12 严格垂直镜像）。 */
+private val thumbDownOutlineVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Smdaf.ThumbDownOutline",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = solidBlack,
+            strokeLineWidth = ACTION_OUTLINE_STROKE,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(7.2f, 13.6f)
+            lineTo(4.0f, 13.6f)
+            quadTo(2.8f, 13.6f, 2.8f, 12.4f)
+            lineTo(2.8f, 5.2f)
+            quadTo(2.8f, 4.0f, 4.0f, 4.0f)
+            lineTo(16.9f, 4.0f)
+            curveTo(18.3f, 4.0f, 19.5f, 4.9f, 19.8f, 6.25f)
+            lineTo(21.0f, 11.8f)
+            curveTo(21.35f, 13.4f, 20.2f, 14.8f, 18.55f, 14.8f)
+            lineTo(13.3f, 14.8f)
+            lineTo(14.0f, 17.55f)
+            curveTo(14.35f, 18.9f, 14.15f, 20.0f, 13.4f, 20.55f)
+            curveTo(12.6f, 21.15f, 11.35f, 21.0f, 10.95f, 20.15f)
+            curveTo(10.05f, 17.8f, 8.5f, 15.25f, 7.2f, 13.6f)
+            close()
+        }
+        path(
+            stroke = solidBlack,
+            strokeLineWidth = ACTION_OUTLINE_STROKE,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(7.2f, 13.6f)
+            lineTo(7.2f, 4.0f)
+        }
+    }.build()
+}
+
+/** YouTube 风格线框圆润五角星（饱满匀称，与点赞/分享线框统一 1.85 描边）。 */
+private val starOutlineVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Smdaf.StarOutline",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = solidBlack,
+            strokeLineWidth = ACTION_OUTLINE_STROKE,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(11.32f, 4.10f)
+            quadTo(12.00f, 2.85f, 12.68f, 4.10f)
+            lineTo(14.48f, 7.36f)
+            quadTo(15.08f, 8.44f, 16.30f, 8.68f)
+            lineTo(19.90f, 9.38f)
+            quadTo(21.22f, 9.64f, 20.28f, 10.64f)
+            lineTo(17.78f, 13.30f)
+            quadTo(16.92f, 14.22f, 17.08f, 15.46f)
+            lineTo(17.54f, 19.06f)
+            quadTo(17.70f, 20.40f, 16.46f, 19.82f)
+            lineTo(13.15f, 18.28f)
+            quadTo(12.00f, 17.74f, 10.85f, 18.28f)
+            lineTo(7.54f, 19.82f)
+            quadTo(6.30f, 20.40f, 6.46f, 19.06f)
+            lineTo(6.92f, 15.46f)
+            quadTo(7.08f, 14.22f, 6.22f, 13.30f)
+            lineTo(3.72f, 10.64f)
+            quadTo(2.78f, 9.64f, 4.10f, 9.38f)
+            lineTo(7.70f, 8.68f)
+            quadTo(8.92f, 8.44f, 9.52f, 7.36f)
+            close()
+        }
+    }.build()
+}
+
+/** YouTube 风格线框弧形转发/分享箭头（圆角箭头 + 舒展弯尾，避免尾端锐角糊笔）。 */
+private val shareOutlineVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Smdaf.ShareOutline",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = solidBlack,
+            strokeLineWidth = ACTION_OUTLINE_STROKE,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(20.55f, 10.75f)
+            quadTo(21.25f, 11.40f, 20.55f, 12.05f)
+            lineTo(14.55f, 17.25f)
+            quadTo(13.60f, 18.05f, 13.60f, 16.80f)
+            lineTo(13.60f, 14.15f)
+            curveTo(9.10f, 14.10f, 6.05f, 15.40f, 3.95f, 18.70f)
+            quadTo(3.15f, 19.35f, 3.20f, 18.25f)
+            curveTo(3.55f, 12.05f, 7.55f, 8.95f, 13.60f, 8.90f)
+            lineTo(13.60f, 6.00f)
+            quadTo(13.60f, 4.75f, 14.55f, 5.55f)
+            close()
+        }
+    }.build()
+}
 
 /** 实心圆润点赞拇指（与 ThumbDownFilled 对称镜像）。 */
 private val thumbUpFilledVector: ImageVector by lazy {
