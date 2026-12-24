@@ -141,6 +141,7 @@ internal object PlaybackSelector {
             codecId = codecId,
             mimeType = mimeType.ifBlank { "audio/mp4" },
             dynamicRange = VideoDynamicRange.SDR,
+            isDolbyAtmos = sourceKind == AudioSourceKind.DOLBY || id == AUDIO_ID_DOLBY_ATMOS,
         )
     }
 

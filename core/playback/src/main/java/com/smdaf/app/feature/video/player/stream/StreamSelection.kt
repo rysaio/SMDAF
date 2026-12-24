@@ -46,7 +46,14 @@ internal val PlaybackTrack.videoMimeType: String?
     get() = resolveVideoSampleMimeType(codec = codec, fallbackMimeType = mimeType)
 
 internal val PlaybackTrack.audioMimeType: String?
-    get() = resolveAudioSampleMimeType(codec = codec, fallbackMimeType = mimeType)
+    get() {
+        val resolved = resolveAudioSampleMimeType(codec = codec, fallbackMimeType = mimeType)
+        return if (isDolbyAtmos && resolved == StreamMimeTypes.AUDIO_E_AC3) {
+            StreamMimeTypes.AUDIO_E_AC3_JOC
+        } else {
+            resolved
+        }
+    }
 
 internal fun resolveVideoSampleMimeType(codec: String, fallbackMimeType: String = ""): String? {
     val lower = codec.trim().lowercase()

@@ -1,8 +1,12 @@
 package com.smdaf.app.data.bilibili
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
@@ -98,22 +102,56 @@ class CdnRouteOptimizer(
     private val settleWindowMs: Long = DEFAULT_SETTLE_WINDOW_MS,
     private val maxWaitMs: Long = DEFAULT_MAX_WAIT_MS,
     private val maxConcurrentProbes: Int = DEFAULT_MAX_CONCURRENT_PROBES,
+    private val probeScope: CoroutineScope? = null,
 ) {
     /** 可选开启：并发扩展并探测同厂商官方 UPOS 镜像节点，降低高码率流回源与 PCDN 卡顿概率。 */
     @Volatile
     var preferOfficialUposMirrors: Boolean = false
 
+    private val probingHosts = mutableSetOf<String>()
+    private val probeJobs = mutableSetOf<Job>()
+
+    fun onNetworkChanged() = synchronized(probingHosts) {
+        probeJobs.toList().forEach { it.cancel() }
+        health.clear()
+    }
+
     suspend fun optimize(source: PlaybackSource): PlaybackSource {
         val prepared = expandMirrorsIfEnabled(source)
         val targets = selectProbeTargets(prepared)
         if (targets.isNotEmpty()) {
-            probeHosts(targets, prepared.headers)
+            val scope = probeScope
+            if (scope == null) {
+                probeHosts(targets, prepared.headers)
+            } else {
+                launchBackgroundProbes(scope, targets, prepared.headers)
+            }
         }
-        return reorderOnly(prepared)
+        return rankUrls(prepared)
     }
 
-    fun reorderOnly(source: PlaybackSource): PlaybackSource {
-        val prepared = expandMirrorsIfEnabled(source)
+    fun reorderOnly(source: PlaybackSource): PlaybackSource = rankUrls(expandMirrorsIfEnabled(source))
+
+    private fun launchBackgroundProbes(
+        scope: CoroutineScope,
+        targets: List<Pair<String, String>>,
+        headers: Map<String, String>,
+    ) {
+        synchronized(probingHosts) {
+            val claimed = targets.filter { probingHosts.size < maxConcurrentProbes && probingHosts.add(it.first) }
+            if (claimed.isEmpty()) return
+            val job = scope.launch { probeHosts(claimed, headers) }
+            probeJobs.add(job)
+            job.invokeOnCompletion {
+                synchronized(probingHosts) {
+                    claimed.forEach { probingHosts.remove(it.first) }
+                    probeJobs.remove(job)
+                }
+            }
+        }
+    }
+
+    private fun rankUrls(prepared: PlaybackSource): PlaybackSource {
         return when (prepared) {
             is PlaybackSource.Dash -> prepared.copy(
                 video = prepared.video.map { track -> track.copy(urls = health.rankUrls(track.urls)) },
@@ -220,10 +258,14 @@ class CdnRouteOptimizer(
         }
     }
 
-    private fun recordResult(host: String, result: CdnProbeResult) {
-        when (result) {
-            is CdnProbeResult.Success -> health.recordSuccess(host, result.latencyMs)
-            is CdnProbeResult.Failure -> health.recordFailure(host, result.statusCode)
+    private suspend fun recordResult(host: String, result: CdnProbeResult) {
+        val context = currentCoroutineContext()
+        synchronized(probingHosts) {
+            context.ensureActive()
+            when (result) {
+                is CdnProbeResult.Success -> health.recordSuccess(host, result.latencyMs)
+                is CdnProbeResult.Failure -> health.recordFailure(host, result.statusCode)
+            }
         }
     }
 

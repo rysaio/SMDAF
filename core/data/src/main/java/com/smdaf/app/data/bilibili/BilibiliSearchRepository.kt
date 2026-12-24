@@ -32,14 +32,18 @@ class BilibiliSearchRepository(
     private val onCreatorFollowHint: (mid: Long, isFollowed: Boolean) -> Unit = { _, _ -> },
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val cacheTtlMs: Long = DEFAULT_CACHE_TTL_MS,
+    private val recCacheTtlMs: Long = DEFAULT_REC_CACHE_TTL_MS,
     private val circuitFailureThreshold: Int = DEFAULT_FAILURE_THRESHOLD,
     private val circuitCooldownMs: Long = DEFAULT_COOLDOWN_MS,
     private val enableGrpcFallback: Boolean = false,
 ) {
     private val allCache = TtlLruCache<String, SearchAllPage>(CACHE_MAX_ENTRIES, nowMs)
     private val usersCache = TtlLruCache<String, SearchUsersPage>(CACHE_MAX_ENTRIES, nowMs)
+    private val recCandidatesCache = TtlLruCache<String, List<RecommendationCandidate>>(REC_CACHE_MAX_ENTRIES, nowMs)
     private val inFlightAll = ConcurrentHashMap<String, CompletableDeferred<SearchAllPage>>()
     private val inFlightUsers = ConcurrentHashMap<String, CompletableDeferred<SearchUsersPage>>()
+    private val inFlightRec = ConcurrentHashMap<String, CompletableDeferred<List<RecommendationCandidate>>>()
+    private val recCacheEpoch = AtomicLong(0L)
     private val webHealth = TierCircuit(circuitFailureThreshold, circuitCooldownMs, nowMs)
     private val restHealth = TierCircuit(circuitFailureThreshold, circuitCooldownMs, nowMs)
     private val grpcHealth = TierCircuit(circuitFailureThreshold, circuitCooldownMs, nowMs)
@@ -47,6 +51,8 @@ class BilibiliSearchRepository(
     fun clearCache() {
         allCache.clear()
         usersCache.clear()
+        recCacheEpoch.incrementAndGet()
+        recCandidatesCache.clear()
         webHealth.reset()
         restHealth.reset()
         grpcHealth.reset()
@@ -93,6 +99,24 @@ class BilibiliSearchRepository(
         order: String = "totalrank",
         page: Int = 1,
         recallSource: RecallSource = RecallSource.TAG_SEARCH,
+    ): List<RecommendationCandidate> {
+        val epoch = recCacheEpoch.get()
+        val key = "rec|$epoch|${query.trim()}|$order|$page|${recallSource.ordinal}"
+        recCandidatesCache.get(key)?.let { return it }
+        return coalesce(inFlightRec, key) {
+            fetchRecommendationCandidates(query, order, page, recallSource).also {
+                if (epoch == recCacheEpoch.get() && cacheTtlMs > 0L && recCacheTtlMs > 0L) {
+                    recCandidatesCache.put(key, it, recCacheTtlMs)
+                }
+            }
+        }
+    }
+
+    private suspend fun fetchRecommendationCandidates(
+        query: String,
+        order: String,
+        page: Int,
+        recallSource: RecallSource,
     ): List<RecommendationCandidate> {
         var triedWeb = false
         var lastError: Throwable? = null
@@ -343,7 +367,9 @@ class BilibiliSearchRepository(
     private companion object {
         const val WEB_USER_PAGE_SIZE_FLOOR = 15
         const val CACHE_MAX_ENTRIES = 32
+        const val REC_CACHE_MAX_ENTRIES = 64
         const val DEFAULT_CACHE_TTL_MS = 45_000L
+        const val DEFAULT_REC_CACHE_TTL_MS = 60_000L
         const val DEFAULT_FAILURE_THRESHOLD = 2
         const val DEFAULT_COOLDOWN_MS = 60_000L
     }

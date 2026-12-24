@@ -3,12 +3,21 @@
  */
 package com.smdaf.app.data.bilibili
 
+import java.util.Collections
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonObject
@@ -319,6 +328,29 @@ class PlaybackSelectorTest {
     }
 
     @Test
+    fun `cdn health lets measured standard beat unmeasured preferred and keeps cooling hosts last`() {
+        val ali = "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12345-1-30080.m4s"
+        val standard = "https://cdn.example.com/12345-1-30080.m4s"
+        val aliHost = "upos-sz-mirrorali.bilivideo.com"
+        val standardHost = "cdn.example.com"
+
+        val fastStandard = CdnHealthTracker(nowMs = { 1_000L })
+        fastStandard.recordSuccess(standardHost, 30L)
+        assertEquals(listOf(standard, ali), fastStandard.rankUrls(listOf(ali, standard)))
+
+        val slowPreferred = CdnHealthTracker(nowMs = { 1_000L })
+        slowPreferred.recordSuccess(aliHost, 300L)
+        slowPreferred.recordSuccess(standardHost, 30L)
+        assertEquals(listOf(standard, ali), slowPreferred.rankUrls(listOf(ali, standard)))
+
+        val coolingPreferred = CdnHealthTracker(nowMs = { 1_000L }, baseCooldownMs = 30_000L)
+        coolingPreferred.recordSuccess(aliHost, 10L)
+        coolingPreferred.recordFailure(aliHost, 503)
+        val mcdn = "https://xy1.mcdn.bilivideo.cn/v1/resource/12345-1-30080.m4s"
+        assertEquals(listOf(standard, mcdn, ali), coolingPreferred.rankUrls(listOf(mcdn, ali, standard)))
+    }
+
+    @Test
     fun `cdn route optimizer probes concurrently settles early and skips fresh hosts`() = runTest {
         var now = 10_000L
         val health = CdnHealthTracker(nowMs = { now }, probeTtlMs = 120_000L)
@@ -391,6 +423,114 @@ class PlaybackSelectorTest {
         now += 1_000L
         optimizer.optimize(source)
         assertTrue(probedHosts.isEmpty())
+    }
+
+    @Test
+    fun `quick switches share the probe limit and drop metrics from the previous network`() = runTest {
+        var now = 0L
+        val health = CdnHealthTracker(nowMs = { now })
+        var active = 0
+        val optimizer = CdnRouteOptimizer(
+            health,
+            CdnUrlProbe { _, _ ->
+                active++
+                try { kotlinx.coroutines.awaitCancellation() } finally { active-- }
+            },
+            probeScope = backgroundScope,
+        )
+        repeat(3) { video ->
+            val urls = (1..5).map { "https://cdn-$video-$it.bilivideo.com/test" }
+            optimizer.optimize(PlaybackSource.Progressive(listOf(PlaybackPart(urls, 1000)), "test"))
+        }
+        testScheduler.runCurrent()
+        assertEquals(5, active)
+        val routes = listOf("https://upos-sz-mirrorali.bilivideo.com/1", "https://cdn.bilivideo.com/1")
+        health.recordSuccess("cdn.bilivideo.com", 2)
+        assertEquals(routes.last(), health.rankUrls(routes).first())
+        now += 600_000
+        assertEquals(routes, health.rankUrls(routes))
+        health.recordSuccess("cdn.bilivideo.com", 2)
+        optimizer.onNetworkChanged()
+        testScheduler.runCurrent()
+        assertEquals(0, active)
+        assertEquals(routes, health.rankUrls(routes))
+    }
+
+    @Test
+    fun `background probe scope returns immediately dedups in-flight hosts and records health`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val started = CompletableDeferred<Unit>()
+        val probed = Collections.synchronizedList(mutableListOf<String>())
+        val health = CdnHealthTracker()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val optimizer = CdnRouteOptimizer(
+            health = health,
+            probe = CdnUrlProbe { url, _ ->
+                val host = CdnClassifier.hostOf(url)
+                probed += host
+                started.complete(Unit)
+                gate.await()
+                if (host.contains("mirrorali")) throw IllegalStateException("probe failed")
+                CdnProbeResult.Success(30)
+            },
+            settleWindowMs = 20L,
+            maxWaitMs = 500L,
+            probeScope = scope,
+        )
+        val ali = "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12345-1-30080.m4s"
+        val cos = "https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/12345-1-30080.m4s"
+        val aliHost = CdnClassifier.hostOf(ali)
+        val cosHost = CdnClassifier.hostOf(cos)
+        val source = PlaybackSource.Dash(
+            video = listOf(PlaybackTrack(listOf(cos, ali), "1080p", "avc1", 2_000_000, 1920, 1080, 30f, null)),
+            audio = emptyList(),
+            durationMs = 60_000L,
+        )
+        val watchdog = Thread {
+            runCatching { Thread.sleep(2_000L) }.onSuccess { gate.complete(Unit) }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        try {
+            val begin = System.nanoTime()
+            val immediate = optimizer.optimize(source) as PlaybackSource.Dash
+            val elapsedMs = (System.nanoTime() - begin) / 1_000_000L
+            assertTrue("optimize blocked for $elapsedMs ms", elapsedMs < 500L)
+            assertEquals(listOf(cos, ali), immediate.video.single().urls)
+
+            withContext(Dispatchers.Default) { withTimeout(2_000L) { started.await() } }
+            withContext(Dispatchers.Default) { withTimeout(2_000L) { while (probed.size < 2) delay(5) } }
+            optimizer.optimize(source)
+            assertEquals(2, probed.size)
+            assertFalse(health.isCoolingDown(aliHost))
+            assertNull(health.latencyMs(cosHost))
+
+            gate.complete(Unit)
+            withContext(Dispatchers.Default) {
+                withTimeout(2_000L) {
+                    while (health.latencyMs(cosHost) == null || !health.isCoolingDown(aliHost)) delay(5)
+                }
+            }
+            assertEquals(30L, health.latencyMs(cosHost))
+            assertFalse(health.isFresh(aliHost))
+
+            health.clear()
+            probed.clear()
+            withContext(Dispatchers.Default) {
+                withTimeout(2_000L) {
+                    while (probed.size < 2) {
+                        optimizer.optimize(source)
+                        delay(5)
+                    }
+                }
+            }
+        } finally {
+            gate.complete(Unit)
+            scope.cancel()
+            watchdog.interrupt()
+        }
     }
 
     @Test
@@ -497,6 +637,70 @@ class PlaybackSelectorTest {
         now += 181_000L
         resolver.resolve("BV1CACHE", 12345L)
         assertEquals(3, apiCalls)
+    }
+
+    @Test
+    fun `playback resolver does not wait for cache preparation when background scope is provided`() = runTest {
+        val release = CountDownLatch(1)
+        val started = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val path = chain.request().url.encodedPath
+                val payload = when {
+                    path.endsWith("/x/frontend/finger/spi") ->
+                        """{"code":0,"data":{"b_3":"TEST-B3"}}"""
+                    path.endsWith("/x/web-interface/nav") ->
+                        """{"code":0,"data":{"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}"""
+                    else ->
+                        """{"code":0,"data":{"dash":{"duration":60,"video":[{"id":80,"height":1080,"baseUrl":"https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12345-1-30080.m4s?deadline=1700000600"}]}}}"""
+                }
+                Response.Builder()
+                    .request(chain.request())
+                    .protocol(Protocol.HTTP_1_1)
+                    .code(200)
+                    .message("OK")
+                    .body(payload.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val api = BilibiliApi(client, Json { ignoreUnknownKeys = true })
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val resolver = PlaybackResolver(
+            api = api,
+            nowMs = { 1_700_000_000_000L },
+            onPrepareCache = {
+                started.countDown()
+                release.await()
+                finished.countDown()
+            },
+            backgroundScope = scope,
+        )
+        val watchdog = Thread {
+            runCatching { Thread.sleep(2_000L) }.onSuccess { release.countDown() }
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        try {
+            val begin = System.nanoTime()
+            val source = resolver.resolve("BV1ASYNC", 12345L, forceRefresh = true) as PlaybackSource.Dash
+            val elapsedMs = (System.nanoTime() - begin) / 1_000_000L
+            assertTrue("resolve blocked for $elapsedMs ms", elapsedMs < 1_000L)
+            assertEquals(
+                "https://upos-sz-mirrorali.bilivideo.com/upgcxcode/12345-1-30080.m4s?deadline=1700000600",
+                source.video.single().urls.single(),
+            )
+            assertTrue(started.await(2, TimeUnit.SECONDS))
+            assertFalse(finished.await(100, TimeUnit.MILLISECONDS))
+            release.countDown()
+            assertTrue(finished.await(2, TimeUnit.SECONDS))
+        } finally {
+            release.countDown()
+            scope.cancel()
+            watchdog.interrupt()
+        }
     }
 
     @Test
@@ -647,6 +851,21 @@ class PlaybackSelectorTest {
 
         val pcdnOnly = "https://xy1x2.mcdn.bilivideo.cn:4483/v1/resource/999-1-30080.m4s?mcdnid=1"
         assertEquals(listOf(pcdnOnly), CdnClassifier.expandOfficialUposMirrors(listOf(pcdnOnly)))
+    }
+
+    @Test
+    fun `expanded official upos mirrors preserve signed path and query bytes and skip akamai`() {
+        val suffix = "/upgcxcode/1/2/999%2F1-1-30080.m4s?os=cosbv&deadline=1700009999" +
+            "&hdnts=exp=1700009999~hmac=abc+def/ghi%3D&foo=1&foo=2&x=a+b%2Fc"
+        val cos = "https://upos-sz-mirrorcos.bilivideo.com$suffix"
+        val expanded = CdnClassifier.expandOfficialUposMirrors(listOf(cos))
+        assertEquals(cos, expanded.first())
+        assertTrue(expanded.size > 1)
+        assertTrue(expanded.all { it.endsWith(suffix) })
+        assertTrue(expanded.all { url -> url.substringAfter("://").substringAfter('/') == suffix.removePrefix("/") })
+
+        val akamai = "https://upos-sz-mirrorcos.akamaized.net$suffix"
+        assertEquals(listOf(akamai), CdnClassifier.expandOfficialUposMirrors(listOf(akamai)))
     }
 
     @Test

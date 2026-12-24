@@ -4,9 +4,14 @@ import com.smdaf.app.domain.DiscoverTopic
 import com.smdaf.app.domain.RecommendationCandidate
 import com.smdaf.app.domain.VideoStat
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
@@ -504,6 +509,152 @@ class DiscoverRepositoryTest {
         assertTrue(customBatch.items.isNotEmpty())
         assertTrue(customBatch.items.all { it.candidate.bvid.startsWith("BV1CUSTOM_") })
         assertTrue(customSearchCalls > 0)
+    }
+
+    @Test
+    fun `concurrent default mode refreshes share one in-flight web feed request`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val webCalls = AtomicInteger(0)
+        val repo = DiscoverRepository(
+            fetchOfficial = { _, _, _ -> emptyList() },
+            fetchSearch = { _, _, _, _ -> emptyList() },
+            contextLoader = { DiscoverRepository.DiscoveryContext() },
+            seenStore = FakeSeenTracker(),
+            fetchWebFeed = {
+                webCalls.incrementAndGet()
+                entered.complete(Unit)
+                release.await()
+                (1..12).map { i ->
+                    RecommendationCandidate(
+                        bvid = "BV1SHARED_$i",
+                        title = "共享请求视频 $i",
+                        creatorName = "UP_$i",
+                        creatorId = 900L + i,
+                        durationSeconds = 180L,
+                        stat = VideoStat(view = 60_000L),
+                    )
+                }
+            },
+            initialUseAppPush = false,
+            nowSeconds = { baseTime },
+            enableBackgroundPrefetch = false,
+        )
+        val first = async { repo.refresh(force = true) }
+        entered.await()
+        val second = async(start = CoroutineStart.UNDISPATCHED) { repo.refresh(force = true) }
+        release.complete(Unit)
+        val a = first.await()
+        val b = second.await()
+
+        assertEquals(1, webCalls.get())
+        assertEquals(12, a.items.size)
+        assertEquals(a.items.map { it.candidate.bvid }, b.items.map { it.candidate.bvid })
+    }
+
+    @Test
+    fun `cancelling coalesced feed owner does not cancel waiter`() = runBlocking {
+        val entered = CompletableDeferred<Unit>()
+        val release = CompletableDeferred<Unit>()
+        val webCalls = AtomicInteger(0)
+        val repo = DiscoverRepository(
+            fetchOfficial = { _, _, _ -> emptyList() },
+            fetchSearch = { _, _, _, _ -> emptyList() },
+            contextLoader = { DiscoverRepository.DiscoveryContext() },
+            seenStore = FakeSeenTracker(),
+            fetchWebFeed = {
+                webCalls.incrementAndGet()
+                entered.complete(Unit)
+                release.await()
+                (1..12).map { i ->
+                    RecommendationCandidate(
+                        bvid = "BV1OWNER_$i",
+                        title = "单飞取消测试 $i",
+                        creatorName = "UP_$i",
+                        creatorId = 700L + i,
+                        durationSeconds = 180L,
+                        stat = VideoStat(view = 50_000L),
+                    )
+                }
+            },
+            initialUseAppPush = false,
+            nowSeconds = { baseTime },
+            enableBackgroundPrefetch = false,
+        )
+        val owner = launch(Dispatchers.Default) { repo.refresh(force = true) }
+        entered.await()
+        val waiter = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) { repo.refresh(force = true) }
+        owner.cancelAndJoin()
+        release.complete(Unit)
+        val batch = withTimeout(2_000L) { waiter.await() }
+
+        assertEquals(1, webCalls.get())
+        assertEquals(12, batch.items.size)
+    }
+
+    @Test
+    fun `leaving discovery or switching account stops the unused feed request`() = runBlocking {
+        for (switchAccount in listOf(false, true)) {
+            val started = CompletableDeferred<Unit>()
+            val stopped = CompletableDeferred<Unit>()
+            val repo = DiscoverRepository(
+                fetchOfficial = { _, _, _ -> emptyList() },
+                fetchSearch = { _, _, _, _ -> emptyList() },
+                contextLoader = { DiscoverRepository.DiscoveryContext() },
+                seenStore = FakeSeenTracker(),
+                initialUseAppPush = false,
+                fetchWebFeed = {
+                    started.complete(Unit)
+                    try { kotlinx.coroutines.awaitCancellation() } finally { stopped.complete(Unit) }
+                },
+            )
+            val refresh = launch { repo.refresh(force = true) }
+            started.await()
+            if (switchAccount) repo.clearSession() else refresh.cancel()
+            withTimeout(1000) { stopped.await(); refresh.join() }
+            assertTrue(refresh.isCancelled)
+        }
+    }
+
+    @Test
+    fun `web feed timeout falls back to app feed quickly`() = runBlocking {
+        val repo = DiscoverRepository(
+            fetchOfficial = { _, _, _ -> emptyList() },
+            fetchSearch = { _, _, _, _ -> emptyList() },
+            contextLoader = { DiscoverRepository.DiscoveryContext() },
+            seenStore = FakeSeenTracker(),
+            fetchAppFeed = { idx, _, _ ->
+                com.smdaf.app.data.bilibili.AppFeedPage(
+                    items = (1..12).map { i ->
+                        RecommendationCandidate(
+                            bvid = "BV1TIMEOUT_APP_$i",
+                            title = "超时兜底视频 $i",
+                            creatorName = "UP_$i",
+                            creatorId = 800L + i,
+                            durationSeconds = 180L,
+                            stat = VideoStat(view = 80_000L),
+                        )
+                    },
+                    nextIdx = idx + 100L,
+                )
+            },
+            fetchWebFeed = {
+                delay(2_000)
+                emptyList()
+            },
+            initialUseAppPush = false,
+            nowSeconds = { baseTime },
+            enableBackgroundPrefetch = false,
+            webFeedTimeoutMs = 50L,
+            appFeedTimeoutMs = 500L,
+        )
+        val start = System.currentTimeMillis()
+        val batch = repo.refresh(force = true)
+        val elapsed = System.currentTimeMillis() - start
+
+        assertEquals(12, batch.items.size)
+        assertTrue(batch.items.all { it.candidate.bvid.startsWith("BV1TIMEOUT_APP_") })
+        assertTrue("Expected fallback well before 2000ms, took ${elapsed}ms", elapsed < 1_000L)
     }
 
     @Test

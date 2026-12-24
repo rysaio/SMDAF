@@ -8,6 +8,11 @@ import com.smdaf.app.domain.BilibiliIdCodec
 import com.smdaf.app.domain.SearchChannel
 import com.smdaf.app.domain.SearchUserSort
 import com.smdaf.app.domain.SearchVideoSort
+import com.smdaf.app.domain.RecallSource
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.Json
 import okhttp3.MediaType.Companion.toMediaType
@@ -21,6 +26,9 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class BilibiliAppSearchTest {
     private val json = Json {
@@ -378,6 +386,83 @@ class BilibiliAppSearchTest {
     }
 
     @Test
+    fun `searchRepository coalesces and caches recommendation candidates but honors zero ttl`() = runBlocking {
+        val webCalls = AtomicInteger(0)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val blockFirst = java.util.concurrent.atomic.AtomicBoolean(true)
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                val path = req.url.encodedPath
+                when {
+                    path.endsWith("/x/frontend/finger/spi") -> Response.Builder()
+                        .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body("""{"code":0,"data":{"b_3":"B3","b_4":"B4"}}""".toResponseBody("application/json".toMediaType()))
+                        .build()
+                    path.endsWith("/x/web-interface/nav") -> Response.Builder()
+                        .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                        .body(
+                            javaClass.getResource("/fixtures/bilibili/nav-logged-in.json")!!
+                                .readText().toResponseBody("application/json".toMediaType()),
+                        )
+                        .build()
+                    path.endsWith("/x/web-interface/wbi/search/type") -> {
+                        webCalls.incrementAndGet()
+                        if (blockFirst.compareAndSet(true, false)) {
+                            entered.countDown()
+                            release.await(2, TimeUnit.SECONDS)
+                        }
+                        val body = """{"code":0,"data":{"page":1,"numPages":1,"result":[{"type":"video","bvid":"BV17x411w7KC","title":"Web命中","author":"UP","mid":1,"play":100,"duration":"01:00"}]}}"""
+                        Response.Builder()
+                            .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                            .body(body.toResponseBody("application/json".toMediaType()))
+                            .build()
+                    }
+                    else -> error("Unexpected ${req.url}")
+                }
+            }
+            .build()
+        val sessionStore = object : BilibiliAppSessionStorage {
+            override fun read(): BilibiliAppSession? = null
+            override fun save(session: BilibiliAppSession?) = Unit
+        }
+        val repo = BilibiliSearchRepository(
+            appSearch = BilibiliAppSearchClient(client, json, sessionStore),
+            webApi = BilibiliApi(client, json),
+            cacheTtlMs = 45_000L,
+        )
+        val first = async(Dispatchers.IO) { repo.searchRecommendationCandidates("原神") }
+        assertTrue(entered.await(2, TimeUnit.SECONDS))
+        val second = async(Dispatchers.IO, start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            repo.searchRecommendationCandidates("原神")
+        }
+        release.countDown()
+        val a = first.await()
+        val b = second.await()
+        assertEquals(1, webCalls.get())
+        assertEquals(a.map { it.bvid }, b.map { it.bvid })
+        assertEquals("BV17x411w7KC", a.single().bvid)
+
+        repo.searchRecommendationCandidates("原神")
+        assertEquals(1, webCalls.get())
+        repo.searchRecommendationCandidates("原神", recallSource = RecallSource.RELATED)
+        assertEquals(2, webCalls.get())
+        repo.clearCache()
+        repo.searchRecommendationCandidates("原神")
+        assertEquals(3, webCalls.get())
+
+        val uncached = BilibiliSearchRepository(
+            appSearch = BilibiliAppSearchClient(client, json, sessionStore),
+            webApi = BilibiliApi(client, json),
+            cacheTtlMs = 0L,
+        )
+        uncached.searchRecommendationCandidates("原神")
+        uncached.searchRecommendationCandidates("原神")
+        assertEquals(5, webCalls.get())
+    }
+
+    @Test
     fun `parseAppFeed maps PiliPlus x-v2-feed-index videos strips ads vertical and live and tracks idx`() {
         val data = json.parseToJsonElement(
             """
@@ -391,7 +476,16 @@ class BilibiliAppSearchTest {
                   "card_type": "small_cover_v2",
                   "idx": 1004,
                   "param": "170001",
+                  "title": "不可播视频",
+                  "can_play": 0
+                },
+                {
+                  "card_goto": "av",
+                  "card_type": "small_cover_v2",
+                  "idx": 1004,
+                  "param": "170001",
                   "title": "普通视频标题",
+                  "can_play": 1,
                   "cover": "http://fixture.invalid/cover.jpg",
                   "cover_left_text_1": "12.5万",
                   "cover_left_text_2": "680",
@@ -418,6 +512,91 @@ class BilibiliAppSearchTest {
         assertEquals(252L, item.durationSeconds)
         assertEquals(125_000L, item.stat.view)
         assertEquals(680L, item.stat.danmaku)
+    }
+
+    @Test
+    fun `guest feed denial does not retry the same guest request`() = runBlocking {
+        val requests = AtomicInteger()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            requests.incrementAndGet()
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                .body("""{"code":-403}""".toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val sessions = object : BilibiliAppSessionStorage {
+            override fun read(): BilibiliAppSession? = null
+            override fun save(session: BilibiliAppSession?) = Unit
+        }
+        val result = runCatching { BilibiliAppSearchClient(client, json, sessions).fetchAppFeed() }
+        assertEquals(-403, (result.exceptionOrNull() as BilibiliApiException).code)
+        assertEquals(1, requests.get())
+    }
+
+    @Test
+    fun `fetchAppFeed falls back to guest and skips login probe during cooldown until expiry`() = runTest {
+        var now = 100_000L
+        val withAccessKey = mutableListOf<Boolean>()
+        val sessionStore = object : BilibiliAppSessionStorage {
+            override fun read(): BilibiliAppSession = BilibiliAppSession(accessKey = "app_token_1")
+            override fun save(session: BilibiliAppSession?) = Unit
+        }
+        val feedBody = """
+            {
+              "code": 0,
+              "data": {
+                "items": [
+                  {
+                    "card_goto": "av",
+                    "card_type": "small_cover_v2",
+                    "idx": 1001,
+                    "param": "170001",
+                    "title": "普通视频",
+                    "cover": "http://fixture.invalid/cover.jpg",
+                    "args": {"up_id": 42, "up_name": "测试UP"},
+                    "player_args": {"aid": 170001, "duration": 60}
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val client = OkHttpClient.Builder()
+            .addInterceptor { chain ->
+                val req = chain.request()
+                assertTrue(req.url.encodedPath.endsWith("/x/v2/feed/index"))
+                val hasAccessKey = req.url.queryParameter("access_key") != null
+                withAccessKey += hasAccessKey
+                val body = if (hasAccessKey) {
+                    """{"code":-101,"message":"账号未登录"}"""
+                } else {
+                    feedBody
+                }
+                Response.Builder()
+                    .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
+                    .body(body.toResponseBody("application/json".toMediaType()))
+                    .build()
+            }
+            .build()
+        val appSearch = BilibiliAppSearchClient(
+            client = client,
+            json = json,
+            sessionStore = sessionStore,
+            nowSeconds = { now },
+        )
+
+        val first = appSearch.fetchAppFeed()
+        assertEquals(1, first.items.size)
+        assertEquals(listOf(true, false), withAccessKey.toList())
+
+        // 冷却期内直接走游客请求，不再先打登录请求
+        withAccessKey.clear()
+        val second = appSearch.fetchAppFeed(idx = 1001L)
+        assertEquals(1, second.items.size)
+        assertEquals(listOf(false), withAccessKey.toList())
+
+        // 冷却过期后重新先尝试登录
+        withAccessKey.clear()
+        now += 301L
+        appSearch.fetchAppFeed(idx = 1002L)
+        assertEquals(listOf(true, false), withAccessKey.toList())
     }
 
     @Test

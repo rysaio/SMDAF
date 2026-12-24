@@ -18,9 +18,12 @@ import com.smdaf.app.domain.RecommendationCandidate
 import com.smdaf.app.domain.VideoStat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -57,6 +60,8 @@ class DiscoverRepository internal constructor(
     private val hardWaveDeadlineMs: Long = 3_200L,
     private val contextCacheTtlSeconds: Long = 0L,
     private val enableBackgroundPrefetch: Boolean = false,
+    private val webFeedTimeoutMs: Long = 2_500L,
+    private val appFeedTimeoutMs: Long = 8_000L,
     private val prefetchScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     constructor(
@@ -100,6 +105,9 @@ class DiscoverRepository internal constructor(
     private val lock = Any()
     private val fetchSemaphore = Semaphore(8)
     private var prefetchJob: Job? = null
+    private class FeedRequest(val result: Deferred<List<DiscoverFeedItem>>, var waiters: Int = 0)
+    private val feedInFlight = arrayOfNulls<FeedRequest>(2)
+    private var sessionGeneration = 0L
 
     // 默认模式：B 站 App 端推送状态
     private val appDisplayed = mutableListOf<DiscoverFeedItem>()
@@ -149,6 +157,9 @@ class DiscoverRepository internal constructor(
 
     fun clearSession() = synchronized(lock) {
         prefetchJob?.cancel(); prefetchJob = null
+        sessionGeneration++
+        feedInFlight.forEach { it?.result?.cancel() }
+        feedInFlight.fill(null)
         appDisplayed.clear(); appBuffer.clear(); appShownBvids.clear()
         appNextIdx = 0L; appFlush = 0; appWebIdx = 1; appCachedAt = 0L
         displayedPool.clear(); reservePool.clear(); archivePool.clear()
@@ -159,45 +170,43 @@ class DiscoverRepository internal constructor(
     }
 
     private suspend fun nextAppFeedBatch(now: Long, append: Boolean, force: Boolean): DiscoverFeedBatch {
-        synchronized(lock) {
+        val target = if (append) 10 else 12
+        val picked = ArrayList<DiscoverFeedItem>(target)
+        val gen = synchronized(lock) {
             if (!append && !force && appDisplayed.isNotEmpty() && now - appCachedAt < CACHE_TTL_SEC) {
                 return DiscoverFeedBatch(items = appDisplayed.toList(), hasMore = true)
             }
-        }
-        val target = if (append) 10 else 12
-        val picked = ArrayList<DiscoverFeedItem>(target)
-        var fetched = 0
-        synchronized(lock) {
             while (picked.size < target && appBuffer.isNotEmpty()) {
                 val next = appBuffer.removeFirst()
                 if (appShownBvids.add(next.candidate.bvid)) picked += next
             }
+            sessionGeneration
         }
-        if (picked.size < 6) {
-            val remote = fetchAppFeedOnce(pull = !append)
-            fetched = remote.size
-            currentCoroutineContext().ensureActive()
-            synchronized(lock) {
+        val remote = if (picked.size < 6) fetchAppFeedOnce(pull = !append, gen = gen) else emptyList()
+        currentCoroutineContext().ensureActive()
+        val prefetch = synchronized(lock) {
+            if (gen != sessionGeneration) throw CancellationException("账号已切换")
+            if (remote.isNotEmpty()) {
+                val buffered = appBuffer.mapTo(HashSet()) { it.candidate.bvid }
                 for (item in remote) {
                     if (item.candidate.bvid in appShownBvids) continue
                     if (picked.size < target) { appShownBvids.add(item.candidate.bvid); picked += item }
-                    else if (appBuffer.size < 48) appBuffer.addLast(item)
+                    else if (appBuffer.size < 48 && buffered.add(item.candidate.bvid)) appBuffer.addLast(item)
                 }
-                if (picked.isEmpty() && remote.isNotEmpty()) {
+                if (picked.isEmpty()) {
                     remote.take(target).forEach { appShownBvids.add(it.candidate.bvid); picked += it }
                 }
                 while (appShownBvids.size > 1000) appShownBvids.iterator().apply { next(); remove() }
             }
-        }
-        if (!append && picked.isEmpty()) throw IllegalStateException("哔哩哔哩推荐流暂时无法连接，请稍后重试")
-        val prefetch = synchronized(lock) {
+            if (!append && picked.isEmpty()) throw IllegalStateException("哔哩哔哩推荐流暂时无法连接，请稍后重试")
             if (!append) { appDisplayed.clear(); appCachedAt = now }
             appDisplayed.addAll(picked)
             enableBackgroundPrefetch && appBuffer.size < 12
         }
         if (prefetch) launchPrefetch {
-            val items = fetchAppFeedOnce(pull = false)
+            val items = fetchAppFeedOnce(pull = false, gen = gen)
             if (items.isNotEmpty()) synchronized(lock) {
+                if (gen != sessionGeneration) return@launchPrefetch
                 val buffered = appBuffer.mapTo(HashSet()) { it.candidate.bvid }
                 for (item in items) {
                     val id = item.candidate.bvid
@@ -205,16 +214,42 @@ class DiscoverRepository internal constructor(
                 }
             }
         }
-        return DiscoverFeedBatch(items = picked, fetchedCount = fetched, hasMore = true)
+        return DiscoverFeedBatch(items = picked, fetchedCount = remote.size, hasMore = true)
     }
 
-    private suspend fun fetchAppFeedOnce(pull: Boolean): List<DiscoverFeedItem> {
-        val (idx, flush, webIdx) = synchronized(lock) { Triple(if (pull) 0L else appNextIdx, appFlush++, appWebIdx++) }
+    private suspend fun fetchAppFeedOnce(pull: Boolean, gen: Long): List<DiscoverFeedItem> {
+        val slot = if (pull) 1 else 0
+        val request = synchronized(lock) {
+            if (gen != sessionGeneration) throw CancellationException("账号已切换")
+            val current = feedInFlight[slot]?.takeUnless { it.result.isCompleted }
+            val active = current ?: FeedRequest(prefetchScope.async(start = CoroutineStart.LAZY) {
+                fetchAppFeedUncoalesced(pull, gen)
+            }).also { feedInFlight[slot] = it }
+            active.waiters++
+            active
+        }
+        return try {
+            request.result.await()
+        } finally {
+            synchronized(lock) {
+                if (--request.waiters == 0) {
+                    if (feedInFlight[slot] === request) feedInFlight[slot] = null
+                    request.result.cancel()
+                }
+            }
+        }
+    }
+
+    private suspend fun fetchAppFeedUncoalesced(pull: Boolean, gen: Long): List<DiscoverFeedItem> {
+        val (idx, flush, webIdx) = synchronized(lock) {
+            if (gen != sessionGeneration) throw CancellationException("账号已切换")
+            Triple(if (pull) 0L else appNextIdx, appFlush++, appWebIdx++)
+        }
         var lastError: Throwable? = null
         fetchWebFeed?.let { loader ->
             try {
-                val items = loader(webIdx)
-                if (items.isNotEmpty()) return items.map { DiscoverFeedItem(candidate = it) }
+                val items = withTimeoutOrNull(webFeedTimeoutMs) { loader(webIdx) }
+                if (!items.isNullOrEmpty()) return items.map { DiscoverFeedItem(candidate = it) }
             } catch (c: CancellationException) {
                 throw c
             } catch (e: Throwable) {
@@ -223,9 +258,9 @@ class DiscoverRepository internal constructor(
         }
         fetchAppFeed?.let { loader ->
             try {
-                val page = loader(idx, pull, flush)
-                if (page.items.isNotEmpty()) {
-                    synchronized(lock) { if (page.nextIdx > 0L) appNextIdx = page.nextIdx }
+                val page = withTimeoutOrNull(appFeedTimeoutMs) { loader(idx, pull, flush) }
+                if (page != null && page.items.isNotEmpty()) {
+                    synchronized(lock) { if (gen == sessionGeneration && page.nextIdx > 0L) appNextIdx = page.nextIdx }
                     return page.items.map { DiscoverFeedItem(candidate = it) }
                 }
             } catch (c: CancellationException) {

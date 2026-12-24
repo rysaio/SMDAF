@@ -3,6 +3,7 @@ package com.smdaf.app.data.bilibili
 import com.smdaf.app.domain.VideoDetail
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
@@ -48,6 +49,7 @@ data class PlaybackTrack(
     val dynamicRange: VideoDynamicRange = VideoDynamicRange.SDR,
     val channelCount: Int = 0,
     val sampleRate: Int = 0,
+    val isDolbyAtmos: Boolean = false,
 )
 
 data class SegmentIndex(val initialization: LongRange, val segments: LongRange)
@@ -70,6 +72,7 @@ class PlaybackResolver(
     private val cdnOptimizer: CdnRouteOptimizer? = null,
     private val nowMs: () -> Long = System::currentTimeMillis,
     private val onPrepareCache: (() -> Unit)? = null,
+    private val backgroundScope: CoroutineScope? = null,
 ) : PlaybackSourceProvider {
     /** 可选开启：当标准 playurl 接口被风控或画质降级至低于 1080P 时，尝试从播放页 `__playinfo__` 补充获取高画质流。 */
     @Volatile
@@ -221,11 +224,17 @@ class PlaybackResolver(
         // 标准 Web WBI playurl 主通道（完整多编码 DASH + SegmentBase）
         var primaryError: Throwable? = null
         val primarySource = try {
-            val rawData = coroutineScope {
-                if (onPrepareCache != null) {
-                    launch(Dispatchers.IO) { runCatching { onPrepareCache.invoke() } }
-                }
+            val prepare = onPrepareCache
+            val rawData = if (prepare == null) {
                 api.playUrl(bvid, cid)
+            } else if (backgroundScope != null) {
+                backgroundScope.launch { runCatching { prepare.invoke() } }
+                api.playUrl(bvid, cid)
+            } else {
+                coroutineScope {
+                    launch(Dispatchers.IO) { runCatching { prepare.invoke() } }
+                    api.playUrl(bvid, cid)
+                }
             }
             PlaybackSelector.select(rawData)
         } catch (cancelled: CancellationException) {
@@ -249,10 +258,14 @@ class PlaybackResolver(
                 else -> pageIndexCache.get(cleanBvid to cid) ?: 1
             }
             val webSource = if (resolvedPage != null) {
-                runCatching {
-                    val webData = api.playUrlFromWebPage(bvid, page = resolvedPage) ?: return@runCatching null
-                    PlaybackSelector.select(webData)
-                }.getOrNull()
+                try {
+                    val webData = api.playUrlFromWebPage(bvid, page = resolvedPage)
+                    if (webData != null) PlaybackSelector.select(webData) else null
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (_: Exception) {
+                    null
+                }
             } else {
                 null
             }
