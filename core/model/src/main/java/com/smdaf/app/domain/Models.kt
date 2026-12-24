@@ -136,12 +136,68 @@ data class VideoDetail(
     }
 }
 
+data class CommentPicture(
+    val url: String,
+    val width: Int = 0,
+    val height: Int = 0,
+)
+
+enum class CommentSortMode(
+    val label: String,
+    val wbiMode: Int,
+    val legacySort: Int,
+) {
+    HOT("热门", wbiMode = 3, legacySort = 2),
+    LATEST("最新", wbiMode = 2, legacySort = 0),
+}
+
 data class DiscussionComment(
     val id: Long,
     val author: String,
     val text: String,
     val likeCount: Long,
     val createdAtEpochSeconds: Long,
+    val authorMid: Long = 0L,
+    val authorAvatar: String = "",
+    val hateCount: Long = 0L,
+    val replyCount: Int = 0,
+    val rootId: Long = 0L,
+    val parentId: Long = 0L,
+    val dialogId: Long = 0L,
+    val userAction: Int = 0,
+    val isTop: Boolean = false,
+    val upLiked: Boolean = false,
+    val location: String = "",
+    val pictures: List<CommentPicture> = emptyList(),
+    val emoteUrls: Map<String, String> = emptyMap(),
+) {
+    val isLiked: Boolean get() = userAction == 1
+    val isHated: Boolean get() = userAction == 2
+    val isReplyToSubReply: Boolean get() = rootId > 0L && parentId > 0L && parentId != rootId
+}
+
+data class CommentPage(
+    val comments: List<DiscussionComment>,
+    val totalCount: Int = 0,
+    val hasMore: Boolean = false,
+    val nextOffset: String = "",
+    val nextPage: Int = 2,
+    val rawCount: Int = comments.size,
+    val filteredOutCount: Int = 0,
+)
+
+data class CommentSubRepliesPage(
+    val root: DiscussionComment? = null,
+    val replies: List<DiscussionComment> = emptyList(),
+    val totalCount: Int = 0,
+    val hasMore: Boolean = false,
+    val page: Int = 1,
+)
+
+data class CommentReplyTarget(
+    val rootId: Long,
+    val parentId: Long,
+    val targetAuthor: String,
 )
 
 enum class FilterReason {
@@ -270,7 +326,6 @@ data class DeviceCodecReport(
 data class SmdafSettings(
     val aiEndpoint: String = "",
     val aiModel: String = "",
-    val fontScale: Float = 0.95f,
     val appBrightness: Float = 1.00f,
     val autoCollapseBars: Boolean = false,
     val notificationsEnabled: Boolean = true,
@@ -293,9 +348,11 @@ data class SmdafSettings(
     val enableWebPlayinfoFallback: Boolean = false,
     val enableAppDiscoverPush: Boolean = false,
     val discoverDualColumn: Boolean = false,
+    val discoverAmbientStrength: Float = 1.00f,
     val sponsorBlockEnabled: Boolean = false,
     val sponsorBlockSkipMode: SponsorBlockSkipMode = SponsorBlockSkipMode.AUTO,
     val videoTransitionStyle: VideoTransitionStyle = VideoTransitionStyle.DEFAULT,
+    val commentsEnabled: Boolean = true,
 )
 
 data class FeedPage(
@@ -308,5 +365,21 @@ data class AppFailure(
     val title: String,
     val detail: String,
     val recoverable: Boolean = true,
+)
+
+/** B 站视频稿件当前账号的互动关系状态（来自 `x/web-interface/archive/relation`）。 */
+data class VideoInteractionState(
+    val isLiked: Boolean = false,
+    val isDisliked: Boolean = false,
+    val isFavorited: Boolean = false,
+)
+
+/** B 站用户创建的收藏夹条目（来自 `x/v3/fav/folder/created/list-all`）。 */
+data class BilibiliFavoriteFolder(
+    val id: Long,
+    val title: String,
+    val mediaCount: Int = 0,
+    val isFavorited: Boolean = false,
+    val isDefault: Boolean = false,
 )
 

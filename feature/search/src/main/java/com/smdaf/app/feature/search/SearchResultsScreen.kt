@@ -65,6 +65,7 @@ import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SlideTabPager
 import com.smdaf.app.ui.components.SmdafVerticalFeedList
 import com.smdaf.app.ui.components.lighterVideoCardContainerColor
+import com.smdaf.app.ui.theme.clampedControlSp
 import com.smdaf.app.ui.components.rememberFeedListState
 import com.smdaf.app.ui.components.switchToPage
 import com.smdaf.app.ui.designsystem.SmdafIcons
@@ -391,8 +392,13 @@ private fun <Sort> SearchSortBar(
             ) {
                 Text(
                     text = label(sort),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelMedium.copy(
+                        fontSize = clampedControlSp(12f),
+                        lineHeight = clampedControlSp(15f),
+                    ),
                     fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp),
                 )
             }

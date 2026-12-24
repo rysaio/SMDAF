@@ -139,6 +139,8 @@ fun YouTubeVideoCard(
     showCreatorAvatar: Boolean = true,
     infoTopPadding: Dp = if (showCreatorAvatar) 5.5.dp else 6.dp,
     infoBottomPadding: Dp = if (showCreatorAvatar) 10.5.dp else 10.dp,
+    titleColor: Color = videoCardTitleColor(),
+    metaColor: Color = MaterialTheme.colorScheme.onSurfaceVariant,
 ) {
     val containerWidthPx = videoCoverContainerWidthPx()
     val screenWidth = videoCardCoverWidth()
@@ -247,7 +249,7 @@ fun YouTubeVideoCard(
                     FadingTitle(
                         text = title,
                         style = MaterialTheme.typography.titleMedium,
-                        color = videoCardTitleColor(),
+                        color = titleColor,
                         maxLines = 2,
                     )
                     val cleanCreator = creatorName.trim()
@@ -257,6 +259,7 @@ fun YouTubeVideoCard(
                             creatorName = cleanCreator,
                             formattedViews = formattedViews,
                             formattedTime = formattedTime,
+                            metaColor = metaColor,
                         )
                     }
                 }
@@ -299,8 +302,8 @@ private fun YouTubeVideoMetaRow(
     creatorName: String,
     formattedViews: String,
     formattedTime: String,
+    metaColor: Color,
 ) {
-    val metaColor = MaterialTheme.colorScheme.onSurfaceVariant
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,

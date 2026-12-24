@@ -26,9 +26,6 @@ class SettingsStore(private val context: Context) {
         SmdafSettings(
             aiEndpoint = values[AI_ENDPOINT].orEmpty(),
             aiModel = values[AI_MODEL].orEmpty(),
-            fontScale = values[FONT_SCALE]?.toFloatOrNull()
-                ?.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE)
-                ?: DEFAULT_FONT_SCALE,
             appBrightness = values[APP_BRIGHTNESS]?.toFloatOrNull()
                 ?.coerceIn(MIN_APP_BRIGHTNESS, MAX_APP_BRIGHTNESS)
                 ?: DEFAULT_APP_BRIGHTNESS,
@@ -54,10 +51,14 @@ class SettingsStore(private val context: Context) {
             preferOfficialUposCdn = values[PREFER_OFFICIAL_UPOS_CDN] ?: false,
             enableWebPlayinfoFallback = values[ENABLE_WEB_PLAYINFO_FALLBACK] ?: false,
             discoverDualColumn = values[DISCOVER_DUAL_COLUMN] ?: false,
+            discoverAmbientStrength = values[DISCOVER_AMBIENT_STRENGTH]?.toFloatOrNull()
+                ?.coerceIn(MIN_DISCOVER_AMBIENT_STRENGTH, MAX_DISCOVER_AMBIENT_STRENGTH)
+                ?: DEFAULT_DISCOVER_AMBIENT_STRENGTH,
             enableAppDiscoverPush = values[ENABLE_APP_DISCOVER_PUSH] ?: false,
             sponsorBlockEnabled = values[SPONSOR_BLOCK_ENABLED] ?: false,
             sponsorBlockSkipMode = parseSponsorBlockSkipMode(values[SPONSOR_BLOCK_SKIP_MODE]),
             videoTransitionStyle = parseVideoTransitionStyle(values[VIDEO_TRANSITION_STYLE]),
+            commentsEnabled = values[COMMENTS_ENABLED] ?: true,
         )
     }
 
@@ -65,20 +66,6 @@ class SettingsStore(private val context: Context) {
         context.settingsDataStore.edit {
             it[AI_ENDPOINT] = endpoint.trim()
             it[AI_MODEL] = model.trim()
-        }
-    }
-
-    suspend fun saveAppearance(fontScale: Float, notificationsEnabled: Boolean, backgroundPlayback: Boolean) {
-        context.settingsDataStore.edit {
-            it[FONT_SCALE] = fontScale.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE).toString()
-            it[NOTIFICATIONS] = notificationsEnabled
-            it[BACKGROUND_PLAYBACK] = backgroundPlayback
-        }
-    }
-
-    suspend fun setFontScale(fontScale: Float) {
-        context.settingsDataStore.edit {
-            it[FONT_SCALE] = fontScale.coerceIn(MIN_FONT_SCALE, MAX_FONT_SCALE).toString()
         }
     }
 
@@ -206,6 +193,13 @@ class SettingsStore(private val context: Context) {
         context.settingsDataStore.edit { it[DISCOVER_DUAL_COLUMN] = enabled }
     }
 
+    suspend fun setDiscoverAmbientStrength(strength: Float) {
+        context.settingsDataStore.edit {
+            it[DISCOVER_AMBIENT_STRENGTH] =
+                strength.coerceIn(MIN_DISCOVER_AMBIENT_STRENGTH, MAX_DISCOVER_AMBIENT_STRENGTH).toString()
+        }
+    }
+
     suspend fun setEnableAppDiscoverPush(enabled: Boolean) {
         context.settingsDataStore.edit {
             it[ENABLE_APP_DISCOVER_PUSH] = enabled
@@ -230,6 +224,12 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setCommentsEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[COMMENTS_ENABLED] = enabled
+        }
+    }
+
     private fun parseVideoTransitionStyle(raw: String?): VideoTransitionStyle =
         VideoTransitionStyle.entries.firstOrNull { it.name == raw } ?: VideoTransitionStyle.DEFAULT
 
@@ -246,19 +246,18 @@ class SettingsStore(private val context: Context) {
         PlayerEngineType.entries.firstOrNull { it.name == raw } ?: PlayerEngineType.MEDIA3
 
     companion object {
-        const val MIN_FONT_SCALE = 0.85f
-        const val MAX_FONT_SCALE = 1.30f
-        const val DEFAULT_FONT_SCALE = 0.95f
         const val MIN_APP_BRIGHTNESS = 0.30f
         const val MAX_APP_BRIGHTNESS = 1.00f
         const val DEFAULT_APP_BRIGHTNESS = 1.00f
+        const val MIN_DISCOVER_AMBIENT_STRENGTH = 0.00f
+        const val MAX_DISCOVER_AMBIENT_STRENGTH = 1.50f
+        const val DEFAULT_DISCOVER_AMBIENT_STRENGTH = 1.00f
         const val MIN_PLAYBACK_SPEED = 0.25f
         const val MAX_PLAYBACK_SPEED = 3.00f
         const val DEFAULT_PLAYBACK_SPEED = 1.00f
 
         private val AI_ENDPOINT = stringPreferencesKey("ai_endpoint")
         private val AI_MODEL = stringPreferencesKey("ai_model")
-        private val FONT_SCALE = stringPreferencesKey("font_scale")
         private val APP_BRIGHTNESS = stringPreferencesKey("app_brightness")
         private val AUTO_COLLAPSE_BARS = booleanPreferencesKey("auto_collapse_bars")
         private val NOTIFICATIONS = booleanPreferencesKey("notifications_enabled")
@@ -280,10 +279,12 @@ class SettingsStore(private val context: Context) {
         private val PREFER_OFFICIAL_UPOS_CDN = booleanPreferencesKey("prefer_official_upos_cdn")
         private val ENABLE_WEB_PLAYINFO_FALLBACK = booleanPreferencesKey("enable_web_playinfo_fallback")
         private val DISCOVER_DUAL_COLUMN = booleanPreferencesKey("discover_dual_column")
+        private val DISCOVER_AMBIENT_STRENGTH = stringPreferencesKey("discover_ambient_strength")
         private val ENABLE_APP_DISCOVER_PUSH = booleanPreferencesKey("enable_app_discover_push")
         private val SPONSOR_BLOCK_ENABLED = booleanPreferencesKey("sponsor_block_enabled")
         private val SPONSOR_BLOCK_SKIP_MODE = stringPreferencesKey("sponsor_block_skip_mode")
         private val VIDEO_TRANSITION_STYLE = stringPreferencesKey("video_transition_style")
+        private val COMMENTS_ENABLED = booleanPreferencesKey("comments_enabled")
     }
 }
 

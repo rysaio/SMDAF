@@ -8,6 +8,7 @@ captures/
 local.properties
 /tools/
 /.tmp/
+*tmp
 *.iml
 *.apk
 *.aab

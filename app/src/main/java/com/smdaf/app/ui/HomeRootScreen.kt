@@ -66,6 +66,7 @@ import com.smdaf.app.feature.search.DiscoverViewModel
 import com.smdaf.app.ui.components.FeedChromeState
 import com.smdaf.app.ui.components.discoverFeedBackgroundColor
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.theme.clampedControlSp
 import kotlinx.coroutines.launch
 
 private const val DISCOVER_PAGE = 0
@@ -321,12 +322,14 @@ private fun HomeTopTab(
             color = textColor,
             style = TextStyle(
                 fontFamily = FontFamily.SansSerif,
-                fontSize = 16.sp,
-                lineHeight = 20.sp,
+                fontSize = clampedControlSp(16f),
+                lineHeight = clampedControlSp(20f),
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                 letterSpacing = 0.sp,
                 platformStyle = PlatformTextStyle(includeFontPadding = false),
             ),
+            maxLines = 1,
+            softWrap = false,
         )
     }
 }

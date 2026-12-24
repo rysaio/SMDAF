@@ -216,14 +216,43 @@ class VideoTransitionGeometryTest {
 
     @Test
     fun `video detail typography and related spacing scale match hierarchy`() {
-        assertEquals(18f, VIDEO_DETAIL_HEADER_TOP_PADDING.value, 0.01f)
-        assertEquals(18f, VIDEO_DETAIL_TITLE_FONT_SIZE.value, 0.01f)
-        assertEquals(23f, VIDEO_DETAIL_TITLE_LINE_HEIGHT.value, 0.01f)
-        assertEquals(FontWeight.Medium, VIDEO_DETAIL_TITLE_FONT_WEIGHT)
-        assertEquals(13f, VIDEO_DETAIL_META_FONT_SIZE.value, 0.01f)
-        assertEquals(17.5f, VIDEO_DETAIL_META_LINE_HEIGHT.value, 0.01f)
+        assertEquals(12f, VIDEO_DETAIL_HEADER_TOP_PADDING.value, 0.01f)
+        assertEquals(18.5f, VIDEO_DETAIL_TITLE_FONT_SIZE.value, 0.01f)
+        assertEquals(26f, VIDEO_DETAIL_TITLE_LINE_HEIGHT.value, 0.01f)
+        assertEquals(FontWeight.SemiBold, VIDEO_DETAIL_TITLE_FONT_WEIGHT)
+        assertEquals(0f, VIDEO_DETAIL_TITLE_LETTER_SPACING.value, 0.01f)
+        assertEquals(19f, VIDEO_DETAIL_TITLE_LATIN_FONT_SIZE.value, 0.01f)
+        assertEquals(FontWeight.SemiBold, VIDEO_DETAIL_TITLE_LATIN_FONT_WEIGHT)
+        assertEquals(0f, VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING.value, 0.01f)
+        assertEquals(36f, VIDEO_DETAIL_TITLE_FADE_WIDTH.value, 0.01f)
+        assertEquals(12.5f, VIDEO_DETAIL_META_FONT_SIZE.value, 0.01f)
+        assertEquals(16.5f, VIDEO_DETAIL_META_LINE_HEIGHT.value, 0.01f)
         assertEquals(11.5f, VIDEO_DETAIL_DESCRIPTION_FONT_SIZE.value, 0.01f)
         assertEquals(16.5f, VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT.value, 0.01f)
-        assertEquals(72f, VIDEO_DETAIL_RELATED_TOP_SPACING.value, 0.01f)
+        assertEquals(18f, VIDEO_DETAIL_RELATED_TOP_SPACING.value, 0.01f)
+        assertEquals(26f, VIDEO_DETAIL_ACTION_ICON_SIZE.value, 0.01f)
+        assertEquals(42f, VIDEO_DETAIL_ACTION_HEIGHT.value, 0.01f)
+        assertEquals(31f, STAFF_STACK_STEP.value, 0.01f)
+        assertTrue("Multi-staff avatar overlap should stay modest", STAFF_STACK_AVATAR_SIZE.value - STAFF_STACK_STEP.value <= 6f)
+    }
+
+    @Test
+    fun `video detail title applies semibold barlow font spans only to latin and digits`() {
+        val mixed = "Plus 用户狂欢? ChatGPT Skydive 登陆 Windows，1 月 2 日"
+        val styled = buildVideoDetailTitleAnnotatedString(mixed)
+        assertEquals(mixed, styled.text)
+        val spanned = styled.spanStyles.map { mixed.substring(it.start, it.end) }
+        assertEquals(listOf("Plus", "ChatGPT", "Skydive", "Windows", "1", "2"), spanned)
+        styled.spanStyles.forEach { span ->
+            assertEquals(com.smdaf.app.ui.theme.VideoDetailLatinTitleFontFamily, span.item.fontFamily)
+            assertEquals(19f, span.item.fontSize.value, 0.01f)
+            assertEquals(FontWeight.SemiBold, span.item.fontWeight)
+            assertEquals(0f, span.item.letterSpacing.value, 0.01f)
+        }
+
+        val english = "Steal the Spotlight (ft. C!naH) - Honka"
+        val englishSpans = buildVideoDetailTitleAnnotatedString(english)
+            .spanStyles.map { english.substring(it.start, it.end) }
+        assertEquals(listOf("Steal", "the", "Spotlight", "(ft.", "C!naH)", "Honka"), englishSpans)
     }
 }

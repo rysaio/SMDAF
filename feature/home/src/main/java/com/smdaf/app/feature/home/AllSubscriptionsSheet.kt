@@ -51,6 +51,7 @@ import com.smdaf.app.domain.FollowedCreator
 import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SmdafVerticalFeedList
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.theme.clampedControlSp
 
 /**
  * YouTube「所有订阅频道」风格右侧滑入边栏页：
@@ -216,9 +217,11 @@ internal fun AllSubscriptionsPanel(
                                 text = selectedGroup?.let { "${it.name} (${it.memberMids.size})" }
                                     ?: "全部关注 (${creators.size})",
                                 style = MaterialTheme.typography.bodySmall,
-                                fontSize = 13.sp,
+                                fontSize = clampedControlSp(13f),
                                 fontWeight = FontWeight.Medium,
                                 color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                softWrap = false,
                             )
                             Icon(
                                 imageVector = SmdafIcons.ChevronDown,
@@ -281,8 +284,10 @@ internal fun AllSubscriptionsPanel(
                         Text(
                             text = "分类管理",
                             style = MaterialTheme.typography.bodySmall,
-                            fontSize = 12.5.sp,
+                            fontSize = clampedControlSp(12.5f),
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            softWrap = false,
                         )
                     }
                 }

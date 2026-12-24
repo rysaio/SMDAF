@@ -279,9 +279,106 @@ function Get-GitHubRepoSlugFromRemote([string]$Root, [string]$Remote) {
     return $null
 }
 
+function Test-TransientGitNetworkError([string]$Text) {
+    if ([string]::IsNullOrWhiteSpace($Text)) { return $false }
+    if ($Text -match '(?i)Permission denied \(publickey\)|Authentication failed|Repository not found|! \[rejected\]|! \[remote rejected\]|pre-receive hook declined') {
+        return $false
+    }
+    return ($Text -match '(?i)Connection closed by|Connection reset by|kex_exchange_identification|Could not read from remote repository|Broken pipe|Operation timed out|Connection timed out|SSL_ERROR_SYSCALL|Recv failure|unexpected EOF')
+}
+
+function Invoke-GitRemoteCommand {
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][string[]]$Arguments,
+        [int]$MaxAttempts = 3,
+        [int]$RetryDelaySeconds = 2
+    )
+
+    if ($MaxAttempts -lt 1) { $MaxAttempts = 1 }
+    $lastResult = $null
+    for ($attempt = 1; $attempt -le $MaxAttempts; $attempt++) {
+        $lastResult = Invoke-GitCommand -Root $Root -Arguments $Arguments
+        if ($lastResult.ExitCode -eq 0) {
+            return $lastResult
+        }
+        if ($attempt -lt $MaxAttempts -and (Test-TransientGitNetworkError -Text $lastResult.Text)) {
+            Write-Output "[release] 远端连接瞬断（第 $attempt/$MaxAttempts 次），${RetryDelaySeconds} 秒后重试..."
+            Start-Sleep -Seconds $RetryDelaySeconds
+            continue
+        }
+        return $lastResult
+    }
+    return $lastResult
+}
+
+function Get-RemoteReleaseSnapshot {
+    param(
+        [Parameter(Mandatory = $true)][string]$Root,
+        [Parameter(Mandatory = $true)][string]$Remote,
+        [string]$Branch = ''
+    )
+
+    $refPatterns = New-Object System.Collections.Generic.List[string]
+    $branchRefPath = ''
+    if (-not [string]::IsNullOrWhiteSpace($Branch)) {
+        $branchRefPath = "refs/heads/$Branch"
+        $refPatterns.Add($branchRefPath)
+    }
+    $refPatterns.Add('refs/tags/v*')
+
+    $args = @('ls-remote', $Remote) + $refPatterns.ToArray()
+    $res = Invoke-GitRemoteCommand -Root $Root -Arguments $args
+    if ($res.ExitCode -ne 0) {
+        throw "查询远端 $Remote 状态失败，请检查网络连接与远端配置（$($res.Text)）。"
+    }
+
+    $branchSha = $null
+    $rawByTag = @{}
+    $peeledByTag = @{}
+    foreach ($line in $res.Lines) {
+        $trimmed = $line.Trim()
+        if (-not $trimmed) { continue }
+        $parts = $trimmed -split '\s+'
+        if ($parts.Length -lt 2) { continue }
+        $sha = $parts[0]
+        $refName = $parts[1]
+        if ($branchRefPath -and $refName -eq $branchRefPath) {
+            $branchSha = $sha
+            continue
+        }
+        if (-not $refName.StartsWith('refs/tags/')) { continue }
+        $tagPart = $refName.Substring('refs/tags/'.Length)
+        if ($tagPart.EndsWith('^{}')) {
+            $baseName = $tagPart.Substring(0, $tagPart.Length - 3)
+            $peeledByTag[$baseName] = $sha
+        } else {
+            $rawByTag[$tagPart] = $sha
+        }
+    }
+
+    $tags = New-Object System.Collections.Generic.List[object]
+    foreach ($tagName in $rawByTag.Keys) {
+        $parsed = Try-ConvertFromReleaseVersion -InputVersion $tagName
+        if ($null -eq $parsed) { continue }
+        $commitSha = if ($peeledByTag.ContainsKey($tagName)) { $peeledByTag[$tagName] } else { $rawByTag[$tagName] }
+        $tags.Add([pscustomobject]@{
+            Tag       = $parsed.Tag
+            Version   = $parsed.Version
+            Parsed    = $parsed
+            CommitSha = $commitSha
+        })
+    }
+
+    return [pscustomobject]@{
+        BranchSha = $branchSha
+        Tags      = $tags.ToArray()
+    }
+}
+
 function Get-RemoteBranchSha([string]$Root, [string]$Remote, [string]$Branch) {
     $refPath = "refs/heads/$Branch"
-    $res = Invoke-GitCommand -Root $Root -Arguments @('ls-remote', '--heads', $Remote, $refPath)
+    $res = Invoke-GitRemoteCommand -Root $Root -Arguments @('ls-remote', '--heads', $Remote, $refPath)
     if ($res.ExitCode -ne 0) {
         throw "查询远端分支 $Remote/$Branch 失败，请检查网络连接与远端配置（$($res.Text)）。"
     }
@@ -301,7 +398,7 @@ function Ensure-RemoteBranchCommitLocally([string]$Root, [string]$Remote, [strin
     if (Test-GitCommitExists -Root $Root -Sha $TargetSha) {
         return
     }
-    $fetchRes = Invoke-GitCommand -Root $Root -Arguments @('fetch', '--no-tags', $Remote, $Branch)
+    $fetchRes = Invoke-GitRemoteCommand -Root $Root -Arguments @('fetch', '--no-tags', $Remote, $Branch)
     if ($fetchRes.ExitCode -ne 0) {
         throw "拉取远端分支 $Remote/$Branch 对象失败（$($fetchRes.Text)）。"
     }
@@ -311,43 +408,8 @@ function Ensure-RemoteBranchCommitLocally([string]$Root, [string]$Remote, [strin
 }
 
 function Get-RemoteReleaseTags([string]$Root, [string]$Remote) {
-    $res = Invoke-GitCommand -Root $Root -Arguments @('ls-remote', '--tags', $Remote, 'refs/tags/v*')
-    if ($res.ExitCode -ne 0) {
-        throw "查询远端标签失败，请检查网络连接与远端配置：$Remote（$($res.Text)）。"
-    }
-
-    $rawByTag = @{}
-    $peeledByTag = @{}
-    foreach ($line in $res.Lines) {
-        $trimmed = $line.Trim()
-        if (-not $trimmed) { continue }
-        $parts = $trimmed -split '\s+'
-        if ($parts.Length -lt 2) { continue }
-        $sha = $parts[0]
-        $refName = $parts[1]
-        if (-not $refName.StartsWith('refs/tags/')) { continue }
-        $tagPart = $refName.Substring('refs/tags/'.Length)
-        if ($tagPart.EndsWith('^{}')) {
-            $baseName = $tagPart.Substring(0, $tagPart.Length - 3)
-            $peeledByTag[$baseName] = $sha
-        } else {
-            $rawByTag[$tagPart] = $sha
-        }
-    }
-
-    $results = New-Object System.Collections.Generic.List[object]
-    foreach ($tagName in $rawByTag.Keys) {
-        $parsed = Try-ConvertFromReleaseVersion -InputVersion $tagName
-        if ($null -eq $parsed) { continue }
-        $commitSha = if ($peeledByTag.ContainsKey($tagName)) { $peeledByTag[$tagName] } else { $rawByTag[$tagName] }
-        $results.Add([pscustomobject]@{
-            Tag       = $parsed.Tag
-            Version   = $parsed.Version
-            Parsed    = $parsed
-            CommitSha = $commitSha
-        })
-    }
-    return $results.ToArray()
+    $snapshot = Get-RemoteReleaseSnapshot -Root $Root -Remote $Remote
+    return $snapshot.Tags
 }
 
 function Invoke-GitHubRestApi {

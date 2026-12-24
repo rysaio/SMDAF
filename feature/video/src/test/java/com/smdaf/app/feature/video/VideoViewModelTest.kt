@@ -4,7 +4,11 @@ import com.smdaf.app.data.bilibili.LoginRequiredException
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackPart
 import com.smdaf.app.data.playlist.PlaybackQueueStore
+import com.smdaf.app.domain.BilibiliFavoriteFolder
 import com.smdaf.app.domain.CommentFilterResult
+import com.smdaf.app.domain.CommentPage
+import com.smdaf.app.domain.CommentSortMode
+import com.smdaf.app.domain.CommentSubRepliesPage
 import com.smdaf.app.domain.CommentSummary
 import com.smdaf.app.domain.DiscussionComment
 import com.smdaf.app.domain.LibraryVideo
@@ -18,6 +22,7 @@ import com.smdaf.app.domain.RecommendationCandidate
 import com.smdaf.app.domain.RecommendedVideo
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.domain.VideoInteractionState
 import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.domain.VideoSeasonInfo
 import com.smdaf.app.domain.VideoStaffMember
@@ -88,26 +93,110 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `empty comments stay loaded after collapse and reopen`() = runTest {
-        var commentCalls = 0
+    fun `reopening comments or closing thread refreshes silently without hiding cached content`() = runTest {
+        var vmCalls = 0
+        var shouldFail = false
+        val first = comment(1)
+        val second = comment(2)
         val viewModel = viewModel(
             loadComments = {
-                commentCalls += 1
-                emptyComments()
+                vmCalls += 1
+                if (shouldFail) throw IOException("网络波动")
+                if (vmCalls == 1) CommentFilterResult(listOf(first), emptyList())
+                else CommentFilterResult(listOf(first, second), emptyList())
             },
         )
         advanceUntilIdle()
 
         viewModel.toggleComments()
         advanceUntilIdle()
+        assertEquals(1, vmCalls)
+        assertEquals(listOf(first), viewModel.state.value.comments)
+
+        // 退出并重进评论区：静默刷新，失败时保留旧数据且不展示错误
         viewModel.toggleComments()
         viewModel.toggleComments()
         advanceUntilIdle()
+        assertEquals(2, vmCalls)
+        assertEquals(listOf(first, second), viewModel.state.value.comments)
+        shouldFail = true
+        viewModel.leaveComments()
+        viewModel.openComments()
+        advanceUntilIdle()
+        assertEquals(3, vmCalls)
+        assertEquals(listOf(first, second), viewModel.state.value.comments)
+        assertNull(viewModel.state.value.commentsError)
 
-        assertEquals(1, commentCalls)
-        assertTrue(viewModel.state.value.commentsVisible)
-        assertTrue(viewModel.state.value.commentsLoaded)
-        assertTrue(viewModel.state.value.comments.isEmpty())
+        // 静默刷新期间不置 commentsLoading，原有列表保持可见；已翻页时合并首页并保留翻页数据与游标
+        var gatedCalls = 0
+        val refreshGate = CompletableDeferred<CommentPage>()
+        val page2Item = comment(3)
+        val gatedVm = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() },
+            summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadCommentsPage = { _, _, offset, _ ->
+                gatedCalls += 1
+                when {
+                    gatedCalls == 1 -> CommentPage(listOf(first), totalCount = 2, hasMore = true, nextOffset = "c2", nextPage = 2)
+                    offset == "c2" -> CommentPage(listOf(page2Item), totalCount = 2, hasMore = false, nextOffset = "", nextPage = 3)
+                    else -> refreshGate.await()
+                }
+            },
+        )
+        advanceUntilIdle()
+        gatedVm.openComments()
+        advanceUntilIdle()
+        gatedVm.loadMoreComments()
+        advanceUntilIdle()
+        assertEquals(listOf(first, page2Item), gatedVm.state.value.comments)
+
+        gatedVm.leaveComments()
+        gatedVm.openComments()
+        runCurrent()
+        assertFalse(gatedVm.state.value.commentsLoading)
+        assertEquals(listOf(first, page2Item), gatedVm.state.value.comments)
+        refreshGate.complete(CommentPage(listOf(first.copy(likeCount = 99L), second), totalCount = 3, hasMore = true, nextOffset = "new-c2", nextPage = 2))
+        advanceUntilIdle()
+        assertEquals(listOf(1L, 2L, 3L), gatedVm.state.value.comments.map { it.id })
+        assertEquals(99L, gatedVm.state.value.comments.first().likeCount)
+        assertEquals(3, gatedVm.state.value.commentsTotalCount)
+        assertFalse(gatedVm.state.value.commentsHasMore)
+
+        // 从楼内评论返回评论区主界面时也触发一次静默刷新
+        var threadBackRefreshes = 0
+        val root = DiscussionComment(100L, "楼主", "主评", 10L, 1000L, replyCount = 1)
+        val threadVm = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() },
+            summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadCommentsPage = { _, _, _, _ ->
+                threadBackRefreshes += 1
+                CommentPage(listOf(root.copy(replyCount = threadBackRefreshes)), totalCount = 1, hasMore = false)
+            },
+            loadSubRepliesPage = { _, _, _ -> CommentSubRepliesPage(root, emptyList(), 0, false, 1) },
+        )
+        advanceUntilIdle()
+        threadVm.openComments()
+        advanceUntilIdle()
+        assertEquals(1, threadBackRefreshes)
+        threadVm.openCommentThread(root)
+        advanceUntilIdle()
+        assertEquals(1, threadBackRefreshes)
+        threadVm.closeCommentThread()
+        advanceUntilIdle()
+        assertEquals(2, threadBackRefreshes)
+        assertEquals(2, threadVm.state.value.comments.single().replyCount)
     }
 
     @Test
@@ -1148,6 +1237,147 @@ class VideoViewModelTest {
         assertEquals(true, vm.state.value.staffFollowStates[202L])
     }
 
+    @Test
+    fun `handles comment pagination sort reactions posting thread and setting toggle`() = runTest {
+        val settingsFlow = MutableStateFlow(SmdafSettings(commentsEnabled = true))
+        val posted = mutableListOf<Triple<String, Long, Long>>()
+        var failLike = false
+        val root = DiscussionComment(100L, "楼主", "热门主评", 10L, 1000L, replyCount = 2)
+        val sub1 = DiscussionComment(1001L, "甲", "直回", 1L, 1100L, rootId = 100L, parentId = 100L)
+        val sub2 = DiscussionComment(1002L, "乙", "回复 @甲 :赞", 2L, 1200L, rootId = 100L, parentId = 1001L)
+
+        val vm = VideoViewModel(
+            bvid = DETAIL.bvid, loadVideoDetail = { DETAIL }, loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() }, summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()), loadFollowState = { false }, setFollowing = { _, f -> f },
+            settingsFlow = settingsFlow,
+            loadCommentsPage = { _, sort, offset, _ ->
+                when {
+                    sort == CommentSortMode.HOT && offset.isBlank() -> CommentPage(listOf(root), 30, true, "c2", 2)
+                    sort == CommentSortMode.HOT -> CommentPage(listOf(comment(101L)), 30, false, "", 3)
+                    else -> CommentPage(listOf(comment(200L)), 30, false, "", 2)
+                }
+            },
+            loadSubRepliesPage = { _, _, page ->
+                if (page == 1) CommentSubRepliesPage(root, listOf(sub1), 2, true, 1)
+                else CommentSubRepliesPage(root, listOf(sub2), 2, false, 2)
+            },
+            likeCommentAction = { _, _, _ -> if (failLike) throw LoginRequiredException("需登录") },
+            hateCommentAction = { _, _, _ -> },
+            postCommentAction = { _, msg, r, p ->
+                posted += Triple(msg, r, p)
+                DiscussionComment(9999L, "我", msg, 0L, 3000L, rootId = r, parentId = p)
+            },
+        )
+        advanceUntilIdle()
+
+        vm.openComments(); advanceUntilIdle()
+        vm.loadMoreComments(); advanceUntilIdle()
+        assertEquals(listOf(100L, 101L), vm.state.value.comments.map { it.id })
+
+        vm.toggleCommentLike(vm.state.value.comments.first()); advanceUntilIdle()
+        assertEquals(11L, vm.state.value.comments.first().likeCount)
+        failLike = true
+        vm.toggleCommentLike(vm.state.value.comments.first()); advanceUntilIdle()
+        assertTrue(vm.state.value.comments.first().isLiked && vm.state.value.commentRequiresLogin)
+
+        vm.toggleCommentHate(vm.state.value.comments.first()); advanceUntilIdle()
+        assertTrue(vm.state.value.comments.first().isHated && vm.state.value.comments.first().likeCount == 10L)
+
+        vm.openCommentThread(vm.state.value.comments.first()); advanceUntilIdle()
+        vm.loadMoreThreadReplies(); advanceUntilIdle()
+        assertEquals(listOf(1001L, 1002L), vm.state.value.threadReplies.map { it.id })
+
+        vm.startReplyTo(sub2)
+        var cleared = false
+        vm.submitComment("赞同") { cleared = true }
+        advanceUntilIdle()
+        assertTrue(cleared && vm.state.value.threadReplies.any { it.id == 9999L })
+        assertEquals(Triple("回复 @乙 :赞同", 100L, 1002L), posted.single())
+        assertEquals(3, vm.state.value.comments.first().replyCount)
+
+        // 负 ID 本地占位评论拒绝触发远端交互；关闭设置自动收起楼中楼
+        val local = DiscussionComment(-1L, "我", "占位", 0L, 1L)
+        vm.startReplyTo(local); vm.openCommentThread(local)
+        assertEquals(100L, vm.state.value.activeThreadRoot?.id)
+        settingsFlow.value = SmdafSettings(commentsEnabled = false); advanceUntilIdle()
+        assertNull(vm.state.value.activeThreadRoot)
+
+        settingsFlow.value = SmdafSettings(commentsEnabled = true)
+        vm.switchCommentSort(CommentSortMode.LATEST); advanceUntilIdle()
+        assertEquals(listOf(200L), vm.state.value.comments.map { it.id })
+    }
+
+    @Test
+    fun `buildThreadedCommentNodes groups reply chains chronologically and computes continuous trunk lines`() {
+        val rootId = 100L
+        val a = DiscussionComment(101L, "A", "直回A", 0L, 10L, rootId = rootId, parentId = rootId)
+        val b = DiscussionComment(102L, "B", "直回B", 0L, 20L, rootId = rootId, parentId = rootId)
+        val c = DiscussionComment(103L, "C", "回复A-1", 0L, 30L, rootId = rootId, parentId = 101L, dialogId = 103L)
+        val d = DiscussionComment(104L, "D", "回复C", 0L, 40L, rootId = rootId, parentId = 103L, dialogId = 103L)
+        val e = DiscussionComment(105L, "E", "回复A-2", 0L, 50L, rootId = rootId, parentId = 101L, dialogId = 105L)
+        val f = DiscussionComment(106L, "F", "回复B", 0L, 60L, rootId = rootId, parentId = 102L, dialogId = 106L)
+        val g = DiscussionComment(107L, "G", "回复D-深度3", 0L, 70L, rootId = rootId, parentId = 104L, dialogId = 103L)
+        val h = DiscussionComment(108L, "H", "回复G-超深钳位", 0L, 80L, rootId = rootId, parentId = 107L, dialogId = 103L)
+        val i = DiscussionComment(109L, "I", "父评已删但dialog指向C", 0L, 90L, rootId = rootId, parentId = 999L, dialogId = 103L)
+        val orphan = DiscussionComment(110L, "O", "孤立回复", 0L, 25L, rootId = rootId, parentId = 888L, dialogId = 888L)
+
+        // 乱序输入，验证：按回复关系聚组，同父回复按时间顺序排列
+        val nodes = buildThreadedCommentNodes(rootId, listOf(orphan, h, i, g, f, e, d, c, b, a))
+        assertEquals(
+            listOf(101L, 103L, 104L, 107L, 108L, 109L, 105L, 102L, 106L, 110L),
+            nodes.map { it.comment.id },
+        )
+
+        val byId = nodes.associateBy { it.comment.id }
+        // A: depth 0，有子回复 C/E 且下方还有 B/O，故 root(-1) 延续，自身 0 号竖线启动
+        assertEquals(0, byId[101L]!!.visualDepth)
+        assertTrue(byId[101L]!!.parentTrunkContinuesBelow)
+        assertTrue(byId[101L]!!.startsChildTrunkBelow)
+        assertEquals(emptyList<Int>(), byId[101L]!!.passThroughTrunkLevels)
+
+        // C: depth 1，下方有同级 E（0 号延续）与子回复 D/I（1 号启动），左侧穿过 root(-1)
+        assertEquals(1, byId[103L]!!.visualDepth)
+        assertTrue(byId[103L]!!.parentTrunkContinuesBelow)
+        assertTrue(byId[103L]!!.startsChildTrunkBelow)
+        assertEquals(listOf(-1), byId[103L]!!.passThroughTrunkLevels)
+
+        // G(depth 3 -> vd=3) 与 H(depth 4 -> vd=3): 钳位后共享 2 号父竖线，G 不另起 3 号竖线且 2 号竖线延续至 H
+        assertEquals(3, byId[107L]!!.depth)
+        assertEquals(3, byId[107L]!!.visualDepth)
+        assertFalse(byId[107L]!!.startsChildTrunkBelow)
+        assertTrue(byId[107L]!!.parentTrunkContinuesBelow)
+        assertEquals(4, byId[108L]!!.depth)
+        assertEquals(3, byId[108L]!!.visualDepth)
+        assertFalse(byId[108L]!!.parentTrunkContinuesBelow)
+        assertEquals(listOf(-1, 0, 1), byId[108L]!!.passThroughTrunkLevels)
+
+        // I 通过 dialogId 挂回 C，位于 D 之后（时间 90 > 40），为 C 的最后一个直子，1 号竖线终止
+        assertEquals(2, byId[109L]!!.visualDepth)
+        assertFalse(byId[109L]!!.parentTrunkContinuesBelow)
+        assertEquals(listOf(-1, 0), byId[109L]!!.passThroughTrunkLevels)
+
+        // 末尾孤立回复 O 挂在 root 下，无任何延续竖线
+        assertEquals(0, byId[110L]!!.visualDepth)
+        assertFalse(byId[110L]!!.parentTrunkContinuesBelow)
+        assertFalse(byId[110L]!!.startsChildTrunkBelow)
+        assertEquals(emptyList<Int>(), byId[110L]!!.passThroughTrunkLevels)
+    }
+
+    @Test
+    fun `buildThreadedCommentNodes handles cycles and same-second local placeholders without dropping replies`() {
+        val rootId = 500L
+        val serverSameSec = DiscussionComment(501L, "甲", "同秒服务器", 0L, 100L, rootId = rootId, parentId = rootId)
+        val localPlaceholder = DiscussionComment(-100L, "我", "刚发送", 0L, 100L, rootId = rootId, parentId = rootId)
+        val cycleA = DiscussionComment(502L, "环A", "A", 0L, 110L, rootId = rootId, parentId = 503L)
+        val cycleB = DiscussionComment(503L, "环B", "B", 0L, 120L, rootId = rootId, parentId = 502L)
+
+        val nodes = buildThreadedCommentNodes(rootId, listOf(localPlaceholder, cycleB, serverSameSec, cycleA))
+        assertEquals(listOf(501L, -100L, 502L, 503L), nodes.map { it.comment.id })
+        assertEquals(0, nodes[2].depth)
+        assertEquals(1, nodes[3].depth)
+    }
+
     private fun viewModel(
         loadDetail: suspend (String) -> VideoDetail = { DETAIL },
         loadPlayback: suspend (VideoDetail) -> PlaybackSource = { SOURCE },
@@ -1164,6 +1394,190 @@ class VideoViewModelTest {
     )
 
     private fun emptyComments() = CommentFilterResult(emptyList(), emptyList())
+
+    @Test
+    fun `remote video like dislike and favorite sync state handle mutual exclusion and rollback on login errors`() = runTest {
+        val likeCalls = mutableListOf<Boolean>()
+        val dislikeCalls = mutableListOf<Boolean>()
+        val dealCalls = mutableListOf<Pair<List<Long>, List<Long>>>()
+        var unfavAllCalls = 0
+        var failDislikeWithLogin = false
+        val folders = listOf(
+            BilibiliFavoriteFolder(id = 1001L, title = "默认收藏夹", mediaCount = 5, isFavorited = false, isDefault = true),
+            BilibiliFavoriteFolder(id = 1002L, title = "音乐", mediaCount = 2, isFavorited = false, isDefault = false),
+        )
+
+        val vm = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { CommentFilterResult(emptyList(), emptyList()) },
+            summarizeDiscussion = { CommentSummary("", 0, "") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadVideoRelation = { VideoInteractionState(isLiked = true, isDisliked = false, isFavorited = false) },
+            likeVideoRemote = { _, like -> likeCalls += like },
+            dislikeVideoRemote = { _, dislike ->
+                if (failDislikeWithLogin) throw LoginRequiredException("需要 App 端授权")
+                dislikeCalls += dislike
+            },
+            loadFavoriteFoldersRemote = { folders },
+            dealFavoriteRemote = { _, addIds, delIds -> dealCalls += addIds to delIds },
+            unfavAllRemote = { unfavAllCalls += 1 },
+            createFavoriteFolderRemote = { title -> BilibiliFavoriteFolder(id = 2001L, title = title) },
+        )
+        advanceUntilIdle()
+
+        // 远端关系拉取后直接回填已点赞状态
+        assertTrue(vm.state.value.isLiked)
+        assertFalse(vm.state.value.isDisliked)
+        assertFalse(vm.state.value.isFavorite)
+
+        // 点踩与点赞互斥：点踩成功自动取消赞
+        vm.toggleDislike()
+        advanceUntilIdle()
+        assertEquals(listOf(true), dislikeCalls)
+        assertTrue(vm.state.value.isDisliked)
+        assertFalse(vm.state.value.isLiked)
+
+        // 点赞与点踩互斥：再次点赞自动取消踩
+        vm.toggleLike()
+        advanceUntilIdle()
+        assertEquals(listOf(true), likeCalls)
+        assertTrue(vm.state.value.isLiked)
+        assertFalse(vm.state.value.isDisliked)
+
+        // 点踩遇登录/授权异常时完整回滚状态并提示登录
+        failDislikeWithLogin = true
+        vm.toggleDislike()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.isDisliked)
+        assertTrue(vm.state.value.isLiked)
+        assertTrue(vm.state.value.interactionRequiresLogin)
+        assertEquals("需要 App 端授权", vm.state.value.interactionNotice)
+
+        // 一键收藏自动写入默认收藏夹；再点取消收藏走 unfavAll
+        vm.toggleFavorite()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.isFavorite)
+        assertEquals(listOf(listOf(1001L) to emptyList<Long>()), dealCalls)
+
+        vm.toggleFavorite()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.isFavorite)
+        assertEquals(1, unfavAllCalls)
+
+        // 加载收藏夹并单独切换指定收藏夹 + 新建远端收藏夹
+        vm.loadFavoriteFolders()
+        advanceUntilIdle()
+        assertEquals(2, vm.state.value.bilibiliFavoriteFolders.size)
+
+        vm.toggleBilibiliFavoriteFolder(vm.state.value.bilibiliFavoriteFolders[1])
+        advanceUntilIdle()
+        assertTrue(vm.state.value.isFavorite)
+        assertEquals(listOf(1002L) to emptyList<Long>(), dealCalls.last())
+
+        vm.createAndSelectCategory("学习资料")
+        advanceUntilIdle()
+        assertEquals(listOf(2001L) to emptyList<Long>(), dealCalls.last())
+        assertTrue(vm.state.value.bilibiliFavoriteFolders.any { it.id == 2001L && it.isFavorited })
+    }
+
+    @Test
+    fun `favoriteAndLoadFolders ensures default folder once and rolls back on login error`() = runTest {
+        val dealCalls = mutableListOf<Pair<List<Long>, List<Long>>>()
+        var folderLoadCalls = 0
+        var remoteFolders = listOf(
+            BilibiliFavoriteFolder(id = 1001L, title = "默认收藏夹", mediaCount = 5, isFavorited = false, isDefault = true),
+            BilibiliFavoriteFolder(id = 1002L, title = "音乐", mediaCount = 2, isFavorited = false, isDefault = false),
+        )
+        var failWithLogin = false
+
+        val vm = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { CommentFilterResult(emptyList(), emptyList()) },
+            summarizeDiscussion = { CommentSummary("", 0, "") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadFavoriteFoldersRemote = {
+                folderLoadCalls += 1
+                if (failWithLogin) throw LoginRequiredException("需要登录")
+                remoteFolders
+            },
+            dealFavoriteRemote = { _, addIds, delIds -> dealCalls += addIds to delIds },
+        )
+        advanceUntilIdle()
+
+        // 未收藏时单次调用：只拉取一次收藏夹并加入默认收藏夹
+        vm.favoriteAndLoadFolders()
+        advanceUntilIdle()
+        assertEquals(1, folderLoadCalls)
+        assertEquals(listOf(listOf(1001L) to emptyList<Long>()), dealCalls)
+        assertTrue(vm.state.value.isFavorite)
+        assertFalse(vm.state.value.favoriteFoldersLoading)
+        assertTrue(vm.state.value.bilibiliFavoriteFolders.first { it.isDefault }.isFavorited)
+        assertEquals(6, vm.state.value.bilibiliFavoriteFolders.first { it.isDefault }.mediaCount)
+
+        // 已收藏时再次点击：只刷新收藏夹列表，不重复写入
+        remoteFolders = listOf(
+            BilibiliFavoriteFolder(id = 1001L, title = "默认收藏夹", mediaCount = 6, isFavorited = true, isDefault = true),
+            BilibiliFavoriteFolder(id = 1002L, title = "音乐", mediaCount = 2, isFavorited = false, isDefault = false),
+        )
+        vm.favoriteAndLoadFolders()
+        advanceUntilIdle()
+        assertEquals(2, folderLoadCalls)
+        assertEquals(1, dealCalls.size)
+        assertTrue(vm.state.value.isFavorite)
+
+        // 远端已在其他收藏夹收藏时，不重复写入默认收藏夹
+        val vmAlreadyRemote = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { CommentFilterResult(emptyList(), emptyList()) },
+            summarizeDiscussion = { CommentSummary("", 0, "") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadFavoriteFoldersRemote = {
+                listOf(
+                    BilibiliFavoriteFolder(id = 1001L, title = "默认收藏夹", mediaCount = 5, isFavorited = false, isDefault = true),
+                    BilibiliFavoriteFolder(id = 1002L, title = "音乐", mediaCount = 3, isFavorited = true, isDefault = false),
+                )
+            },
+            dealFavoriteRemote = { _, addIds, delIds -> dealCalls += addIds to delIds },
+        )
+        advanceUntilIdle()
+        vmAlreadyRemote.favoriteAndLoadFolders()
+        advanceUntilIdle()
+        assertEquals(1, dealCalls.size)
+        assertTrue(vmAlreadyRemote.state.value.isFavorite)
+
+        // 登录异常时回滚状态并关闭加载态
+        failWithLogin = true
+        val vmUnauth = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { CommentFilterResult(emptyList(), emptyList()) },
+            summarizeDiscussion = { CommentSummary("", 0, "") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadFavoriteFoldersRemote = { throw LoginRequiredException("需要登录") },
+            dealFavoriteRemote = { _, addIds, delIds -> dealCalls += addIds to delIds },
+        )
+        advanceUntilIdle()
+        vmUnauth.favoriteAndLoadFolders()
+        advanceUntilIdle()
+        assertFalse(vmUnauth.state.value.isFavorite)
+        assertFalse(vmUnauth.state.value.favoriteFoldersLoading)
+        assertTrue(vmUnauth.state.value.interactionRequiresLogin)
+    }
 
     private fun comment(id: Long) = DiscussionComment(
         id = id,

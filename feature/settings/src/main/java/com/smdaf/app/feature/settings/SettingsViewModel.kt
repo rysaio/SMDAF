@@ -35,7 +35,6 @@ internal interface SettingsGateway {
     val hasAiKey: Boolean
 
     suspend fun saveAi(endpoint: String, model: String)
-    suspend fun setFontScale(fontScale: Float)
     suspend fun setAppBrightness(brightness: Float)
     suspend fun setAutoCollapseBars(enabled: Boolean)
     suspend fun setNotificationsEnabled(enabled: Boolean)
@@ -57,10 +56,12 @@ internal interface SettingsGateway {
     suspend fun setPreferOfficialUposCdn(enabled: Boolean)
     suspend fun setEnableWebPlayinfoFallback(enabled: Boolean)
     suspend fun setDiscoverDualColumn(enabled: Boolean)
+    suspend fun setDiscoverAmbientStrength(strength: Float)
     suspend fun setEnableAppDiscoverPush(enabled: Boolean)
     suspend fun setSponsorBlockEnabled(enabled: Boolean)
     suspend fun setSponsorBlockSkipMode(mode: SponsorBlockSkipMode)
     suspend fun setVideoTransitionStyle(style: VideoTransitionStyle)
+    suspend fun setCommentsEnabled(enabled: Boolean)
     fun putAiKey(apiKey: String?)
 }
 
@@ -74,10 +75,6 @@ private class StoreSettingsGateway(
 
     override suspend fun saveAi(endpoint: String, model: String) {
         store.saveAi(endpoint, model)
-    }
-
-    override suspend fun setFontScale(fontScale: Float) {
-        store.setFontScale(fontScale)
     }
 
     override suspend fun setAppBrightness(brightness: Float) {
@@ -162,6 +159,9 @@ private class StoreSettingsGateway(
 
     override suspend fun setDiscoverDualColumn(enabled: Boolean) = store.setDiscoverDualColumn(enabled)
 
+    override suspend fun setDiscoverAmbientStrength(strength: Float) =
+        store.setDiscoverAmbientStrength(strength)
+
     override suspend fun setEnableAppDiscoverPush(enabled: Boolean) {
         store.setEnableAppDiscoverPush(enabled)
     }
@@ -176,6 +176,10 @@ private class StoreSettingsGateway(
 
     override suspend fun setVideoTransitionStyle(style: VideoTransitionStyle) {
         store.setVideoTransitionStyle(style)
+    }
+
+    override suspend fun setCommentsEnabled(enabled: Boolean) {
+        store.setCommentsEnabled(enabled)
     }
 
     override fun putAiKey(apiKey: String?) {
@@ -226,16 +230,6 @@ class SettingsViewModel internal constructor(
             }
         }
         refreshAccount()
-    }
-
-    fun updateFontScale(fontScale: Float) {
-        val clamped = fontScale.coerceIn(SettingsStore.MIN_FONT_SCALE, SettingsStore.MAX_FONT_SCALE)
-        updateSetting(
-            fallbackError = "字号配置保存失败",
-            optimistic = { it.copy(fontScale = clamped) },
-        ) {
-            gateway.setFontScale(clamped)
-        }
     }
 
     fun updateAppBrightness(brightness: Float) {
@@ -441,6 +435,17 @@ class SettingsViewModel internal constructor(
         ) { gateway.setDiscoverDualColumn(enabled) }
     }
 
+    fun setDiscoverAmbientStrength(strength: Float) {
+        val value = strength.coerceIn(
+            SettingsStore.MIN_DISCOVER_AMBIENT_STRENGTH,
+            SettingsStore.MAX_DISCOVER_AMBIENT_STRENGTH,
+        )
+        updateSetting(
+            fallbackError = "发现页光效强度保存失败",
+            optimistic = { it.copy(discoverAmbientStrength = value) },
+        ) { gateway.setDiscoverAmbientStrength(value) }
+    }
+
     fun setEnableAppDiscoverPush(enabled: Boolean) {
         updateSetting(
             fallbackError = "发现页推送方式设置保存失败",
@@ -474,6 +479,15 @@ class SettingsViewModel internal constructor(
             optimistic = { it.copy(videoTransitionStyle = style) },
         ) {
             gateway.setVideoTransitionStyle(style)
+        }
+    }
+
+    fun setCommentsEnabled(enabled: Boolean) {
+        updateSetting(
+            fallbackError = "评论功能开关保存失败",
+            optimistic = { it.copy(commentsEnabled = enabled) },
+        ) {
+            gateway.setCommentsEnabled(enabled)
         }
     }
 

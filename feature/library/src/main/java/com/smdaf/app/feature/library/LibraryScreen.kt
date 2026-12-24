@@ -56,6 +56,7 @@ import com.smdaf.app.navigation.LibrarySubPage
 import com.smdaf.app.ui.components.rememberVideoCoverClick
 import com.smdaf.app.ui.components.videoCoverTransitionKey
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.theme.clampedControlSp
 
 @Composable
 fun LibraryScreen(
@@ -335,7 +336,7 @@ private fun RailHeader(
             ) {
                 Icon(SmdafIcons.Plus, contentDescription = null, modifier = Modifier.size(15.dp))
                 Spacer(Modifier.width(2.dp))
-                Text(secondaryActionLabel, fontSize = 12.5.sp)
+                Text(secondaryActionLabel, fontSize = clampedControlSp(12.5f), maxLines = 1, softWrap = false)
             }
             Spacer(Modifier.width(4.dp))
         }
@@ -350,9 +351,11 @@ private fun RailHeader(
             ) {
                 Text(
                     text = actionLabel,
-                    fontSize = 12.sp,
+                    fontSize = clampedControlSp(12f),
                     fontWeight = FontWeight.Medium,
                     color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    softWrap = false,
                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                 )
             }
@@ -481,7 +484,7 @@ private fun CategoryChip(
     ) {
         Text(
             text = label,
-            fontSize = 12.5.sp,
+            fontSize = clampedControlSp(12.5f),
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             color = if (selected) {
                 MaterialTheme.colorScheme.surface
@@ -489,6 +492,7 @@ private fun CategoryChip(
                 MaterialTheme.colorScheme.onSurface
             },
             maxLines = 1,
+            softWrap = false,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
         )
     }

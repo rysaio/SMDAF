@@ -20,6 +20,7 @@ dependencies {
     implementation(project(":core:playback"))
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.core.ktx)
+    implementation(libs.coil.compose)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.cupertino.core)
 }

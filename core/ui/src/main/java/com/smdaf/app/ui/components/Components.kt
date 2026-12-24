@@ -63,6 +63,7 @@ import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
+import com.smdaf.app.ui.theme.clampedControlSp
 import kotlinx.coroutines.delay
 import kotlin.math.roundToInt
 
@@ -270,8 +271,8 @@ fun VideoDurationBadge(
                 vertical = if (compact) 1.5.dp else 2.5.dp,
             ),
         color = Color.White,
-        fontSize = if (compact) 10.sp else 11.sp,
-        lineHeight = if (compact) 12.sp else 13.sp,
+        fontSize = clampedControlSp(if (compact) 10f else 11f),
+        lineHeight = clampedControlSp(if (compact) 12f else 13f),
         fontWeight = FontWeight.Medium,
     )
 }

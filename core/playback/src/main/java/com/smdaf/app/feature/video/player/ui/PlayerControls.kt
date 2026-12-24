@@ -56,7 +56,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -227,8 +226,7 @@ private fun PlayerControlsContent(
     val playbackTracker = remember { PlaybackVisibilityTracker(playback.playWhenReady, playback.ended) }
     var pillTimeMs by remember { mutableLongStateOf(0L) }
     var pillVisible by remember { mutableStateOf(false) }
-    val colors = MaterialTheme.colorScheme
-    val accent = if (colors.background.luminance() < 0.5f) colors.primary else colors.primaryContainer
+    val accent = MaterialTheme.colorScheme.primary
     val hideTimeout = LocalAccessibilityManager.current?.calculateRecommendedTimeoutMillis(
         originalTimeoutMillis = 3_000,
         containsIcons = true,

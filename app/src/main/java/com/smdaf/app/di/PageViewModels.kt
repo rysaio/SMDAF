@@ -1,6 +1,7 @@
 package com.smdaf.app.di
 
 import androidx.lifecycle.SavedStateHandle
+import com.smdaf.app.domain.BilibiliIdCodec
 import com.smdaf.app.feature.author.AuthorViewModel
 import com.smdaf.app.feature.home.HomeViewModel
 import com.smdaf.app.feature.library.LibraryViewModel
@@ -197,6 +198,39 @@ internal class PageViewModels(private val container: AppContainer) {
         },
         initialCid = {
             container.activePlayback.currentCid.takeIf { container.activePlayback.ownsSource(bvid) } ?: 0L
+        },
+        loadCommentsPage = { d, mode, offset, page -> container.discussions.loadCommentsPage(d, mode, offset, page) },
+        loadSubRepliesPage = { d, root, page -> container.discussions.loadSubRepliesPage(d, root, page) },
+        likeCommentAction = container.discussions::likeComment,
+        hateCommentAction = container.discussions::hateComment,
+        postCommentAction = container.discussions::postComment,
+        loadVideoRelation = { detail ->
+            container.bilibiliApi.videoRelation(detail.bvid, detail.aid)
+        },
+        likeVideoRemote = { detail, like ->
+            container.bilibiliApi.likeVideo(detail.bvid, detail.aid, like)
+        },
+        dislikeVideoRemote = { detail, dislike ->
+            val aid = detail.aid.takeIf { it > 0L } ?: BilibiliIdCodec.bvidToAid(detail.bvid)
+            container.bilibiliAppAuth.dislikeVideo(aid, dislike)
+        },
+        loadFavoriteFoldersRemote = { detail ->
+            val aid = detail.aid.takeIf { it > 0L } ?: BilibiliIdCodec.bvidToAid(detail.bvid)
+            container.bilibiliApi.createdFavoriteFolders(rid = aid)
+        },
+        dealFavoriteRemote = { detail, addIds, delIds ->
+            container.bilibiliApi.dealFavoriteResource(
+                aid = detail.aid,
+                addFolderIds = addIds,
+                delFolderIds = delIds,
+                bvid = detail.bvid,
+            )
+        },
+        unfavAllRemote = { detail ->
+            container.bilibiliApi.unfavAllResource(aid = detail.aid, bvid = detail.bvid)
+        },
+        createFavoriteFolderRemote = { title ->
+            container.bilibiliApi.createFavoriteFolder(title)
         },
     )
 

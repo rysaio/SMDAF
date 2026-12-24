@@ -79,6 +79,18 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `commentsEnabled defaults to enabled and persists toggle`() = runTest {
+        val gateway = FakeSettingsGateway()
+        val viewModel = viewModel(gateway)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.settings.commentsEnabled)
+
+        viewModel.setCommentsEnabled(false)
+        advanceUntilIdle()
+        assertFalse(gateway.settings.value.commentsEnabled)
+    }
+
+    @Test
     fun `saving with blank key preserves existing key`() = runTest {
         val gateway = FakeSettingsGateway(initialKey = "existing-key")
         val viewModel = viewModel(gateway)
@@ -181,13 +193,12 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `updates font scale notifications background playback single loop and aspect mode`() = runTest {
+    fun `updates app preferences and discover ambient strength`() = runTest {
         val gateway = FakeSettingsGateway()
         val viewModel = viewModel(gateway)
         advanceUntilIdle()
 
         val saved = viewModel.state.value.settings
-        assertEquals(0.95f, saved.fontScale, 0.001f)
         assertEquals(1.00f, saved.appBrightness, 0.001f)
         assertEquals(1.00f, saved.playerPlaybackSpeed, 0.001f)
         assertFalse(saved.autoCollapseBars)
@@ -203,10 +214,10 @@ class SettingsViewModelTest {
         assertFalse(saved.enableWebPlayinfoFallback)
         assertFalse(saved.enableAppDiscoverPush)
         assertFalse(saved.discoverDualColumn)
+        assertEquals(1.00f, saved.discoverAmbientStrength, 0.001f)
         assertEquals(VideoCodecPreference.AUTO, saved.videoCodecPreference)
         assertEquals(PlayerEngineType.MEDIA3, saved.playerEngine)
 
-        viewModel.updateFontScale(2.0f)
         viewModel.updateAppBrightness(0.62f)
         viewModel.setAutoCollapseBars(true)
         viewModel.setNotificationsEnabled(false)
@@ -229,10 +240,10 @@ class SettingsViewModelTest {
         viewModel.setEnableWebPlayinfoFallback(true)
         viewModel.setEnableAppDiscoverPush(true)
         viewModel.setDiscoverDualColumn(true)
+        viewModel.setDiscoverAmbientStrength(1.25f)
         advanceUntilIdle()
 
         val updated = viewModel.state.value.settings
-        assertEquals(1.30f, updated.fontScale, 0.001f)
         assertEquals(0.62f, updated.appBrightness, 0.001f)
         assertTrue(updated.autoCollapseBars)
         assertFalse(updated.notificationsEnabled)
@@ -254,6 +265,7 @@ class SettingsViewModelTest {
         assertTrue(updated.preferOfficialUposCdn)
         assertTrue(updated.enableWebPlayinfoFallback)
         assertTrue(updated.enableAppDiscoverPush)
+        assertEquals(1.25f, updated.discoverAmbientStrength, 0.001f)
         assertTrue(updated.discoverDualColumn)
 
         viewModel.setPlayerSingleLoop(true)
@@ -333,10 +345,6 @@ class SettingsViewModelTest {
                 aiEndpoint = endpoint,
                 aiModel = model,
             )
-        }
-
-        override suspend fun setFontScale(fontScale: Float) {
-            this.settings.value = this.settings.value.copy(fontScale = fontScale)
         }
 
         override suspend fun setAppBrightness(brightness: Float) {
@@ -429,6 +437,10 @@ class SettingsViewModelTest {
             this.settings.value = this.settings.value.copy(discoverDualColumn = enabled)
         }
 
+        override suspend fun setDiscoverAmbientStrength(strength: Float) {
+            this.settings.value = this.settings.value.copy(discoverAmbientStrength = strength)
+        }
+
         override suspend fun setEnableAppDiscoverPush(enabled: Boolean) {
             this.settings.value = this.settings.value.copy(enableAppDiscoverPush = enabled)
         }
@@ -443,6 +455,10 @@ class SettingsViewModelTest {
 
         override suspend fun setVideoTransitionStyle(style: VideoTransitionStyle) {
             this.settings.value = this.settings.value.copy(videoTransitionStyle = style)
+        }
+
+        override suspend fun setCommentsEnabled(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(commentsEnabled = enabled)
         }
 
         override fun putAiKey(apiKey: String?) {

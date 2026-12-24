@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.smdaf.app.ui.theme.clampedControlSp
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
@@ -167,7 +168,7 @@ fun CompactTabRow(
                             ) {
                                 Text(
                                     text = title,
-                                    fontSize = 14.sp,
+                                    fontSize = clampedControlSp(14f),
                                     lineHeight = 18.sp,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
                                     color = if (selected) {

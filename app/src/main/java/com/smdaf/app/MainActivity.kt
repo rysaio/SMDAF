@@ -19,6 +19,8 @@ import com.smdaf.app.ui.ShaderPrewarmer
 import com.smdaf.app.ui.applyPreferredHighRefreshRate
 import com.smdaf.app.ui.theme.LocalAppBrightness
 import com.smdaf.app.ui.theme.LocalAppBrightnessPreview
+import com.smdaf.app.ui.theme.LocalDiscoverAmbientStrength
+import com.smdaf.app.ui.theme.LocalDiscoverAmbientStrengthPreview
 import com.smdaf.app.ui.theme.SmdafTheme
 
 class MainActivity : ComponentActivity() {
@@ -33,12 +35,17 @@ class MainActivity : ComponentActivity() {
                 initialValue = SmdafSettings(),
             )
             var previewBrightness by remember { mutableStateOf<Float?>(null) }
+            var previewDiscoverAmbientStrength by remember { mutableStateOf<Float?>(null) }
             val effectiveBrightness = previewBrightness ?: settings.appBrightness
+            val effectiveDiscoverAmbientStrength =
+                previewDiscoverAmbientStrength ?: settings.discoverAmbientStrength
             CompositionLocalProvider(
                 LocalAppBrightness provides effectiveBrightness,
                 LocalAppBrightnessPreview provides { previewBrightness = it },
+                LocalDiscoverAmbientStrength provides effectiveDiscoverAmbientStrength,
+                LocalDiscoverAmbientStrengthPreview provides { previewDiscoverAmbientStrength = it },
             ) {
-                SmdafTheme(fontScale = settings.fontScale) {
+                SmdafTheme {
                     AppUpdateHost(currentVersion = BuildConfig.VERSION_NAME) {
                         val checkForUpdate = rememberAppUpdateChecker()
                         SmdafApp(

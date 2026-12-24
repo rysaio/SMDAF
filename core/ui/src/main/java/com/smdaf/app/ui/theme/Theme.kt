@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
@@ -66,6 +67,12 @@ val LocalAppBrightness = compositionLocalOf { SettingsStore.DEFAULT_APP_BRIGHTNE
 /** 拖动外观亮度滑块时的实时预览回调（松手后清除并交回持久化值），零磁盘高频写入。 */
 val LocalAppBrightnessPreview = staticCompositionLocalOf<(Float?) -> Unit> { {} }
 
+val LocalDiscoverAmbientStrength = compositionLocalOf {
+    SettingsStore.DEFAULT_DISCOVER_AMBIENT_STRENGTH
+}
+
+val LocalDiscoverAmbientStrengthPreview = staticCompositionLocalOf<(Float?) -> Unit> { {} }
+
 /**
  * 将全局应用亮度（0.30f..1.00f，默认 1.00f）换算为统一暗化遮罩透明度。
  * 1.00f 时透明度为 0f（原亮无遮罩），0.70f 时为 0.30f。
@@ -88,10 +95,18 @@ fun Modifier.brightnessDimOverlay(dimAlpha: Float): Modifier =
 @Composable
 fun SmdafTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
-    fontScale: Float = SettingsStore.DEFAULT_FONT_SCALE,
     content: @Composable () -> Unit,
 ) {
     val colors = smdafColorScheme(darkTheme)
+    val baseDensity = LocalDensity.current
+    val dampedFontScale = computeDampedAppFontScale(baseDensity.fontScale)
+    val appDensity = remember(baseDensity, dampedFontScale) {
+        if (dampedFontScale == baseDensity.fontScale) {
+            baseDensity
+        } else {
+            Density(density = baseDensity.density, fontScale = dampedFontScale)
+        }
+    }
     val view = LocalView.current
     if (!view.isInEditMode) {
         LaunchedEffect(view, darkTheme) {
@@ -103,13 +118,8 @@ fun SmdafTheme(
         }
     }
 
-    val baseDensity = LocalDensity.current
-    val clampedScale = fontScale.coerceIn(SettingsStore.MIN_FONT_SCALE, SettingsStore.MAX_FONT_SCALE)
     CompositionLocalProvider(
-        LocalDensity provides Density(
-            density = baseDensity.density,
-            fontScale = baseDensity.fontScale * clampedScale,
-        ),
+        LocalDensity provides appDensity,
         LocalSmdafDesignTokens provides SmdafDesignTokens(),
         LocalContentColor provides colors.onBackground,
     ) {
