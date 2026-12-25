@@ -51,6 +51,7 @@ import com.smdaf.app.feature.video.player.ui.StageHandoverFrameLatch
 import com.smdaf.app.feature.video.player.ui.applyThreeFingerZoomStep
 import com.smdaf.app.feature.video.player.ui.clampZoomState
 import com.smdaf.app.feature.video.player.ui.classifyPhysicalOrientation
+import com.smdaf.app.feature.video.player.ui.classifyPlayerDragGesture
 import com.smdaf.app.feature.video.player.ui.computePointerCluster
 import com.smdaf.app.feature.video.player.ui.computePortraitTheaterVideoTopPx
 import com.smdaf.app.feature.video.player.ui.computePortraitVideoExpandTransform
@@ -110,6 +111,21 @@ class PlayerLogicTest {
         assertNull(dragAxis(80f, -75f))
         assertEquals(DragAxis.Vertical, dragAxis(20f, -80f))
         assertEquals(DragAxis.Horizontal, dragAxis(-80f, 20f))
+        // 竖屏上滑拉回支持自然拇指弧线（纵向略大于横向即识别），且向下拖动不误触、横向仍稳定归类为快进退
+        assertEquals(
+            DragAxis.Vertical,
+            classifyPlayerDragGesture(dx = 22f, dy = -30f, allowHorizontalSeek = true, allowVerticalSwipeUp = true),
+        )
+        assertNull(
+            classifyPlayerDragGesture(dx = 10f, dy = 40f, allowHorizontalSeek = true, allowVerticalSwipeUp = true),
+        )
+        assertEquals(
+            DragAxis.Horizontal,
+            classifyPlayerDragGesture(dx = 60f, dy = -20f, allowHorizontalSeek = true, allowVerticalSwipeUp = true),
+        )
+        assertNull(
+            classifyPlayerDragGesture(dx = 0f, dy = -40f, allowHorizontalSeek = true, allowVerticalSwipeUp = false),
+        )
         assertEquals(55_000L, dragPosition(10_000, 300_000, 0.5f))
         assertEquals(0L, dragPosition(10_000, 20_000, -0.75f))
         assertEquals(20_000L, dragPosition(15_000, 20_000, 1f))

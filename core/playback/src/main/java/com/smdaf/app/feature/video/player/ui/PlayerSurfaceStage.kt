@@ -391,19 +391,22 @@ fun SharedPlayerSurfaceHost(
     val density = LocalDensity.current
     val cornerShapeCache = remember { HashMap<Int, RoundedCornerShape>() }
 
-    val stageRootModifier = if (isFullscreen && !portraitTransitionActive) {
-        modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = {},
+    // 切勿在根 BoxWithConstraints 上按 portraitTransitionActive 动态增删 clickable：
+    // 否则上滑拖动第 1 帧移除祖先 PointerInputModifierNode 会触发 HitPathTracker 级联取消子层 PlayerGestures 的 verticalDrag。
+    // 全屏纯黑兜底与触控拦截改由位于 Layer 1/2 之下的独立兄弟 Box 承担。
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        if (isFullscreen && !portraitTransitionActive) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = {},
+                    ),
             )
-    } else {
-        modifier.fillMaxSize()
-    }
-    BoxWithConstraints(modifier = stageRootModifier) {
+        }
         val screenWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
         val screenHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val normalPlayerHeightDp = minOf(maxWidth * 9f / 16f, maxHeight * 0.40f)

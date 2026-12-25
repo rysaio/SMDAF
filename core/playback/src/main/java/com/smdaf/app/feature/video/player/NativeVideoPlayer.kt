@@ -592,7 +592,8 @@ fun NativeVideoPlayer(
                     onVerticalSwipeUpDelta = onVerticalSwipeUpDelta,
                     onVerticalSwipeUpEnd = onVerticalSwipeUpEnd,
                     onVerticalSwipeUpCancel = onVerticalSwipeUpCancel,
-                    modifier = Modifier.fillMaxSize().then(safeControls),
+                    modifier = Modifier.fillMaxSize(),
+                    controlsInsetsModifier = safeControls,
                 )
                 showVideoControls -> PlayerControls(
                     sessionKey = engine,
@@ -648,7 +649,8 @@ fun NativeVideoPlayer(
                     },
                     minimizeOnBack = minimizeOnBack,
                     panelVisible = playerSettingsVisible || externalPanelVisible,
-                    modifier = Modifier.fillMaxSize().then(safeControls),
+                    modifier = Modifier.fillMaxSize(),
+                    controlsInsetsModifier = safeControls,
                     onOpenPlaybackQueue = {
                         onPlayerSettingsVisibleChange(false)
                         onOpenPlaybackQueue()
@@ -677,8 +679,8 @@ fun NativeVideoPlayer(
                     onOpenPlayerSettings = { onPlayerSettingsVisibleChange(true) },
                     modifier = Modifier
                         .fillMaxSize()
-                        .graphicsLayer { alpha = overlayRevealAlphaState.value }
-                        .then(safeControls),
+                        .graphicsLayer { alpha = overlayRevealAlphaState.value },
+                    controlsInsetsModifier = safeControls,
                 )
             }
         }

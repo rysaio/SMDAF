@@ -101,6 +101,7 @@ internal fun PlayerGestures(
     onPlayback: () -> Unit,
     onPreview: (Long?) -> Unit,
     onSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier,
     onSpeedBoostChange: (Boolean) -> Unit = {},
     zoomState: PlayerZoomState = PlayerZoomState.Identity,
     onZoomStateChange: (PlayerZoomState) -> Unit = {},
@@ -110,12 +111,15 @@ internal fun PlayerGestures(
     onVerticalSwipeUpDelta: (Float) -> Unit = {},
     onVerticalSwipeUpEnd: (Float) -> Unit = {},
     onVerticalSwipeUpCancel: () -> Unit = {},
+    badgeInsetsModifier: Modifier = Modifier,
 ) {
     val toggleControls by rememberUpdatedState(onControls)
     val togglePlayback by rememberUpdatedState(onPlayback)
     val seek by rememberUpdatedState(onSeek)
     val preview by rememberUpdatedState(onPreview)
     val position by rememberUpdatedState(positionMs)
+    val latestSeekable by rememberUpdatedState(seekable)
+    val latestDurationMs by rememberUpdatedState(durationMs)
     val canBoost by rememberUpdatedState(canBoostSpeed)
     val speedBoostChange by rememberUpdatedState(onSpeedBoostChange)
     val latestZoomState by rememberUpdatedState(zoomState)
@@ -175,7 +179,7 @@ internal fun PlayerGestures(
             }
         }
     }
-    Box(Modifier.fillMaxSize()) {
+    Box(modifier.fillMaxSize()) {
         Box(Modifier.fillMaxSize().semantics {
             contentDescription = if (controlsVisible) "播放画面，控制已显示" else "播放画面，控制已隐藏"
             role = Role.Button
@@ -281,120 +285,127 @@ internal fun PlayerGestures(
                     }
                 }
             }
-        }.pointerInput(enabled, seekable, durationMs) {
-            if (!enabled || !seekable || durationMs <= 0L) return@pointerInput
-            val edge = 24.dp.toPx()
-            awaitEachGesture {
-                val down = awaitFirstDown(requireUnconsumed = false)
-                if (speedBoosting || zooming || verticalSwiping || down.position.x !in edge..(size.width - edge) || down.position.y > size.height - edge) {
-                    return@awaitEachGesture
-                }
-                var axis: DragAxis? = null
-                val start = awaitTouchSlopOrCancellation(down.id) { change, _ ->
-                    if (speedBoosting || zooming || verticalSwiping) return@awaitTouchSlopOrCancellation
-                    val offset = change.position - down.position
-                    axis = dragAxis(offset.x, offset.y)
-                    if (axis == DragAxis.Horizontal) change.consume()
-                } ?: return@awaitEachGesture
-                if (axis != DragAxis.Horizontal || speedBoosting || zooming || verticalSwiping) return@awaitEachGesture
-                val origin = position
-                var offset = start.position - down.position
-                fun updatePreview() {
-                    val target = dragPosition(origin, durationMs, offset.x / size.width)
-                    feedbackMs = target
-                    preview(target)
-                }
-                dragging = true
-                try {
-                    updatePreview()
-                    val finished = drag(start.id) { change ->
-                        if (zooming || verticalSwiping) return@drag
-                        offset = change.position - down.position
-                        change.consume()
-                        updatePreview()
-                    }
-                    if (finished && !zooming && !verticalSwiping) seek(feedbackMs)
-                } finally {
-                    preview(null)
-                    dragging = false
-                }
-            }
         }.pointerInput(enabled) {
             if (!enabled) return@pointerInput
-            val topEdge = 24.dp.toPx()
+            val horizontalEdge = 24.dp.toPx()
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                if (!latestVerticalSwipeUpEnabled || speedBoosting || zooming || dragging || down.position.y < topEdge) {
-                    return@awaitEachGesture
-                }
+                if (speedBoosting || zooming) return@awaitEachGesture
+                val canHorizontalSeek = latestSeekable &&
+                    latestDurationMs > 0L &&
+                    down.position.x in horizontalEdge..(size.width - horizontalEdge) &&
+                    down.position.y <= size.height - horizontalEdge
+                val canVerticalSwipeUp = latestVerticalSwipeUpEnabled
+                if (!canHorizontalSeek && !canVerticalSwipeUp) return@awaitEachGesture
+
                 var axis: DragAxis? = null
                 var initialDy = 0f
                 val start = awaitTouchSlopOrCancellation(down.id) { change, _ ->
-                    if (!latestVerticalSwipeUpEnabled || speedBoosting || zooming || dragging) return@awaitTouchSlopOrCancellation
+                    if (speedBoosting || zooming) return@awaitTouchSlopOrCancellation
                     val offset = change.position - down.position
-                    val detected = dragAxis(offset.x, offset.y)
-                    if (detected == DragAxis.Vertical && offset.y < 0f) {
+                    val detected = classifyPlayerDragGesture(
+                        dx = offset.x,
+                        dy = offset.y,
+                        allowHorizontalSeek = canHorizontalSeek,
+                        allowVerticalSwipeUp = canVerticalSwipeUp,
+                    )
+                    if (detected != null) {
                         axis = detected
                         initialDy = offset.y
                         change.consume()
                     }
                 } ?: return@awaitEachGesture
-                if (axis != DragAxis.Vertical || !latestVerticalSwipeUpEnabled || speedBoosting || zooming || dragging) {
-                    return@awaitEachGesture
-                }
-                val velocityTracker = VelocityTracker()
-                velocityTracker.addPosition(down.uptimeMillis, down.position)
-                velocityTracker.addPosition(start.uptimeMillis, start.position)
-                verticalSwiping = true
-                var settled = false
-                try {
-                    latestOnVerticalSwipeUpStart()
-                    if (initialDy != 0f) latestOnVerticalSwipeUpDelta(initialDy)
-                    val finished = verticalDrag(start.id) { change ->
-                        if (zooming) return@verticalDrag
-                        val dy = change.positionChange().y
-                        velocityTracker.addPosition(change.uptimeMillis, change.position)
-                        change.consume()
-                        if (dy != 0f) latestOnVerticalSwipeUpDelta(dy)
+                if (speedBoosting || zooming) return@awaitEachGesture
+
+                when (axis) {
+                    DragAxis.Horizontal -> {
+                        val dur = latestDurationMs
+                        if (dur <= 0L) return@awaitEachGesture
+                        val origin = position
+                        var offset = start.position - down.position
+                        fun updatePreview() {
+                            val target = dragPosition(origin, dur, offset.x / size.width)
+                            feedbackMs = target
+                            preview(target)
+                        }
+                        dragging = true
+                        try {
+                            updatePreview()
+                            val finished = drag(start.id) { change ->
+                                if (zooming) return@drag
+                                offset = change.position - down.position
+                                change.consume()
+                                updatePreview()
+                            }
+                            if (finished && !zooming) seek(feedbackMs)
+                        } finally {
+                            preview(null)
+                            dragging = false
+                        }
                     }
-                    settled = true
-                    if (finished && !zooming) {
-                        latestOnVerticalSwipeUpEnd(velocityTracker.calculateVelocity().y)
-                    } else {
-                        latestOnVerticalSwipeUpCancel()
+                    DragAxis.Vertical -> {
+                        val velocityTracker = VelocityTracker()
+                        velocityTracker.addPosition(down.uptimeMillis, down.position)
+                        velocityTracker.addPosition(start.uptimeMillis, start.position)
+                        verticalSwiping = true
+                        var settled = false
+                        try {
+                            latestOnVerticalSwipeUpStart()
+                            if (initialDy != 0f) latestOnVerticalSwipeUpDelta(initialDy)
+                            val finished = verticalDrag(start.id) { change ->
+                                if (zooming) return@verticalDrag
+                                val dy = change.positionChange().y
+                                velocityTracker.addPosition(change.uptimeMillis, change.position)
+                                change.consume()
+                                if (dy != 0f) latestOnVerticalSwipeUpDelta(dy)
+                            }
+                            settled = true
+                            if (finished && !zooming) {
+                                latestOnVerticalSwipeUpEnd(velocityTracker.calculateVelocity().y)
+                            } else {
+                                latestOnVerticalSwipeUpCancel()
+                            }
+                        } finally {
+                            verticalSwiping = false
+                            if (!settled) latestOnVerticalSwipeUpCancel()
+                        }
                     }
-                } finally {
-                    verticalSwiping = false
-                    if (!settled) latestOnVerticalSwipeUpCancel()
+                    null -> Unit
                 }
             }
         })
         Box(
-            Modifier.align(Alignment.TopCenter).fillMaxWidth(0.62f).fillMaxHeight(0.24f)
-                .clipToBounds().padding(top = 6.dp),
-            contentAlignment = Alignment.TopCenter,
+            Modifier
+                .fillMaxSize()
+                .then(badgeInsetsModifier),
         ) {
-            AnimatedVisibility(speedBoosting && !zooming, enter = fadeIn(tween(35)), exit = fadeOut(tween(30))) {
-                Row(
-                    modifier = Modifier
-                        .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
-                        .padding(horizontal = 10.dp, vertical = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = "2.0x",
-                        color = Color.White,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 12.sp,
-                        maxLines = 1,
-                    )
-                    Icon(
-                        imageVector = SmdafIcons.ChevronsRight,
-                        contentDescription = "2.0 倍速播放中",
-                        tint = Color.White,
-                        modifier = Modifier.size(14.dp),
-                    )
+            Box(
+                Modifier.align(Alignment.TopCenter).fillMaxWidth(0.62f).fillMaxHeight(0.24f)
+                    .clipToBounds().padding(top = 6.dp),
+                contentAlignment = Alignment.TopCenter,
+            ) {
+                AnimatedVisibility(speedBoosting && !zooming, enter = fadeIn(tween(35)), exit = fadeOut(tween(30))) {
+                    Row(
+                        modifier = Modifier
+                            .background(Color.Black.copy(alpha = 0.65f), RoundedCornerShape(16.dp))
+                            .padding(horizontal = 10.dp, vertical = 3.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        Text(
+                            text = "2.0x",
+                            color = Color.White,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 12.sp,
+                            maxLines = 1,
+                        )
+                        Icon(
+                            imageVector = SmdafIcons.ChevronsRight,
+                            contentDescription = "2.0 倍速播放中",
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp),
+                        )
+                    }
                 }
             }
         }

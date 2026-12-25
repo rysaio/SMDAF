@@ -99,6 +99,7 @@ internal fun PlayerControls(
     onRefreshPosition: () -> Unit,
     onSetSpeed: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    controlsInsetsModifier: Modifier = Modifier,
     fullscreenPortrait: Boolean = false,
     fullscreenButtonExits: Boolean = fullscreen,
     initialControlsVisible: Boolean = !fullscreen,
@@ -184,6 +185,7 @@ internal fun PlayerControls(
             onZoomStateChange = onZoomStateChange,
             onResetZoom = onResetZoom,
             modifier = modifier,
+            controlsInsetsModifier = controlsInsetsModifier,
         )
     }
 }
@@ -197,6 +199,7 @@ private fun PlayerControlsContent(
     onSeek: (Long) -> Unit,
     onSetSpeed: (Float) -> Unit,
     modifier: Modifier = Modifier,
+    controlsInsetsModifier: Modifier = Modifier,
     videoTitle: String = "",
     chapters: List<VideoChapter> = emptyList(),
     sponsorBlockState: SponsorBlockUiState = SponsorBlockUiState(),
@@ -388,9 +391,8 @@ private fun PlayerControlsContent(
             lockHintVisible = false
         }
     }
-    BoxWithConstraints(modifier) {
-        val containerHeightPx = constraints.maxHeight
-
+    Box(modifier) {
+        // 全屏边缘到边缘手势层（不受 safeControls 裁切，屏幕内任意区域上滑都能顺畅拉回详情页）
         PlayerGestures(
             controlsVisible = controls.visible,
             enabled = !failed && !hideForSidebar && !lockActive,
@@ -432,7 +434,10 @@ private fun PlayerControlsContent(
             onVerticalSwipeUpDelta = onVerticalSwipeUpDelta,
             onVerticalSwipeUpEnd = onVerticalSwipeUpEnd,
             onVerticalSwipeUpCancel = onVerticalSwipeUpCancel,
+            badgeInsetsModifier = controlsInsetsModifier,
         )
+        BoxWithConstraints(Modifier.fillMaxSize().then(controlsInsetsModifier)) {
+            val containerHeightPx = constraints.maxHeight
         if (!hideControlsInstantly || failed) {
             AnimatedVisibility(
                 visible = (controls.visible || failed) && !hideOverlays && !lockActive,
@@ -1375,6 +1380,7 @@ private fun PlayerControlsContent(
                 accent = accent,
                 modifier = Modifier.fillMaxSize(),
             )
+        }
         }
     }
 }

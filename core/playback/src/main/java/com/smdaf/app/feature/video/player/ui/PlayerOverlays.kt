@@ -55,16 +55,19 @@ private fun Modifier.portraitSwipeUpGesture(
     this
 } else {
     this.pointerInput(Unit) {
-        val topEdge = 24.dp.toPx()
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            if (down.position.y < topEdge) return@awaitEachGesture
             var axis: DragAxis? = null
             var initialDy = 0f
             val start = awaitTouchSlopOrCancellation(down.id) { change, _ ->
                 val offset = change.position - down.position
-                val detected = dragAxis(offset.x, offset.y)
-                if (detected == DragAxis.Vertical && offset.y < 0f) {
+                val detected = classifyPlayerDragGesture(
+                    dx = offset.x,
+                    dy = offset.y,
+                    allowHorizontalSeek = false,
+                    allowVerticalSwipeUp = true,
+                )
+                if (detected == DragAxis.Vertical) {
                     axis = detected
                     initialDy = offset.y
                     change.consume()
@@ -104,6 +107,7 @@ internal fun PlayerCoverOverlay(
     onOpenPlaybackQueue: () -> Unit,
     onOpenPlayerSettings: () -> Unit,
     modifier: Modifier = Modifier,
+    controlsInsetsModifier: Modifier = Modifier,
     fullscreenPortrait: Boolean = false,
     portraitTheaterLandscapeVideo: Boolean = false,
     videoTitle: String = "",
@@ -141,6 +145,7 @@ internal fun PlayerCoverOverlay(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
+                    .then(controlsInsetsModifier)
                     .background(
                         Brush.verticalGradient(
                             colorStops = arrayOf(
@@ -210,7 +215,7 @@ internal fun PlayerCoverOverlay(
             val playIconModifier = if (portraitTheaterLandscapeVideo) {
                 Modifier
                     .align(Alignment.TopCenter)
-                    .offset(y = (maxHeight * 0.445f - 28.dp).coerceAtLeast(64.dp))
+                    .offset(y = (maxHeight * PORTRAIT_THEATER_CENTER_Y_FRACTION - 28.dp).coerceAtLeast(64.dp))
             } else {
                 Modifier.align(Alignment.Center)
             }
@@ -247,6 +252,7 @@ internal fun PlayerErrorOverlay(
     fullscreen: Boolean,
     minimizeOnBack: Boolean,
     modifier: Modifier = Modifier,
+    controlsInsetsModifier: Modifier = Modifier,
     verticalSwipeUpEnabled: Boolean = false,
     onVerticalSwipeUpStart: () -> Unit = {},
     onVerticalSwipeUpDelta: (Float) -> Unit = {},
@@ -270,7 +276,7 @@ internal fun PlayerErrorOverlay(
             onBack = onBack,
             minimize = !fullscreen && minimizeOnBack,
             fullscreen = fullscreen,
-            modifier = Modifier.align(Alignment.TopStart).padding(4.dp),
+            modifier = Modifier.align(Alignment.TopStart).then(controlsInsetsModifier).padding(4.dp),
         )
         Column(
             modifier = Modifier

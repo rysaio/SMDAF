@@ -240,6 +240,22 @@ internal fun dragAxis(dx: Float, dy: Float): DragAxis? = when {
     else -> null
 }
 
+/**
+ * 统一判定播放器单指拖动手势意图：
+ * - 允许竖屏上滑时，向上且纵向位移大于横向（`-dy > |dx| * 1.05`）即识别为上滑拉回详情；
+ * - 允许横向快进退时，横向位移明显大于纵向（`|dx| > |dy| * 1.4`）即识别为进度拖动。
+ */
+internal fun classifyPlayerDragGesture(
+    dx: Float,
+    dy: Float,
+    allowHorizontalSeek: Boolean,
+    allowVerticalSwipeUp: Boolean,
+): DragAxis? = when {
+    allowVerticalSwipeUp && dy < 0f && -dy > abs(dx) * 1.05f -> DragAxis.Vertical
+    allowHorizontalSeek && abs(dx) > abs(dy) * 1.4f -> DragAxis.Horizontal
+    else -> null
+}
+
 internal fun dragPosition(startMs: Long, durationMs: Long, widthFraction: Float): Long =
     (startMs + (widthFraction * minOf(durationMs, 90_000L)).roundToLong()).coerceIn(0, durationMs)
 

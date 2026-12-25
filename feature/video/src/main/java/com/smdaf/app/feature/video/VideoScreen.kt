@@ -308,7 +308,7 @@ fun VideoScreen(
     val localUiFullscreen = fullscreen && !delegatedFullscreenActive
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
-    val flingThresholdPxPerSec = with(density) { 480.dp.toPx() }
+    val flingThresholdPxPerSec = with(density) { 300.dp.toPx() }
     val portraitCollapseProgress = remember(viewModel) {
         Animatable(if (fullscreenPortrait == true) 1f else 0f)
     }
