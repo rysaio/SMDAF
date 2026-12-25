@@ -4,7 +4,6 @@ import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
-import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
@@ -117,6 +116,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
+import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.PlaybackPlaylist
@@ -522,7 +522,7 @@ fun VideoScreen(
         }
     }
     val handleOpenUrl: (String) -> Unit = { rawUrl ->
-        val uri = runCatching { Uri.parse(rawUrl) }.getOrNull()
+        val uri = runCatching { rawUrl.toUri() }.getOrNull()
         if (uri != null) {
             val intent = Intent(Intent.ACTION_VIEW, uri).apply {
                 addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

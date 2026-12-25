@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import com.smdaf.app.ui.theme.clampedControlSp
 
@@ -92,7 +93,7 @@ fun SmdafSwitch(
     ) {
         Box(
             modifier = Modifier
-                .offset(x = thumbOffset)
+                .offset { IntOffset(x = thumbOffset.roundToPx(), y = 0) }
                 .size(26.dp)
                 .shadow(elevation = if (isDark) 0.dp else 1.5.dp, shape = CircleShape, clip = false)
                 .clip(CircleShape)

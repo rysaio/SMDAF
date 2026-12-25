@@ -171,6 +171,7 @@ internal class VolumeEqualizerAudioProcessor : BaseAudioProcessor() {
                 estimator.observeInterleavedSample(sample)
                 pos += 4
             }
+            else -> Unit
         }
         return peak
     }

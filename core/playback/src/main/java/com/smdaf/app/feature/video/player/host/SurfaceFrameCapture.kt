@@ -1,6 +1,5 @@
 package com.smdaf.app.feature.video.player.host
 
-import android.graphics.Bitmap
 import android.os.Handler
 import android.os.HandlerThread
 import android.view.PixelCopy
@@ -8,6 +7,7 @@ import android.view.SurfaceView
 import android.view.TextureView
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.createBitmap
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
@@ -43,7 +43,7 @@ internal object SurfaceFrameCapture {
         val scale = minOf(1f, MAX_FREEZE_FRAME_EDGE_PX.toFloat() / maxOf(sv.width, sv.height))
         val targetW = (sv.width * scale).toInt().coerceAtLeast(1)
         val targetH = (sv.height * scale).toInt().coerceAtLeast(1)
-        val bitmap = Bitmap.createBitmap(targetW, targetH, Bitmap.Config.ARGB_8888)
+        val bitmap = createBitmap(targetW, targetH)
         val latch = CountDownLatch(1)
         var copyStatus = PixelCopy.ERROR_UNKNOWN
         return try {

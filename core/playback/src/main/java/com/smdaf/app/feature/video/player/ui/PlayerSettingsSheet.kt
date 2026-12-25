@@ -236,17 +236,17 @@ internal fun PlayerSettingsSidebar(
     qualities: List<String>,
     preferredQuality: String?,
     activeQualityLabel: String?,
-    activeVideoFrameRate: Float = 0f,
     fallbackQualityLabel: String,
     singleLoop: Boolean,
     listLoop: Boolean,
     backgroundPlayback: Boolean,
-    sleepTimerState: SleepTimerState = SleepTimerState.Off,
-    showSleepTimer: Boolean = false,
     onSelectQuality: (String?) -> Unit,
     callbacks: PlayerSettingsCallbacks,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    activeVideoFrameRate: Float = 0f,
+    sleepTimerState: SleepTimerState = SleepTimerState.Off,
+    showSleepTimer: Boolean = false,
 ) {
     PlayerOverlaySidebar(
         visible = visible,
@@ -286,7 +286,6 @@ private fun PlayerSettingsMenuContent(
     qualities: List<String>,
     preferredQuality: String?,
     activeQualityLabel: String?,
-    activeVideoFrameRate: Float = 0f,
     fallbackQualityLabel: String,
     playbackSpeed: Float,
     showAspectMode: Boolean,
@@ -302,6 +301,7 @@ private fun PlayerSettingsMenuContent(
     callbacks: PlayerSettingsCallbacks,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    activeVideoFrameRate: Float = 0f,
 ) {
     var subPage by remember { mutableStateOf<PlayerSettingsSubPage?>(null) }
     var nowElapsedMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }

@@ -16,6 +16,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import androidx.annotation.RequiresApi
+import androidx.core.content.edit
 
 /**
  * Android 原生（非 Flutter）一次性离屏 Shader 预热器：
@@ -50,7 +51,7 @@ object ShaderPrewarmer {
         Looper.myQueue().addIdleHandler {
             runCatching {
                 warmUpOffscreen()
-                prefs.edit().putString(KEY_STAMP, stamp).apply()
+                prefs.edit { putString(KEY_STAMP, stamp) }
             }
             false
         }

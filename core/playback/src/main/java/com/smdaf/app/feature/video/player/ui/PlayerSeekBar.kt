@@ -71,15 +71,15 @@ internal fun PlayerSeekBar(
     activeStrokeDp: Dp,
     idleThumbDp: Dp,
     activeThumbDp: Dp,
-    horizontalInsetDp: Dp = 0.dp,
     onTouchDown: () -> Unit,
     onScrub: (Long) -> Unit,
     onScrubFinish: (Long) -> Unit,
     onScrubCancel: () -> Unit,
     onTapSeek: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+    horizontalInsetDp: Dp = 0.dp,
     chapters: List<VideoChapter> = emptyList(),
     sponsorSegments: List<SponsorSegment> = emptyList(),
-    modifier: Modifier = Modifier,
 ) {
     val latestPositionMs by rememberUpdatedState(positionMs)
     val latestDurationMs by rememberUpdatedState(durationMs)
@@ -196,8 +196,8 @@ internal fun PlayerSeekBar(
 internal fun LiquidGlassSeekPill(
     timeText: String,
     fullscreen: Boolean,
-    chapterTitle: String? = null,
     modifier: Modifier = Modifier,
+    chapterTitle: String? = null,
 ) {
     val hasChapter = !chapterTitle.isNullOrBlank()
     val horizontalPad = if (fullscreen) 14.dp else 10.dp
