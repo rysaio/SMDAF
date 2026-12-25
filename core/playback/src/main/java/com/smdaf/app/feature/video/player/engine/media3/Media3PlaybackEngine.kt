@@ -272,6 +272,7 @@ internal class Media3PlaybackEngine(
     private var frameInterpolationHudEnabled: Boolean = false
     private var memcFallbackDisabled: Boolean = false
     private var memcFallbackReason: String = ""
+    private var memcDecoderFallback = false
     private var memcRenderer: MemcEglRenderer? = null
     private var surfaceHolderCallbackView: SurfaceView? = null
     private val surfaceHolderCallback = object : SurfaceHolder.Callback {
@@ -629,7 +630,7 @@ internal class Media3PlaybackEngine(
                 mode = frameInterpolationMode,
                 isSdr = currentVideoDynamicRange() == VideoDynamicRange.SDR,
                 sourceFps = currentSourceFrameRate(),
-                memcFallbackDisabled = memcFallbackDisabled,
+                memcFallbackDisabled = memcFallbackDisabled || memcDecoderFallback,
             ),
         )
         if (outputState == Media3VideoOutputState.MEMC_ACTIVE) {
@@ -662,10 +663,10 @@ internal class Media3PlaybackEngine(
             mutableMemcTelemetry.value = FrameInterpolationTelemetry(backend = frameInterpolationBackend)
             return
         }
-        val reason = if (memcFallbackDisabled && memcFallbackReason.isNotBlank()) {
-            memcFallbackReason
-        } else {
-            resolveMemcBypassReason(
+        val reason = when {
+            memcDecoderFallback -> "视频解码异常"
+            memcFallbackDisabled && memcFallbackReason.isNotBlank() -> memcFallbackReason
+            else -> resolveMemcBypassReason(
                 mode = frameInterpolationMode,
                 useTextureView = attachedTexture != null,
                 isSdr = currentVideoDynamicRange() == VideoDynamicRange.SDR,
@@ -693,6 +694,7 @@ internal class Media3PlaybackEngine(
         mediaId: String,
     ) {
         if (resetForNewVideo) {
+            memcDecoderFallback = false
             setLongPressBoost(false)
             selectPlaybackSpeed(defaultPlaybackSpeed)
             resumeOnStart = false
@@ -1043,6 +1045,7 @@ internal class Media3PlaybackEngine(
         if (frameInterpolationMode == mode) return
         frameInterpolationMode = mode
         if (mode != FrameInterpolationMode.OFF) {
+            memcDecoderFallback = false
             memcFallbackDisabled = false
             memcFallbackReason = ""
         }
@@ -1322,6 +1325,7 @@ internal class Media3PlaybackEngine(
             endedNotified = false
             return@inPlayerListener
         }
+        memcDecoderFallback = false
         appHandler.removeCallbacks(checkProgress)
         progress.reset()
         isLongPressBoosting = false
@@ -1452,7 +1456,24 @@ internal class Media3PlaybackEngine(
         }
     }
 
+    private fun ExoPlaybackException.isVideoDecoderError(): Boolean {
+        if (!isDecoderFailure) return false
+        rendererFormat?.sampleMimeType?.let { return MimeTypes.isVideo(it) }
+        return rendererIndex in 0 until player.rendererCount && player.getRendererType(rendererIndex) == C.TRACK_TYPE_VIDEO
+    }
+
     override fun onPlayerError(error: PlaybackException) = inPlayerListener {
+        if (videoOutputRouter.isMemcActive && error is ExoPlaybackException && error.isVideoDecoderError()) {
+            val token = pendingTransitionToken
+            appHandler.post {
+                if (token != pendingTransitionToken || player.playerError !== error) return@post
+                memcDecoderFallback = true
+                reconcileVideoSurfaceBinding()
+                failure = null
+                player.prepare()
+            }
+            return@inPlayerListener
+        }
         val dash = source as? PlaybackSource.Dash
         val builtMedia = sourceFactory
         val rendererFormat = (error as? ExoPlaybackException)?.rendererFormat

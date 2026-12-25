@@ -36,7 +36,6 @@ import coil.compose.AsyncImage
 import coil.size.Scale
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
-import com.smdaf.app.domain.FrameInterpolationBackend
 import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
@@ -65,7 +64,6 @@ fun FullscreenPlayerSession(
     listLoop: Boolean,
     backgroundPlayback: Boolean,
     frameInterpolationMode: FrameInterpolationMode = FrameInterpolationMode.OFF,
-    frameInterpolationBackend: FrameInterpolationBackend = FrameInterpolationBackend.OPTICAL_FLOW_GPU,
     frameInterpolationHudEnabled: Boolean = false,
     fallbackItem: PlaylistItem?,
     onExitFullscreen: () -> Unit,
@@ -107,8 +105,6 @@ fun FullscreenPlayerSession(
             onSingleLoopChange = { latestSettingsCallbacks.onSingleLoopChange(it) },
             onListLoopChange = { latestSettingsCallbacks.onListLoopChange(it) },
             onBackgroundPlaybackChange = { latestSettingsCallbacks.onBackgroundPlaybackChange(it) },
-            onFrameInterpolationModeChange = { latestSettingsCallbacks.onFrameInterpolationModeChange(it) },
-            onFrameInterpolationBackendChange = { latestSettingsCallbacks.onFrameInterpolationBackendChange(it) },
             onSetSleepTimerMinutes = activePlayback::setSleepTimerMinutes,
             onExtendSleepTimer = { activePlayback.extendSleepTimerMinutes() },
             onSetSleepTimerEndOfVideo = activePlayback::setSleepTimerEndOfVideo,
@@ -339,9 +335,6 @@ fun FullscreenPlayerSession(
                 singleLoop = singleLoop,
                 listLoop = listLoop,
                 backgroundPlayback = backgroundPlayback,
-                frameInterpolationMode = frameInterpolationMode,
-                frameInterpolationBackend = frameInterpolationBackend,
-                showFrameInterpolation = memcCapable != null,
                 sleepTimerState = sleepTimerState,
                 showSleepTimer = true,
                 onSelectQuality = engine::selectQuality,
@@ -414,9 +407,6 @@ fun FullscreenPlayerSession(
             singleLoop = singleLoop,
             listLoop = listLoop,
             backgroundPlayback = backgroundPlayback,
-            frameInterpolationMode = frameInterpolationMode,
-            frameInterpolationBackend = frameInterpolationBackend,
-            showFrameInterpolation = engine is FrameInterpolationCapable,
             sleepTimerState = sleepTimerState,
             showSleepTimer = true,
             onSelectQuality = engine::selectQuality,

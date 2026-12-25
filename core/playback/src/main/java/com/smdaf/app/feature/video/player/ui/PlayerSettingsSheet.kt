@@ -60,8 +60,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.smdaf.app.domain.FrameInterpolationBackend
-import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.feature.video.player.SLEEP_TIMER_EXTEND_MINUTES
 import com.smdaf.app.feature.video.player.SLEEP_TIMER_PRESET_MINUTES
@@ -85,7 +83,6 @@ private val YouTubeDarkDivider = Color(0xFF383838)
 private enum class PlayerSettingsSubPage(val title: String) {
     ASPECT("画面比例"),
     QUALITY("画质"),
-    FRAME_INTERPOLATION("60帧补帧"),
     SPEED("播放速度"),
     SLEEP_TIMER("定时关闭"),
 }
@@ -96,8 +93,6 @@ data class PlayerSettingsCallbacks(
     val onSingleLoopChange: (Boolean) -> Unit = {},
     val onListLoopChange: (Boolean) -> Unit = {},
     val onBackgroundPlaybackChange: (Boolean) -> Unit = {},
-    val onFrameInterpolationModeChange: (FrameInterpolationMode) -> Unit = {},
-    val onFrameInterpolationBackendChange: (FrameInterpolationBackend) -> Unit = {},
     val onSetSleepTimerMinutes: (Int) -> Unit = {},
     val onExtendSleepTimer: () -> Unit = {},
     val onSetSleepTimerEndOfVideo: () -> Unit = {},
@@ -126,9 +121,6 @@ fun PlayerSettingsSheet(
     singleLoop: Boolean,
     listLoop: Boolean,
     backgroundPlayback: Boolean,
-    frameInterpolationMode: FrameInterpolationMode = FrameInterpolationMode.OFF,
-    frameInterpolationBackend: FrameInterpolationBackend = FrameInterpolationBackend.OPTICAL_FLOW_GPU,
-    showFrameInterpolation: Boolean = false,
     sleepTimerState: SleepTimerState = SleepTimerState.Off,
     showSleepTimer: Boolean = false,
     onSelectQuality: (String?) -> Unit,
@@ -159,9 +151,6 @@ fun PlayerSettingsSheet(
             singleLoop = singleLoop,
             listLoop = listLoop,
             backgroundPlayback = backgroundPlayback,
-            frameInterpolationMode = frameInterpolationMode,
-            frameInterpolationBackend = frameInterpolationBackend,
-            showFrameInterpolation = showFrameInterpolation,
             sleepTimerState = sleepTimerState,
             showSleepTimer = showSleepTimer,
             onSelectQuality = onSelectQuality,
@@ -256,9 +245,6 @@ internal fun PlayerSettingsSidebar(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
     activeVideoFrameRate: Float = 0f,
-    frameInterpolationMode: FrameInterpolationMode = FrameInterpolationMode.OFF,
-    frameInterpolationBackend: FrameInterpolationBackend = FrameInterpolationBackend.OPTICAL_FLOW_GPU,
-    showFrameInterpolation: Boolean = false,
     sleepTimerState: SleepTimerState = SleepTimerState.Off,
     showSleepTimer: Boolean = false,
 ) {
@@ -283,9 +269,6 @@ internal fun PlayerSettingsSidebar(
             singleLoop = singleLoop,
             listLoop = listLoop,
             backgroundPlayback = backgroundPlayback,
-            frameInterpolationMode = frameInterpolationMode,
-            frameInterpolationBackend = frameInterpolationBackend,
-            showFrameInterpolation = showFrameInterpolation,
             sleepTimerState = sleepTimerState,
             showSleepTimer = showSleepTimer,
             onSelectQuality = onSelectQuality,
@@ -311,9 +294,6 @@ private fun PlayerSettingsMenuContent(
     singleLoop: Boolean,
     listLoop: Boolean,
     backgroundPlayback: Boolean,
-    frameInterpolationMode: FrameInterpolationMode,
-    frameInterpolationBackend: FrameInterpolationBackend,
-    showFrameInterpolation: Boolean,
     sleepTimerState: SleepTimerState,
     showSleepTimer: Boolean,
     onSelectQuality: (String?) -> Unit,
@@ -325,14 +305,11 @@ private fun PlayerSettingsMenuContent(
 ) {
     var subPage by remember { mutableStateOf<PlayerSettingsSubPage?>(null) }
     var nowElapsedMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(showAspectMode, showSleepTimer, showFrameInterpolation) {
+    LaunchedEffect(showAspectMode, showSleepTimer) {
         if (!showAspectMode && subPage == PlayerSettingsSubPage.ASPECT) {
             subPage = null
         }
         if (!showSleepTimer && subPage == PlayerSettingsSubPage.SLEEP_TIMER) {
-            subPage = null
-        }
-        if (!showFrameInterpolation && subPage == PlayerSettingsSubPage.FRAME_INTERPOLATION) {
             subPage = null
         }
     }
@@ -405,23 +382,6 @@ private fun PlayerSettingsMenuContent(
                     mutedText = mutedText,
                     onClick = { if (canSelectQuality) subPage = PlayerSettingsSubPage.QUALITY },
                 )
-                // 2.5 实时 60 帧补帧（仅 Media3 内核展示）
-                if (showFrameInterpolation) {
-                    val memcTrailing = if (frameInterpolationMode == FrameInterpolationMode.OFF) {
-                        frameInterpolationMode.shortLabel
-                    } else {
-                        "${frameInterpolationMode.shortLabel} · ${frameInterpolationBackend.shortLabel}"
-                    }
-                    YouTubeActionRow(
-                        icon = SmdafIcons.Sparkles,
-                        title = "60帧补帧",
-                        trailingValue = memcTrailing,
-                        showChevron = true,
-                        primaryText = primaryText,
-                        mutedText = mutedText,
-                        onClick = { subPage = PlayerSettingsSubPage.FRAME_INTERPOLATION },
-                    )
-                }
                 // 3. 播放速度（仅非全屏展示）
                 if (showSpeed) {
                     YouTubeActionRow(
@@ -540,50 +500,6 @@ private fun PlayerSettingsMenuContent(
                             subPage = null
                         },
                     )
-                }
-            }
-
-            PlayerSettingsSubPage.FRAME_INTERPOLATION -> SubPageContainer(
-                title = page.title,
-                headerColor = mutedText,
-                dividerColor = dividerColor,
-                onBack = { subPage = null },
-            ) {
-                FrameInterpolationMode.entries.forEach { mode ->
-                    YouTubeRadioOptionRow(
-                        label = mode.label,
-                        selected = frameInterpolationMode == mode,
-                        primaryText = primaryText,
-                        onClick = {
-                            callbacks.onFrameInterpolationModeChange(mode)
-                            if (mode == FrameInterpolationMode.OFF) subPage = null
-                        },
-                    )
-                }
-                if (frameInterpolationMode != FrameInterpolationMode.OFF) {
-                    HorizontalDivider(
-                        modifier = Modifier.padding(vertical = 4.dp),
-                        thickness = 0.5.dp,
-                        color = dividerColor,
-                    )
-                    Text(
-                        text = "补帧方案",
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = mutedText,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
-                    )
-                    FrameInterpolationBackend.entries.forEach { backend ->
-                        YouTubeRadioOptionRow(
-                            label = backend.label,
-                            selected = frameInterpolationBackend == backend,
-                            primaryText = primaryText,
-                            onClick = {
-                                callbacks.onFrameInterpolationBackendChange(backend)
-                                subPage = null
-                            },
-                        )
-                    }
                 }
             }
 

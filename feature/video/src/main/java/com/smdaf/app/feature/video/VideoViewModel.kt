@@ -136,8 +136,6 @@ class VideoViewModel(
     private val saveKeepMiniPlayerOnNewVideo: suspend (Boolean) -> Unit = {},
     private val saveAspectMode: suspend (PlayerAspectMode) -> Unit = {},
     private val saveBackgroundPlayback: suspend (Boolean) -> Unit = {},
-    private val saveFrameInterpolationMode: suspend (FrameInterpolationMode) -> Unit = {},
-    private val saveFrameInterpolationBackend: suspend (FrameInterpolationBackend) -> Unit = {},
     private val savePlayerVolume: suspend (Float) -> Unit = {},
     private val saveVolumeEqualizerEnabled: suspend (Boolean) -> Unit = {},
     private val isLikedFlow: Flow<Boolean> = emptyFlow(),
@@ -1040,16 +1038,6 @@ class VideoViewModel(
     fun setBackgroundPlayback(enabled: Boolean) {
         mutableState.update { it.copy(backgroundPlayback = enabled) }
         viewModelScope.launch { saveBackgroundPlayback(enabled) }
-    }
-
-    fun setFrameInterpolationMode(mode: FrameInterpolationMode) {
-        mutableState.update { it.copy(frameInterpolationMode = mode) }
-        viewModelScope.launch { saveFrameInterpolationMode(mode) }
-    }
-
-    fun setFrameInterpolationBackend(backend: FrameInterpolationBackend) {
-        mutableState.update { it.copy(frameInterpolationBackend = backend) }
-        viewModelScope.launch { saveFrameInterpolationBackend(backend) }
     }
 
     fun setPlayerVolume(volume: Float) {

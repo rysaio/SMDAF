@@ -330,12 +330,8 @@ class Media3VideoOutputRouterTest {
                 ),
             ),
         )
-        assertEquals("sv-wait", ops.activePlayerSurfaceView)
+        assertNull(ops.activePlayerSurfaceView)
         assertEquals("sv-wait", ops.registeredHolderView)
-
-        ops.log.clear()
-
-        // surfaceChanged 到达 -> 先断开 SurfaceView，再挂载 MEMC
         assertEquals(
             Media3VideoOutputState.MEMC_ACTIVE,
             router.reconcile(
@@ -353,17 +349,39 @@ class Media3VideoOutputRouterTest {
                 ),
             ),
         )
-        val clearSvIdx = ops.log.indexOf("clearVideoSurfaceView(sv-wait)")
-        val attachMemcIdx = ops.log.indexOf("attachMemcOutputSurface(surf-ready,1920x1080)")
-        val setDecoderIdx = ops.log.indexOf("setVideoSurface(decoder-surface)")
-        assertTrue(clearSvIdx in 0 until attachMemcIdx)
-        assertTrue(attachMemcIdx < setDecoderIdx)
-        assertNull(ops.activePlayerSurfaceView)
+        assertFalse("Media3 must not register a competing surfaceCreated callback", "setVideoSurfaceView(sv-wait)" in ops.log)
+        assertEquals("decoder-surface", ops.activePlayerDecoderSurface)
+        assertEquals("surf-ready", ops.activeMemcOutputSurface)
 
         // surfaceDestroyed -> 同步解绑 MEMC
         router.onSurfaceDestroyed()
         assertEquals(Media3VideoOutputState.WAITING_SURFACE_FOR_MEMC, router.state)
         assertNull(ops.activePlayerDecoderSurface)
         assertNull(ops.activeMemcOutputSurface)
+    }
+
+    @Test
+    fun enablingBeforeSurfaceCreationTransfersOwnershipAndDecoderFailureReturnsIt() {
+        val ops = FakeOutputOps()
+        val router = Media3VideoOutputRouter(ops)
+        val waiting = VideoOutputRouteRequest<String, String, String>(
+            surfaceView = "detail", textureView = null, surfaceHolderSurface = null,
+            surfaceHolderValid = false, surfaceWidth = 0, surfaceHeight = 0,
+            mode = FrameInterpolationMode.BALANCED, isSdr = true, sourceFps = 30f, memcFallbackDisabled = false,
+        )
+        router.reconcile(waiting.copy(mode = FrameInterpolationMode.OFF))
+        assertEquals("detail", ops.activePlayerSurfaceView)
+        router.reconcile(waiting)
+        assertNull(ops.activePlayerSurfaceView)
+        assertEquals("detail", ops.registeredHolderView)
+
+        val ready = waiting.copy(surfaceHolderSurface = "screen", surfaceHolderValid = true, surfaceWidth = 1920, surfaceHeight = 1080)
+        router.reconcile(ready)
+        assertEquals("decoder-surface", ops.activePlayerDecoderSurface)
+        router.reconcile(ready.copy(memcFallbackDisabled = true))
+        assertNull(ops.registeredHolderView)
+        assertNull(ops.activePlayerDecoderSurface)
+        assertNull(ops.activeMemcOutputSurface)
+        assertEquals("detail", ops.activePlayerSurfaceView)
     }
 }

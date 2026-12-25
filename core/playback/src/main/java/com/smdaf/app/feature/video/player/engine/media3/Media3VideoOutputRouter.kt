@@ -47,14 +47,7 @@ internal interface Media3VideoOutputOps<SV : Any, TV : Any, S : Any> {
     fun onMemcInitFailed()
 }
 
-/**
- * Media3 单一视频输出路由器：
- * - 显式管理 5 种互斥状态（`NONE / TEXTURE_DIRECT / SURFACE_DIRECT / WAITING_SURFACE_FOR_MEMC / MEMC_ACTIVE`）；
- * - 任何切换结束后严格保证**有且仅有一个有效画面输出**，彻底消除补帧开启但片源为 HDR / ≥48fps / GPU 降级时
- *   从小窗（`TextureView`）返回 `SurfaceView` 未重新绑定播放器的黑屏风险；
- * - 严格按“先断开旧生产者 → 再连接新生产者”顺序执行交接，满足 Android `ANativeWindow` 单生产者约束；
- * - `mode == OFF` 时不注册 `SurfaceHolder.Callback`、不初始化且立即释放 MEMC 渲染器，保持原版直出零开销。
- */
+/** 直出时由 Media3 管理 SurfaceHolder，等待和运行补帧时由应用独占其生命周期。 */
 internal class Media3VideoOutputRouter<SV : Any, TV : Any, S : Any>(
     private val ops: Media3VideoOutputOps<SV, TV, S>,
 ) {
@@ -72,6 +65,7 @@ internal class Media3VideoOutputRouter<SV : Any, TV : Any, S : Any>(
     fun reconcile(request: VideoOutputRouteRequest<SV, TV, S>): Media3VideoOutputState {
         val textureView = request.textureView
         val surfaceView = request.surfaceView
+        val releaseMemc = request.mode == FrameInterpolationMode.OFF || request.memcFallbackDisabled
 
         // 1. TextureView 优先（小窗、转场动画、三指缩放态）：始终走原生 TextureView 直出
         if (textureView != null) {
@@ -84,7 +78,7 @@ internal class Media3VideoOutputRouter<SV : Any, TV : Any, S : Any>(
                 boundTextureView = textureView
             }
             state = Media3VideoOutputState.TEXTURE_DIRECT
-            if (request.mode == FrameInterpolationMode.OFF) {
+            if (releaseMemc) {
                 ops.releaseMemcRenderer()
             }
             return state
@@ -97,7 +91,7 @@ internal class Media3VideoOutputRouter<SV : Any, TV : Any, S : Any>(
             unbindTextureViewIfBound()
             unbindSurfaceViewIfBound()
             state = Media3VideoOutputState.NONE
-            if (request.mode == FrameInterpolationMode.OFF) {
+            if (releaseMemc) {
                 ops.releaseMemcRenderer()
             }
             return state
@@ -113,11 +107,12 @@ internal class Media3VideoOutputRouter<SV : Any, TV : Any, S : Any>(
             )
 
         if (!wantsMemc) {
-            routeToSurfaceDirect(surfaceView, releaseMemc = request.mode == FrameInterpolationMode.OFF)
+            routeToSurfaceDirect(surfaceView, releaseMemc)
             return state
         }
 
-        // 4. 需要 MEMC：先注册 SurfaceHolder.Callback 跟踪表面生命周期
+        // SurfaceView 按快照派发回调，等到 surfaceCreated 再移除 Media3 监听已来不及。
+        unbindSurfaceViewIfBound()
         ops.registerSurfaceHolderCallback(surfaceView)
         val holderSurface = request.surfaceHolderSurface
         val surfaceReady = holderSurface != null &&
@@ -126,19 +121,12 @@ internal class Media3VideoOutputRouter<SV : Any, TV : Any, S : Any>(
             request.surfaceHeight > 0
 
         if (!surfaceReady) {
-            // SurfaceView 尚未就绪：保持安全兜底直出并等待 surfaceCreated / surfaceChanged 晋升
             unbindMemcIfBound()
             unbindTextureViewIfBound()
-            if (boundSurfaceView !== surfaceView) {
-                unbindSurfaceViewIfBound()
-                ops.setVideoSurfaceView(surfaceView)
-                boundSurfaceView = surfaceView
-            }
             state = Media3VideoOutputState.WAITING_SURFACE_FOR_MEMC
             return state
         }
 
-        // 5. SurfaceView 已就绪：尝试获取 MEMC 解码器输入表面，失败则立刻无条件回退到原生 SurfaceView 直出
         val decoderSurface = ops.acquireMemcDecoderSurface()
         if (decoderSurface == null) {
             ops.onMemcInitFailed()
@@ -146,9 +134,7 @@ internal class Media3VideoOutputRouter<SV : Any, TV : Any, S : Any>(
             return state
         }
 
-        // 严格遵守 ANativeWindow 单生产者顺序：先断开旧 SurfaceView / TextureView，再连接 MEMC EGL 窗口表面
         unbindTextureViewIfBound()
-        unbindSurfaceViewIfBound()
 
         if (state == Media3VideoOutputState.MEMC_ACTIVE &&
             boundMemcOutputSurface === holderSurface &&
@@ -185,22 +171,16 @@ internal class Media3VideoOutputRouter<SV : Any, TV : Any, S : Any>(
     }
 
     private fun routeToSurfaceDirect(surfaceView: SV, releaseMemc: Boolean) {
-        if (releaseMemc) {
-            ops.unregisterSurfaceHolderCallback()
-        }
+        ops.unregisterSurfaceHolderCallback()
         unbindMemcIfBound()
         unbindTextureViewIfBound()
         if (releaseMemc) {
             ops.releaseMemcRenderer()
         }
-        if (state != Media3VideoOutputState.SURFACE_DIRECT || boundSurfaceView !== surfaceView) {
-            if (boundSurfaceView != null && boundSurfaceView !== surfaceView) {
-                unbindSurfaceViewIfBound()
-            }
-            if (boundSurfaceView !== surfaceView) {
-                ops.setVideoSurfaceView(surfaceView)
-                boundSurfaceView = surfaceView
-            }
+        if (boundSurfaceView !== surfaceView) {
+            unbindSurfaceViewIfBound()
+            ops.setVideoSurfaceView(surfaceView)
+            boundSurfaceView = surfaceView
         }
         state = Media3VideoOutputState.SURFACE_DIRECT
     }

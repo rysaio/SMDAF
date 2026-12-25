@@ -729,8 +729,6 @@ fun VideoScreen(
                     onSingleLoopChange = viewModel::setSingleLoop,
                     onListLoopChange = viewModel::setListLoop,
                     onBackgroundPlaybackChange = viewModel::setBackgroundPlayback,
-                    onFrameInterpolationModeChange = viewModel::setFrameInterpolationMode,
-                    onFrameInterpolationBackendChange = viewModel::setFrameInterpolationBackend,
                     onOpenMorePlaybackSettings = {
                         latestExitFullscreen()
                         onOpenSettings()

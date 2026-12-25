@@ -711,8 +711,6 @@ fun SmdafApp(
                         onSingleLoopChange = settingsViewModel::setPlayerSingleLoop,
                         onListLoopChange = settingsViewModel::setPlayerListLoop,
                         onBackgroundPlaybackChange = settingsViewModel::setBackgroundPlayback,
-                        onFrameInterpolationModeChange = settingsViewModel::setFrameInterpolationMode,
-                        onFrameInterpolationBackendChange = settingsViewModel::setFrameInterpolationBackend,
                         onOpenMorePlaybackSettings = {
                             latestExitFullscreenAndSync()
                             navigator.push(AppRoute.SettingsPage(SettingsCategory.PLAYBACK))
@@ -736,7 +734,6 @@ fun SmdafApp(
                     listLoop = settingsState.settings.playerListLoop,
                     backgroundPlayback = settingsState.settings.backgroundPlayback,
                     frameInterpolationMode = settingsState.settings.frameInterpolationMode,
-                    frameInterpolationBackend = settingsState.settings.frameInterpolationBackend,
                     frameInterpolationHudEnabled = settingsState.settings.frameInterpolationHudEnabled,
                     fallbackItem = fallbackItem,
                     onExitFullscreen = exitFullscreenAndSync,
