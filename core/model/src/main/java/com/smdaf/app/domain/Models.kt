@@ -253,6 +253,32 @@ enum class PlayerEngineType(
     LIBMPV("libmpv 内核（高画质）", "libmpv"),
 }
 
+enum class FrameInterpolationMode(
+    val label: String,
+    val shortLabel: String,
+) {
+    OFF("关闭", "关闭"),
+    BALANCED("流畅 60fps", "60fps"),
+    ULTRA("极致 60fps", "极致 60fps"),
+}
+
+enum class FrameInterpolationBackend(
+    val label: String,
+    val shortLabel: String,
+    val summary: String,
+) {
+    OPTICAL_FLOW_GPU(
+        label = "GPU 双向光流",
+        shortLabel = "双向光流",
+        summary = "5 级金字塔双向光流 + 遮挡检测 + 切镜保护，通用视频顺滑且边缘干净",
+    ),
+    FAST_BLOCK_GPU(
+        label = "GPU 轻量光流",
+        shortLabel = "轻量光流",
+        summary = "3 级快速双向光流，负载与功耗更低，适合长时间播放",
+    ),
+}
+
 enum class VideoTransitionStyle(
     val label: String,
     val shortLabel: String,
@@ -344,6 +370,9 @@ data class SmdafSettings(
     val volumeEqualizerEnabled: Boolean = true,
     val videoCodecPreference: VideoCodecPreference = VideoCodecPreference.AUTO,
     val playerEngine: PlayerEngineType = PlayerEngineType.MEDIA3,
+    val frameInterpolationMode: FrameInterpolationMode = FrameInterpolationMode.OFF,
+    val frameInterpolationBackend: FrameInterpolationBackend = FrameInterpolationBackend.OPTICAL_FLOW_GPU,
+    val frameInterpolationHudEnabled: Boolean = false,
     val preferOfficialUposCdn: Boolean = false,
     val enableWebPlayinfoFallback: Boolean = false,
     val enableAppDiscoverPush: Boolean = false,

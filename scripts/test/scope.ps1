@@ -40,10 +40,15 @@ $scopeMap = [ordered]@{
         Tests   = [ordered]@{ 'feature:library' = 'com.smdaf.app.feature.library.*'; 'core:data' = 'com.smdaf.app.data.library.*' }
         Summary = '我的片库：历史浏览记录与收藏夹'
     }
+    memc = @{
+        Area    = 'core/memc'
+        Tests   = [ordered]@{ 'core:memc' = 'com.smdaf.app.memc.*' }
+        Summary = '独立 GPU 实时 60fps 补帧策略、多方案注册与帧步进'
+    }
     video = @{
-        Area    = 'feature/video + core/playback'
-        Tests   = [ordered]@{ 'feature:video' = 'com.smdaf.app.feature.video.*'; 'core:playback' = 'com.smdaf.app.feature.video.*' }
-        Summary = '视频详情、评论AI入口与播放器手势/双内核控制逻辑'
+        Area    = 'feature/video + core/playback + core/memc'
+        Tests   = [ordered]@{ 'feature:video' = 'com.smdaf.app.feature.video.*'; 'core:playback' = 'com.smdaf.app.feature.video.*'; 'core:memc' = 'com.smdaf.app.memc.*' }
+        Summary = '视频详情、评论AI入口、播放器手势/双内核控制与实时补帧'
     }
     settings = @{
         Area    = 'feature/settings + core/data/settings'
@@ -110,6 +115,7 @@ function Resolve-ChangedScopes([string]$root) {
         elseif ($file -like 'feature/author/*') { $detected.Add('author') }
         elseif ($file -like 'feature/search/*') { $detected.Add('search') }
         elseif ($file -like 'feature/library/*') { $detected.Add('library') }
+        elseif ($file -like 'core/memc/*') { $detected.Add('memc'); $detected.Add('video') }
         elseif ($file -like 'feature/video/*' -or $file -like 'core/playback/*') { $detected.Add('video') }
         elseif ($file -like 'feature/settings/*') { $detected.Add('settings') }
         elseif ($file -like 'feature/login/*') { $detected.Add('login') }

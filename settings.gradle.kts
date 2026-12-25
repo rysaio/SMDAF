@@ -66,7 +66,7 @@ dependencyResolutionManagement {
 rootProject.name = "SMDAF"
 include(
     ":app",
-    ":core:model", ":core:data", ":core:navigation", ":core:ui", ":core:playback",
+    ":core:model", ":core:data", ":core:navigation", ":core:ui", ":core:memc", ":core:playback",
     ":feature:home", ":feature:author", ":feature:search", ":feature:library",
     ":feature:video", ":feature:settings", ":feature:feedback", ":feature:login", ":feature:update",
 )

@@ -278,6 +278,9 @@ class AppContainer(context: Context) {
                 activePlayback.setDefaultAspectMode(next.playerAspectMode)
                 activePlayback.setVideoCodecPreference(next.videoCodecPreference)
                 activePlayback.setPlayerEngine(next.playerEngine)
+                activePlayback.setFrameInterpolationBackend(next.frameInterpolationBackend)
+                activePlayback.setFrameInterpolationHudEnabled(next.frameInterpolationHudEnabled)
+                activePlayback.setFrameInterpolationMode(next.frameInterpolationMode)
                 activePlayback.setSponsorBlockConfig(next.sponsorBlockEnabled, next.sponsorBlockSkipMode)
                 if (routeConfigChanged) {
                     playbackResolver.clearCache()

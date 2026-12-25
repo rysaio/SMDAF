@@ -12,9 +12,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -33,6 +36,9 @@ import coil.compose.AsyncImage
 import coil.size.Scale
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
+import com.smdaf.app.domain.FrameInterpolationBackend
+import com.smdaf.app.domain.FrameInterpolationMode
+import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
@@ -58,6 +64,9 @@ fun FullscreenPlayerSession(
     singleLoop: Boolean,
     listLoop: Boolean,
     backgroundPlayback: Boolean,
+    frameInterpolationMode: FrameInterpolationMode = FrameInterpolationMode.OFF,
+    frameInterpolationBackend: FrameInterpolationBackend = FrameInterpolationBackend.OPTICAL_FLOW_GPU,
+    frameInterpolationHudEnabled: Boolean = false,
     fallbackItem: PlaylistItem?,
     onExitFullscreen: () -> Unit,
     playerSettingsCallbacks: PlayerSettingsCallbacks,
@@ -98,6 +107,8 @@ fun FullscreenPlayerSession(
             onSingleLoopChange = { latestSettingsCallbacks.onSingleLoopChange(it) },
             onListLoopChange = { latestSettingsCallbacks.onListLoopChange(it) },
             onBackgroundPlaybackChange = { latestSettingsCallbacks.onBackgroundPlaybackChange(it) },
+            onFrameInterpolationModeChange = { latestSettingsCallbacks.onFrameInterpolationModeChange(it) },
+            onFrameInterpolationBackendChange = { latestSettingsCallbacks.onFrameInterpolationBackendChange(it) },
             onSetSleepTimerMinutes = activePlayback::setSleepTimerMinutes,
             onExtendSleepTimer = { activePlayback.extendSleepTimerMinutes() },
             onSetSleepTimerEndOfVideo = activePlayback::setSleepTimerEndOfVideo,
@@ -130,7 +141,7 @@ fun FullscreenPlayerSession(
     // 全屏 SurfaceView 硬件直出时同步 HDR 色彩模式与高刷帧率
     val activity = LocalActivity.current
     val activeDynamicRange = engineState.activeVideoDynamicRange
-    val activeFrameRate = engineState.activeVideoFrameRate
+    val activeFrameRate = engineState.effectiveOutputFrameRate.takeIf { it > 0f } ?: engineState.activeVideoFrameRate
     DisposableEffect(activity, displayPlayer, zoomState.isZoomed, activeDynamicRange) {
         val window = activity?.window
         if (window != null && displayPlayer && !zoomState.isZoomed && activeDynamicRange != VideoDynamicRange.SDR) {
@@ -300,6 +311,21 @@ fun FullscreenPlayerSession(
             )
         }
 
+        if (frameInterpolationHudEnabled &&
+            frameInterpolationMode != FrameInterpolationMode.OFF &&
+            engine.engineType == PlayerEngineType.MEDIA3 &&
+            displayPlayer
+        ) {
+            val memcTelemetry by engine.frameInterpolationTelemetry.collectAsStateWithLifecycle()
+            MemcTelemetryHud(
+                telemetry = memcTelemetry,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .then(safeControls)
+                    .padding(start = 12.dp, top = 12.dp),
+            )
+        }
+
         if (useSidebarPanels) {
             PlayerSettingsSidebar(
                 visible = playerSettingsVisible,
@@ -312,6 +338,9 @@ fun FullscreenPlayerSession(
                 singleLoop = singleLoop,
                 listLoop = listLoop,
                 backgroundPlayback = backgroundPlayback,
+                frameInterpolationMode = frameInterpolationMode,
+                frameInterpolationBackend = frameInterpolationBackend,
+                showFrameInterpolation = engine.engineType == PlayerEngineType.MEDIA3,
                 sleepTimerState = sleepTimerState,
                 showSleepTimer = true,
                 onSelectQuality = engine::selectQuality,
@@ -384,6 +413,9 @@ fun FullscreenPlayerSession(
             singleLoop = singleLoop,
             listLoop = listLoop,
             backgroundPlayback = backgroundPlayback,
+            frameInterpolationMode = frameInterpolationMode,
+            frameInterpolationBackend = frameInterpolationBackend,
+            showFrameInterpolation = engine.engineType == PlayerEngineType.MEDIA3,
             sleepTimerState = sleepTimerState,
             showSleepTimer = true,
             onSelectQuality = engine::selectQuality,
