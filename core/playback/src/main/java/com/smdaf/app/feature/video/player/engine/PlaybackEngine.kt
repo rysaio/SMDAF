@@ -7,11 +7,16 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.media3.common.Player
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
+import com.smdaf.app.domain.FrameInterpolationBackend
+import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.memc.FrameInterpolationTelemetry
+import com.smdaf.app.memc.MEMC_TARGET_OUTPUT_FPS
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 internal const val LONG_PRESS_BOOST_SPEED = 2f
@@ -186,11 +191,15 @@ internal data class EnginePlaybackState(
     val activeVideoCodecLabel: String? = null,
     val activeVideoDynamicRange: VideoDynamicRange = VideoDynamicRange.SDR,
     val activeVideoFrameRate: Float = 0f,
+    val isFrameInterpolationActive: Boolean = false,
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val pixelWidthHeightRatio: Float = 1f,
     val failure: String? = null,
 ) {
+    val effectiveOutputFrameRate: Float
+        get() = if (isFrameInterpolationActive) MEMC_TARGET_OUTPUT_FPS else activeVideoFrameRate
+
     val displayAspectRatio: Float
         get() {
             if (videoWidth <= 0 || videoHeight <= 0) return 0f
@@ -240,9 +249,14 @@ internal class EngineCallbacks {
  * - `engine/media3` 与 `engine/mpv` 各自独立实现、各自专项优化，两者之间严禁互相依赖；
  * - 契约保持精简，只暴露宿主与 UI 必需的控制面、状态快照、表面渲染与系统媒体会话桥接。
  */
+internal val EMPTY_MEMC_TELEMETRY: StateFlow<FrameInterpolationTelemetry> =
+    MutableStateFlow(FrameInterpolationTelemetry())
+
 internal interface PlaybackEngine {
     val engineType: PlayerEngineType
     val state: StateFlow<EnginePlaybackState>
+    val frameInterpolationTelemetry: StateFlow<FrameInterpolationTelemetry>
+        get() = EMPTY_MEMC_TELEMETRY
     val currentSource: PlaybackSource?
     val currentMediaId: String
     var allowBackgroundPlayback: Boolean
@@ -283,6 +297,9 @@ internal interface PlaybackEngine {
 
     fun selectQuality(label: String?)
     fun setVideoCodecPreference(preference: VideoCodecPreference)
+    fun setFrameInterpolationMode(mode: FrameInterpolationMode) = Unit
+    fun setFrameInterpolationBackend(backend: FrameInterpolationBackend) = Unit
+    fun setFrameInterpolationHudEnabled(enabled: Boolean) = Unit
     fun setDefaultPlaybackSpeed(speed: Float, applyImmediately: Boolean = false)
     fun selectPlaybackSpeed(speed: Float)
     fun setLongPressBoost(active: Boolean)

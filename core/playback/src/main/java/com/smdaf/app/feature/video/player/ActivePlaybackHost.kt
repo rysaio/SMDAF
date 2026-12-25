@@ -23,6 +23,8 @@ import com.google.common.util.concurrent.ListenableFuture
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.local.PlaybackProgressDao
 import com.smdaf.app.data.local.PlaybackProgressEntity
+import com.smdaf.app.domain.FrameInterpolationBackend
+import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.domain.PlaybackDebugTrace
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
@@ -131,6 +133,9 @@ class ActivePlaybackHost(
     private var activeSurfaceRenderEpoch by mutableIntStateOf(0)
     private var selectedEngineType: PlayerEngineType = PlayerEngineType.MEDIA3
     private var videoCodecPreference: VideoCodecPreference = VideoCodecPreference.AUTO
+    private var frameInterpolationMode: FrameInterpolationMode = FrameInterpolationMode.OFF
+    private var frameInterpolationBackend: FrameInterpolationBackend = FrameInterpolationBackend.OPTICAL_FLOW_GPU
+    private var frameInterpolationHudEnabled: Boolean = false
     private val mediaSessionListeners = LinkedHashSet<(Player) -> Unit>()
     private var loadedBvid by mutableStateOf("")
     private var loadedCid = 0L
@@ -274,6 +279,9 @@ class ActivePlaybackHost(
         created.setVolumeEqualizerEnabled(volumeEqualizerEnabled)
         created.setDefaultPlaybackSpeed(defaultPlaybackSpeed, applyImmediately = true)
         created.setVideoCodecPreference(videoCodecPreference)
+        created.setFrameInterpolationBackend(frameInterpolationBackend)
+        created.setFrameInterpolationHudEnabled(frameInterpolationHudEnabled)
+        created.setFrameInterpolationMode(frameInterpolationMode)
         fun isCurrent() = created === engineInstance && ownsSource(created.currentMediaId)
         created.callbacks.onPlaybackStarted = { if (isCurrent()) notifyPlaybackStarted() }
         created.callbacks.onPlaybackConfirmed = {
@@ -358,6 +366,24 @@ class ActivePlaybackHost(
         if (videoCodecPreference == preference) return
         videoCodecPreference = preference
         engineInstance?.setVideoCodecPreference(preference)
+    }
+
+    fun setFrameInterpolationMode(mode: FrameInterpolationMode) {
+        if (frameInterpolationMode == mode) return
+        frameInterpolationMode = mode
+        engineInstance?.setFrameInterpolationMode(mode)
+    }
+
+    fun setFrameInterpolationBackend(backend: FrameInterpolationBackend) {
+        if (frameInterpolationBackend == backend) return
+        frameInterpolationBackend = backend
+        engineInstance?.setFrameInterpolationBackend(backend)
+    }
+
+    fun setFrameInterpolationHudEnabled(enabled: Boolean) {
+        if (frameInterpolationHudEnabled == enabled) return
+        frameInterpolationHudEnabled = enabled
+        engineInstance?.setFrameInterpolationHudEnabled(enabled)
     }
 
     /** 配置空降助手（默认关闭，未开启时绝不发出任何第三方请求）。 */

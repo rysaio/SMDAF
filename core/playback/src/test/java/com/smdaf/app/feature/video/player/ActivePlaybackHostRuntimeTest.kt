@@ -12,6 +12,8 @@ import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.local.PlaybackProgressDao
 import com.smdaf.app.data.local.PlaybackProgressEntity
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.domain.FrameInterpolationBackend
+import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.SponsorBlockCategory
@@ -583,6 +585,39 @@ class ActivePlaybackHostRuntimeTest {
         assertEquals(2, fakeEngine.hotSwapCalls)
     }
 
+    @Test
+    fun hostForwardsFrameInterpolationModeBackendAndHudToEngine() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val testScope = TestScope(StandardTestDispatcher())
+        val host = ActivePlaybackHost(
+            context = context,
+            runtime = PlaybackRuntime(context),
+            progressDao = FakeProgressDao(),
+            scope = testScope,
+            loadMiniMedia = { _, _ -> error("unused") },
+            onVideoEnded = {},
+        )
+        val fakeEngine = FakePlaybackEngine(PlayerEngineType.MEDIA3)
+        host.testEngineFactory = { fakeEngine }
+
+        host.setFrameInterpolationBackend(FrameInterpolationBackend.FAST_BLOCK_GPU)
+        host.setFrameInterpolationHudEnabled(true)
+        host.setFrameInterpolationMode(FrameInterpolationMode.ULTRA)
+        host.obtainEngine()
+
+        assertEquals(FrameInterpolationMode.ULTRA, fakeEngine.frameInterpolationMode)
+        assertEquals(FrameInterpolationBackend.FAST_BLOCK_GPU, fakeEngine.frameInterpolationBackend)
+        assertEquals(true, fakeEngine.frameInterpolationHudEnabled)
+
+        host.setFrameInterpolationBackend(FrameInterpolationBackend.OPTICAL_FLOW_GPU)
+        host.setFrameInterpolationMode(FrameInterpolationMode.OFF)
+        host.setFrameInterpolationHudEnabled(false)
+
+        assertEquals(FrameInterpolationMode.OFF, fakeEngine.frameInterpolationMode)
+        assertEquals(FrameInterpolationBackend.OPTICAL_FLOW_GPU, fakeEngine.frameInterpolationBackend)
+        assertEquals(false, fakeEngine.frameInterpolationHudEnabled)
+    }
+
     private fun makeDetail(bvid: String, cid: Long, pages: List<VideoPage> = emptyList()) = VideoDetail(
         bvid = bvid,
         aid = 1L,
@@ -659,6 +694,12 @@ class ActivePlaybackHostRuntimeTest {
             private set
         var lastSeekPositionMs: Long = -1L
             private set
+        var frameInterpolationMode: FrameInterpolationMode = FrameInterpolationMode.OFF
+            private set
+        var frameInterpolationBackend: FrameInterpolationBackend = FrameInterpolationBackend.OPTICAL_FLOW_GPU
+            private set
+        var frameInterpolationHudEnabled: Boolean = false
+            private set
 
         override fun open(
             source: PlaybackSource,
@@ -733,6 +774,15 @@ class ActivePlaybackHostRuntimeTest {
         override fun refreshPositionSnapshot(): EnginePlaybackState = mutableState.value
         override fun selectQuality(label: String?) = Unit
         override fun setVideoCodecPreference(preference: VideoCodecPreference) = Unit
+        override fun setFrameInterpolationMode(mode: FrameInterpolationMode) {
+            frameInterpolationMode = mode
+        }
+        override fun setFrameInterpolationBackend(backend: FrameInterpolationBackend) {
+            frameInterpolationBackend = backend
+        }
+        override fun setFrameInterpolationHudEnabled(enabled: Boolean) {
+            frameInterpolationHudEnabled = enabled
+        }
         override fun setDefaultPlaybackSpeed(speed: Float, applyImmediately: Boolean) = Unit
         override fun selectPlaybackSpeed(speed: Float) = Unit
         override fun setLongPressBoost(active: Boolean) = Unit

@@ -6,6 +6,8 @@ import com.smdaf.app.core.security.SecretVault
 import com.smdaf.app.core.settings.SettingsStore
 import com.smdaf.app.data.bilibili.NavData
 import com.smdaf.app.domain.DeviceCodecReport
+import com.smdaf.app.domain.FrameInterpolationBackend
+import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.SmdafSettings
@@ -53,6 +55,9 @@ internal interface SettingsGateway {
     suspend fun setVolumeEqualizerEnabled(enabled: Boolean)
     suspend fun setVideoCodecPreference(preference: VideoCodecPreference)
     suspend fun setPlayerEngine(engine: PlayerEngineType)
+    suspend fun setFrameInterpolationMode(mode: FrameInterpolationMode)
+    suspend fun setFrameInterpolationBackend(backend: FrameInterpolationBackend)
+    suspend fun setFrameInterpolationHudEnabled(enabled: Boolean)
     suspend fun setPreferOfficialUposCdn(enabled: Boolean)
     suspend fun setEnableWebPlayinfoFallback(enabled: Boolean)
     suspend fun setDiscoverDualColumn(enabled: Boolean)
@@ -148,6 +153,18 @@ private class StoreSettingsGateway(
 
     override suspend fun setPlayerEngine(engine: PlayerEngineType) {
         store.setPlayerEngine(engine)
+    }
+
+    override suspend fun setFrameInterpolationMode(mode: FrameInterpolationMode) {
+        store.setFrameInterpolationMode(mode)
+    }
+
+    override suspend fun setFrameInterpolationBackend(backend: FrameInterpolationBackend) {
+        store.setFrameInterpolationBackend(backend)
+    }
+
+    override suspend fun setFrameInterpolationHudEnabled(enabled: Boolean) {
+        store.setFrameInterpolationHudEnabled(enabled)
     }
 
     override suspend fun setPreferOfficialUposCdn(enabled: Boolean) {
@@ -424,6 +441,33 @@ class SettingsViewModel internal constructor(
             optimistic = { it.copy(playerEngine = engine) },
         ) {
             gateway.setPlayerEngine(engine)
+        }
+    }
+
+    fun setFrameInterpolationMode(mode: FrameInterpolationMode) {
+        updateSetting(
+            fallbackError = "60 帧补帧设置保存失败",
+            optimistic = { it.copy(frameInterpolationMode = mode) },
+        ) {
+            gateway.setFrameInterpolationMode(mode)
+        }
+    }
+
+    fun setFrameInterpolationBackend(backend: FrameInterpolationBackend) {
+        updateSetting(
+            fallbackError = "补帧方案设置保存失败",
+            optimistic = { it.copy(frameInterpolationBackend = backend) },
+        ) {
+            gateway.setFrameInterpolationBackend(backend)
+        }
+    }
+
+    fun setFrameInterpolationHudEnabled(enabled: Boolean) {
+        updateSetting(
+            fallbackError = "补帧性能浮窗设置保存失败",
+            optimistic = { it.copy(frameInterpolationHudEnabled = enabled) },
+        ) {
+            gateway.setFrameInterpolationHudEnabled(enabled)
         }
     }
 

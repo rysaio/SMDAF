@@ -729,6 +729,8 @@ fun VideoScreen(
                     onSingleLoopChange = viewModel::setSingleLoop,
                     onListLoopChange = viewModel::setListLoop,
                     onBackgroundPlaybackChange = viewModel::setBackgroundPlayback,
+                    onFrameInterpolationModeChange = viewModel::setFrameInterpolationMode,
+                    onFrameInterpolationBackendChange = viewModel::setFrameInterpolationBackend,
                     onOpenMorePlaybackSettings = {
                         latestExitFullscreen()
                         onOpenSettings()
@@ -835,6 +837,9 @@ fun VideoScreen(
                 volumeEqualizerEnabled = state.volumeEqualizerEnabled,
                 videoCodecPreference = state.videoCodecPreference,
                 playerEngine = state.playerEngine,
+                frameInterpolationMode = state.frameInterpolationMode,
+                frameInterpolationBackend = state.frameInterpolationBackend,
+                frameInterpolationHudEnabled = state.frameInterpolationHudEnabled,
                 playStartSignal = playStartSignal,
                 playerSettingsVisible = playerSettingsVisible,
                 onPlayerSettingsVisibleChange = { visible ->

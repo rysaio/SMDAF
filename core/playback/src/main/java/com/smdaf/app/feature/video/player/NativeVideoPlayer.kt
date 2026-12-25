@@ -20,11 +20,13 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -58,6 +60,8 @@ import coil.compose.AsyncImage
 import coil.size.Scale
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
+import com.smdaf.app.domain.FrameInterpolationBackend
+import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.VideoCodecPreference
@@ -69,6 +73,7 @@ import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
 import com.smdaf.app.feature.video.player.ui.DetailPlayerStageSlot
 import com.smdaf.app.feature.video.player.ui.LocalPlayerSurfaceStage
 import com.smdaf.app.feature.video.player.ui.LocalVideoViewportFrameReader
+import com.smdaf.app.feature.video.player.ui.MemcTelemetryHud
 import com.smdaf.app.feature.video.player.ui.PlayerControls
 import com.smdaf.app.feature.video.player.ui.PlayerCoverOverlay
 import com.smdaf.app.feature.video.player.ui.PlayerErrorOverlay
@@ -160,6 +165,9 @@ fun NativeVideoPlayer(
     volumeEqualizerEnabled: Boolean = true,
     videoCodecPreference: VideoCodecPreference = VideoCodecPreference.AUTO,
     playerEngine: PlayerEngineType = PlayerEngineType.MEDIA3,
+    frameInterpolationMode: FrameInterpolationMode = FrameInterpolationMode.OFF,
+    frameInterpolationBackend: FrameInterpolationBackend = FrameInterpolationBackend.OPTICAL_FLOW_GPU,
+    frameInterpolationHudEnabled: Boolean = false,
     playStartSignal: Int = 0,
     playerSettingsVisible: Boolean = false,
     onPlayerSettingsVisibleChange: (Boolean) -> Unit = {},
@@ -208,6 +216,8 @@ fun NativeVideoPlayer(
                 onSingleLoopChange = { latestPlayerSettingsCallbacks.onSingleLoopChange(it) },
                 onListLoopChange = { latestPlayerSettingsCallbacks.onListLoopChange(it) },
                 onBackgroundPlaybackChange = { latestPlayerSettingsCallbacks.onBackgroundPlaybackChange(it) },
+                onFrameInterpolationModeChange = { latestPlayerSettingsCallbacks.onFrameInterpolationModeChange(it) },
+                onFrameInterpolationBackendChange = { latestPlayerSettingsCallbacks.onFrameInterpolationBackendChange(it) },
                 onSetSleepTimerMinutes = activePlayback::setSleepTimerMinutes,
                 onExtendSleepTimer = { activePlayback.extendSleepTimerMinutes() },
                 onSetSleepTimerEndOfVideo = activePlayback::setSleepTimerEndOfVideo,
@@ -268,6 +278,9 @@ fun NativeVideoPlayer(
         volumeEqualizerEnabled,
         defaultPlaybackSpeed,
         videoCodecPreference,
+        frameInterpolationMode,
+        frameInterpolationBackend,
+        frameInterpolationHudEnabled,
         canControlSession,
     ) {
         if (canControlSession && activePlayback == null) {
@@ -275,6 +288,9 @@ fun NativeVideoPlayer(
             engine.setVolumeEqualizerEnabled(volumeEqualizerEnabled)
             engine.setDefaultPlaybackSpeed(defaultPlaybackSpeed, applyImmediately = true)
             engine.setVideoCodecPreference(videoCodecPreference)
+            engine.setFrameInterpolationBackend(frameInterpolationBackend)
+            engine.setFrameInterpolationHudEnabled(frameInterpolationHudEnabled)
+            engine.setFrameInterpolationMode(frameInterpolationMode)
         }
     }
     LaunchedEffect(engine, backgroundPlayback, canControlSession) {
@@ -386,7 +402,7 @@ fun NativeVideoPlayer(
     // 仅在 SurfaceView 实际播放 HDR / 杜比视界流时动态开启窗口 HDR 色彩模式，SDR 内容保持默认避免压暗界面
     val activity = LocalActivity.current
     val activeDynamicRange = engineState.activeVideoDynamicRange
-    val activeFrameRate = engineState.activeVideoFrameRate
+    val activeFrameRate = engineState.effectiveOutputFrameRate.takeIf { it > 0f } ?: engineState.activeVideoFrameRate
     DisposableEffect(activity, displayPlayer, effectiveUseTextureSurface, activeDynamicRange) {
         val window = activity?.window
         if (window != null && displayPlayer && !effectiveUseTextureSurface && activeDynamicRange != VideoDynamicRange.SDR) {
@@ -679,6 +695,21 @@ fun NativeVideoPlayer(
             }
         }
 
+        if (frameInterpolationHudEnabled &&
+            frameInterpolationMode != FrameInterpolationMode.OFF &&
+            engine.engineType == PlayerEngineType.MEDIA3 &&
+            displayPlayer
+        ) {
+            val memcTelemetry by engine.frameInterpolationTelemetry.collectAsStateWithLifecycle()
+            MemcTelemetryHud(
+                telemetry = memcTelemetry,
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .then(safeControls)
+                    .padding(start = 10.dp, top = 10.dp),
+            )
+        }
+
         // 仅在横屏全屏态挂载侧边栏，避免普通竖屏播放/加载期订阅 qualities/speed 引起播放器重组
         if (useSidebarSettings && interactive) {
             PlayerSettingsSidebar(
@@ -692,6 +723,9 @@ fun NativeVideoPlayer(
                 singleLoop = singleLoop,
                 listLoop = listLoop,
                 backgroundPlayback = backgroundPlayback,
+                frameInterpolationMode = frameInterpolationMode,
+                frameInterpolationBackend = frameInterpolationBackend,
+                showFrameInterpolation = engine.engineType == PlayerEngineType.MEDIA3,
                 sleepTimerState = sleepTimerState,
                 showSleepTimer = activePlayback != null,
                 onSelectQuality = engine::selectQuality,
@@ -778,6 +812,9 @@ fun NativeVideoPlayer(
                     singleLoop = singleLoop,
                     listLoop = listLoop,
                     backgroundPlayback = backgroundPlayback,
+                    frameInterpolationMode = frameInterpolationMode,
+                    frameInterpolationBackend = frameInterpolationBackend,
+                    showFrameInterpolation = engine.engineType == PlayerEngineType.MEDIA3,
                     sleepTimerState = sleepTimerState,
                     showSleepTimer = true,
                     onSelectQuality = engine::selectQuality,
@@ -860,6 +897,9 @@ fun NativeVideoPlayer(
                 singleLoop = singleLoop,
                 listLoop = listLoop,
                 backgroundPlayback = backgroundPlayback,
+                frameInterpolationMode = frameInterpolationMode,
+                frameInterpolationBackend = frameInterpolationBackend,
+                showFrameInterpolation = engine.engineType == PlayerEngineType.MEDIA3,
                 sleepTimerState = sleepTimerState,
                 showSleepTimer = activePlayback != null,
                 onSelectQuality = engine::selectQuality,

@@ -163,6 +163,8 @@ internal class PageViewModels(private val container: AppContainer) {
         saveKeepMiniPlayerOnNewVideo = container.settings::setKeepMiniPlayerOnNewVideo,
         saveAspectMode = container.settings::setPlayerAspectMode,
         saveBackgroundPlayback = container.settings::setBackgroundPlayback,
+        saveFrameInterpolationMode = container.settings::setFrameInterpolationMode,
+        saveFrameInterpolationBackend = container.settings::setFrameInterpolationBackend,
         savePlayerVolume = container.settings::setPlayerVolume,
         saveVolumeEqualizerEnabled = container.settings::setVolumeEqualizerEnabled,
         isLikedFlow = container.library.isLiked(bvid),
