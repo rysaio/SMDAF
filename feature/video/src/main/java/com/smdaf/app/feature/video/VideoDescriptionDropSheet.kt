@@ -6,8 +6,6 @@ import android.content.Context
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -69,6 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
 import com.smdaf.app.ui.components.AuthorAvatar
+import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.withStrokeWidth
 import com.smdaf.app.ui.formatViewCount
@@ -126,29 +125,33 @@ internal fun VideoDescriptionDropSheet(
 ) {
     val reveal = remember { Animatable(if (visible) 1f else 0f) }
     var dragOffsetPx by remember { mutableFloatStateOf(0f) }
+    var dismissVelocityPx by remember { mutableFloatStateOf(0f) }
     var containerHeightPx by remember { mutableIntStateOf(0) }
     val scope = rememberCoroutineScope()
+    val motion = LocalSmdafDesignTokens.current.motion
     val density = LocalDensity.current
-    val dismissVelocityPx = with(density) { 950.dp.toPx() }
+    val dismissVelocityThresholdPx = with(density) { 950.dp.toPx() }
     val latestOnDismiss by rememberUpdatedState(onDismiss)
 
-    LaunchedEffect(visible) {
+    LaunchedEffect(visible, motion) {
         dragOffsetPx = 0f
         if (visible) {
+            dismissVelocityPx = 0f
             reveal.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.92f,
-                    stiffness = 460f,
-                ),
+                animationSpec = motion.sheetEnterSpring(),
             )
         } else {
+            val initialRevealVelocity = if (containerHeightPx > 0 && dismissVelocityPx < 0f) {
+                (dismissVelocityPx / containerHeightPx.toFloat()).coerceIn(-12f, 0f)
+            } else {
+                0f
+            }
+            dismissVelocityPx = 0f
             reveal.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = 540f,
-                ),
+                animationSpec = motion.sheetExitSpring(),
+                initialVelocity = initialRevealVelocity,
             )
         }
     }
@@ -166,8 +169,9 @@ internal fun VideoDescriptionDropSheet(
     val settleUpwardDrag: (Float) -> Unit = { velocityY ->
         val pulledUp = -dragOffsetPx
         val threshold = (containerHeightPx * 0.16f).coerceAtLeast(with(density) { 56.dp.toPx() })
-        if (pulledUp > threshold || velocityY < -dismissVelocityPx) {
+        if (pulledUp > threshold || velocityY < -dismissVelocityThresholdPx) {
             scope.launch {
+                dismissVelocityPx = velocityY.coerceAtMost(0f)
                 reveal.snapTo(effectiveProgress)
                 dragOffsetPx = 0f
                 latestOnDismiss()
@@ -178,7 +182,7 @@ internal fun VideoDescriptionDropSheet(
                 val anim = Animatable(start)
                 anim.animateTo(
                     targetValue = 0f,
-                    animationSpec = spring(dampingRatio = 0.88f, stiffness = 460f),
+                    animationSpec = motion.spatialSpring(visibilityThreshold = 0.5f),
                 ) {
                     dragOffsetPx = value
                 }
@@ -225,7 +229,7 @@ internal fun VideoDescriptionDropSheet(
             .onSizeChanged { containerHeightPx = it.height }
             .clipToBounds(),
     ) {
-        val revealedFraction = easeOutCubic(effectiveProgress)
+        val revealedFraction = effectiveProgress
         Box(
             modifier = Modifier
                 .fillMaxSize()

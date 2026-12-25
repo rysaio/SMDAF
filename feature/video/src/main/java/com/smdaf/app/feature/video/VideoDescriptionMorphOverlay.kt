@@ -2,7 +2,6 @@ package com.smdaf.app.feature.video
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.draggable
@@ -20,6 +19,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -49,6 +49,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.util.lerp
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.FadingTitle
+import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
 import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
@@ -162,28 +163,33 @@ internal fun VideoDescriptionMorphOverlay(
 ) {
     val morph = remember { Animatable(if (visible) 1f else 0f) }
     var containerHeightPx by remember { mutableIntStateOf(0) }
+    var dismissVelocityPx by remember { mutableFloatStateOf(0f) }
     val scope = rememberCoroutineScope()
+    val motion = LocalSmdafDesignTokens.current.motion
     val density = LocalDensity.current
-    val dismissVelocityPx = with(density) { 900.dp.toPx() }
+    val dismissVelocityThresholdPx = with(density) { 900.dp.toPx() }
+    val dragDistancePx = (containerHeightPx * 0.42f).coerceAtLeast(with(density) { 180.dp.toPx() })
     val latestOnDismiss by rememberUpdatedState(onDismiss)
     val latestOnProgress by rememberUpdatedState(onProgressChanged)
 
-    LaunchedEffect(visible) {
+    LaunchedEffect(visible, motion) {
         if (visible) {
+            dismissVelocityPx = 0f
             morph.animateTo(
                 targetValue = 1f,
-                animationSpec = spring(
-                    dampingRatio = 0.86f,
-                    stiffness = 310f,
-                ),
+                animationSpec = motion.sheetEnterSpring(),
             )
         } else {
+            val initialMorphVelocity = if (dismissVelocityPx < 0f) {
+                (dismissVelocityPx / dragDistancePx).coerceIn(-12f, 0f)
+            } else {
+                0f
+            }
+            dismissVelocityPx = 0f
             morph.animateTo(
                 targetValue = 0f,
-                animationSpec = spring(
-                    dampingRatio = 0.94f,
-                    stiffness = 430f,
-                ),
+                animationSpec = motion.sheetExitSpring(),
+                initialVelocity = initialMorphVelocity,
             )
         }
     }
@@ -203,15 +209,15 @@ internal fun VideoDescriptionMorphOverlay(
     BackHandler(enabled = visible && enabledBackHandler) { latestOnDismiss() }
 
     val scrollState = rememberScrollState()
-    val dragDistancePx = (containerHeightPx * 0.42f).coerceAtLeast(with(density) { 180.dp.toPx() })
     val settleInteractiveDrag: (Float) -> Unit = { velocityY ->
-        if (morph.value < 0.78f || velocityY < -dismissVelocityPx) {
+        if (morph.value < 0.78f || velocityY < -dismissVelocityThresholdPx) {
+            dismissVelocityPx = velocityY.coerceAtMost(0f)
             latestOnDismiss()
         } else {
             scope.launch {
                 morph.animateTo(
                     targetValue = 1f,
-                    animationSpec = spring(dampingRatio = 0.86f, stiffness = 360f),
+                    animationSpec = motion.sheetEnterSpring(),
                 )
             }
         }

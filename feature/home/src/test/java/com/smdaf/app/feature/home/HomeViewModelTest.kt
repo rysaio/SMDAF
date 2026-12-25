@@ -620,6 +620,23 @@ class HomeViewModelTest {
         assertEquals(listOf(101L to false, 101L to true), followHistory)
     }
 
+    @Test
+    fun `groupAuthorSections deduplicates repeated followed creators so avatar strip keys stay unique`() {
+        val sections = HomeViewModel.groupAuthorSections(
+            feedVideos = emptyList(),
+            followedCreators = listOf(
+                FollowedCreator(mid = 201L, name = "作者A", avatarUrl = ""),
+                FollowedCreator(mid = 201L, name = "作者A重复", avatarUrl = ""),
+                FollowedCreator(mid = 202L, name = "作者B", avatarUrl = ""),
+            ),
+            extraVideos = emptyMap(),
+            cursors = emptyMap(),
+        )
+        val keys = sections.map { it.sectionKey }
+        assertEquals(keys.distinct(), keys)
+        assertEquals(listOf("all", "mid:201", "mid:202"), keys)
+    }
+
     private fun video(
         bvid: String,
         creatorId: Long = 1L,

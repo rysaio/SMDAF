@@ -42,6 +42,7 @@ data class SmdafMotionTokens(
     val navStiffness: Float = 420f,
     val spatialStiffness: Float = 420f,
     val quickSpatialStiffness: Float = 460f,
+    val sheetExitStiffness: Float = 560f,
     val quickFadeMillis: Int = 160,
     val standardFadeInMillis: Int = 240,
     val standardFadeOutMillis: Int = 180,
@@ -62,6 +63,20 @@ data class SmdafMotionTokens(
         dampingRatio = Spring.DampingRatioNoBouncy,
         stiffness = quickSpatialStiffness,
         visibilityThreshold = visibilityThreshold,
+    )
+
+    /** 弹层与下拉面板统一弹出物理弹簧：临界阻尼（dampingRatio = 1.0），无过冲回弹且可随时被打断衔接。 */
+    fun sheetEnterSpring(): SpringSpec<Float> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = spatialStiffness,
+        visibilityThreshold = 0.001f,
+    )
+
+    /** 弹层与下拉面板统一收回物理弹簧：高刚度临界阻尼，可自然承接拖动手势初速度且无回弹。 */
+    fun sheetExitSpring(): SpringSpec<Float> = spring(
+        dampingRatio = Spring.DampingRatioNoBouncy,
+        stiffness = sheetExitStiffness,
+        visibilityThreshold = 0.002f,
     )
 }
 

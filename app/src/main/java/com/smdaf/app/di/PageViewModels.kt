@@ -197,7 +197,11 @@ internal class PageViewModels(private val container: AppContainer) {
             container.playbackResolver.resolve(detail.bvid, cid, forceRefresh = forceRefresh)
         },
         initialCid = {
-            container.activePlayback.currentCid.takeIf { container.activePlayback.ownsSource(bvid) } ?: 0L
+            container.activePlayback.snapshot.value
+                .takeIf { it.bvid == bvid && it.cid > 0L }
+                ?.cid
+                ?: container.activePlayback.currentCid.takeIf { container.activePlayback.ownsSource(bvid) }
+                ?: 0L
         },
         loadCommentsPage = { d, mode, offset, page -> container.discussions.loadCommentsPage(d, mode, offset, page) },
         loadSubRepliesPage = { d, root, page -> container.discussions.loadSubRepliesPage(d, root, page) },

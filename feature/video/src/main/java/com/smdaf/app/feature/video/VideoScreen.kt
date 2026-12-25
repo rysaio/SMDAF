@@ -11,7 +11,12 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animate
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
@@ -205,6 +210,22 @@ fun shouldKeepMiniPlayerOnExit(
     isActivelyPlaying: Boolean,
 ): Boolean = miniPlayerEnabled && isActivelyPlaying
 
+/**
+ * 判定播放宿主实际已装载的分 P `loadedCid` 是否应同步回详情页选中态：
+ * 仅在当前详情未处于手动切 P 加载中、且宿主确实已切换到同视频有效分 P 时返回目标 `cid`。
+ */
+internal fun resolveExternalSyncedCid(
+    videoBvid: String,
+    snapshotBvid: String,
+    snapshotLoadedCid: Long,
+    pageSwitching: Boolean,
+    pages: List<VideoPage>,
+): Long? {
+    if (pageSwitching || snapshotLoadedCid <= 0L || pages.size <= 1) return null
+    if (snapshotBvid != videoBvid) return null
+    return snapshotLoadedCid.takeIf { cid -> pages.any { it.cid == cid } }
+}
+
 @Composable
 fun VideoScreen(
     viewModel: VideoViewModel,
@@ -328,15 +349,34 @@ fun VideoScreen(
         !state.pageSwitching && (state.playbackCid <= 0L || state.playbackCid == activeCid)
     }
 
-    if (activePlayback != null) {
-        val hostSnapshot by activePlayback.snapshot.collectAsStateWithLifecycle()
-        LaunchedEffect(hostSnapshot.bvid, hostSnapshot.cid, viewModel.videoBvid, activePages, state.pageSwitching) {
-            if (!state.pageSwitching &&
-                hostSnapshot.bvid == viewModel.videoBvid &&
-                hostSnapshot.cid > 0L &&
-                hostSnapshot.cid == activePlayback.currentCid
-            ) {
-                viewModel.syncExternalCid(hostSnapshot.cid)
+    val hostSnapshot = activePlayback?.snapshot?.collectAsStateWithLifecycle()?.value
+    val isCurrentVideoPlaying = hostSnapshot != null &&
+        hostSnapshot.bvid == viewModel.videoBvid &&
+        hostSnapshot.isPlaying
+    val hasDetailPages = activePages.size > 1
+    if (hostSnapshot != null) {
+        LaunchedEffect(hostSnapshot.bvid, hostSnapshot.loadedCid, viewModel.videoBvid, hasDetailPages) {
+            val targetCid = resolveExternalSyncedCid(
+                videoBvid = viewModel.videoBvid,
+                snapshotBvid = hostSnapshot.bvid,
+                snapshotLoadedCid = hostSnapshot.loadedCid,
+                pageSwitching = viewModel.state.value.pageSwitching,
+                pages = viewModel.state.value.detail?.pages.orEmpty(),
+            )
+            if (targetCid != null) {
+                viewModel.syncExternalCid(targetCid)
+            }
+        }
+    }
+    val handleSelectPage: (VideoPage) -> Unit = { page ->
+        if (page.cid == activeCid && activePlayback?.ownsSource(viewModel.videoBvid, page.cid) == true) {
+            if (activePlayback.isAtEnd(viewModel.videoBvid)) {
+                activePlayback.replayCurrent(viewModel.videoBvid)
+            }
+        } else {
+            viewModel.selectPage(page.cid)
+            if (activePlayback?.hasStartedVideo(viewModel.videoBvid) != true) {
+                playStartSignal += 1
             }
         }
     }
@@ -756,12 +796,8 @@ fun VideoScreen(
                             },
                             pages = activePages,
                             activeCid = activeCid,
-                            onSelectPage = { page ->
-                                viewModel.selectPage(page.cid)
-                                if (activePlayback?.hasStartedVideo(viewModel.videoBvid) != true) {
-                                    playStartSignal += 1
-                                }
-                            },
+                            isPagePlaying = isCurrentVideoPlaying,
+                            onSelectPage = handleSelectPage,
                             onOpenAllPages = { pagesSheetVisible = true },
                         )
 
@@ -841,12 +877,7 @@ fun VideoScreen(
             currentCid = activeCid,
             darkSurface = false,
             anchorTopPx = settingsAnchorTopPx,
-            onSelectPage = { page ->
-                viewModel.selectPage(page.cid)
-                if (activePlayback?.hasStartedVideo(viewModel.videoBvid) != true) {
-                    playStartSignal += 1
-                }
-            },
+            onSelectPage = handleSelectPage,
             onDismiss = { pagesSheetVisible = false },
         )
     }
@@ -988,6 +1019,7 @@ private fun YouTubeVideoDetailFeed(
     onSelectPlaylistItem: (PlaylistItem) -> Unit,
     pages: List<VideoPage> = emptyList(),
     activeCid: Long = 0L,
+    isPagePlaying: Boolean = false,
     onSelectPage: (VideoPage) -> Unit = {},
     onOpenAllPages: () -> Unit = {},
 ) {
@@ -1043,7 +1075,7 @@ private fun YouTubeVideoDetailFeed(
             if (pages.size > 1) {
                 item(key = "video-pages-strip", contentType = "video-pages") {
                     Box(modifier = bannerPushModifier) {
-                        VideoPagesStrip(pages, activeCid, onSelectPage, onOpenAllPages)
+                        VideoPagesStrip(pages, activeCid, isPagePlaying, onSelectPage, onOpenAllPages)
                     }
                 }
             }
@@ -1159,7 +1191,7 @@ private fun YouTubeVideoDetailFeed(
                 detailHeaderSlot()
                 if (pages.size > 1) {
                     Box(modifier = bannerPushModifier) {
-                        VideoPagesStrip(pages, activeCid, onSelectPage, onOpenAllPages)
+                        VideoPagesStrip(pages, activeCid, isPagePlaying, onSelectPage, onOpenAllPages)
                     }
                 }
                 if (activeNativeCollection != null) {
@@ -1668,16 +1700,21 @@ private fun VideoStaffSheet(
 }
 
 private const val PAGE_PLAYING_ICON_ID = "page_playing_bars"
+private val VIDEO_PAGE_CARD_WIDTH = 142.dp
+private val VIDEO_PAGE_CARD_HEIGHT = 60.dp
+private val VIDEO_PAGE_CARD_SPACING = 5.dp
+private val VIDEO_PAGE_MORE_WIDTH = 44.dp
 
 /**
  * B 站官方风格多 P 横向选集条：
- * - 统一定宽高圆角卡片，当前播放分 P 带粉红三柱音波图标并随正文自然换行（最多 2 行）；
+ * - 统一定宽高圆角卡片（至少容纳两行标题），当前播放分 P 带动态三柱音波图标并随正文自然换行（最多 2 行）；
  * - 右侧叠放带渐隐过渡的 `>` 展开入口，点击弹出全部分 P 列表。
  */
 @Composable
 private fun VideoPagesStrip(
     pages: List<VideoPage>,
     activeCid: Long,
+    isPlaying: Boolean,
     onSelectPage: (VideoPage) -> Unit,
     onOpenAllPages: () -> Unit,
 ) {
@@ -1691,16 +1728,20 @@ private fun VideoPagesStrip(
     val selectedBg = colors.primary.copy(alpha = if (isDark) 0.14f else 0.08f)
     val activeIndex = pages.indexOfFirst { it.cid == activeCid }.coerceAtLeast(0)
     val rowState = rememberLazyListState()
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
     val inlinePlayingIcon = remember(colors.primary) {
         mapOf(
             PAGE_PLAYING_ICON_ID to InlineTextContent(
                 placeholder = Placeholder(
-                    width = 14.sp,
-                    height = 13.sp,
+                    width = 10.sp,
+                    height = 10.sp,
                     placeholderVerticalAlign = PlaceholderVerticalAlign.TextCenter,
                 ),
             ) {
-                PlayingWaveBarsIcon(color = colors.primary)
+                PlayingWaveBarsIcon(
+                    color = colors.primary,
+                    animated = latestIsPlaying,
+                )
             },
         )
     }
@@ -1719,8 +1760,8 @@ private fun VideoPagesStrip(
         LazyRow(
             state = rowState,
             modifier = Modifier.fillMaxWidth(),
-            contentPadding = PaddingValues(start = 14.dp, end = 48.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            contentPadding = PaddingValues(start = 12.dp, end = VIDEO_PAGE_MORE_WIDTH),
+            horizontalArrangement = Arrangement.spacedBy(VIDEO_PAGE_CARD_SPACING),
         ) {
             items(items = pages, key = { it.cid }) { page ->
                 val selected = page.cid == activeCid
@@ -1729,22 +1770,22 @@ private fun VideoPagesStrip(
                     color = if (selected) selectedBg else cardBg,
                     shape = cardShape,
                     modifier = Modifier
-                        .width(146.dp)
-                        .height(44.dp)
+                        .width(VIDEO_PAGE_CARD_WIDTH)
+                        .height(VIDEO_PAGE_CARD_HEIGHT)
                         .clip(cardShape)
                         .clickable { onSelectPage(page) },
                 ) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                            .padding(horizontal = 11.dp, vertical = 6.dp),
                         contentAlignment = Alignment.CenterStart,
                     ) {
                         if (selected) {
                             val selectedTitle = remember(page.part) {
                                 buildAnnotatedString {
                                     appendInlineContent(PAGE_PLAYING_ICON_ID, "[playing]")
-                                    append(" ")
+                                    append('\u00A0')
                                     append(page.part)
                                 }
                             }
@@ -1752,20 +1793,20 @@ private fun VideoPagesStrip(
                                 text = selectedTitle,
                                 inlineContent = inlinePlayingIcon,
                                 fontSize = 13.sp,
-                                lineHeight = 18.sp,
+                                lineHeight = 17.5.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = colors.primary,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         } else {
                             Text(
                                 text = page.part,
                                 fontSize = 13.sp,
-                                lineHeight = 18.sp,
+                                lineHeight = 17.5.sp,
                                 fontWeight = FontWeight.Normal,
                                 color = primaryText,
-                                maxLines = 1,
+                                maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
@@ -1778,8 +1819,8 @@ private fun VideoPagesStrip(
         Box(
             modifier = Modifier
                 .align(Alignment.CenterEnd)
-                .width(48.dp)
-                .height(44.dp)
+                .width(VIDEO_PAGE_MORE_WIDTH)
+                .height(VIDEO_PAGE_CARD_HEIGHT)
                 .background(
                     Brush.horizontalGradient(
                         0.0f to Color.Transparent,
@@ -1810,18 +1851,76 @@ private fun VideoPagesStrip(
 @Composable
 private fun PlayingWaveBarsIcon(
     color: Color,
+    animated: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    if (animated) {
+        val transition = rememberInfiniteTransition(label = "page-playing-wave")
+        val bar0 = transition.animateFloat(
+            initialValue = 0.30f,
+            targetValue = 0.96f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "wave-bar-0",
+        )
+        val bar1 = transition.animateFloat(
+            initialValue = 0.92f,
+            targetValue = 0.26f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 520, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+                initialStartOffset = StartOffset(140),
+            ),
+            label = "wave-bar-1",
+        )
+        val bar2 = transition.animateFloat(
+            initialValue = 0.28f,
+            targetValue = 0.86f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 470, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+                initialStartOffset = StartOffset(260),
+            ),
+            label = "wave-bar-2",
+        )
+        PlayingWaveBarsCanvas(
+            color = color,
+            bar0Fraction = { bar0.value },
+            bar1Fraction = { bar1.value },
+            bar2Fraction = { bar2.value },
+            modifier = modifier,
+        )
+    } else {
+        PlayingWaveBarsCanvas(
+            color = color,
+            bar0Fraction = { 0.84f },
+            bar1Fraction = { 0.62f },
+            bar2Fraction = { 0.38f },
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+private fun PlayingWaveBarsCanvas(
+    color: Color,
+    bar0Fraction: () -> Float,
+    bar1Fraction: () -> Float,
+    bar2Fraction: () -> Float,
     modifier: Modifier = Modifier,
 ) {
     Canvas(modifier = modifier.fillMaxSize()) {
         val barCount = 3
-        val barWidth = (size.width * 0.21f).coerceAtLeast(1.5f)
-        val gap = (size.width - barWidth * barCount) / (barCount - 1)
-        val heightFractions = floatArrayOf(0.50f, 0.94f, 0.66f)
+        val barWidth = (size.width * 0.19f).coerceAtLeast(1.3f)
+        val gap = ((size.width - barWidth * barCount) / (barCount - 1)).coerceAtLeast(1f)
         val corner = CornerRadius(barWidth / 2f, barWidth / 2f)
+        val fractions = floatArrayOf(bar0Fraction(), bar1Fraction(), bar2Fraction())
         for (i in 0 until barCount) {
-            val barHeight = size.height * heightFractions[i]
+            val barHeight = (size.height * fractions[i].coerceIn(0.18f, 1f)).coerceAtLeast(barWidth)
             val left = i * (barWidth + gap)
-            val top = (size.height - barHeight) / 2f
+            val top = size.height - barHeight
             drawRoundRect(
                 color = color,
                 topLeft = Offset(left, top),

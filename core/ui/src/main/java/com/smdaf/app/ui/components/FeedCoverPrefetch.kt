@@ -42,6 +42,7 @@ fun PrefetchFeedCovers(state: LazyListState, videos: List<SubscriptionVideo>, he
         val order = if (state.lastScrolledBackward) indices.reversed() else indices
         val loader = context.imageLoader
         for (index in order) {
+            if (index !in videos.indices) continue
             if (index + headerCount in visibleIndices) continue
             val url = videos[index].coverUrl
             if (url.isBlank()) continue

@@ -1142,6 +1142,45 @@ class VideoViewModelTest {
         assertEquals(1001L, vm.state.value.selectedCid)
         assertEquals(1001L, vm.state.value.playbackCid)
         assertNull(vm.state.value.playback)
+
+        // 自动连播下一 P：仅在非手动切换态且宿主 loadedCid 属于本视频有效分 P 时返回目标 cid
+        assertEquals(
+            1002L,
+            resolveExternalSyncedCid(
+                videoBvid = multiPageDetail.bvid,
+                snapshotBvid = multiPageDetail.bvid,
+                snapshotLoadedCid = 1002L,
+                pageSwitching = false,
+                pages = pages,
+            ),
+        )
+        assertNull(
+            resolveExternalSyncedCid(
+                videoBvid = multiPageDetail.bvid,
+                snapshotBvid = multiPageDetail.bvid,
+                snapshotLoadedCid = 1002L,
+                pageSwitching = true,
+                pages = pages,
+            ),
+        )
+        assertNull(
+            resolveExternalSyncedCid(
+                videoBvid = multiPageDetail.bvid,
+                snapshotBvid = "BV1OTHER",
+                snapshotLoadedCid = 1002L,
+                pageSwitching = false,
+                pages = pages,
+            ),
+        )
+        assertNull(
+            resolveExternalSyncedCid(
+                videoBvid = multiPageDetail.bvid,
+                snapshotBvid = multiPageDetail.bvid,
+                snapshotLoadedCid = 9999L,
+                pageSwitching = false,
+                pages = pages,
+            ),
+        )
     }
 
     @Test

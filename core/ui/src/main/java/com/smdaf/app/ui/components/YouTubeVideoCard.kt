@@ -391,6 +391,12 @@ private fun PlayCountTriangleIcon(
     )
 }
 
+/** 计算骨架屏标题区顶部内边距，钳位非负以防 `YOUTUBE_CARD_TITLE_TOP_OFFSET` 调整后触发 Compose 负 padding 崩溃。 */
+internal fun resolveYouTubeCardSkeletonTitleTopPadding(
+    showCreatorAvatar: Boolean,
+    titleTopOffset: Dp = YOUTUBE_CARD_TITLE_TOP_OFFSET,
+): Dp = if (showCreatorAvatar) (titleTopOffset - 2.dp).coerceAtLeast(0.dp) else 0.dp
+
 /** 与 [YouTubeVideoCard] 同比例的全宽加载骨架卡片（整卡共享单一 Shimmer 动画实例）。 */
 @Composable
 fun YouTubeVideoCardSkeleton(
@@ -434,7 +440,7 @@ fun YouTubeVideoCardSkeleton(
                         modifier = Modifier
                             .weight(1f)
                             .padding(
-                                top = if (showCreatorAvatar) YOUTUBE_CARD_TITLE_TOP_OFFSET - 2.dp else 0.dp,
+                                top = resolveYouTubeCardSkeletonTitleTopPadding(showCreatorAvatar),
                                 end = 6.dp,
                             ),
                         verticalArrangement = Arrangement.spacedBy(5.dp),

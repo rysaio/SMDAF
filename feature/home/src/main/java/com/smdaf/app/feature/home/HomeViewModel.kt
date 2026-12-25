@@ -828,6 +828,7 @@ class HomeViewModel(
             val tier0Mids = tier0.mapNotNull { it.mid.takeIf { id -> id > 0L } }.toHashSet()
             val tier1 = visibleCreators
                 .filter { it.mid > 0L && it.mid !in tier0Mids }
+                .distinctBy { it.mid }
                 .map { creator ->
                     val sectionKey = "mid:${creator.mid}"
                     val cursor = cursors[creator.mid] ?: AuthorSectionCursor()

@@ -1,6 +1,10 @@
 package com.smdaf.app.ui
 
+import androidx.compose.animation.core.AnimationVector1D
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.VectorConverter
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.scene.OverlayScene
 import androidx.navigation3.scene.SceneStrategyScope
@@ -14,8 +18,6 @@ import com.smdaf.app.ui.components.IndexedNavKey
 import com.smdaf.app.ui.components.PageMotion
 import com.smdaf.app.ui.components.PagerSwitchAction
 import com.smdaf.app.ui.components.ROUTE_METADATA
-import com.smdaf.app.ui.components.SheetEnterEasing
-import com.smdaf.app.ui.components.SheetExitEasing
 import com.smdaf.app.ui.components.VideoOverlayStrategy
 import com.smdaf.app.ui.components.buildIndexedNavStack
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
@@ -28,12 +30,14 @@ import com.smdaf.app.ui.components.resolveBottomBarVisibility
 import com.smdaf.app.ui.components.resolvePagerSwitchAction
 import com.smdaf.app.ui.components.resolveSmdafImageSpec
 import com.smdaf.app.ui.components.resolveVideoCoverSpec
+import com.smdaf.app.ui.components.resolveYouTubeCardSkeletonTitleTopPadding
 import com.smdaf.app.ui.components.shouldCollapseTopBar
 import com.smdaf.app.ui.components.shouldTriggerFeedLoadMore
 import com.smdaf.app.ui.components.sheetContentColor
 import com.smdaf.app.ui.components.videoCardTransitionKey
 import com.smdaf.app.ui.components.videoCoverTransitionKey
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import com.smdaf.app.ui.designsystem.SmdafMotionTokens
 import com.smdaf.app.ui.theme.APP_FONT_SCALE_MAX
 import com.smdaf.app.ui.theme.Ink
 import com.smdaf.app.ui.theme.NightText
@@ -396,21 +400,29 @@ class UiCoreTest {
         chrome.updateAutoCollapseBars(false)
         assertTrue(chrome.bottomBarVisible)
 
-        // 统一底部弹层动画曲线：弹出前程近匀速、末段快减速并微过冲回落，消失先快加速再匀速滑出
-        assertEquals(0f, SheetEnterEasing.transform(0f), 0.0001f)
-        assertEquals(1f, SheetEnterEasing.transform(1f), 0.0001f)
-        assertEquals(
-            SheetEnterEasing.transform(0.30f) / 0.30f,
-            SheetEnterEasing.transform(0.60f) / 0.60f,
-            0.001f,
-        )
-        assertTrue(SheetEnterEasing.transform(0.84f) > 1.005f)
-        assertTrue(SheetEnterEasing.transform(0.84f) < 1.03f)
-        assertEquals(0f, SheetExitEasing.transform(0f), 0.0001f)
-        assertEquals(1f, SheetExitEasing.transform(1f), 0.0001f)
-        val exitCruise1 = SheetExitEasing.transform(0.60f) - SheetExitEasing.transform(0.30f)
-        val exitCruise2 = SheetExitEasing.transform(0.90f) - SheetExitEasing.transform(0.60f)
-        assertEquals(exitCruise1, exitCruise2, 0.001f)
+        // 统一弹层与下拉面板动效：基于官方 Compose Animation Core 临界阻尼弹簧，严格单调无过冲、到位无回弹
+        val motion = SmdafMotionTokens()
+        val enterSpring = motion.sheetEnterSpring()
+        val exitSpring = motion.sheetExitSpring()
+        assertEquals(Spring.DampingRatioNoBouncy, enterSpring.dampingRatio, 0.0001f)
+        assertEquals(Spring.DampingRatioNoBouncy, exitSpring.dampingRatio, 0.0001f)
+        assertTrue(exitSpring.stiffness > enterSpring.stiffness)
+        val vectorizedEnter = enterSpring.vectorize(Float.VectorConverter)
+        val zeroVec = AnimationVector1D(0f)
+        val oneVec = AnimationVector1D(1f)
+        val durationNanos = vectorizedEnter.getDurationNanos(zeroVec, oneVec, zeroVec)
+        assertTrue("Critically damped sheet enter spring should settle in bounded time", durationNanos > 0L)
+        var prevValue = 0f
+        for (step in 1..24) {
+            val playTime = durationNanos * step / 24L
+            val current = vectorizedEnter.getValueFromNanos(playTime, zeroVec, oneVec, zeroVec).value
+            assertTrue(
+                "Sheet enter spring must stay strictly monotonic in [0, 1] without overshoot (got $current)",
+                current >= prevValue - 0.0001f && current <= 1.0001f,
+            )
+            prevValue = current
+        }
+        assertEquals(1f, vectorizedEnter.getValueFromNanos(durationNanos, zeroVec, oneVec, zeroVec).value, 0.005f)
 
         // 零延迟双击追踪器
         val tracker = DoubleTapTracker(windowMillis = 300L)
@@ -543,5 +555,13 @@ class UiCoreTest {
         assertEquals("https://i0.hdslb.com/bfs/archive/cover.jpg", normalizeBilibiliImageUrl("http://i0.hdslb.com/bfs/archive/cover.jpg"))
         assertEquals("http://example.com/a.jpg", normalizeBilibiliImageUrl("http://example.com/a.jpg"))
         assertEquals("", resolveVideoCoverSpec("   ", containerWidthPx = 1080).url)
+    }
+
+    @Test
+    fun `youtube video card skeleton title top padding is never negative`() {
+        assertTrue(resolveYouTubeCardSkeletonTitleTopPadding(showCreatorAvatar = true) >= 0.dp)
+        assertTrue(resolveYouTubeCardSkeletonTitleTopPadding(showCreatorAvatar = false) >= 0.dp)
+        assertEquals(0.dp, resolveYouTubeCardSkeletonTitleTopPadding(showCreatorAvatar = true, titleTopOffset = 0.dp))
+        assertEquals(2.dp, resolveYouTubeCardSkeletonTitleTopPadding(showCreatorAvatar = true, titleTopOffset = 4.dp))
     }
 }

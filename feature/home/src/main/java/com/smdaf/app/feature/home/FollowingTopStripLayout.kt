@@ -150,10 +150,13 @@ internal fun FollowSelectedAuthor(
                 StripRevealMode.NONE -> Unit
                 StripRevealMode.SCROLL_BY -> listState.scrollBy(action.deltaPx)
                 StripRevealMode.ANIMATE_BY -> listState.animateScrollBy(action.deltaPx)
-                StripRevealMode.ANIMATE_TO_ITEM -> listState.animateScrollToItem(
-                    index = selectedIndex,
-                    scrollOffset = -((end - start - info.visibleItemsInfo.first().size) / 2),
-                )
+                StripRevealMode.ANIMATE_TO_ITEM -> {
+                    val firstVisibleSize = info.visibleItemsInfo.firstOrNull()?.size ?: 0
+                    listState.animateScrollToItem(
+                        index = selectedIndex,
+                        scrollOffset = -((end - start - firstVisibleSize) / 2),
+                    )
+                }
             }
         }
     }

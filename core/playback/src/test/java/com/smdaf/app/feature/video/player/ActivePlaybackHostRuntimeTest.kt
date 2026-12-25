@@ -266,12 +266,17 @@ class ActivePlaybackHostRuntimeTest {
         // P1 仍在播放且有 P2，因此向内核同步的队列被截断为 [BV1MP] 且临时压制 listLoop，避免 Media3 循环 P1 或跳过 P2
         assertEquals(listOf("BV1MP"), fakeEngine.syncedQueueBvids)
         assertFalse(fakeEngine.listLoop)
+        assertEquals(1001L, host.snapshot.value.loadedCid)
 
         // P1 播到 45s 后切到 P2，再把 P2 播到 88s 后切回 P1：两分 P 各自独立保留进度
         fakeEngine.seekTo(45_000L)
         assertTrue(host.switchPage(1002L, autoPlay = true))
+        // 切 P 异步解析期间 snapshot.cid 预先切至目标值，snapshot.loadedCid 仍停留在旧 P 直到真正加载落位
+        assertEquals(1002L, host.snapshot.value.cid)
+        assertEquals(1001L, host.snapshot.value.loadedCid)
         testScope.runCurrent()
         assertEquals(1002L, host.currentCid)
+        assertEquals(1002L, host.snapshot.value.loadedCid)
         assertEquals(0L, fakeEngine.lastOpenStartPositionMs)
         assertEquals(listOf(1002L), loadedPartCids)
         // 到达末 P（P2）时，恢复完整多集队列同步 [BV1MP, BV1NEXT] 与 listLoop = true
@@ -282,13 +287,17 @@ class ActivePlaybackHostRuntimeTest {
         assertTrue(host.switchPage(1001L, autoPlay = true))
         testScope.runCurrent()
         assertEquals(1001L, host.currentCid)
+        assertEquals(1001L, host.snapshot.value.loadedCid)
         assertEquals(45_000L, fakeEngine.lastOpenStartPositionMs)
         assertFalse(fakeEngine.listLoop)
 
-        // P1 播放结束 -> 自动连播 P2（恢复 P2 此前保存的 88s 进度），且不触发 onVideoEnded
+        // P1 播放结束 -> 自动连播 P2（恢复 P2 此前保存的 88s 进度），且不触发 onVideoEnded；loadedCid 在真正切源后更新
         fakeEngine.emitEnded()
+        assertEquals(1002L, host.snapshot.value.cid)
+        assertEquals(1001L, host.snapshot.value.loadedCid)
         testScope.runCurrent()
         assertEquals(1002L, host.currentCid)
+        assertEquals(1002L, host.snapshot.value.loadedCid)
         assertEquals(88_000L, fakeEngine.lastOpenStartPositionMs)
         assertTrue(fakeEngine.listLoop)
         assertTrue(endedBvids.isEmpty())

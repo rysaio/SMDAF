@@ -2,11 +2,8 @@ package com.smdaf.app.ui.components
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Easing
-import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.AnimationSpec
 import androidx.compose.animation.core.animate
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -58,7 +55,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.takeOrElse
@@ -70,6 +66,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
+import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.theme.LocalAppBrightness
 import com.smdaf.app.ui.theme.NightSurfaceContainerLow
 import com.smdaf.app.ui.theme.brightnessDimOverlay
@@ -77,11 +74,7 @@ import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
-import kotlin.math.PI
-import kotlin.math.cos
 
-private const val SHEET_ENTER_MILLIS = 270
-private const val SHEET_EXIT_MILLIS = 200
 private const val SHEET_SCRIM_ALPHA = 0.42f
 private const val SHEET_DISMISS_FRACTION = 0.28f
 private val SHEET_DISMISS_VELOCITY = 1100.dp
@@ -89,51 +82,8 @@ private val SHEET_TOP_GAP = 40.dp
 private val SHEET_CORNER = 20.dp
 private val SHEET_FLOATING_CORNER = 16.dp
 private val SHEET_FLOATING_INSET = 10.dp
-private val SHEET_OVERSHOOT_PAD = 48.dp
 private val YOUTUBE_DARK_SHEET_SURFACE = NightSurfaceContainerLow
 private val YOUTUBE_DARK_SHEET_CONTENT = Color(0xFFF1F1F1)
-
-/**
- * 弹出曲线：前程近似匀速巡航，末段快速减速并越过终点一丝，再以余弦阻尼回落卡住。
- * 巡航速度由「巡航段 + 减速段」总位移恰为 `1 + OVERSHOOT` 反推，保证位置与速度连续。
- */
-internal object SheetEnterEasing : Easing {
-    private const val CRUISE_END = 0.62f
-    private const val STOP_END = 0.84f
-    private const val OVERSHOOT = 0.015f
-    private const val BRAKE = STOP_END - CRUISE_END
-    private const val VELOCITY = (1f + OVERSHOOT) / (CRUISE_END + BRAKE / 2f)
-
-    override fun transform(fraction: Float): Float {
-        val t = fraction.coerceIn(0f, 1f)
-        return when {
-            t <= CRUISE_END -> VELOCITY * t
-            t <= STOP_END -> {
-                val dt = t - CRUISE_END
-                VELOCITY * CRUISE_END + VELOCITY * dt - 0.5f * (VELOCITY / BRAKE) * dt * dt
-            }
-            else -> {
-                val u = (t - STOP_END) / (1f - STOP_END)
-                1f + OVERSHOOT * (1f + cos(PI.toFloat() * u)) / 2f
-            }
-        }
-    }
-}
-
-/** 消失曲线：前段快速加速，随后匀速滑出。 */
-internal object SheetExitEasing : Easing {
-    private const val ACCEL_END = 0.24f
-    private const val VELOCITY = 1f / (1f - ACCEL_END / 2f)
-
-    override fun transform(fraction: Float): Float {
-        val t = fraction.coerceIn(0f, 1f)
-        return if (t <= ACCEL_END) {
-            0.5f * (VELOCITY / ACCEL_END) * t * t
-        } else {
-            VELOCITY * ACCEL_END / 2f + VELOCITY * (t - ACCEL_END)
-        }
-    }
-}
 
 @Stable
 internal class SheetEntry {
@@ -229,10 +179,10 @@ private class SheetDragState(private val scope: CoroutineScope) {
         return offset - previous
     }
 
-    fun springBack() {
+    fun springBack(spec: AnimationSpec<Float>) {
         settleJob?.cancel()
         settleJob = scope.launch {
-            animate(offset, 0f, animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) { value, _ ->
+            animate(offset, 0f, animationSpec = spec) { value, _ ->
                 offset = value
             }
         }
@@ -252,33 +202,46 @@ internal fun sheetContentColor(colorScheme: ColorScheme): Color =
 private fun SheetLayer(entry: SheetEntry, onRemoved: () -> Unit) {
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
+    val motion = LocalSmdafDesignTokens.current.motion
     val reveal = remember { Animatable(0f) }
     val drag = remember(scope) { SheetDragState(scope) }
     var sheetHeightPx by remember { mutableIntStateOf(0) }
+    var dismissVelocityPx by remember { mutableFloatStateOf(0f) }
     val dismissing = entry.dismissing
     val measured = sheetHeightPx > 0
 
-    LaunchedEffect(dismissing, measured) {
+    LaunchedEffect(dismissing, measured, motion) {
         if (dismissing) {
             if (sheetHeightPx > 0 && drag.offset > 0f) {
                 reveal.snapTo((reveal.value - drag.offset / sheetHeightPx).coerceIn(0f, 1f))
                 drag.reset()
             }
-            val exitDuration = (SHEET_EXIT_MILLIS * reveal.value.coerceIn(0f, 1f)).toInt().coerceAtLeast(60)
-            reveal.animateTo(0f, tween(exitDuration, easing = SheetExitEasing))
+            val initialRevealVelocity = if (sheetHeightPx > 0 && dismissVelocityPx > 0f) {
+                -(dismissVelocityPx / sheetHeightPx.toFloat()).coerceIn(0f, 12f)
+            } else {
+                0f
+            }
+            dismissVelocityPx = 0f
+            reveal.animateTo(
+                targetValue = 0f,
+                animationSpec = motion.sheetExitSpring(),
+                initialVelocity = initialRevealVelocity,
+            )
             onRemoved()
         } else if (measured) {
-            reveal.animateTo(1f, tween(SHEET_ENTER_MILLIS, easing = SheetEnterEasing))
+            reveal.animateTo(1f, motion.sheetEnterSpring())
         }
     }
     BackHandler(enabled = !dismissing) { entry.onDismissRequest() }
 
-    val dismissVelocityPx = with(density) { SHEET_DISMISS_VELOCITY.toPx() }
+    val dismissVelocityThresholdPx = with(density) { SHEET_DISMISS_VELOCITY.toPx() }
+    val dragReturnSpec = remember(motion) { motion.spatialSpring(visibilityThreshold = 0.5f) }
     val settle: (Float) -> Unit = { velocity ->
-        if (drag.offset > sheetHeightPx * SHEET_DISMISS_FRACTION || velocity > dismissVelocityPx) {
+        if (drag.offset > sheetHeightPx * SHEET_DISMISS_FRACTION || velocity > dismissVelocityThresholdPx) {
+            dismissVelocityPx = velocity.coerceAtLeast(0f)
             entry.onDismissRequest()
         } else {
-            drag.springBack()
+            drag.springBack(dragReturnSpec)
         }
     }
     val nestedConnection = remember(drag, settle) {
@@ -356,7 +319,6 @@ private fun SheetLayer(entry: SheetEntry, onRemoved: () -> Unit) {
         } else {
             colorScheme.onSurfaceVariant.copy(alpha = 0.36f)
         }
-        val overshootPadPx = with(density) { SHEET_OVERSHOOT_PAD.toPx() }
         val sheetShape = if (entry.floating) {
             RoundedCornerShape(SHEET_FLOATING_CORNER)
         } else {
@@ -392,12 +354,6 @@ private fun SheetLayer(entry: SheetEntry, onRemoved: () -> Unit) {
                     }
                     .then(outerPositionModifier)
                     .then(heightModifier)
-                    // 贴底弹层在越过终点的阻尼段向下补一截同色底，悬浮圆角卡不补底
-                    .then(
-                        if (entry.floating) Modifier else Modifier.drawBehind {
-                            drawRect(surfaceColor, topLeft = Offset(0f, size.height - 1f), size = Size(size.width, overshootPadPx))
-                        },
-                    )
                     .clip(sheetShape)
                     .brightnessDimOverlay(appDimAlpha)
                     .background(surfaceColor)

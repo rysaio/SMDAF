@@ -72,6 +72,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 data class ActivePlaybackSnapshot(
     val bvid: String = "",
     val cid: Long = 0L,
+    val loadedCid: Long = 0L,
     val title: String = "",
     val creatorName: String = "",
     val creatorId: Long = 0L,
@@ -801,6 +802,7 @@ class ActivePlaybackHost(
             }
             base.copy(
                 cid = effectiveCid,
+                loadedCid = loadedCid.takeIf { loadedBvid == bvid } ?: 0L,
                 title = detail.title.ifBlank { base.title },
                 creatorName = detail.creatorName.ifBlank { base.creatorName },
                 creatorId = detail.creatorId.takeIf { it > 0L } ?: base.creatorId,
@@ -880,6 +882,7 @@ class ActivePlaybackHost(
         mutableSnapshot.value = ActivePlaybackSnapshot(
             bvid = nextBvid,
             cid = nextCid,
+            loadedCid = if (nativeTransition) nextCid else 0L,
             title = detail?.title ?: queueItem.title,
             creatorName = detail?.creatorName ?: queueItem.creatorName,
             creatorId = detail?.creatorId ?: queueItem.creatorId,
@@ -1114,6 +1117,7 @@ class ActivePlaybackHost(
             current.copy(
                 bvid = cleanBvid,
                 cid = effectiveCid,
+                loadedCid = loadedCid.takeIf { loadedBvid == cleanBvid } ?: 0L,
                 error = null,
                 title = title.ifBlank { current.title },
                 creatorName = creatorName.ifBlank { current.creatorName },
@@ -1187,6 +1191,7 @@ class ActivePlaybackHost(
             mutableSnapshot.update { current ->
                 if (current.bvid != bvid) current else current.copy(
                     cid = cid,
+                    loadedCid = cid,
                     pageIndex = pageIdx,
                     pageTitle = pageTitle,
                     error = null,
@@ -1264,6 +1269,7 @@ class ActivePlaybackHost(
             val base = if (current.bvid == bvid) current else ActivePlaybackSnapshot(bvid = bvid)
             base.copy(
                 cid = cid,
+                loadedCid = cid,
                 pages = activePages.ifEmpty { base.pages },
                 pageIndex = pageIdx,
                 pageTitle = pageTitle,
