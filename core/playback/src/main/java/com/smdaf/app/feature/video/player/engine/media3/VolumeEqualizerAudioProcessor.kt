@@ -7,8 +7,10 @@ import androidx.media3.common.audio.AudioProcessor.StreamMetadata
 import androidx.media3.common.audio.AudioProcessor.UnhandledAudioFormatException
 import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.util.UnstableApi
+import com.smdaf.app.data.bilibili.PlaybackLoudness
 import com.smdaf.app.feature.video.player.stream.LoudnessEstimator
 import java.nio.ByteBuffer
+import java.util.ArrayDeque
 import kotlin.math.abs
 import kotlin.math.exp
 import kotlin.math.tanh
@@ -24,23 +26,66 @@ import kotlin.math.tanh
  */
 @OptIn(UnstableApi::class)
 internal class VolumeEqualizerAudioProcessor : BaseAudioProcessor() {
+    private val stateLock = Any()
+
     @Volatile
     var enabled: Boolean = false
 
-    @Volatile
-    private var pendingReset: Boolean = false
+    private val pendingStreams = ArrayDeque<Pair<Any, PlaybackLoudness?>>()
+    private var latestInputStream: Pair<Any, PlaybackLoudness?>? = null
+    private var activeStreamKey: Any? = null
+    private var awaitingFirstStreamBuffer: Boolean = true
+    private var wasEnabledLastBuffer: Boolean = false
+    private var toggleCatchupRemainingSec: Float = 0f
 
     private val estimator = LoudnessEstimator()
     private var appliedGain: Float = 1f
 
     internal val currentGain: Float
-        get() = appliedGain
+        get() = synchronized(stateLock) { appliedGain }
 
     internal val targetGain: Float
-        get() = estimator.targetGain
+        get() = synchronized(stateLock) { estimator.targetGain }
 
-    fun resetForNewVideo() {
-        pendingReset = true
+    fun resetForNewVideo(loudness: PlaybackLoudness? = null) =
+        activateStreamImmediately(Any(), loudness)
+
+    fun activateStreamImmediately(streamKey: Any, loudness: PlaybackLoudness?) {
+        synchronized(stateLock) {
+            pendingStreams.clear()
+            latestInputStream = streamKey to loudness
+            switchToStreamLocked(streamKey, loudness)
+        }
+    }
+
+    fun onStreamInputChanged(streamKey: Any, loudness: PlaybackLoudness?) {
+        synchronized(stateLock) {
+            val next = streamKey to loudness
+            latestInputStream = next
+            pendingStreams.addLast(next)
+        }
+    }
+
+    fun onProcessedStreamChange() {
+        synchronized(stateLock) {
+            val (key, loudness) = pendingStreams.pollFirst() ?: latestInputStream ?: return
+            switchToStreamLocked(key, loudness)
+        }
+    }
+
+    fun onStreamPositionReset() {
+        synchronized(stateLock) {
+            pendingStreams.clear()
+            val (key, loudness) = latestInputStream ?: return
+            switchToStreamLocked(key, loudness)
+        }
+    }
+
+    fun onStreamDisabled() {
+        synchronized(stateLock) {
+            pendingStreams.clear()
+            latestInputStream = null
+        }
     }
 
     override fun onConfigure(inputAudioFormat: AudioFormat): AudioFormat {
@@ -52,10 +97,12 @@ internal class VolumeEqualizerAudioProcessor : BaseAudioProcessor() {
         ) {
             throw UnhandledAudioFormatException(inputAudioFormat)
         }
-        estimator.configure(
-            sampleRate = inputAudioFormat.sampleRate,
-            channelCount = inputAudioFormat.channelCount,
-        )
+        synchronized(stateLock) {
+            estimator.configure(
+                sampleRate = inputAudioFormat.sampleRate,
+                channelCount = inputAudioFormat.channelCount,
+            )
+        }
         return inputAudioFormat
     }
 
@@ -66,68 +113,100 @@ internal class VolumeEqualizerAudioProcessor : BaseAudioProcessor() {
         val remaining = inputBuffer.remaining()
         if (remaining == 0) return
 
-        consumePendingReset()
         val output = replaceOutputBuffer(remaining)
+        synchronized(stateLock) {
+            val dtSec = bufferDurationSec(sampleCountOf(remaining))
+            val blockPeak = measureBufferAndPeak(inputBuffer)
+            val isFirstBuffer = awaitingFirstStreamBuffer
+            awaitingFirstStreamBuffer = false
 
-        val blockPeak = measureBufferAndPeak(inputBuffer)
-        val dtSec = bufferDurationSec(sampleCountOf(remaining))
-
-        if (!enabled) {
-            if (abs(appliedGain - 1f) < GAIN_EPSILON) {
-                appliedGain = 1f
-                output.put(inputBuffer)
-            } else {
-                val startGain = appliedGain
-                val endGain = advanceGain(startGain, 1f, dtSec, TOGGLE_OFF_TAU_SEC)
-                appliedGain = if (abs(endGain - 1f) < GAIN_EPSILON) 1f else endGain
-                applyLinearGain(inputBuffer, output, startGain, appliedGain)
+            if (!enabled) {
+                wasEnabledLastBuffer = false
+                toggleCatchupRemainingSec = 0f
+                if (isFirstBuffer || abs(appliedGain - 1f) < GAIN_EPSILON) {
+                    appliedGain = 1f
+                    output.put(inputBuffer)
+                } else {
+                    val startGain = appliedGain
+                    val endGain = advanceGain(startGain, 1f, dtSec, TOGGLE_OFF_TAU_SEC)
+                    appliedGain = if (abs(endGain - 1f) < GAIN_EPSILON) 1f else endGain
+                    applyLinearGain(inputBuffer, output, startGain, appliedGain)
+                }
+                output.flip()
+                return
             }
-            output.flip()
-            return
-        }
 
-        val desiredGain = computePeakProtectedGain(estimator.targetGain, blockPeak)
-        val startGain = appliedGain
-        val tauSec = when {
-            desiredGain < startGain && blockPeak * startGain > PEAK_CEILING -> PEAK_ATTACK_TAU_SEC
-            estimator.activeBlocks <= LoudnessEstimator.CALIBRATION_BLOCKS -> CALIBRATION_TAU_SEC
-            abs(startGain - 1f) < 0.02f && abs(desiredGain - 1f) > 0.08f -> TOGGLE_ON_TAU_SEC
-            else -> STEADY_TAU_SEC
+            if (!wasEnabledLastBuffer) {
+                wasEnabledLastBuffer = true
+                if (!isFirstBuffer) {
+                    toggleCatchupRemainingSec = TOGGLE_ON_WINDOW_SEC
+                }
+            }
+
+            val desiredGain = computePeakProtectedGain(estimator.targetGain, blockPeak)
+            if (isFirstBuffer) {
+                appliedGain = desiredGain
+                applyLinearGain(inputBuffer, output, desiredGain, desiredGain)
+                output.flip()
+                return
+            }
+
+            val startGain = appliedGain
+            val tauSec = when {
+                desiredGain < startGain && blockPeak * startGain > PEAK_CEILING -> PEAK_ATTACK_TAU_SEC
+                toggleCatchupRemainingSec > 0f -> TOGGLE_ON_TAU_SEC
+                !estimator.isSeededByMetadata && estimator.activeBlocks <= FAST_CALIBRATION_BLOCKS ->
+                    if (desiredGain < startGain) INITIAL_ATTENUATE_TAU_SEC else INITIAL_BOOST_TAU_SEC
+                !estimator.isSeededByMetadata && estimator.activeBlocks <= LoudnessEstimator.CALIBRATION_BLOCKS ->
+                    CALIBRATION_TAU_SEC
+                else -> STEADY_TAU_SEC
+            }
+            if (toggleCatchupRemainingSec > 0f) {
+                toggleCatchupRemainingSec = (toggleCatchupRemainingSec - dtSec).coerceAtLeast(0f)
+            }
+            val endGain = advanceGain(startGain, desiredGain, dtSec, tauSec)
+            appliedGain = endGain
+            applyLinearGain(inputBuffer, output, startGain, endGain)
+            output.flip()
         }
-        val endGain = advanceGain(startGain, desiredGain, dtSec, tauSec)
-        appliedGain = endGain
-        applyLinearGain(inputBuffer, output, startGain, endGain)
-        output.flip()
     }
 
     override fun onFlush(streamMetadata: StreamMetadata) {
-        estimator.flushWindow()
-        consumePendingReset()
-        if (!enabled) {
-            appliedGain = 1f
+        synchronized(stateLock) {
+            estimator.flushWindow()
+            if (!enabled) {
+                appliedGain = 1f
+            }
         }
     }
 
     override fun onReset() {
-        pendingReset = false
-        resetMeasurementState()
+        synchronized(stateLock) {
+            pendingStreams.clear()
+            latestInputStream = null
+            activeStreamKey = null
+            estimator.reset()
+            awaitingFirstStreamBuffer = true
+            wasEnabledLastBuffer = false
+            toggleCatchupRemainingSec = 0f
+            appliedGain = if (enabled) estimator.targetGain else 1f
+        }
     }
 
     /** 供纯逻辑单测直接馈入单窗平均能量。 */
     internal fun observeLoudnessFrame(frameMeanSquare: Double) {
-        estimator.observeLoudnessBlock(frameMeanSquare * 2.0)
-    }
-
-    private fun consumePendingReset() {
-        if (pendingReset) {
-            pendingReset = false
-            resetMeasurementState()
+        synchronized(stateLock) {
+            estimator.observeLoudnessBlock(frameMeanSquare * 2.0)
         }
     }
 
-    private fun resetMeasurementState() {
-        estimator.reset()
-        appliedGain = 1f
+    private fun switchToStreamLocked(streamKey: Any, loudness: PlaybackLoudness?) {
+        if (activeStreamKey == streamKey) return
+        activeStreamKey = streamKey
+        estimator.seedFromMetadata(loudness)
+        awaitingFirstStreamBuffer = true
+        toggleCatchupRemainingSec = 0f
+        appliedGain = if (enabled) estimator.targetGain else 1f
     }
 
     private fun sampleCountOf(byteCount: Int): Int = when (inputAudioFormat.encoding) {
@@ -337,9 +416,13 @@ internal class VolumeEqualizerAudioProcessor : BaseAudioProcessor() {
         private const val GAIN_EPSILON = 0.0005f
         private const val PEAK_CEILING = 0.96f
         private const val PEAK_ATTACK_TAU_SEC = 0.015f
-        private const val TOGGLE_ON_TAU_SEC = 0.14f
+        private const val TOGGLE_ON_TAU_SEC = 0.08f
+        private const val TOGGLE_ON_WINDOW_SEC = 0.45f
         private const val TOGGLE_OFF_TAU_SEC = 0.05f
-        private const val CALIBRATION_TAU_SEC = 0.65f
+        private const val FAST_CALIBRATION_BLOCKS = 2
+        private const val INITIAL_ATTENUATE_TAU_SEC = 0.045f
+        private const val INITIAL_BOOST_TAU_SEC = 0.12f
+        private const val CALIBRATION_TAU_SEC = 0.25f
         private const val STEADY_TAU_SEC = 6.0f
         private const val SAFETY_CLIP_KNEE = 0.985f
 

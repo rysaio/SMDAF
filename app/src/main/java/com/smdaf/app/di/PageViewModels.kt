@@ -246,6 +246,8 @@ internal class PageViewModels(private val container: AppContainer) {
         clearSession = container::clearBilibiliSession,
         deviceCodecReport = container.playbackRuntime.deviceCodecReport,
         readHasAppSession = container.bilibiliAppAuth::hasAppSession,
+        onPreviewPlayerVolume = container.activePlayback::setPlayerVolume,
+        onPreviewVolumeEqualizer = container.activePlayback::setVolumeEqualizerEnabled,
     )
 
     fun library(savedState: SavedStateHandle) = LibraryViewModel(

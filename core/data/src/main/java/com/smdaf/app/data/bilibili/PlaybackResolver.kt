@@ -17,21 +17,29 @@ enum class VideoDynamicRange(val rank: Int) {
     DOLBY_VISION(2),
 }
 
+data class PlaybackLoudness(
+    val measuredLoudnessLufs: Double,
+    val measuredTruePeakDbtp: Double? = null,
+)
+
 sealed interface PlaybackSource {
     data class Dash(
         val video: List<PlaybackTrack>,
         val audio: List<PlaybackTrack>,
         val durationMs: Long,
         override val headers: Map<String, String> = mediaHeaders,
+        override val loudness: PlaybackLoudness? = null,
     ) : PlaybackSource
 
     data class Progressive(
         val parts: List<PlaybackPart>,
         val qualityLabel: String,
         override val headers: Map<String, String> = mediaHeaders,
+        override val loudness: PlaybackLoudness? = null,
     ) : PlaybackSource
 
     val headers: Map<String, String>
+    val loudness: PlaybackLoudness?
 }
 
 data class PlaybackTrack(

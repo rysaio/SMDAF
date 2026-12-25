@@ -247,8 +247,8 @@ internal class MpvLoudnessProbe(
         private const val TAG = "MpvLoudnessProbe"
         private const val CACHE_SIZE = 32
         private const val MIN_PROBE_BYTES = 8 * 1024
-        private const val MAX_PROBE_BYTES = 384 * 1024
-        private const val MAX_DECODE_SECONDS = 8.0
+        private const val MAX_PROBE_BYTES = 256 * 1024
+        private const val MAX_DECODE_SECONDS = 4.0
         private const val CODEC_TIMEOUT_US = 8_000L
     }
 }

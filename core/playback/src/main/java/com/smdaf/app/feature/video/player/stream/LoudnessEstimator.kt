@@ -1,5 +1,6 @@
 package com.smdaf.app.feature.video.player.stream
 
+import com.smdaf.app.data.bilibili.PlaybackLoudness
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.log10
@@ -50,11 +51,16 @@ internal class LoudnessEstimator(
 
     private var integratedEnergy: Double = 0.0
     private var activeBlockCount: Int = 0
+    private var seededByMetadata: Boolean = false
+    private var bootstrapDone: Boolean = false
     private var measuredPeak: Float = 0f
-    private var computedGain: Float = 1f
+    private var computedGain: Float = DEFAULT_PRE_GAIN.coerceIn(minGain, maxGain)
 
     val activeBlocks: Int
         get() = activeBlockCount
+
+    val isSeededByMetadata: Boolean
+        get() = seededByMetadata
 
     val targetGain: Float
         get() = computedGain
@@ -98,8 +104,22 @@ internal class LoudnessEstimator(
         currentChannelIndex = 0
         integratedEnergy = 0.0
         activeBlockCount = 0
+        seededByMetadata = false
+        bootstrapDone = false
         measuredPeak = 0f
-        computedGain = 1f
+        computedGain = DEFAULT_PRE_GAIN.coerceIn(minGain, maxGain)
+    }
+
+    fun seedFromMetadata(loudness: PlaybackLoudness?) {
+        reset()
+        val measured = loudness?.measuredLoudnessLufs?.takeIf { it.isValidMeasuredLufs() } ?: return
+        seededByMetadata = true
+        integratedEnergy = lufsToEnergy(measured)
+        activeBlockCount = SEEDED_INITIAL_BLOCKS
+        computedGain = dbToLinear((targetLufs - measured).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)).coerceIn(minGain, maxGain)
+        loudness.measuredTruePeakDbtp?.takeIf { it.isFinite() && it > -40.0 }?.let {
+            measuredPeak = dbToLinear(it).coerceAtLeast(0f)
+        }
     }
 
     fun flushWindow() {
@@ -127,6 +147,19 @@ internal class LoudnessEstimator(
             currentFrameChannelSum = 0.0
             windowEnergySum += frameEnergy
             windowFrameCount += 1
+            if (activeBlockCount == 0 && !seededByMetadata && !bootstrapDone &&
+                windowFrameCount >= (windowFrames / 5).coerceAtLeast(64)
+            ) {
+                val earlyLufs = energyToLufs(windowEnergySum / windowFrameCount)
+                if (earlyLufs < ABS_GATE_LUFS) {
+                    windowEnergySum = 0.0
+                    windowFrameCount = 0
+                    return
+                }
+                bootstrapDone = true
+                computedGain = dbToLinear((targetLufs - earlyLufs).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB))
+                    .coerceIn(minGain, maxGain)
+            }
             if (windowFrameCount >= windowFrames) {
                 val blockEnergy = windowEnergySum / windowFrameCount
                 windowEnergySum = 0.0
@@ -172,16 +205,8 @@ internal class LoudnessEstimator(
      * 计算带峰值余量保护的静态增益（dB），供 libmpv `volume-gain` 一次性无损施加：
      * 避免对高动态音频施加重度削波，确保 `measuredPeak * gain <= ceiling`。
      */
-    fun safeStaticGainDb(ceiling: Float = STATIC_PEAK_CEILING): Double {
-        if (activeBlockCount == 0) return 0.0
-        var gain = computedGain
-        if (measuredPeak > 0.01f) {
-            val peakCap = (ceiling / measuredPeak).coerceAtLeast(minGain)
-            if (gain > peakCap) gain = peakCap
-        }
-        val db = linearToDb(gain)
-        return if (abs(db) < 0.35) 0.0 else db.coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
-    }
+    fun safeStaticGainDb(ceiling: Float = STATIC_PEAK_CEILING): Double =
+        if (activeBlockCount == 0) 0.0 else peakSafeGainDb(computedGain, measuredPeak, ceiling, minGain)
 
     private fun filterSample(ch: Int, x: Double): Double {
         // Stage 1: High-shelf pre-filter
@@ -231,6 +256,10 @@ internal class LoudnessEstimator(
 
     companion object {
         const val TARGET_LUFS = -16.0
+        const val DEFAULT_PRE_GAIN_DB = -3.0
+        val DEFAULT_PRE_GAIN: Float = dbToLinear(DEFAULT_PRE_GAIN_DB)
+        const val MIN_VALID_MEASURED_LUFS = -60.0
+        const val MAX_VALID_MEASURED_LUFS = -0.5
         const val ABS_GATE_LUFS = -50.0
         const val REL_GATE_LU = -10.0
         const val MIN_GAIN_DB = -12.0
@@ -240,12 +269,41 @@ internal class LoudnessEstimator(
         const val STATIC_PEAK_CEILING = 0.96f
         const val FRAME_WINDOW_MS = 200L
         const val CALIBRATION_BLOCKS = 8
+        const val SEEDED_INITIAL_BLOCKS = 24
         const val MAX_INTEGRATION_BLOCKS = 180
         const val STEADY_DEADBAND_RATIO = 0.06f
         private const val MAX_CHANNELS = 8
 
+        private fun Double.isValidMeasuredLufs(): Boolean =
+            isFinite() && this in MIN_VALID_MEASURED_LUFS..MAX_VALID_MEASURED_LUFS
+
+        private fun peakSafeGainDb(
+            rawGain: Float,
+            peakLinear: Float,
+            ceiling: Float = STATIC_PEAK_CEILING,
+            floorGain: Float = MIN_GAIN,
+        ): Double {
+            val gain = if (peakLinear > 0.01f) minOf(rawGain, (ceiling / peakLinear).coerceAtLeast(floorGain)) else rawGain
+            val db = linearToDb(gain)
+            return if (abs(db) < 0.35) 0.0 else db.coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
+        }
+
         fun energyToLufs(energy: Double): Double =
             -0.691 + 10.0 * log10(energy.coerceAtLeast(1e-12))
+
+        fun lufsToEnergy(lufs: Double): Double =
+            10.0.pow((lufs + 0.691) / 10.0)
+
+        fun computeStaticGainDbFromMetadata(
+            loudness: PlaybackLoudness,
+            targetLufs: Double = TARGET_LUFS,
+            ceiling: Float = STATIC_PEAK_CEILING,
+        ): Double? {
+            val measured = loudness.measuredLoudnessLufs.takeIf { it.isValidMeasuredLufs() } ?: return null
+            val gain = dbToLinear((targetLufs - measured).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)).coerceIn(MIN_GAIN, MAX_GAIN)
+            val peak = loudness.measuredTruePeakDbtp?.takeIf { it.isFinite() && it > -40.0 }?.let(::dbToLinear) ?: 0f
+            return peakSafeGainDb(gain, peak, ceiling)
+        }
 
         fun dbToLinear(db: Double): Float =
             10.0.pow(db / 20.0).toFloat()

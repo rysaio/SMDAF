@@ -4,6 +4,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.longOrNull
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
@@ -11,6 +12,7 @@ import java.net.InetAddress
 
 internal object PlaybackSelector {
     fun select(data: JsonObject): PlaybackSource {
+        val loudness = parsePlaybackLoudness(data)
         data.objectOrNull("dash")?.let { dash ->
             val video = dash.objects("video").mapNotNull { it.toVideoTrack() }
             if (video.isNotEmpty()) {
@@ -19,14 +21,15 @@ internal object PlaybackSelector {
                     video = video,
                     audio = audio,
                     durationMs = data.long("timelength").takeIf { it > 0 } ?: dash.long("duration") * 1000,
+                    loudness = loudness,
                 )
             }
         }
-        selectProgressive(data)?.let { return it }
+        selectProgressive(data, loudness)?.let { return it }
         throw BilibiliApiException("当前视频没有可用的公开播放流")
     }
 
-    private fun selectProgressive(data: JsonObject): PlaybackSource? {
+    private fun selectProgressive(data: JsonObject, loudness: PlaybackLoudness?): PlaybackSource? {
         val items = data.objects("durl")
         val first = items.firstOrNull() ?: return null
         val parts = items.map { item ->
@@ -35,7 +38,11 @@ internal object PlaybackSelector {
             PlaybackPart(urls, item.long("length"))
         }
         val quality = first.int("quality").takeIf { it > 0 } ?: data.int("quality")
-        return PlaybackSource.Progressive(parts, bilibiliQualityLabel(quality) ?: "自动")
+        return PlaybackSource.Progressive(
+            parts = parts,
+            qualityLabel = bilibiliQualityLabel(quality) ?: "自动",
+            loudness = loudness,
+        )
     }
 
     private fun extractAudioTracks(dash: JsonObject): List<PlaybackTrack> {
@@ -275,6 +282,18 @@ internal object PlaybackSelector {
     private const val AUDIO_ID_192K = 30280
     private const val AUDIO_ID_DOLBY_ATMOS = 30250
     private const val AUDIO_ID_HI_RES_FLAC = 30251
+}
+
+private fun JsonObject.doubleOrNull(key: String): Double? {
+    val p = this[key] as? JsonPrimitive ?: return null
+    return p.doubleOrNull ?: p.contentOrNull?.trim()?.toDoubleOrNull()
+}
+
+internal fun parsePlaybackLoudness(data: JsonObject): PlaybackLoudness? {
+    val volume = data["volume"] as? JsonObject ?: return null
+    val measuredI = volume.doubleOrNull("measured_i")?.takeIf { it.isFinite() && it in -60.0..-0.5 } ?: return null
+    val measuredTp = volume.doubleOrNull("measured_tp")?.takeIf { it.isFinite() && it in -60.0..15.0 }
+    return PlaybackLoudness(measuredLoudnessLufs = measuredI, measuredTruePeakDbtp = measuredTp)
 }
 
 internal fun parsePlaybackFrameRate(rate: String): Float {

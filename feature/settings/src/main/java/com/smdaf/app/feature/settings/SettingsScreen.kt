@@ -873,7 +873,10 @@ private fun PlaybackSettingsSection(
             }
             SmdafSlider(
                 value = sliderPlayerVolume,
-                onValueChange = { sliderPlayerVolume = it },
+                onValueChange = {
+                    sliderPlayerVolume = it
+                    viewModel.previewPlayerVolume(it)
+                },
                 onValueChangeFinished = { viewModel.setPlayerVolume(sliderPlayerVolume) },
                 valueRange = 0f..1f,
                 modifier = Modifier.padding(top = 4.dp),

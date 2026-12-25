@@ -36,14 +36,17 @@ import com.smdaf.app.feature.video.player.engine.StreamRecoveryPolicy
 import com.smdaf.app.feature.video.player.engine.isRecoverableStreamHttpStatus
 import com.smdaf.app.feature.video.player.engine.resolveLongPressPlaybackSpeed
 import com.smdaf.app.feature.video.player.engine.shouldSelfHealRenderedFirstFrame
+import com.smdaf.app.feature.video.player.stream.LoudnessEstimator
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import com.smdaf.app.feature.video.player.stream.shortVideoCodecLabel
+import kotlin.math.abs
 import dev.jdtech.mpv.MPVLib
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -262,7 +265,7 @@ internal class MpvPlaybackEngine(
             detectedCodecLabel = null
             loudnessProbeJob?.cancel()
             loudnessProbeJob = null
-            activeLoudnessGainDb = 0.0
+            activeLoudnessGainDb = LoudnessEstimator.DEFAULT_PRE_GAIN_DB
             loudnessMeasuredForLoadToken = -1L
         }
         val wasStarted = hasStartedPlayback
@@ -313,6 +316,15 @@ internal class MpvPlaybackEngine(
             capabilities = deviceCapabilities,
             onHostFailed = { host, status -> runtime?.cdnHealth?.recordFailure(host, status) },
         )
+        if (loudnessMeasuredForLoadToken != pendingLoadToken) {
+            source.loudness?.let(LoudnessEstimator::computeStaticGainDbFromMetadata)?.let { gainDb ->
+                loudnessProbeJob?.cancel()
+                loudnessProbeJob = null
+                activeLoudnessGainDb = gainDb
+                loudnessMeasuredForLoadToken = pendingLoadToken
+                applyVolumeEqualizerGain()
+            }
+        }
     }
 
     override fun updateMediaMetadata(metadata: EngineMediaMetadata, mediaId: String) {
@@ -458,13 +470,17 @@ internal class MpvPlaybackEngine(
     override fun setVolumeEqualizerEnabled(enabled: Boolean) {
         val reconfigured = volumeEqualizerEnabled != enabled
         volumeEqualizerEnabled = enabled
-        applyAudioPreferences()
-        if (enabled && reconfigured) {
-            val plan = activePlan
-            if (plan != null && loudnessMeasuredForLoadToken != pendingLoadToken) {
-                startLoudnessProbe(plan, pendingLoadToken)
+        if (enabled && reconfigured && loudnessMeasuredForLoadToken != pendingLoadToken) {
+            val knownDb = resolveKnownLoudnessGainDb()
+            if (knownDb != null) {
+                activeLoudnessGainDb = knownDb
+                loudnessMeasuredForLoadToken = pendingLoadToken
+            } else {
+                activeLoudnessGainDb = LoudnessEstimator.DEFAULT_PRE_GAIN_DB
+                activePlan?.let { startLoudnessProbe(it, pendingLoadToken) }
             }
         }
+        applyAudioPreferences()
     }
 
     override fun background() {
@@ -667,10 +683,9 @@ internal class MpvPlaybackEngine(
         val loadToken = pendingLoadToken
         loudnessProbeJob?.cancel()
         loudnessProbeJob = null
-        val cacheKey = loudnessCacheKey(plan)
-        val cachedDb = loudnessProbe.cachedGainDb(cacheKey)
-        activeLoudnessGainDb = cachedDb ?: 0.0
-        loudnessMeasuredForLoadToken = if (cachedDb != null) loadToken else -1L
+        val knownDb = resolveKnownLoudnessGainDb(plan)
+        activeLoudnessGainDb = knownDb ?: LoudnessEstimator.DEFAULT_PRE_GAIN_DB
+        loudnessMeasuredForLoadToken = if (knownDb != null) loadToken else -1L
 
         val headerProps = MpvConfig.buildHeaderProperties(plan.headers)
         headerProps.userAgent?.let { engine.setPropertyString("user-agent", it) }
@@ -693,7 +708,7 @@ internal class MpvPlaybackEngine(
         plan.extraPartUrls.forEach { extraUrl ->
             engine.command(arrayOf("loadfile", extraUrl, "append"))
         }
-        if (volumeEqualizerEnabled && cachedDb == null) {
+        if (volumeEqualizerEnabled && knownDb == null) {
             startLoudnessProbe(plan, loadToken)
         }
         publishState()
@@ -948,22 +963,32 @@ internal class MpvPlaybackEngine(
     private fun loudnessCacheKey(plan: MpvPlaybackPlan): String =
         activeMediaId.takeIf { it.isNotBlank() } ?: (plan.audioUrl ?: plan.videoUrl)
 
+    private fun resolveKnownLoudnessGainDb(plan: MpvPlaybackPlan? = activePlan): Double? =
+        source?.loudness?.let(LoudnessEstimator::computeStaticGainDbFromMetadata)
+            ?: plan?.let { loudnessProbe.cachedGainDb(loudnessCacheKey(it)) }
+
     private fun startLoudnessProbe(plan: MpvPlaybackPlan, loadToken: Long) {
         val probeUrl = plan.audioUrl?.takeIf { it.isNotBlank() } ?: plan.videoUrl
         if (probeUrl.isBlank()) return
         val cacheKey = loudnessCacheKey(plan)
+        val startDb = activeLoudnessGainDb
         loudnessProbeJob?.cancel()
         loudnessProbeJob = ioScope.launch {
-            val gainDb = loudnessProbe.measureGainDb(
+            val targetDb = loudnessProbe.measureGainDb(
                 cacheKey = cacheKey,
                 mediaUrl = probeUrl,
                 headers = plan.headers,
-            )
-            mainHandler.post {
-                if (released || loadToken != pendingLoadToken || gainDb == null) return@post
-                activeLoudnessGainDb = gainDb
-                loudnessMeasuredForLoadToken = loadToken
-                applyVolumeEqualizerGain()
+            ) ?: 0.0
+            val steps = if (abs(targetDb - startDb) < 0.15) 1 else 6
+            for (step in 1..steps) {
+                val steppedDb = startDb + (targetDb - startDb) * (step.toDouble() / steps)
+                mainHandler.post {
+                    if (released || loadToken != pendingLoadToken) return@post
+                    activeLoudnessGainDb = steppedDb
+                    if (step == steps) loudnessMeasuredForLoadToken = loadToken
+                    applyVolumeEqualizerGain()
+                }
+                if (step < steps) delay(25L)
             }
         }
     }

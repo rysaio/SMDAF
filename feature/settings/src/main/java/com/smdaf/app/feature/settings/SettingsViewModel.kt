@@ -199,6 +199,8 @@ class SettingsViewModel internal constructor(
     deviceCodecReport: DeviceCodecReport = DeviceCodecReport.Fallback,
     private val readHasAppSession: () -> Boolean = { false },
     private val readCachedAccount: suspend () -> NavData? = { null },
+    private val onPreviewPlayerVolume: (Float) -> Unit = {},
+    private val onPreviewVolumeEqualizer: (Boolean) -> Unit = {},
 ) : ViewModel() {
     constructor(
         settings: SettingsStore,
@@ -208,6 +210,8 @@ class SettingsViewModel internal constructor(
         deviceCodecReport: DeviceCodecReport = DeviceCodecReport.Fallback,
         readHasAppSession: () -> Boolean = { false },
         readCachedAccount: suspend () -> NavData? = { null },
+        onPreviewPlayerVolume: (Float) -> Unit = {},
+        onPreviewVolumeEqualizer: (Boolean) -> Unit = {},
     ) : this(
         StoreSettingsGateway(settings, secrets),
         readAccount,
@@ -215,6 +219,8 @@ class SettingsViewModel internal constructor(
         deviceCodecReport,
         readHasAppSession,
         readCachedAccount,
+        onPreviewPlayerVolume,
+        onPreviewVolumeEqualizer,
     )
 
     private val mutableState = MutableStateFlow(
@@ -378,8 +384,13 @@ class SettingsViewModel internal constructor(
         }
     }
 
+    fun previewPlayerVolume(volume: Float) {
+        onPreviewPlayerVolume(volume.coerceIn(0f, 1f))
+    }
+
     fun setPlayerVolume(volume: Float) {
         val clamped = volume.coerceIn(0f, 1f)
+        onPreviewPlayerVolume(clamped)
         updateSetting(
             fallbackError = "播放器音量设置保存失败",
             optimistic = { it.copy(playerVolume = clamped) },
@@ -389,6 +400,7 @@ class SettingsViewModel internal constructor(
     }
 
     fun setVolumeEqualizerEnabled(enabled: Boolean) {
+        onPreviewVolumeEqualizer(enabled)
         updateSetting(
             fallbackError = "音量均衡设置保存失败",
             optimistic = { it.copy(volumeEqualizerEnabled = enabled) },

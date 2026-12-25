@@ -6,6 +6,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.AudioProcessor.StreamMetadata
+import com.smdaf.app.data.bilibili.PlaybackLoudness
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlayerAspectMode
@@ -480,6 +481,97 @@ class PlayerLogicTest {
         }
         assertTrue("Quiet track should produce positive gain dB", quietEstimator.safeStaticGainDb() > 4.0)
         assertTrue("Gain dB stays bounded", quietEstimator.safeStaticGainDb() <= LoudnessEstimator.MAX_GAIN_DB)
+    }
+
+    @Test
+    fun `loudness estimator provides pre-gain metadata seeding and 40ms bootstrap`() {
+        val estimator = LoudnessEstimator()
+        estimator.configure(48_000, 2)
+        // 默认未预置时提供 -3 dB 安全预增益，防止无元数据高响度视频起播炸耳
+        assertEquals(LoudnessEstimator.DEFAULT_PRE_GAIN, estimator.targetGain, 0.001f)
+        assertFalse(estimator.isSeededByMetadata)
+
+        // 服务端元数据预置立即生效（-10 dBTP 有充足峰值余量时完整应用 +8 dB；-4 dBTP 时自动按 0.96 线性峰值上限钳位至 +3.65 dB）
+        estimator.seedFromMetadata(PlaybackLoudness(measuredLoudnessLufs = -24.0, measuredTruePeakDbtp = -10.0))
+        assertTrue(estimator.isSeededByMetadata)
+        assertEquals(LoudnessEstimator.dbToLinear(8.0), estimator.targetGain, 0.01f)
+        assertEquals(8.0, checkNotNull(LoudnessEstimator.computeStaticGainDbFromMetadata(PlaybackLoudness(-24.0, -10.0))), 0.1)
+        assertEquals(3.65, checkNotNull(LoudnessEstimator.computeStaticGainDbFromMetadata(PlaybackLoudness(-24.0, -4.0))), 0.05)
+
+        // 真峰值保护上限：measured_i = -22 (+6dB)，但 true peak = -0.5 dBTP -> 仅能抬升至 0.96 / 0.944 ≈ +0.14dB -> 死区归零
+        assertEquals(0.0, checkNotNull(LoudnessEstimator.computeStaticGainDbFromMetadata(PlaybackLoudness(-22.0, -0.5))), 0.001)
+        assertNull(LoudnessEstimator.computeStaticGainDbFromMetadata(PlaybackLoudness(0.001)))
+
+        // 40ms 子窗口在 200ms 主窗口完成前即可快速估算出初始增益
+        estimator.reset()
+        assertEquals(LoudnessEstimator.DEFAULT_PRE_GAIN, estimator.targetGain, 0.001f)
+        repeat(2_000) { i -> // ~41.7ms @ 48kHz stereo
+            val s = sin(2.0 * Math.PI * 1000.0 * i / 48_000.0) * 0.85
+            estimator.observeInterleavedSample(s)
+            estimator.observeInterleavedSample(s)
+        }
+        assertEquals(0, estimator.activeBlocks)
+        assertTrue("40ms bootstrap should immediately attenuate loud audio", estimator.targetGain < 0.6f)
+    }
+
+    @Test
+    fun `stream boundary transitions apply new metadata gain on sample zero and mid-video toggle converges fast`() {
+        val processor = VolumeEqualizerAudioProcessor()
+        processor.configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
+        processor.flush(StreamMetadata.DEFAULT)
+
+        fun feed20ms(amplitude: Float, blocks: Int = 1) {
+            repeat(blocks) {
+                val input = ByteBuffer.allocateDirect(960 * 2).order(ByteOrder.nativeOrder())
+                for (i in 0 until 960) {
+                    val v = (sin(2.0 * Math.PI * i / 48.0) * amplitude * 32767.0).toInt()
+                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
+                    input.putShort(v.toShort())
+                }
+                input.flip()
+                processor.queueInput(input)
+            }
+        }
+
+        // 1. 中途开启：关闭态后台已测量轻声视频，开启后 15 块（300ms）内须收敛 >90%（避免跌入 6s 稳态）
+        processor.enabled = false
+        feed20ms(amplitude = 0.05f, blocks = 30)
+        assertEquals(1f, processor.currentGain, 0.001f)
+        processor.enabled = true
+        feed20ms(amplitude = 0.05f, blocks = 15)
+        assertTrue(processor.currentGain >= 1f + (processor.targetGain - 1f) * 0.90f)
+
+        // 2. 跨视频流边界切换：A（轻声 +8 dB）-> 预缓冲 B（响亮 -7 dB）-> 无元数据 C（-3 dB 预增益）
+        val keyA = Any()
+        val keyB = Any()
+        val keyC = Any()
+        val gainA = LoudnessEstimator.dbToLinear(8.0)
+        val gainB = LoudnessEstimator.dbToLinear(-7.0)
+        processor.onStreamInputChanged(keyA, PlaybackLoudness(-24.0))
+        processor.onProcessedStreamChange()
+        feed20ms(amplitude = 0.08f)
+        assertEquals(gainA, processor.currentGain, 0.02f)
+
+        // 队列预缓冲：B 在输入端入队，但 A 尾帧仍在输出 -> 继续保持 A 增益
+        processor.onStreamInputChanged(keyB, PlaybackLoudness(-9.0))
+        feed20ms(amplitude = 0.08f)
+        assertEquals(gainA, processor.currentGain, 0.02f)
+
+        // A 尾帧结束，onProcessedStreamChange 切入 B -> 第 0 块即命中 -7 dB，无旧增益泄漏与 1.0f 跳变
+        processor.onProcessedStreamChange()
+        feed20ms(amplitude = 0.30f)
+        assertEquals(gainB, processor.currentGain, 0.02f)
+
+        // 同视频 seek（onStreamPositionReset）幂等保留 B 增益
+        processor.onStreamPositionReset()
+        feed20ms(amplitude = 0.30f)
+        assertEquals(gainB, processor.currentGain, 0.02f)
+
+        // 切至无元数据流 C -> 第 0 块（20ms < 40ms 首测窗）先落位 -3 dB 默认预增益
+        processor.onStreamInputChanged(keyC, null)
+        processor.onProcessedStreamChange()
+        feed20ms(amplitude = 0.25f)
+        assertEquals(LoudnessEstimator.DEFAULT_PRE_GAIN, processor.currentGain, 0.02f)
     }
 
     @Test

@@ -104,6 +104,32 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `previewing player volume and toggling equalizer forward immediately without waiting for persistence`() = runTest {
+        val gateway = FakeSettingsGateway()
+        val previewedVolumes = mutableListOf<Float>()
+        val previewedEqualizers = mutableListOf<Boolean>()
+        val viewModel = SettingsViewModel(
+            gateway = gateway,
+            readAccount = { NavData(isLogin = false) },
+            clearSession = {},
+            onPreviewPlayerVolume = { previewedVolumes += it },
+            onPreviewVolumeEqualizer = { previewedEqualizers += it },
+        )
+
+        // 未 advanceUntilIdle（模拟异步 DataStore 写入尚未完成），回调应已同步直达宿主
+        viewModel.previewPlayerVolume(1.5f)
+        viewModel.previewPlayerVolume(0.35f)
+        viewModel.setPlayerVolume(0.6f)
+        viewModel.setVolumeEqualizerEnabled(false)
+        assertEquals(listOf(1.0f, 0.35f, 0.6f), previewedVolumes)
+        assertEquals(listOf(false), previewedEqualizers)
+
+        advanceUntilIdle()
+        assertEquals(0.6f, gateway.settings.value.playerVolume, 0.001f)
+        assertFalse(gateway.settings.value.volumeEqualizerEnabled)
+    }
+
+    @Test
     fun `saving with blank key preserves existing key`() = runTest {
         val gateway = FakeSettingsGateway(initialKey = "existing-key")
         val viewModel = viewModel(gateway)

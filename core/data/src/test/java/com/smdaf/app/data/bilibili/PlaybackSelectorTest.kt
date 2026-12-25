@@ -908,6 +908,70 @@ class PlaybackSelectorTest {
         assertEquals("1080P60", upgraded.video.single().qualityLabel)
     }
 
+    @Test
+    fun `parses valid server loudness metadata for dash and progressive streams and filters placeholders`() = runTest {
+        val dash = select(
+            """
+            {
+              "volume": {
+                "measured_i": -13.5,
+                "measured_tp": 1.1,
+                "target_i": -14,
+                "target_offset": 0.5
+              },
+              "dash": {
+                "duration": 60,
+                "video": [{"id": 80, "height": 1080, "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/v.m4s"}],
+                "audio": [{"id": 30280, "codecs": "mp4a.40.2", "baseUrl": "https://upos-sz-mirrorcos.bilivideo.com/a.m4s"}]
+              }
+            }
+            """,
+        ) as PlaybackSource.Dash
+        val dashLoudness = checkNotNull(dash.loudness)
+        assertEquals(-13.5, dashLoudness.measuredLoudnessLufs, 0.001)
+        assertEquals(1.1, checkNotNull(dashLoudness.measuredTruePeakDbtp), 0.001)
+
+        // 字符串数值兼容 + Progressive durl 透传
+        val progressive = select(
+            """
+            {
+              "volume": {
+                "measured_i": "-21.4",
+                "measured_tp": "-0.8",
+                "target_i": "-14"
+              },
+              "durl": [{"url": "https://video.invalid/progressive.mp4", "length": 10000}],
+              "quality": 64
+            }
+            """,
+        ) as PlaybackSource.Progressive
+        val progLoudness = checkNotNull(progressive.loudness)
+        assertEquals(-21.4, progLoudness.measuredLoudnessLufs, 0.001)
+        assertEquals(-0.8, checkNotNull(progLoudness.measuredTruePeakDbtp), 0.001)
+
+        // CdnRouteOptimizer.optimize / reorderOnly 拷贝后仍完整保留 loudness 元数据
+        val optimizer = CdnRouteOptimizer(
+            health = CdnHealthTracker(nowMs = { 1_000L }),
+            probe = CdnUrlProbe { _, _ -> CdnProbeResult.Success(20) },
+        )
+        assertEquals(dashLoudness, optimizer.reorderOnly(dash).loudness)
+        assertEquals(dashLoudness, optimizer.optimize(dash).loudness)
+        assertEquals(progLoudness, optimizer.reorderOnly(progressive).loudness)
+
+        // B 站未测量占位值（0、0.001、>0）及极端静音异常值（-75）均应过滤为 null
+        for (invalid in listOf("0", "0.001", "2.5", "-75.0", "-0.2")) {
+            val filtered = select(
+                """
+                {
+                  "volume": {"measured_i": $invalid, "target_i": -14},
+                  "durl": [{"url": "https://video.invalid/progressive.mp4", "length": 10000}]
+                }
+                """,
+            )
+            assertNull("Expected measured_i=$invalid to be filtered", filtered.loudness)
+        }
+    }
+
     private fun select(raw: String): PlaybackSource =
         PlaybackSelector.select(jsonObject(raw))
 

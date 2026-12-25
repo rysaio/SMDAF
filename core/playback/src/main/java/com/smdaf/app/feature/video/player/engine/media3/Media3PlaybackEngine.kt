@@ -21,25 +21,33 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
+import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import com.smdaf.app.data.bilibili.PlaybackLoudness
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlaybackDebugTrace
@@ -69,6 +77,7 @@ import com.smdaf.app.feature.video.player.stream.rankVideoCandidates
 import com.smdaf.app.feature.video.player.stream.selectAutoVideoCandidate
 import com.smdaf.app.feature.video.player.stream.shortVideoCodecLabel
 import com.smdaf.app.feature.video.player.stream.videoMimeType
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -95,6 +104,8 @@ internal class Media3PlaybackEngine(
 
     private val appContext = context.applicationContext
     private val volumeEqualizer = VolumeEqualizerAudioProcessor()
+    private val streamLoudnessByKey = ConcurrentHashMap<String, Pair<Any, PlaybackLoudness?>>()
+    private val holderToMediaKey = ConcurrentHashMap<Any, String>()
     private val deviceCapabilities: VideoDeviceCapabilities =
         runtime?.deviceCapabilities ?: VideoDeviceCapabilities.detect(appContext)
 
@@ -140,6 +151,67 @@ internal class Media3PlaybackEngine(
                     .setEnableAudioTrackPlaybackParams(true)
                     .setAudioProcessors(arrayOf(volumeEqualizer))
                     .build()
+
+                @OptIn(ExperimentalApi::class)
+                override fun buildAudioRenderers(
+                    context: Context,
+                    extensionRendererMode: Int,
+                    mediaCodecSelector: MediaCodecSelector,
+                    enableDecoderFallback: Boolean,
+                    audioSink: AudioSink,
+                    eventHandler: Handler,
+                    eventListener: AudioRendererEventListener,
+                    out: ArrayList<Renderer>,
+                ) {
+                    val audioRenderer = object : MediaCodecAudioRenderer(
+                        context,
+                        codecAdapterFactory,
+                        mediaCodecSelector,
+                        enableDecoderFallback,
+                        eventHandler,
+                        eventListener,
+                        audioSink,
+                    ) {
+                        override fun onStreamChanged(
+                            formats: Array<out Format>,
+                            startPositionUs: Long,
+                            offsetUs: Long,
+                            mediaPeriodId: MediaSource.MediaPeriodId,
+                        ) {
+                            val holder = extractHolderUid(mediaPeriodId.periodUid)
+                            val entry = holder?.let(holderToMediaKey::get)?.let(streamLoudnessByKey::get)
+                                ?: ((holder ?: Any()) to null)
+                            volumeEqualizer.onStreamInputChanged(entry.first, entry.second)
+                            super.onStreamChanged(formats, startPositionUs, offsetUs, mediaPeriodId)
+                        }
+
+                        override fun onProcessedStreamChange() {
+                            super.onProcessedStreamChange()
+                            volumeEqualizer.onProcessedStreamChange()
+                        }
+
+                        override fun onPositionReset(
+                            positionUs: Long,
+                            joining: Boolean,
+                            sampleStreamIsResetToKeyFrame: Boolean,
+                        ) {
+                            super.onPositionReset(positionUs, joining, sampleStreamIsResetToKeyFrame)
+                            volumeEqualizer.onStreamPositionReset()
+                        }
+
+                        override fun onDisabled() {
+                            volumeEqualizer.onStreamDisabled()
+                            super.onDisabled()
+                        }
+
+                        override fun onReset() {
+                            volumeEqualizer.onStreamDisabled()
+                            super.onReset()
+                        }
+                    }
+                    audioRenderer.experimentalEnableProcessedStreamChangedAtStart()
+                    out.add(audioRenderer)
+                }
             }.setEnableDecoderFallback(true),
         )
         .apply { runtime?.bandwidthMeter?.let(::setBandwidthMeter) }
@@ -422,7 +494,6 @@ internal class Media3PlaybackEngine(
             preferredQuality = null
             hasStartedPlayback = false
             videoAspectRatio = 0f
-            volumeEqualizer.resetForNewVideo()
             clearVideoTrackOverrides()
         }
         val wasStarted = hasStartedPlayback
@@ -431,6 +502,12 @@ internal class Media3PlaybackEngine(
         currentMetadata = metadata.toMedia3Metadata()
         val builtMedia = Media3SourceFactory(source, runtime)
         sourceFactory = builtMedia
+        val mediaKey = mediaId.ifBlank { LOCAL_STREAM_KEY }
+        val token = if (resetForNewVideo) Any() else (streamLoudnessByKey[mediaKey]?.first ?: Any())
+        streamLoudnessByKey[mediaKey] = token to source.loudness
+        if (resetForNewVideo) {
+            volumeEqualizer.activateStreamImmediately(token, source.loudness)
+        }
         excludedVideoCodecs.clear()
         excludedAudioCodecs.clear()
         excludedDynamicRanges.clear()
@@ -463,6 +540,8 @@ internal class Media3PlaybackEngine(
         activeMediaId = mediaId
         this.source = source
         sourceFactory = deferredSourceFactories[mediaId] ?: Media3SourceFactory(source, runtime)
+        val mediaKey = mediaId.ifBlank { LOCAL_STREAM_KEY }
+        streamLoudnessByKey[mediaKey] = (streamLoudnessByKey[mediaKey]?.first ?: Any()) to source.loudness
         excludedVideoCodecs.clear()
         excludedAudioCodecs.clear()
         excludedDynamicRanges.clear()
@@ -561,7 +640,11 @@ internal class Media3PlaybackEngine(
                 runtime = runtime,
                 codecPreferenceProvider = { codecPreference },
                 resolveScope = scope,
-                resolveMedia = resolveMedia,
+                resolveMedia = { id ->
+                    resolveMedia(id).also { (_, resolved) ->
+                        streamLoudnessByKey[id] = Any() to resolved.loudness
+                    }
+                },
                 onResolved = { id, detail, resolved, factory ->
                     if (deferredRequests[id] === request) {
                         deferredSourceFactories[id] = factory
@@ -596,6 +679,7 @@ internal class Media3PlaybackEngine(
             } finally {
                 isInternalPlaylistMutation = false
             }
+            syncLoudnessTimeline()
         }
 
         val updatedCount = player.mediaItemCount
@@ -908,6 +992,8 @@ internal class Media3PlaybackEngine(
             isTransitioningMediaItem = false
             hasStartedPlayback = false
             videoAspectRatio = 0f
+            streamLoudnessByKey.clear()
+            holderToMediaKey.clear()
             volumeEqualizer.resetForNewVideo()
             clearVideoTrackOverrides()
             player.stop()
@@ -932,6 +1018,29 @@ internal class Media3PlaybackEngine(
         player.removeListener(this)
         player.release()
     }
+
+    override fun onTimelineChanged(timeline: Timeline, reason: Int) = inPlayerListener {
+        syncLoudnessTimeline(timeline)
+    }
+
+    private fun syncLoudnessTimeline(timeline: Timeline = player.currentTimeline) {
+        if (timeline.isEmpty) {
+            holderToMediaKey.clear()
+            return
+        }
+        val window = Timeline.Window()
+        val seen = HashSet<Any>(timeline.windowCount)
+        for (i in 0 until timeline.windowCount) {
+            timeline.getWindow(i, window)
+            val holder = extractHolderUid(window.uid) ?: continue
+            seen.add(holder)
+            holderToMediaKey[holder] = window.mediaItem.mediaId.ifBlank { LOCAL_STREAM_KEY }
+        }
+        holderToMediaKey.keys.retainAll(seen)
+    }
+
+    private fun extractHolderUid(uid: Any?): Any? =
+        if (uid is android.util.Pair<*, *>) uid.first ?: uid else uid
 
     override fun onVideoSizeChanged(videoSize: VideoSize) = inPlayerListener {
         videoAspectRatio = computeDisplayAspectRatio(videoSize)
@@ -987,7 +1096,6 @@ internal class Media3PlaybackEngine(
         sourceFactory = null
         activeMediaId = nextId
         currentMetadata = mediaItem?.mediaMetadata ?: MediaMetadata.EMPTY
-        volumeEqualizer.resetForNewVideo()
         val token = ++pendingTransitionToken
         PlaybackDebugTrace.record("Media3") {
             "onMediaItemTransition next=$nextId reason=$reason mapped=$mappedReason idx=${player.currentMediaItemIndex}/${player.mediaItemCount}"
@@ -1195,6 +1303,7 @@ internal class Media3PlaybackEngine(
         isInternalPlaylistMutation = true
         try {
             player.setMediaSource(buildCurrentMediaSource(builtMedia), position)
+            syncLoudnessTimeline()
             player.prepare()
         } finally {
             isInternalPlaylistMutation = false
@@ -1215,6 +1324,7 @@ internal class Media3PlaybackEngine(
             } else {
                 player.setMediaSource(replacement, position)
             }
+            syncLoudnessTimeline()
             player.prepare()
         } finally {
             isInternalPlaylistMutation = false
@@ -1349,5 +1459,6 @@ internal class Media3PlaybackEngine(
         private const val BACKGROUND_LIGHTWEIGHT_MAX_HEIGHT = 480
         private const val BACKGROUND_LIGHTWEIGHT_MAX_BITRATE_BPS = 1_500_000
         private const val MAX_DEFERRED_FACTORIES = 8
+        private const val LOCAL_STREAM_KEY = "__local__"
     }
 }
