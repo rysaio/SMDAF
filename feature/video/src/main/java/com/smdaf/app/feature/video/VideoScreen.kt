@@ -923,13 +923,6 @@ fun VideoScreen(
             creatorId = displayCreatorId,
             hasMultiStaff = hasMultiStaff,
             blockedAuthorMid = blockedAuthorMid,
-            isFavorite = state.isFavorite,
-            favoriteCategory = state.favoriteCategory,
-            pagesCount = activePages.size,
-            onOpenDescription = {
-                moreSheetVisible = false
-                descriptionSheetVisible = true
-            },
             onOpenAuthor = {
                 moreSheetVisible = false
                 if (hasMultiStaff) {
@@ -938,21 +931,9 @@ fun VideoScreen(
                     onOpenAuthor(displayCreatorId, displayCreatorName, displayCreatorAvatar)
                 }
             },
-            onFavoriteClick = {
-                moreSheetVisible = false
-                handleOpenFavoriteSheet()
-            },
-            onShare = {
-                moreSheetVisible = false
-                handleShareCurrentVideo()
-            },
             onOpenPlaybackQueue = {
                 moreSheetVisible = false
                 playbackQueueVisible = true
-            },
-            onOpenAllPages = {
-                moreSheetVisible = false
-                pagesSheetVisible = true
             },
             onOpenSettings = {
                 moreSheetVisible = false
@@ -1312,13 +1293,16 @@ private fun VideoDetailHeaderBlock(
                 bottom = 8.dp,
             ),
     ) {
-        // 1. 全宽单行渐隐主标题 + 紧凑元信息（@UP主名  观看次数  时间  更多），点击向下展开简介面板
+        // 1. 全宽单行渐隐主标题 + 紧凑元信息（@UP主名  观看次数  时间  更多），点击向下展开简介面板（无触控高亮）
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(onClick = onOpenDescription),
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onOpenDescription,
+                ),
         ) {
             val styledTitle = remember(displayTitle) {
                 buildVideoDetailTitleAnnotatedString(displayTitle)
@@ -2224,15 +2208,8 @@ private fun VideoDetailMoreSheet(
     creatorId: Long,
     hasMultiStaff: Boolean,
     blockedAuthorMid: Long?,
-    isFavorite: Boolean,
-    favoriteCategory: String,
-    pagesCount: Int,
-    onOpenDescription: () -> Unit,
     onOpenAuthor: () -> Unit,
-    onFavoriteClick: () -> Unit,
-    onShare: () -> Unit,
     onOpenPlaybackQueue: () -> Unit,
-    onOpenAllPages: () -> Unit,
     onOpenSettings: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -2263,12 +2240,6 @@ private fun VideoDetailMoreSheet(
                 Spacer(Modifier.height(6.dp))
             }
 
-            DetailMoreSheetRow(
-                icon = SmdafIcons.Comment,
-                label = "视频简介与详情",
-                onClick = onOpenDescription,
-            )
-
             if (canOpenAuthor) {
                 DetailMoreSheetRow(
                     icon = SmdafIcons.Profile,
@@ -2282,33 +2253,21 @@ private fun VideoDetailMoreSheet(
             }
 
             DetailMoreSheetRow(
-                icon = if (isFavorite) SmdafIcons.StarFilled else SmdafIcons.StarOutline,
-                label = when {
-                    !isFavorite -> "收藏到收藏夹"
-                    favoriteCategory.isNotBlank() -> "已收藏（$favoriteCategory）· 管理收藏夹"
-                    else -> "已收藏 · 管理收藏夹"
-                },
-                highlighted = isFavorite,
-                onClick = onFavoriteClick,
-            )
-
-            DetailMoreSheetRow(
-                icon = SmdafIcons.ShareOutline,
-                label = "分享视频",
-                onClick = onShare,
-            )
-
-            DetailMoreSheetRow(
                 icon = SmdafIcons.ListVideo,
                 label = "播放队列",
                 onClick = onOpenPlaybackQueue,
             )
 
-            if (pagesCount > 1) {
+            if (title.isNotBlank()) {
                 DetailMoreSheetRow(
-                    icon = SmdafIcons.Layers,
-                    label = "分集选集（共 ${pagesCount}P）",
-                    onClick = onOpenAllPages,
+                    icon = SmdafIcons.Copy,
+                    label = "复制标题",
+                    onClick = {
+                        val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+                        clipboard?.setPrimaryClip(ClipData.newPlainText("视频标题", title))
+                        Toast.makeText(context, "已复制标题", Toast.LENGTH_SHORT).show()
+                        onDismiss()
+                    },
                 )
             }
 
@@ -2324,20 +2283,8 @@ private fun VideoDetailMoreSheet(
             )
 
             DetailMoreSheetRow(
-                icon = SmdafIcons.Copy,
-                label = "复制视频链接",
-                onClick = {
-                    val url = "https://www.bilibili.com/video/$bvid"
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                    clipboard?.setPrimaryClip(ClipData.newPlainText("视频链接", url))
-                    Toast.makeText(context, "已复制视频链接", Toast.LENGTH_SHORT).show()
-                    onDismiss()
-                },
-            )
-
-            DetailMoreSheetRow(
                 icon = SmdafIcons.Settings,
-                label = "播放与全局设置",
+                label = "播放设置",
                 onClick = onOpenSettings,
             )
         }
@@ -2348,15 +2295,17 @@ private fun VideoDetailMoreSheet(
 private fun DetailMoreSheetRow(
     icon: ImageVector,
     label: String,
-    highlighted: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+    val tint = MaterialTheme.colorScheme.onSurface
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
+            .clickable(
+                interactionSource = remember { MutableInteractionSource() },
+                indication = null,
+                onClick = onClick,
+            )
             .padding(horizontal = 8.dp, vertical = 13.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
@@ -2370,7 +2319,7 @@ private fun DetailMoreSheetRow(
         Text(
             text = label,
             style = MaterialTheme.typography.bodyLarge,
-            fontWeight = if (highlighted) FontWeight.Medium else FontWeight.Normal,
+            fontWeight = FontWeight.Normal,
             color = tint,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,

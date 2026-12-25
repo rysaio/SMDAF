@@ -527,7 +527,7 @@ internal fun VideoDescriptionPanelContent(
                 .verticalScroll(scrollState)
                 .padding(bottom = 32.dp),
         ) {
-            // 1. 完整多行标题：左上与折叠标题同原点，右侧仅避让紧凑右上角关闭键
+            // 1. 完整多行标题：左上与折叠标题同原点，右侧仅避让紧凑右上角关闭键；点击标题与叉叉键同样收起简介，且无触控高亮
             val styledTitle = remember(data.title) { buildVideoDetailTitleAnnotatedString(data.title) }
             Text(
                 text = styledTitle,
@@ -545,6 +545,11 @@ internal fun VideoDescriptionPanelContent(
                         end = DESCRIPTION_TITLE_END_PADDING,
                         top = DESCRIPTION_TITLE_TOP_PADDING,
                     )
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onDismiss,
+                    )
                     .onGloballyPositioned { coords ->
                         if (coords.isAttached) targetCallbacks.onTitleBounds(coords.boundsInRoot())
                     }
@@ -557,8 +562,17 @@ internal fun VideoDescriptionPanelContent(
                 Row(
                     modifier = Modifier
                         .padding(horizontal = 12.dp)
-                        .clip(RoundedCornerShape(18.dp))
-                        .then(if (canOpenAuthor) Modifier.clickable(onClick = onOpenAuthor) else Modifier)
+                        .then(
+                            if (canOpenAuthor) {
+                                Modifier.clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = onOpenAuthor,
+                                )
+                            } else {
+                                Modifier
+                            },
+                        )
                         .padding(vertical = 2.dp, horizontal = 2.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
