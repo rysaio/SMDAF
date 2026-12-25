@@ -12,12 +12,10 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.ui.Alignment
-import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -36,10 +34,8 @@ import coil.compose.AsyncImage
 import coil.size.Scale
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
-import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
-import com.smdaf.app.feature.video.player.engine.FrameInterpolationCapable
 import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
 import com.smdaf.app.ui.applyPlaybackRefreshRate
 import com.smdaf.app.ui.applyPreferredHighRefreshRate
@@ -63,8 +59,6 @@ fun FullscreenPlayerSession(
     singleLoop: Boolean,
     listLoop: Boolean,
     backgroundPlayback: Boolean,
-    frameInterpolationMode: FrameInterpolationMode = FrameInterpolationMode.OFF,
-    frameInterpolationHudEnabled: Boolean = false,
     fallbackItem: PlaylistItem?,
     onExitFullscreen: () -> Unit,
     playerSettingsCallbacks: PlayerSettingsCallbacks,
@@ -304,22 +298,6 @@ fun FullscreenPlayerSession(
                     playerSettingsVisible = true
                 },
                 modifier = Modifier.fillMaxSize().then(safeControls),
-            )
-        }
-
-        val memcCapable = engine as? FrameInterpolationCapable
-        if (frameInterpolationHudEnabled &&
-            frameInterpolationMode != FrameInterpolationMode.OFF &&
-            memcCapable != null &&
-            displayPlayer
-        ) {
-            val memcTelemetry by memcCapable.frameInterpolationTelemetry.collectAsStateWithLifecycle()
-            MemcTelemetryHud(
-                telemetry = memcTelemetry,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .then(safeControls)
-                    .padding(start = 12.dp, top = 12.dp),
             )
         }
 

@@ -12,7 +12,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.test.utils.robolectric.RobolectricUtil.runMainLooperUntil
 import androidx.test.core.app.ApplicationProvider
-import com.smdaf.app.domain.FrameInterpolationMode
+import com.smdaf.app.feature.video.player.PlaybackRuntime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -29,12 +29,23 @@ import org.robolectric.util.ReflectionHelpers
 @Config(sdk = [34])
 class Media3MemcRecoveryTest {
     @Test
+    fun slowPlaybackAllowsRetryButIncompatibleGpuReportsReason() {
+        var disabled = false
+        val runtime = PlaybackRuntime(ApplicationProvider.getApplicationContext()) { disabled = true }
+        runtime.disableFrameInterpolation(null)
+        assertEquals(true, disabled)
+        assertNull(runtime.frameInterpolationUnsupported.value)
+        runtime.disableFrameInterpolation("GPU 不支持补帧着色器")
+        assertEquals("GPU 不支持补帧着色器", runtime.frameInterpolationUnsupported.value)
+    }
+
+    @Test
     fun videoDecoderFailureRetriesDirectlyOncePreservingQueuePositionAndPause() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val engine = Media3PlaybackEngine(context)
         val player = engine.player
         try {
-            engine.setFrameInterpolationMode(FrameInterpolationMode.BALANCED)
+            engine.setFrameInterpolationEnabled(true)
             player.setMediaItems(listOf(MediaItem.fromUri("file:///a.mp4"), MediaItem.fromUri("file:///b.mp4")), 1, 4321L)
             player.createMessage { _, _ -> }.send().blockUntilDelivered(3000)
             shadowOf(Looper.getMainLooper()).idle()

@@ -7,14 +7,11 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.media3.common.Player
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
-import com.smdaf.app.domain.FrameInterpolationBackend
-import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
-import com.smdaf.app.memc.FrameInterpolationTelemetry
 import kotlinx.coroutines.flow.StateFlow
 
 internal const val LONG_PRESS_BOOST_SPEED = 2f
@@ -243,20 +240,8 @@ internal class EngineCallbacks {
     var onStateChanged: ((EnginePlaybackState) -> Unit)? = null
 }
 
-/**
- * 双内核统一契约：
- * - `engine/media3` 与 `engine/mpv` 各自独立实现、各自专项优化，两者之间严禁互相依赖；
- * - 契约保持精简，只暴露宿主与 UI 必需的控制面、状态快照、表面渲染与系统媒体会话桥接。
- */
-/**
- * 可选实时补帧（MEMC）能力接口：
- * 仅支持该能力的播放内核（如 `Media3PlaybackEngine`）实现，避免向 `MpvPlaybackEngine` 及其他内核暴露空方法。
- */
 internal interface FrameInterpolationCapable {
-    val frameInterpolationTelemetry: StateFlow<FrameInterpolationTelemetry>
-    fun setFrameInterpolationMode(mode: FrameInterpolationMode)
-    fun setFrameInterpolationBackend(backend: FrameInterpolationBackend)
-    fun setFrameInterpolationHudEnabled(enabled: Boolean)
+    fun setFrameInterpolationEnabled(enabled: Boolean)
 }
 
 internal interface PlaybackEngine {

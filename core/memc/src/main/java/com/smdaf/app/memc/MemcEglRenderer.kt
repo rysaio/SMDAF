@@ -9,6 +9,7 @@ import android.opengl.EGLExt
 import android.opengl.EGLSurface
 import android.opengl.GLES11Ext
 import android.opengl.GLES30
+import android.opengl.GLES31
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -16,34 +17,37 @@ import android.os.Process
 import android.util.Log
 import android.view.Choreographer
 import android.view.Surface
-import com.smdaf.app.domain.FrameInterpolationBackend
-import com.smdaf.app.domain.FrameInterpolationMode
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * 独立 GPU 零拷贝 MEMC 60fps 渲染管线（Media3 / 任意解码器 Surface 通用）：
  * - 独立高优先级 GL 线程（`THREAD_PRIORITY_URGENT_DISPLAY`）承载 EGL 1.4 / OpenGL ES 3.1+ 上下文与 `Choreographer`；
  * - 解码端输出至内部 `SurfaceTexture`（`GL_TEXTURE_EXTERNAL_OES`），零 CPU 拷贝 Blit 至双全分辨率 `GL_RGBA8` 纹理槽；
- * - 支持运行中无缝热切换 [FrameInterpolationBackend]（经 [FrameInterpolationBackendRegistry] 创建对应估算器），无需重建 EGL 上下文；
  * - 提供 [detachOutputSurfaceSync] 同步销毁窗口 `EGLSurface`，严格遵守 Android `ANativeWindow` 单生产者约束。
  */
 class MemcEglRenderer(
-    initialBackend: FrameInterpolationBackend = FrameInterpolationBackend.OPTICAL_FLOW_GPU,
-    private val onTelemetry: ((FrameInterpolationTelemetry) -> Unit)? = null,
-    private val onFatalFallback: (reason: String) -> Unit = {},
+    private val onFatalFallback: (MemcEglRenderer) -> Unit,
 ) {
     private val thread = HandlerThread("smdaf-memc-gl", Process.THREAD_PRIORITY_URGENT_DISPLAY).apply { start() }
     private val glHandler = Handler(thread.looper)
 
-    private val mutableTelemetry = MutableStateFlow(FrameInterpolationTelemetry(backend = initialBackend))
-    val telemetry: StateFlow<FrameInterpolationTelemetry> = mutableTelemetry.asStateFlow()
+    @Volatile
+    var unsupportedReason: String? = null
+        private set
+
+    private var failed = false
+    private fun fail(reason: String, unsupported: Boolean = false) {
+        if (failed || released) return
+        failed = true
+        if (unsupported) unsupportedReason = reason
+        Log.w(TAG, reason)
+        cancelVsyncOnThread()
+        onFatalFallback(this)
+    }
 
     @Volatile
     private var released = false
@@ -61,8 +65,7 @@ class MemcEglRenderer(
         get() = initializedOk && !released && decoderInputSurface?.isValid == true
 
     // 以下字段仅在 GL 线程读写
-    private var activeBackend: FrameInterpolationBackend = initialBackend
-    private var estimator: MotionFlowEstimator = FrameInterpolationBackendRegistry.create(initialBackend)
+    private val estimator = OpticalFlowMotionEstimator()
 
     private var eglDisplay: EGLDisplay = EGL14.EGL_NO_DISPLAY
     private var eglConfig: EGLConfig? = null
@@ -104,17 +107,11 @@ class MemcEglRenderer(
 
     private val pacer = MemcFramePacer(MEMC_TARGET_OUTPUT_FPS)
     private val temporalSync = MemcTemporalSyncController(pacer)
-    private var mode: FrameInterpolationMode = FrameInterpolationMode.BALANCED
-    private var hudEnabled = false
     private var playbackSpeed = 1f
     private var isPlaying = false
     private var isBuffering = false
     private var hintSourceFps = 0f
-    private var lastFlowDispatchMs = 0f
-    private var lastPresentMs = 0f
-    private var renderedFramesInWindow = 0
-    private var lastTelemetryPublishNs = 0L
-    private var measuredOutputFps = 0f
+    private val performance = MemcPerformanceMonitor()
 
     private var choreographer: Choreographer? = null
     private var vsyncScheduled = false
@@ -134,7 +131,7 @@ class MemcEglRenderer(
                 Log.w(TAG, "MEMC GL init exception", t)
                 initializedOk = false
                 cleanupGlOnThread()
-                onFatalFallback("GLES初始化失败")
+                fail("GLES初始化失败")
             } finally {
                 latch.countDown()
             }
@@ -160,7 +157,7 @@ class MemcEglRenderer(
             if (created == null || created == EGL14.EGL_NO_SURFACE) {
                 val err = EGL14.eglGetError()
                 Log.w(TAG, "eglCreateWindowSurface failed: 0x${err.toString(16)}")
-                onFatalFallback("EGL表面创建失败")
+                fail("EGL表面创建失败")
                 return@post
             }
             windowSurface = created
@@ -177,6 +174,7 @@ class MemcEglRenderer(
         if (released || width <= 0 || height <= 0) return
         glHandler.post {
             if (released || !initializedOk) return@post
+            if (outputWidth == width && outputHeight == height) return@post
             outputWidth = width
             outputHeight = height
             renderImmediateIfReady()
@@ -188,7 +186,7 @@ class MemcEglRenderer(
         val latch = CountDownLatch(1)
         val posted = glHandler.post {
             try {
-                cancelVsyncOnThread()
+                resetFrames()
                 destroyWindowSurfaceOnThread()
             } finally {
                 latch.countDown()
@@ -200,9 +198,6 @@ class MemcEglRenderer(
     }
 
     fun updatePlaybackParams(
-        mode: FrameInterpolationMode,
-        backend: FrameInterpolationBackend,
-        hudEnabled: Boolean,
         playbackSpeed: Float,
         isPlaying: Boolean,
         isBuffering: Boolean,
@@ -211,53 +206,15 @@ class MemcEglRenderer(
         if (released) return
         glHandler.post {
             if (released || !initializedOk) return@post
-            val backendChanged = activeBackend != backend
-            val modeChanged = this.mode != mode
-            this.mode = mode
-            this.hudEnabled = hudEnabled
             this.playbackSpeed = playbackSpeed
             this.isPlaying = isPlaying
             this.isBuffering = isBuffering
-            if (sourceFps.isFinite() && sourceFps > 0f) {
-                this.hintSourceFps = sourceFps
-            }
-            if (backendChanged) {
-                makeContextCurrentOnThread()
-                estimator.release()
-                activeBackend = backend
-                estimator = FrameInterpolationBackendRegistry.create(backend)
-                temporalSync.invalidateAll()
-                if (frameWidth > 0 && frameHeight > 0 && mode != FrameInterpolationMode.OFF) {
-                    if (!estimator.ensureConfigured(frameWidth, frameHeight, mode)) {
-                        onFatalFallback("补帧方案切换失败")
-                        return@post
-                    }
-                }
-            } else if (modeChanged && frameWidth > 0 && frameHeight > 0 && mode != FrameInterpolationMode.OFF) {
-                makeContextCurrentOnThread()
-                estimator.ensureConfigured(frameWidth, frameHeight, mode)
+            hintSourceFps = sourceFps
+            if (temporalSync.onRuntimeConfigChanged(playbackSpeed, isPlaying, isBuffering)) {
+                cancelVsyncOnThread()
+                performance.reset()
                 estimator.resetHistory()
-                temporalSync.invalidateAll()
-            }
-            if (temporalSync.onRuntimeConfigChanged(
-                    modeChanged = modeChanged,
-                    backendChanged = backendChanged,
-                    playbackSpeed = playbackSpeed,
-                    isPlaying = isPlaying,
-                    isBuffering = isBuffering,
-                )
-            ) {
-                estimator.resetHistory()
-            }
-            if (isPlaying && !isBuffering) {
-                scheduleVsyncIfNeeded()
-            } else {
-                renderImmediateIfReady()
-            }
-            if (!hudEnabled) {
-                val cleared = FrameInterpolationTelemetry(backend = activeBackend)
-                mutableTelemetry.value = cleared
-                onTelemetry?.invoke(cleared)
+                if (!isPlaying || isBuffering) renderImmediateIfReady()
             }
         }
     }
@@ -275,10 +232,16 @@ class MemcEglRenderer(
         if (released) return
         glHandler.post {
             if (released || !initializedOk) return@post
-            temporalSync.invalidateAll()
-            estimator.resetHistory()
-            hasAnyFrame = false
+            resetFrames()
         }
+    }
+
+    private fun resetFrames() {
+        cancelVsyncOnThread()
+        temporalSync.invalidateAll()
+        performance.reset()
+        estimator.resetHistory()
+        hasAnyFrame = false
     }
 
     fun release() {
@@ -302,12 +265,12 @@ class MemcEglRenderer(
     private fun initGlOnThread(): Boolean {
         eglDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
         if (eglDisplay == EGL14.EGL_NO_DISPLAY) {
-            onFatalFallback("无可用EGL显示")
+            fail("无可用EGL显示")
             return false
         }
         val version = IntArray(2)
         if (!EGL14.eglInitialize(eglDisplay, version, 0, version, 1)) {
-            onFatalFallback("EGL初始化失败")
+            fail("EGL初始化失败")
             return false
         }
         val configAttribs = intArrayOf(
@@ -324,7 +287,7 @@ class MemcEglRenderer(
         if (!EGL14.eglChooseConfig(eglDisplay, configAttribs, 0, configs, 0, 1, numConfigs, 0) ||
             numConfigs[0] <= 0 || configs[0] == null
         ) {
-            onFatalFallback("不支持GLES3配置")
+            fail("不支持GLES3配置")
             return false
         }
         val chosenConfig = configs[0]!!
@@ -336,7 +299,7 @@ class MemcEglRenderer(
         )
         eglContext = EGL14.eglCreateContext(eglDisplay, chosenConfig, EGL14.EGL_NO_CONTEXT, ctxAttribs, 0)
         if (eglContext == EGL14.EGL_NO_CONTEXT) {
-            onFatalFallback("EGL上下文创建失败")
+            fail("EGL上下文创建失败")
             return false
         }
 
@@ -349,14 +312,20 @@ class MemcEglRenderer(
         if (pbufferSurface == EGL14.EGL_NO_SURFACE ||
             !EGL14.eglMakeCurrent(eglDisplay, pbufferSurface, pbufferSurface, eglContext)
         ) {
-            onFatalFallback("EGL离屏表面绑定失败")
+            fail("EGL离屏表面绑定失败")
             return false
         }
 
         val glesVersion = GLES30.glGetString(GLES30.GL_VERSION).orEmpty()
         if (!supportsGles31(glesVersion)) {
             Log.w(TAG, "Device GLES version too low for MEMC compute shaders: $glesVersion")
-            onFatalFallback("GLES不支持")
+            fail("设备不支持 OpenGL ES 3.1", unsupported = true)
+            return false
+        }
+        val limits = IntArray(1)
+        GLES31.glGetIntegerv(GLES31.GL_MAX_COMPUTE_WORK_GROUP_INVOCATIONS, limits, 0)
+        if (limits[0] < 256) {
+            fail("GPU 不支持补帧所需的 16×16 计算工作组", unsupported = true)
             return false
         }
 
@@ -371,7 +340,7 @@ class MemcEglRenderer(
             "warp_present",
         )
         if (progOesBlit == 0 || progWarp == 0) {
-            onFatalFallback("着色器编译失败")
+            fail("GPU 驱动无法编译补帧着色器", unsupported = true)
             return false
         }
 
@@ -465,35 +434,37 @@ class MemcEglRenderer(
                 frameTexIds[i],
                 0,
             )
+            if (GLES30.glCheckFramebufferStatus(GLES30.GL_FRAMEBUFFER) != GLES30.GL_FRAMEBUFFER_COMPLETE) {
+                fail("视频帧缓冲分配失败")
+                return
+            }
         }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
-        temporalSync.invalidateAll()
-        estimator.resetHistory()
-        hasAnyFrame = false
-        if (mode != FrameInterpolationMode.OFF) {
-            if (!estimator.ensureConfigured(width, height, mode)) {
-                onFatalFallback("光流管线初始化失败")
-            }
+        resetFrames()
+        if (!estimator.ensureConfigured(width, height)) {
+            fail("GPU 驱动无法编译光流着色器", unsupported = true)
+        } else if (GLES30.glGetError() != GLES30.GL_NO_ERROR) {
+            fail("光流纹理分配失败")
         }
     }
 
     private fun onDecoderFrameAvailable() {
-        if (released || !initializedOk) return
+        if (released || failed || !initializedOk || windowSurface == EGL14.EGL_NO_SURFACE) return
         val st = surfaceTexture ?: return
         makeContextCurrentOnThread()
         try {
             st.updateTexImage()
             st.getTransformMatrix(stMatrix)
         } catch (t: Throwable) {
-            Log.w(TAG, "updateTexImage failed", t)
+            fail("解码帧读取失败")
             return
         }
 
         val targetW = frameWidth.takeIf { it > 0 } ?: outputWidth.takeIf { it > 0 } ?: 1280
         val targetH = frameHeight.takeIf { it > 0 } ?: outputHeight.takeIf { it > 0 } ?: 720
         ensureFrameBuffersOnThread(targetW, targetH)
-        if (frameTexIds[0] == 0) return
+        if (failed) return
 
         val ptsNs = st.timestamp
         val arrivalNs = System.nanoTime()
@@ -513,60 +484,34 @@ class MemcEglRenderer(
             isPlaying = isPlaying,
             isBuffering = isBuffering,
         )
-        when (action) {
-            MemcFrameAction.PASSTHROUGH_ONLY -> {
-                estimator.resetHistory()
-                renderToWindowSurface(alpha = 1f, passthrough = true, presentTimeNs = arrivalNs)
+        if (action != MemcFrameAction.PASSTHROUGH_ONLY) {
+            if (performance.check(arrivalNs, presented = false)) {
+                fail("补帧持续低于 48fps，恢复原生播放")
+                return
             }
-            MemcFrameAction.WARM_FIRST_FRAME -> {
-                if (mode != FrameInterpolationMode.OFF && estimator.ensureConfigured(frameWidth, frameHeight, mode)) {
-                    estimator.onFramePair(
-                        prevFrameTexId = frameTexIds[prevSlot],
-                        currFrameTexId = frameTexIds[currSlot],
-                        isFirstFrame = true,
-                    )
-                }
-                renderToWindowSurface(alpha = 1f, passthrough = true, presentTimeNs = arrivalNs)
-            }
-            MemcFrameAction.ESTIMATE_AND_INTERPOLATE -> {
-                if (mode != FrameInterpolationMode.OFF && estimator.ensureConfigured(frameWidth, frameHeight, mode)) {
-                    val metrics = estimator.onFramePair(
-                        prevFrameTexId = frameTexIds[prevSlot],
-                        currFrameTexId = frameTexIds[currSlot],
-                        isFirstFrame = false,
-                    )
-                    lastFlowDispatchMs = metrics.flowDispatchMs
-                    temporalSync.markFlowReady()
-                } else {
-                    temporalSync.invalidateAll()
-                    estimator.resetHistory()
-                    renderToWindowSurface(alpha = 1f, passthrough = true, presentTimeNs = arrivalNs)
-                }
+            val ready = estimator.onFramePair(
+                prevFrameTexId = frameTexIds[prevSlot],
+                currFrameTexId = frameTexIds[currSlot],
+                isFirstFrame = action == MemcFrameAction.WARM_FIRST_FRAME,
+            )
+            if (ready) {
+                temporalSync.markFlowReady()
+                scheduleVsyncIfNeeded()
+                return
             }
         }
-        scheduleVsyncIfNeeded()
+        cancelVsyncOnThread()
+        renderToWindowSurface(alpha = 1f, passthrough = true, presentTimeNs = arrivalNs)
     }
 
     private fun onVsync(frameTimeNanos: Long) {
-        if (released || !initializedOk || windowSurface == EGL14.EGL_NO_SURFACE || !hasAnyFrame) return
-
-        val canInterpolate = temporalSync.canInterpolateNow(
-            playbackSpeed = playbackSpeed,
-            isPlaying = isPlaying,
-            isBuffering = isBuffering,
-        )
-        val passthrough = !canInterpolate
-
+        if (released || failed || !initializedOk || windowSurface == EGL14.EGL_NO_SURFACE || !hasAnyFrame) return
+        if (!temporalSync.canInterpolateNow(playbackSpeed, isPlaying, isBuffering)) return
         if (pacer.shouldEmitOnVsync(frameTimeNanos)) {
-            val alpha = if (passthrough) 1f else pacer.computeAlpha(frameTimeNanos)
-            val presentTimeNs = frameTimeNanos + pacer.currentVsyncPeriodNs
-            renderToWindowSurface(alpha = alpha, passthrough = passthrough, presentTimeNs = presentTimeNs)
-            maybePublishTelemetry(frameTimeNanos, passthrough)
+            val alpha = pacer.computeAlpha(frameTimeNanos)
+            renderToWindowSurface(alpha, passthrough = false, presentTimeNs = frameTimeNanos + pacer.currentVsyncPeriodNs)
         }
-
-        if (isPlaying && !pacer.isStalled) {
-            scheduleVsyncIfNeeded()
-        }
+        if (!pacer.isStalled) scheduleVsyncIfNeeded()
     }
 
     private fun renderImmediateIfReady() {
@@ -602,9 +547,11 @@ class MemcEglRenderer(
         passthrough: Boolean,
         presentTimeNs: Long,
     ) {
-        if (windowSurface == EGL14.EGL_NO_SURFACE || outputWidth <= 0 || outputHeight <= 0) return
-        if (!EGL14.eglMakeCurrent(eglDisplay, windowSurface, windowSurface, eglContext)) return
-        val startNs = System.nanoTime()
+        if (failed || windowSurface == EGL14.EGL_NO_SURFACE || outputWidth <= 0 || outputHeight <= 0) return
+        if (!EGL14.eglMakeCurrent(eglDisplay, windowSurface, windowSurface, eglContext)) {
+            fail("EGL 输出绑定失败")
+            return
+        }
 
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glViewport(0, 0, outputWidth, outputHeight)
@@ -655,55 +602,15 @@ class MemcEglRenderer(
         GLES30.glBindVertexArray(0)
 
         EGLExt.eglPresentationTimeANDROID(eglDisplay, windowSurface, presentTimeNs)
-        EGL14.eglSwapBuffers(eglDisplay, windowSurface)
-        lastPresentMs = (System.nanoTime() - startNs) / 1_000_000f
-        renderedFramesInWindow += 1
-    }
-
-    private fun maybePublishTelemetry(nowNs: Long, passthrough: Boolean) {
-        if (!hudEnabled) return
-        if (lastTelemetryPublishNs == 0L) {
-            lastTelemetryPublishNs = nowNs
-            renderedFramesInWindow = 0
-            return
+        if (!EGL14.eglSwapBuffers(eglDisplay, windowSurface)) {
+            fail("EGL 视频帧提交失败")
+        } else if (!passthrough && performance.check(System.nanoTime(), presented = true)) {
+            fail("补帧持续低于 48fps，恢复原生播放")
         }
-        val elapsedNs = nowNs - lastTelemetryPublishNs
-        if (elapsedNs < TELEMETRY_INTERVAL_NS) return
-        measuredOutputFps = (renderedFramesInWindow * 1_000_000_000.0 / elapsedNs.toDouble()).toFloat()
-        renderedFramesInWindow = 0
-        lastTelemetryPublishNs = nowNs
-
-        val srcFps = pacer.estimatedSourceFps.takeIf { it > 0f } ?: hintSourceFps
-        val bypassReason = if (passthrough) {
-            resolveMemcBypassReason(
-                mode = mode,
-                useTextureView = false,
-                isSdr = true,
-                sourceFps = srcFps,
-                playbackSpeed = playbackSpeed,
-                isPlaying = isPlaying,
-                isBuffering = isBuffering,
-            )
-        } else {
-            ""
-        }
-        val snapshot = FrameInterpolationTelemetry(
-            active = !passthrough,
-            backend = activeBackend,
-            bypassReason = bypassReason,
-            sourceFps = srcFps,
-            outputFps = measuredOutputFps,
-            flowDispatchMs = lastFlowDispatchMs,
-            presentMs = lastPresentMs,
-            flowWidth = estimator.flowWidth,
-            flowHeight = estimator.flowHeight,
-        )
-        mutableTelemetry.value = snapshot
-        onTelemetry?.invoke(snapshot)
     }
 
     private fun scheduleVsyncIfNeeded() {
-        if (released || vsyncScheduled || windowSurface == EGL14.EGL_NO_SURFACE) return
+        if (released || failed || vsyncScheduled || !temporalSync.isInterpolationReady || windowSurface == EGL14.EGL_NO_SURFACE) return
         val ch = choreographer ?: return
         vsyncScheduled = true
         ch.postFrameCallback(vsyncCallback)
@@ -827,7 +734,6 @@ class MemcEglRenderer(
 
     companion object {
         private const val TAG = "MemcEglRenderer"
-        private const val TELEMETRY_INTERVAL_NS = 400_000_000L
         private val GLES_VERSION_REGEX = Regex("""OpenGL ES\s+(\d+)\.(\d+)""")
     }
 }

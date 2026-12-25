@@ -13,8 +13,6 @@ import com.smdaf.app.domain.CommentSortMode
 import com.smdaf.app.domain.CommentSubRepliesPage
 import com.smdaf.app.domain.CommentSummary
 import com.smdaf.app.domain.DiscussionComment
-import com.smdaf.app.domain.FrameInterpolationBackend
-import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.domain.LibraryVideo
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlayerAspectMode
@@ -74,9 +72,7 @@ data class VideoUiState(
     val volumeEqualizerEnabled: Boolean = true,
     val videoCodecPreference: VideoCodecPreference = VideoCodecPreference.AUTO,
     val playerEngine: PlayerEngineType = PlayerEngineType.MEDIA3,
-    val frameInterpolationMode: FrameInterpolationMode = FrameInterpolationMode.OFF,
-    val frameInterpolationBackend: FrameInterpolationBackend = FrameInterpolationBackend.OPTICAL_FLOW_GPU,
-    val frameInterpolationHudEnabled: Boolean = false,
+    val frameInterpolationEnabled: Boolean = false,
     val animatedDescriptionExpand: Boolean = false,
     val commentsEnabled: Boolean = true,
     val commentSortMode: CommentSortMode = CommentSortMode.HOT,
@@ -324,9 +320,7 @@ class VideoViewModel(
                         volumeEqualizerEnabled = settings.volumeEqualizerEnabled,
                         videoCodecPreference = settings.videoCodecPreference,
                         playerEngine = settings.playerEngine,
-                        frameInterpolationMode = settings.frameInterpolationMode,
-                        frameInterpolationBackend = settings.frameInterpolationBackend,
-                        frameInterpolationHudEnabled = settings.frameInterpolationHudEnabled,
+                        frameInterpolationEnabled = settings.frameInterpolationEnabled,
                         animatedDescriptionExpand = settings.animatedDescriptionExpand,
                         commentsEnabled = settings.commentsEnabled,
                         commentsLoading = if (settings.commentsEnabled) it.commentsLoading else false,

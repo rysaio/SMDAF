@@ -6,8 +6,6 @@ import com.smdaf.app.core.security.SecretVault
 import com.smdaf.app.core.settings.SettingsStore
 import com.smdaf.app.data.bilibili.NavData
 import com.smdaf.app.domain.DeviceCodecReport
-import com.smdaf.app.domain.FrameInterpolationBackend
-import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.SmdafSettings
@@ -55,9 +53,7 @@ internal interface SettingsGateway {
     suspend fun setVolumeEqualizerEnabled(enabled: Boolean)
     suspend fun setVideoCodecPreference(preference: VideoCodecPreference)
     suspend fun setPlayerEngine(engine: PlayerEngineType)
-    suspend fun setFrameInterpolationMode(mode: FrameInterpolationMode)
-    suspend fun setFrameInterpolationBackend(backend: FrameInterpolationBackend)
-    suspend fun setFrameInterpolationHudEnabled(enabled: Boolean)
+    suspend fun setFrameInterpolationEnabled(enabled: Boolean)
     suspend fun setPreferOfficialUposCdn(enabled: Boolean)
     suspend fun setEnableWebPlayinfoFallback(enabled: Boolean)
     suspend fun setDiscoverDualColumn(enabled: Boolean)
@@ -155,16 +151,8 @@ private class StoreSettingsGateway(
         store.setPlayerEngine(engine)
     }
 
-    override suspend fun setFrameInterpolationMode(mode: FrameInterpolationMode) {
-        store.setFrameInterpolationMode(mode)
-    }
-
-    override suspend fun setFrameInterpolationBackend(backend: FrameInterpolationBackend) {
-        store.setFrameInterpolationBackend(backend)
-    }
-
-    override suspend fun setFrameInterpolationHudEnabled(enabled: Boolean) {
-        store.setFrameInterpolationHudEnabled(enabled)
+    override suspend fun setFrameInterpolationEnabled(enabled: Boolean) {
+        store.setFrameInterpolationEnabled(enabled)
     }
 
     override suspend fun setPreferOfficialUposCdn(enabled: Boolean) {
@@ -218,6 +206,7 @@ class SettingsViewModel internal constructor(
     private val readCachedAccount: suspend () -> NavData? = { null },
     private val onPreviewPlayerVolume: (Float) -> Unit = {},
     private val onPreviewVolumeEqualizer: (Boolean) -> Unit = {},
+    val frameInterpolationUnsupported: StateFlow<String?> = MutableStateFlow(null),
 ) : ViewModel() {
     constructor(
         settings: SettingsStore,
@@ -229,6 +218,7 @@ class SettingsViewModel internal constructor(
         readCachedAccount: suspend () -> NavData? = { null },
         onPreviewPlayerVolume: (Float) -> Unit = {},
         onPreviewVolumeEqualizer: (Boolean) -> Unit = {},
+        frameInterpolationUnsupported: StateFlow<String?> = MutableStateFlow(null),
     ) : this(
         StoreSettingsGateway(settings, secrets),
         readAccount,
@@ -238,6 +228,7 @@ class SettingsViewModel internal constructor(
         readCachedAccount,
         onPreviewPlayerVolume,
         onPreviewVolumeEqualizer,
+        frameInterpolationUnsupported,
     )
 
     private val mutableState = MutableStateFlow(
@@ -444,30 +435,12 @@ class SettingsViewModel internal constructor(
         }
     }
 
-    fun setFrameInterpolationMode(mode: FrameInterpolationMode) {
+    fun setFrameInterpolationEnabled(enabled: Boolean) {
         updateSetting(
-            fallbackError = "60 帧补帧设置保存失败",
-            optimistic = { it.copy(frameInterpolationMode = mode) },
+            fallbackError = "补帧设置保存失败",
+            optimistic = { it.copy(frameInterpolationEnabled = enabled) },
         ) {
-            gateway.setFrameInterpolationMode(mode)
-        }
-    }
-
-    fun setFrameInterpolationBackend(backend: FrameInterpolationBackend) {
-        updateSetting(
-            fallbackError = "补帧方案设置保存失败",
-            optimistic = { it.copy(frameInterpolationBackend = backend) },
-        ) {
-            gateway.setFrameInterpolationBackend(backend)
-        }
-    }
-
-    fun setFrameInterpolationHudEnabled(enabled: Boolean) {
-        updateSetting(
-            fallbackError = "补帧性能浮窗设置保存失败",
-            optimistic = { it.copy(frameInterpolationHudEnabled = enabled) },
-        ) {
-            gateway.setFrameInterpolationHudEnabled(enabled)
+            gateway.setFrameInterpolationEnabled(enabled)
         }
     }
 

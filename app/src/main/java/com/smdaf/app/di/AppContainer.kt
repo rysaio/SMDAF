@@ -168,7 +168,10 @@ class AppContainer(context: Context) {
         sessionStore = appSessionStore,
         buvidProvider = ::readWebBuvid3,
     )
-    val playbackRuntime = PlaybackRuntime(context)
+    private val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    val playbackRuntime = PlaybackRuntime(context) {
+        playbackScope.launch { settings.setFrameInterpolationEnabled(false) }
+    }
     val playbackResolver = PlaybackResolver(
         api = bilibiliApi,
         cdnOptimizer = playbackRuntime.cdnOptimizer,
@@ -188,7 +191,6 @@ class AppContainer(context: Context) {
     )
     val playbackQueue = PlaybackQueueStore()
     val sponsorBlockClient = SponsorBlockClient(json = json)
-    private val playbackScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private var latestSettings: SmdafSettings = SmdafSettings()
     val activePlayback = ActivePlaybackHost(
         context, playbackRuntime, playbackProgressDao, playbackScope,
@@ -278,9 +280,7 @@ class AppContainer(context: Context) {
                 activePlayback.setDefaultAspectMode(next.playerAspectMode)
                 activePlayback.setVideoCodecPreference(next.videoCodecPreference)
                 activePlayback.setPlayerEngine(next.playerEngine)
-                activePlayback.setFrameInterpolationBackend(next.frameInterpolationBackend)
-                activePlayback.setFrameInterpolationHudEnabled(next.frameInterpolationHudEnabled)
-                activePlayback.setFrameInterpolationMode(next.frameInterpolationMode)
+                activePlayback.setFrameInterpolationEnabled(next.frameInterpolationEnabled)
                 activePlayback.setSponsorBlockConfig(next.sponsorBlockEnabled, next.sponsorBlockSkipMode)
                 if (routeConfigChanged) {
                     playbackResolver.clearCache()

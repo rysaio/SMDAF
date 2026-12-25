@@ -3,8 +3,6 @@ package com.smdaf.app.feature.settings
 import com.smdaf.app.data.bilibili.NavData
 import com.smdaf.app.domain.CodecDecodeSupport
 import com.smdaf.app.domain.DeviceCodecReport
-import com.smdaf.app.domain.FrameInterpolationBackend
-import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.SmdafSettings
@@ -358,27 +356,18 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun frameInterpolationSettingsPersistModeBackendAndHud() = runTest {
+    fun frameInterpolationIsOffByDefaultAndPersistsToggle() = runTest {
         val gateway = FakeSettingsGateway()
         val viewModel = viewModel(gateway)
         advanceUntilIdle()
 
-        assertEquals(FrameInterpolationMode.OFF, viewModel.state.value.settings.frameInterpolationMode)
-        assertEquals(FrameInterpolationBackend.OPTICAL_FLOW_GPU, viewModel.state.value.settings.frameInterpolationBackend)
-        assertFalse(viewModel.state.value.settings.frameInterpolationHudEnabled)
-
-        viewModel.setFrameInterpolationMode(FrameInterpolationMode.ULTRA)
-        viewModel.setFrameInterpolationBackend(FrameInterpolationBackend.FAST_BLOCK_GPU)
-        viewModel.setFrameInterpolationHudEnabled(true)
+        assertFalse(viewModel.state.value.settings.frameInterpolationEnabled)
+        viewModel.setFrameInterpolationEnabled(true)
         advanceUntilIdle()
-
-        assertEquals(FrameInterpolationMode.ULTRA, gateway.settings.value.frameInterpolationMode)
-        assertEquals(FrameInterpolationBackend.FAST_BLOCK_GPU, gateway.settings.value.frameInterpolationBackend)
-        assertTrue(gateway.settings.value.frameInterpolationHudEnabled)
-
-        viewModel.setFrameInterpolationMode(FrameInterpolationMode.OFF)
+        assertTrue(gateway.settings.value.frameInterpolationEnabled)
+        viewModel.setFrameInterpolationEnabled(false)
         advanceUntilIdle()
-        assertEquals(FrameInterpolationMode.OFF, gateway.settings.value.frameInterpolationMode)
+        assertFalse(gateway.settings.value.frameInterpolationEnabled)
     }
 
     private fun viewModel(
@@ -490,16 +479,8 @@ class SettingsViewModelTest {
             this.settings.value = this.settings.value.copy(playerEngine = engine)
         }
 
-        override suspend fun setFrameInterpolationMode(mode: FrameInterpolationMode) {
-            this.settings.value = this.settings.value.copy(frameInterpolationMode = mode)
-        }
-
-        override suspend fun setFrameInterpolationBackend(backend: FrameInterpolationBackend) {
-            this.settings.value = this.settings.value.copy(frameInterpolationBackend = backend)
-        }
-
-        override suspend fun setFrameInterpolationHudEnabled(enabled: Boolean) {
-            this.settings.value = this.settings.value.copy(frameInterpolationHudEnabled = enabled)
+        override suspend fun setFrameInterpolationEnabled(enabled: Boolean) {
+            settings.value = settings.value.copy(frameInterpolationEnabled = enabled)
         }
 
         override suspend fun setPreferOfficialUposCdn(enabled: Boolean) {

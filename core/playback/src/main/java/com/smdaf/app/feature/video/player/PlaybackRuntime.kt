@@ -1,5 +1,6 @@
 package com.smdaf.app.feature.video.player
 
+import android.app.ActivityManager
 import android.content.Context
 import androidx.annotation.OptIn
 import androidx.media3.common.util.UnstableApi
@@ -14,13 +15,26 @@ import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
 
 @OptIn(UnstableApi::class)
-class PlaybackRuntime(context: Context) {
+class PlaybackRuntime(context: Context, private val onFrameInterpolationDisabled: () -> Unit = {}) {
     private val appContext = context.applicationContext
+
+    private val unsupportedReason = MutableStateFlow(
+        appContext.getSystemService(ActivityManager::class.java)?.deviceConfigurationInfo?.reqGlEsVersion
+            ?.takeIf { it in 1 until 0x30001 }?.let { "设备不支持 OpenGL ES 3.1" },
+    )
+    val frameInterpolationUnsupported = unsupportedReason.asStateFlow()
+
+    internal fun disableFrameInterpolation(reason: String?) {
+        if (reason != null) unsupportedReason.value = reason
+        onFrameInterpolationDisabled()
+    }
 
     internal val mediaHttpClient: OkHttpClient = OkHttpClient.Builder()
         .dns(buildBilibiliDns())

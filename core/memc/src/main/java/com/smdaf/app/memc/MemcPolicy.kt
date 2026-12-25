@@ -1,27 +1,7 @@
 package com.smdaf.app.memc
 
-import com.smdaf.app.domain.FrameInterpolationBackend
-import com.smdaf.app.domain.FrameInterpolationMode
 import kotlin.math.abs
 import kotlin.math.roundToInt
-
-/**
- * 实时 60fps 补帧（MEMC）只读遥测快照：
- * 仅在开启性能调试浮窗时低频刷新，避免常态播放产生额外重组开销。
- * - `flowDispatchMs`：CPU 端光流 Compute Shader 提交耗时（不含 GPU 异步执行时间）；
- * - `presentMs`：合成提交与 `eglSwapBuffers` 呈现耗时。
- */
-data class FrameInterpolationTelemetry(
-    val active: Boolean = false,
-    val backend: FrameInterpolationBackend = FrameInterpolationBackend.OPTICAL_FLOW_GPU,
-    val bypassReason: String = "",
-    val sourceFps: Float = 0f,
-    val outputFps: Float = 0f,
-    val flowDispatchMs: Float = 0f,
-    val presentMs: Float = 0f,
-    val flowWidth: Int = 0,
-    val flowHeight: Int = 0,
-)
 
 data class FlowDimensions(
     val width: Int,
@@ -39,7 +19,7 @@ enum class MemcFrameAction {
     /** 当前处于倍速/暂停/缓冲直通态，仅展示最新原帧并清空历史状态。 */
     PASSTHROUGH_ONLY,
 
-    /** 首帧、恢复 1× 后第 1 帧、切档/切方案后第 1 帧或 Seek 后首帧：预热金字塔但仍直通不插帧。 */
+    /** 首帧预热光流，直通原帧。 */
     WARM_FIRST_FRAME,
 
     /** 已具备连续一致的前后两帧：执行光流估算，成功后方可进入插帧。 */
@@ -60,51 +40,31 @@ private const val VSYNC_STALL_RESET_NS = 100_000_000L // 100ms
 private const val ONE_SECOND_NS = 1_000_000_000L
 private const val ALIGN_MULTIPLE = 16
 private const val MIN_FLOW_EDGE = 64
-private const val BALANCED_MAX_LONG_EDGE = 640
-private const val ULTRA_MAX_LONG_EDGE = 960
-private const val DEFAULT_TARGET_PYRAMID_LEVELS = 5
-private const val MIN_TOP_PYRAMID_EDGE = 4
+private const val MAX_FLOW_LONG_EDGE = 1024
 
 fun computeFlowResolution(
     videoWidth: Int,
     videoHeight: Int,
-    mode: FrameInterpolationMode,
-    maxPyramidLevels: Int = DEFAULT_TARGET_PYRAMID_LEVELS,
 ): FlowDimensions {
     val safeW = videoWidth.coerceAtLeast(MIN_FLOW_EDGE)
     val safeH = videoHeight.coerceAtLeast(MIN_FLOW_EDGE)
-    val maxLongEdge = when (mode) {
-        FrameInterpolationMode.ULTRA -> ULTRA_MAX_LONG_EDGE
-        FrameInterpolationMode.BALANCED,
-        FrameInterpolationMode.OFF,
-        -> BALANCED_MAX_LONG_EDGE
-    }
     val longEdge = maxOf(safeW, safeH)
-    val scale = if (longEdge > maxLongEdge) maxLongEdge.toFloat() / longEdge.toFloat() else 1f
+    val scale = minOf(1f, MAX_FLOW_LONG_EDGE.toFloat() / longEdge)
     val rawW = (safeW * scale).roundToInt()
     val rawH = (safeH * scale).roundToInt()
     val alignedW = ((rawW / ALIGN_MULTIPLE) * ALIGN_MULTIPLE).coerceAtLeast(MIN_FLOW_EDGE)
     val alignedH = ((rawH / ALIGN_MULTIPLE) * ALIGN_MULTIPLE).coerceAtLeast(MIN_FLOW_EDGE)
 
-    val cappedMaxLevels = maxPyramidLevels.coerceIn(1, DEFAULT_TARGET_PYRAMID_LEVELS)
-    var levels = 1
-    var w = alignedW
-    var h = alignedH
-    while (levels < cappedMaxLevels && (w / 2) >= MIN_TOP_PYRAMID_EDGE && (h / 2) >= MIN_TOP_PYRAMID_EDGE) {
-        w /= 2
-        h /= 2
-        levels += 1
-    }
-    return FlowDimensions(width = alignedW, height = alignedH, pyramidLevels = levels)
+    return FlowDimensions(width = alignedW, height = alignedH, pyramidLevels = 5)
 }
 
 fun shouldAttachMemcPipeline(
-    mode: FrameInterpolationMode,
+    enabled: Boolean,
     useTextureView: Boolean,
     isSdr: Boolean,
     sourceFps: Float,
 ): Boolean {
-    if (mode == FrameInterpolationMode.OFF) return false
+    if (!enabled) return false
     if (useTextureView) return false
     if (!isSdr) return false
     if (sourceFps.isFinite() && sourceFps >= MEMC_HIGH_FPS_BYPASS_THRESHOLD) return false
@@ -122,22 +82,34 @@ fun shouldPassthroughFrame(
     !playbackSpeed.isFinite() ||
     abs(playbackSpeed - 1f) > MEMC_SPEED_TOLERANCE
 
-fun resolveMemcBypassReason(
-    mode: FrameInterpolationMode,
-    useTextureView: Boolean,
-    isSdr: Boolean,
-    sourceFps: Float,
-    playbackSpeed: Float,
-    isPlaying: Boolean,
-    isBuffering: Boolean,
-): String = when {
-    mode == FrameInterpolationMode.OFF -> ""
-    useTextureView -> "转场/小窗"
-    !isSdr -> "HDR直通"
-    sourceFps.isFinite() && sourceFps >= MEMC_HIGH_FPS_BYPASS_THRESHOLD -> "原片高帧率"
-    !playbackSpeed.isFinite() || abs(playbackSpeed - 1f) > MEMC_SPEED_TOLERANCE -> "倍速直通"
-    isBuffering || !isPlaying -> "缓冲/暂停"
-    else -> ""
+/** 连续两个 2 秒窗口低于 48fps 才回退。暂停、倍速和切换输出时重新计时。 */
+internal class MemcPerformanceMonitor {
+    private var windowStartNs = Long.MIN_VALUE
+    private var frames = 0
+    private var previousWindowSlow = false
+
+    fun reset() {
+        windowStartNs = Long.MIN_VALUE
+        frames = 0
+        previousWindowSlow = false
+    }
+
+    fun check(nowNs: Long, presented: Boolean): Boolean {
+        val start = windowStartNs
+        if (start == Long.MIN_VALUE) {
+            windowStartNs = nowNs
+            return false
+        }
+        if (presented) frames++
+        val elapsed = nowNs - start
+        if (elapsed < 2 * ONE_SECOND_NS) return false
+        val slow = frames * ONE_SECOND_NS < 48L * elapsed
+        val shouldStop = slow && previousWindowSlow
+        previousWindowSlow = slow
+        windowStartNs = nowNs
+        frames = 0
+        return shouldStop
+    }
 }
 
 /**
@@ -289,11 +261,7 @@ class MemcFramePacer(
         }
 }
 
-/**
- * 统一管理直通（如长按 2×、暂停、缓冲）、档位/方案切换与光流历史帧一致性的纯 Kotlin 协调器：
- * - 任何进入/退出直通态、档位切换（BALANCED ↔ ULTRA）或方案切换均原子失效 `pacer` 与光流就绪态；
- * - 确保插帧阶段使用的 `(prevFrame, currFrame)` 与光流估算所用前后帧 100% 一致，杜绝错帧扭曲。
- */
+/** 进出直通状态时同步失效帧对与光流历史。 */
 class MemcTemporalSyncController(
     val pacer: MemcFramePacer = MemcFramePacer(MEMC_TARGET_OUTPUT_FPS),
 ) {
@@ -310,13 +278,7 @@ class MemcTemporalSyncController(
         flowReadyForCurrentPair = false
     }
 
-    /**
-     * 响应运行参数变更（档位/方案切换、倍速、播放/缓冲态切换）。
-     * 返回 `true` 表示调用方必须同步调用 `estimator.resetHistory()`。
-     */
     fun onRuntimeConfigChanged(
-        modeChanged: Boolean,
-        backendChanged: Boolean,
         playbackSpeed: Float,
         isPlaying: Boolean,
         isBuffering: Boolean,
@@ -330,19 +292,13 @@ class MemcTemporalSyncController(
         val passthroughTransition = inPassthroughNow != wasInPassthrough
         wasInPassthrough = inPassthroughNow
 
-        if (modeChanged || backendChanged || passthroughTransition || inPassthroughNow) {
+        if (passthroughTransition) {
             invalidateAll()
             return true
         }
         return false
     }
 
-    /**
-     * 新解码帧到达时决定本帧处理动作：
-     * - 直通态（如 2× 倍速）：强制失效历史，返回 `PASSTHROUGH_ONLY`；
-     * - 恢复 1× 或切档后的第 1 帧：返回 `WARM_FIRST_FRAME`（仅预热金字塔，仍直通）；
-     * - 连续第 2 帧起：返回 `ESTIMATE_AND_INTERPOLATE`，由调用方算完光流后调用 [markFlowReady]。
-     */
     fun onNewSourceFrame(
         ptsNs: Long,
         arrivalNs: Long,

@@ -12,8 +12,6 @@ import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.local.PlaybackProgressDao
 import com.smdaf.app.data.local.PlaybackProgressEntity
 import com.smdaf.app.domain.PlayerAspectMode
-import com.smdaf.app.domain.FrameInterpolationBackend
-import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.SponsorBlockCategory
@@ -28,7 +26,6 @@ import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.feature.video.player.engine.FrameInterpolationCapable
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
-import com.smdaf.app.memc.FrameInterpolationTelemetry
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -588,7 +585,7 @@ class ActivePlaybackHostRuntimeTest {
     }
 
     @Test
-    fun hostForwardsFrameInterpolationModeBackendAndHudToEngine() {
+    fun hostAppliesFrameInterpolationToNewEngineAndUpdatesItDuringPlayback() {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val testScope = TestScope(StandardTestDispatcher())
         val host = ActivePlaybackHost(
@@ -602,22 +599,11 @@ class ActivePlaybackHostRuntimeTest {
         val fakeEngine = FakePlaybackEngine(PlayerEngineType.MEDIA3)
         host.testEngineFactory = { fakeEngine }
 
-        host.setFrameInterpolationBackend(FrameInterpolationBackend.FAST_BLOCK_GPU)
-        host.setFrameInterpolationHudEnabled(true)
-        host.setFrameInterpolationMode(FrameInterpolationMode.ULTRA)
+        host.setFrameInterpolationEnabled(true)
         host.obtainEngine()
-
-        assertEquals(FrameInterpolationMode.ULTRA, fakeEngine.frameInterpolationMode)
-        assertEquals(FrameInterpolationBackend.FAST_BLOCK_GPU, fakeEngine.frameInterpolationBackend)
-        assertEquals(true, fakeEngine.frameInterpolationHudEnabled)
-
-        host.setFrameInterpolationBackend(FrameInterpolationBackend.OPTICAL_FLOW_GPU)
-        host.setFrameInterpolationMode(FrameInterpolationMode.OFF)
-        host.setFrameInterpolationHudEnabled(false)
-
-        assertEquals(FrameInterpolationMode.OFF, fakeEngine.frameInterpolationMode)
-        assertEquals(FrameInterpolationBackend.OPTICAL_FLOW_GPU, fakeEngine.frameInterpolationBackend)
-        assertEquals(false, fakeEngine.frameInterpolationHudEnabled)
+        assertTrue(fakeEngine.interpolationEnabled)
+        host.setFrameInterpolationEnabled(false)
+        assertFalse(fakeEngine.interpolationEnabled)
     }
 
     private fun makeDetail(bvid: String, cid: Long, pages: List<VideoPage> = emptyList()) = VideoDetail(
@@ -672,8 +658,6 @@ class ActivePlaybackHostRuntimeTest {
     ) : PlaybackEngine, FrameInterpolationCapable {
         private val mutableState = MutableStateFlow(EnginePlaybackState(engineType = engineType))
         override val state: StateFlow<EnginePlaybackState> = mutableState.asStateFlow()
-        override val frameInterpolationTelemetry: StateFlow<FrameInterpolationTelemetry> =
-            MutableStateFlow(FrameInterpolationTelemetry())
         override var currentSource: PlaybackSource? = null
             private set
         override var currentMediaId: String = ""
@@ -698,11 +682,7 @@ class ActivePlaybackHostRuntimeTest {
             private set
         var lastSeekPositionMs: Long = -1L
             private set
-        var frameInterpolationMode: FrameInterpolationMode = FrameInterpolationMode.OFF
-            private set
-        var frameInterpolationBackend: FrameInterpolationBackend = FrameInterpolationBackend.OPTICAL_FLOW_GPU
-            private set
-        var frameInterpolationHudEnabled: Boolean = false
+        var interpolationEnabled = false
             private set
 
         override fun open(
@@ -778,14 +758,8 @@ class ActivePlaybackHostRuntimeTest {
         override fun refreshPositionSnapshot(): EnginePlaybackState = mutableState.value
         override fun selectQuality(label: String?) = Unit
         override fun setVideoCodecPreference(preference: VideoCodecPreference) = Unit
-        override fun setFrameInterpolationMode(mode: FrameInterpolationMode) {
-            frameInterpolationMode = mode
-        }
-        override fun setFrameInterpolationBackend(backend: FrameInterpolationBackend) {
-            frameInterpolationBackend = backend
-        }
-        override fun setFrameInterpolationHudEnabled(enabled: Boolean) {
-            frameInterpolationHudEnabled = enabled
+        override fun setFrameInterpolationEnabled(enabled: Boolean) {
+            interpolationEnabled = enabled
         }
         override fun setDefaultPlaybackSpeed(speed: Float, applyImmediately: Boolean) = Unit
         override fun selectPlaybackSpeed(speed: Float) = Unit

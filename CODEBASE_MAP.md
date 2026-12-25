@@ -5,7 +5,7 @@ app/ | - | 入口与装配：`SmdafApplication`(Coil `image_cache`)、`MainActiv
 core/model/ | ui | 领域模型、`SmdafSettings`、搜索分页排序契约、协程 testFixtures
 core/navigation/ | ui | `AppRoute`、返回栈、播放转场状态
 core/data/ | bilibili,home,library,discussion,settings | Web/App 协议、业务仓库、Room、DataStore、Keystore [map]
-core/memc/ | memc,video | 独立 GPU 实时 60fps 补帧（MEMC）管线、多方案注册表与 GLES 3.1/3.2 双向光流 [map]
+core/memc/ | memc,video | 独立 GPU 实时 60fps 补帧（MEMC）、GLES 3.1 双向光流和性能回退 [map]
 core/playback/ | video | 硬解选流、双内核播放、响度均衡、播控/小窗 UI、媒体服务 [map]
 core/ui/ | ui | `com.smdaf.app.ui.*` 共享组件、主题、导航容器、高刷、`ShaderPrewarmer`
 feature/ | - | 业务页面层 [map]

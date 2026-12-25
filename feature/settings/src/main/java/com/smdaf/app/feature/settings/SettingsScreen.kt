@@ -67,8 +67,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.core.settings.SettingsStore
 import com.smdaf.app.domain.CodecDecodeSupport
 import com.smdaf.app.domain.DeviceCodecReport
-import com.smdaf.app.domain.FrameInterpolationBackend
-import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.SponsorBlockSkipMode
@@ -261,7 +259,7 @@ private fun SettingsCategoryIndex(
             title = SettingsCategory.PLAYBACK.label(),
             summary = buildString {
                 append("${settings.playerEngine.shortLabel} · ${settings.videoCodecPreference.shortLabel}")
-                if (settings.frameInterpolationMode != FrameInterpolationMode.OFF) {
+                if (settings.frameInterpolationEnabled && settings.playerEngine == PlayerEngineType.MEDIA3) {
                     append(" · 60fps补帧")
                 }
             },
@@ -989,104 +987,19 @@ private fun PlaybackSettingsSection(
             )
         }
 
-        var lastActiveMemcMode by remember { mutableStateOf(FrameInterpolationMode.BALANCED) }
-        LaunchedEffect(settings.frameInterpolationMode) {
-            if (settings.frameInterpolationMode != FrameInterpolationMode.OFF) {
-                lastActiveMemcMode = settings.frameInterpolationMode
-            }
-        }
-        val memcEnabled = settings.frameInterpolationMode != FrameInterpolationMode.OFF
-        val memcSubtitle = if (settings.playerEngine == PlayerEngineType.LIBMPV) {
-            "独立补帧模块，仅 Media3 内核生效；当前为 libmpv 内核，关闭时零开销"
+        val unsupportedReason by viewModel.frameInterpolationUnsupported.collectAsStateWithLifecycle()
+        val memcDisabledReason = if (settings.playerEngine == PlayerEngineType.LIBMPV) {
+            "补帧仅支持 Media3 内核"
         } else {
-            "关闭时走原生硬解直出零开销；开启后将 24/30fps 视频实时补至 60fps（原片 ≥48fps、HDR 与倍速自动直通）"
+            unsupportedReason
         }
         YouTubeSettingsSwitchRow(
             title = "实时 60 帧补帧（MEMC）",
-            subtitle = memcSubtitle,
-            checked = memcEnabled,
-            onCheckedChange = { enabled ->
-                viewModel.setFrameInterpolationMode(
-                    if (enabled) lastActiveMemcMode else FrameInterpolationMode.OFF,
-                )
-            },
+            subtitle = memcDisabledReason ?: "使用 GPU 双向光流补帧，持续掉帧时自动关闭",
+            enabled = memcDisabledReason == null,
+            checked = settings.frameInterpolationEnabled && memcDisabledReason == null,
+            onCheckedChange = viewModel::setFrameInterpolationEnabled,
         )
-        AnimatedVisibility(visible = memcEnabled) {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 36.dp, end = 20.dp, top = 4.dp, bottom = 10.dp),
-                ) {
-                    Text(
-                        text = "补帧方案",
-                        fontSize = 15.sp,
-                        color = colors.onSurface,
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        FrameInterpolationBackend.entries.forEach { backend ->
-                            SmdafChoiceChip(
-                                label = backend.label,
-                                selected = settings.frameInterpolationBackend == backend,
-                                onClick = { viewModel.setFrameInterpolationBackend(backend) },
-                            )
-                        }
-                    }
-                    Text(
-                        text = settings.frameInterpolationBackend.summary,
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.5.sp,
-                        color = colors.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 36.dp, end = 20.dp, top = 2.dp, bottom = 10.dp),
-                ) {
-                    Text(
-                        text = "补帧档位",
-                        fontSize = 15.sp,
-                        color = colors.onSurface,
-                        modifier = Modifier.padding(bottom = 8.dp),
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        listOf(FrameInterpolationMode.BALANCED, FrameInterpolationMode.ULTRA).forEach { mode ->
-                            SmdafChoiceChip(
-                                label = mode.label,
-                                selected = settings.frameInterpolationMode == mode,
-                                onClick = { viewModel.setFrameInterpolationMode(mode) },
-                            )
-                        }
-                    }
-                    Text(
-                        text = when (settings.frameInterpolationMode) {
-                            FrameInterpolationMode.ULTRA -> "960p 级高精流场与 5×5 边缘双边滤波，面向骁龙 8 Gen 5 等旗舰 GPU"
-                            else -> "640p 级平衡流场与 3×3 边缘双边滤波，兼顾流畅度与温控"
-                        },
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.5.sp,
-                        color = colors.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                }
-                YouTubeSettingsSwitchRow(
-                    title = "显示补帧性能浮窗",
-                    subtitle = "在播放画面左上角实时显示补帧方案、帧率与 GPU 光流耗时",
-                    checked = settings.frameInterpolationHudEnabled,
-                    onCheckedChange = viewModel::setFrameInterpolationHudEnabled,
-                    indentLevel = 1,
-                )
-            }
-        }
 
         SettingsSectionDivider()
         SettingsSectionLabel("空降助手（SponsorBlock）")
@@ -1371,12 +1284,13 @@ private fun YouTubeSettingsSwitchRow(
     onCheckedChange: (Boolean) -> Unit,
     indented: Boolean = false,
     indentLevel: Int = if (indented) 1 else 0,
+    enabled: Boolean = true,
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable { onCheckedChange(!checked) }
+            .clickable(enabled = enabled) { onCheckedChange(!checked) }
             .padding(
                 start = (20 + indentLevel * 16).dp,
                 end = 20.dp,
@@ -1394,7 +1308,7 @@ private fun YouTubeSettingsSwitchRow(
             Text(
                 text = title,
                 fontSize = 16.sp,
-                color = colors.onSurface,
+                color = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f),
                 fontWeight = FontWeight.Normal,
             )
             if (!subtitle.isNullOrBlank()) {
@@ -1410,6 +1324,7 @@ private fun YouTubeSettingsSwitchRow(
         SmdafSwitch(
             checked = checked,
             onCheckedChange = onCheckedChange,
+            enabled = enabled,
         )
     }
 }

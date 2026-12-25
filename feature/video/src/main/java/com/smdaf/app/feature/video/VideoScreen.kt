@@ -835,9 +835,7 @@ fun VideoScreen(
                 volumeEqualizerEnabled = state.volumeEqualizerEnabled,
                 videoCodecPreference = state.videoCodecPreference,
                 playerEngine = state.playerEngine,
-                frameInterpolationMode = state.frameInterpolationMode,
-                frameInterpolationBackend = state.frameInterpolationBackend,
-                frameInterpolationHudEnabled = state.frameInterpolationHudEnabled,
+                frameInterpolationEnabled = state.frameInterpolationEnabled,
                 playStartSignal = playStartSignal,
                 playerSettingsVisible = playerSettingsVisible,
                 onPlayerSettingsVisibleChange = { visible ->

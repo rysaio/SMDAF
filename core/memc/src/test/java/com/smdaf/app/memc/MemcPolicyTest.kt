@@ -1,7 +1,5 @@
 package com.smdaf.app.memc
 
-import com.smdaf.app.domain.FrameInterpolationBackend
-import com.smdaf.app.domain.FrameInterpolationMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -11,15 +9,15 @@ class MemcPolicyTest {
 
     @Test
     fun shouldAttachMemcPipeline_respectsOffTextureHdrAndHighFps() {
-        assertFalse(shouldAttachMemcPipeline(FrameInterpolationMode.OFF, useTextureView = false, isSdr = true, sourceFps = 24f))
-        assertFalse(shouldAttachMemcPipeline(FrameInterpolationMode.BALANCED, useTextureView = true, isSdr = true, sourceFps = 24f))
-        assertFalse(shouldAttachMemcPipeline(FrameInterpolationMode.ULTRA, useTextureView = false, isSdr = false, sourceFps = 30f))
-        assertFalse(shouldAttachMemcPipeline(FrameInterpolationMode.ULTRA, useTextureView = false, isSdr = true, sourceFps = 48f))
-        assertFalse(shouldAttachMemcPipeline(FrameInterpolationMode.BALANCED, useTextureView = false, isSdr = true, sourceFps = 60f))
+        assertFalse(shouldAttachMemcPipeline(enabled = false, useTextureView = false, isSdr = true, sourceFps = 24f))
+        assertFalse(shouldAttachMemcPipeline(enabled = true, useTextureView = true, isSdr = true, sourceFps = 24f))
+        assertFalse(shouldAttachMemcPipeline(enabled = true, useTextureView = false, isSdr = false, sourceFps = 30f))
+        assertFalse(shouldAttachMemcPipeline(enabled = true, useTextureView = false, isSdr = true, sourceFps = 48f))
+        assertFalse(shouldAttachMemcPipeline(enabled = true, useTextureView = false, isSdr = true, sourceFps = 60f))
 
-        assertTrue(shouldAttachMemcPipeline(FrameInterpolationMode.BALANCED, useTextureView = false, isSdr = true, sourceFps = 23.976f))
-        assertTrue(shouldAttachMemcPipeline(FrameInterpolationMode.ULTRA, useTextureView = false, isSdr = true, sourceFps = 30f))
-        assertTrue(shouldAttachMemcPipeline(FrameInterpolationMode.BALANCED, useTextureView = false, isSdr = true, sourceFps = 0f))
+        assertTrue(shouldAttachMemcPipeline(enabled = true, useTextureView = false, isSdr = true, sourceFps = 23.976f))
+        assertTrue(shouldAttachMemcPipeline(enabled = true, useTextureView = false, isSdr = true, sourceFps = 30f))
+        assertTrue(shouldAttachMemcPipeline(enabled = true, useTextureView = false, isSdr = true, sourceFps = 0f))
     }
 
     @Test
@@ -34,40 +32,43 @@ class MemcPolicyTest {
     }
 
     @Test
-    fun resolveMemcBypassReason_reportsExpectedLabels() {
-        assertEquals("", resolveMemcBypassReason(FrameInterpolationMode.OFF, false, true, 30f, 1f, true, false))
-        assertEquals("转场/小窗", resolveMemcBypassReason(FrameInterpolationMode.BALANCED, true, true, 30f, 1f, true, false))
-        assertEquals("HDR直通", resolveMemcBypassReason(FrameInterpolationMode.BALANCED, false, false, 30f, 1f, true, false))
-        assertEquals("原片高帧率", resolveMemcBypassReason(FrameInterpolationMode.ULTRA, false, true, 60f, 1f, true, false))
-        assertEquals("倍速直通", resolveMemcBypassReason(FrameInterpolationMode.ULTRA, false, true, 30f, 2f, true, false))
-        assertEquals("缓冲/暂停", resolveMemcBypassReason(FrameInterpolationMode.ULTRA, false, true, 30f, 1f, false, false))
-        assertEquals("", resolveMemcBypassReason(FrameInterpolationMode.ULTRA, false, true, 24f, 1f, true, false))
+    fun highQualityFlowPreservesOrientationAndAvoidsUpscaling() {
+        assertEquals(FlowDimensions(1024, 576, 5), computeFlowResolution(1920, 1080))
+        assertEquals(FlowDimensions(576, 1024, 5), computeFlowResolution(2160, 3840))
+        assertEquals(FlowDimensions(640, 352, 5), computeFlowResolution(640, 360))
     }
 
     @Test
-    fun computeFlowResolution_alignsTo16AndRespectsAspectAndBackendDepth() {
-        val balanced1080p = computeFlowResolution(1920, 1080, FrameInterpolationMode.BALANCED, maxPyramidLevels = 5)
-        assertEquals(640, balanced1080p.width)
-        assertEquals(352, balanced1080p.height)
-        assertEquals(0, balanced1080p.width % 16)
-        assertEquals(0, balanced1080p.height % 16)
-        assertEquals(5, balanced1080p.pyramidLevels)
+    fun sustainedSlowOutputFallsBackButTemporaryDropsAndPausesDoNot() {
+        val monitor = MemcPerformanceMonitor()
+        var time = 0L
+        fun presentTwoSeconds(fps: Int): Boolean {
+            val start = time
+            repeat(fps * 2) { index ->
+                time = start + (index + 1L) * 1_000_000_000L / fps
+                if (monitor.check(time, presented = true)) return true
+            }
+            return false
+        }
+        monitor.check(time, presented = false)
+        assertFalse(presentTwoSeconds(30))
+        assertFalse(presentTwoSeconds(60))
+        assertFalse(presentTwoSeconds(40))
+        monitor.reset()
+        time += 20_000_000_000L
+        monitor.check(time, presented = false)
+        assertFalse(presentTwoSeconds(48))
+        assertFalse(presentTwoSeconds(45))
+        assertTrue(presentTwoSeconds(45))
+    }
 
-        val ultra1080p = computeFlowResolution(1920, 1080, FrameInterpolationMode.ULTRA, maxPyramidLevels = 5)
-        assertEquals(960, ultra1080p.width)
-        assertEquals(528, ultra1080p.height)
-        assertEquals(5, ultra1080p.pyramidLevels)
-
-        val ultra4k = computeFlowResolution(3840, 2160, FrameInterpolationMode.ULTRA, maxPyramidLevels = 5)
-        assertEquals(960, ultra4k.width)
-        assertEquals(528, ultra4k.height)
-
-        val portrait = computeFlowResolution(1080, 1920, FrameInterpolationMode.ULTRA, maxPyramidLevels = 5)
-        assertEquals(528, portrait.width)
-        assertEquals(960, portrait.height)
-
-        val fast3Level = computeFlowResolution(1920, 1080, FrameInterpolationMode.BALANCED, maxPyramidLevels = 3)
-        assertEquals(3, fast3Level.pyramidLevels)
+    @Test
+    fun incomingFramesWithoutSuccessfulPresentationTriggerFallback() {
+        val monitor = MemcPerformanceMonitor()
+        for (i in 0 until 100) {
+            assertFalse(monitor.check(i * 40_000_000L, presented = false))
+        }
+        assertTrue(monitor.check(4_000_000_000L, presented = false))
     }
 
     @Test
@@ -173,13 +174,13 @@ class MemcPolicyTest {
         assertTrue(sync.canInterpolateNow(1f, true, false))
 
         // 切至长按 2×：立即同步失效，倍速期间持续来帧均仅直通，不保留旧帧对/旧光流
-        assertTrue(sync.onRuntimeConfigChanged(false, false, playbackSpeed = 2f, isPlaying = true, isBuffering = false))
+        assertTrue(sync.onRuntimeConfigChanged(playbackSpeed = 2f, isPlaying = true, isBuffering = false))
         assertFalse(sync.canInterpolateNow(2f, true, false))
         assertEquals(MemcFrameAction.PASSTHROUGH_ONLY, sync.onNewSourceFrame(dt * 2, dt * 2, 30f, 2f, true, false))
         assertEquals(MemcFrameAction.PASSTHROUGH_ONLY, sync.onNewSourceFrame(dt * 4, dt * 3, 30f, 2f, true, false))
 
         // 松手恢复 1×：新帧尚未到达时绝不可用旧光流插帧
-        assertTrue(sync.onRuntimeConfigChanged(false, false, playbackSpeed = 1f, isPlaying = true, isBuffering = false))
+        assertTrue(sync.onRuntimeConfigChanged(playbackSpeed = 1f, isPlaying = true, isBuffering = false))
         assertFalse(sync.canInterpolateNow(1f, true, false))
 
         // 恢复 1× 后第 1 帧仅预热金字塔，仍直通
@@ -194,7 +195,7 @@ class MemcPolicyTest {
     }
 
     @Test
-    fun temporalSync_modeAndBackendSwitchInvalidatePacerAndFlowTogether() {
+    fun bufferingInvalidatesPacerAndFlowUntilTwoNewFrames() {
         val sync = MemcTemporalSyncController()
         val dt = 41_666_667L
 
@@ -203,29 +204,16 @@ class MemcPolicyTest {
         sync.markFlowReady()
         assertTrue(sync.canInterpolateNow(1f, true, false))
 
-        // 切换画质档位 BALANCED -> ULTRA：pacer 与光流同时失效
-        assertTrue(sync.onRuntimeConfigChanged(modeChanged = true, backendChanged = false, playbackSpeed = 1f, isPlaying = true, isBuffering = false))
+        assertTrue(sync.onRuntimeConfigChanged(playbackSpeed = 1f, isPlaying = false, isBuffering = true))
+        assertTrue(sync.onRuntimeConfigChanged(playbackSpeed = 1f, isPlaying = true, isBuffering = false))
         assertFalse(sync.pacer.isPairValid)
         assertFalse(sync.canInterpolateNow(1f, true, false))
 
-        // 等 2 帧连续新帧重建新分辨率光流
         assertEquals(MemcFrameAction.WARM_FIRST_FRAME, sync.onNewSourceFrame(dt * 2, dt * 2, 24f, 1f, true, false))
         assertFalse(sync.canInterpolateNow(1f, true, false))
         assertEquals(MemcFrameAction.ESTIMATE_AND_INTERPOLATE, sync.onNewSourceFrame(dt * 3, dt * 3, 24f, 1f, true, false))
         sync.markFlowReady()
         assertTrue(sync.canInterpolateNow(1f, true, false))
-    }
-
-    @Test
-    fun backendRegistry_createsAllBuiltInBackendsAndSupportsDynamicRegistration() {
-        val supported = FrameInterpolationBackendRegistry.supportedBackends()
-        assertTrue(FrameInterpolationBackend.OPTICAL_FLOW_GPU in supported)
-        assertTrue(FrameInterpolationBackend.FAST_BLOCK_GPU in supported)
-
-        val full = FrameInterpolationBackendRegistry.create(FrameInterpolationBackend.OPTICAL_FLOW_GPU)
-        val fast = FrameInterpolationBackendRegistry.create(FrameInterpolationBackend.FAST_BLOCK_GPU)
-        assertEquals(FrameInterpolationBackend.OPTICAL_FLOW_GPU, full.backend)
-        assertEquals(FrameInterpolationBackend.FAST_BLOCK_GPU, fast.backend)
     }
 
     @Test

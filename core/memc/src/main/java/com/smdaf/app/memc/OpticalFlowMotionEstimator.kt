@@ -2,48 +2,9 @@ package com.smdaf.app.memc
 
 import android.opengl.GLES30
 import android.opengl.GLES31
-import com.smdaf.app.domain.FrameInterpolationBackend
-import com.smdaf.app.domain.FrameInterpolationMode
 
-internal enum class OpticalFlowProfile(
-    val backend: FrameInterpolationBackend,
-    val maxPyramidLevels: Int,
-    val coarseSearchRadiusBalanced: Int,
-    val coarseSearchRadiusUltra: Int,
-    val fineSearchRadiusBalanced: Int,
-    val fineSearchRadiusUltra: Int,
-    val ultraWideBilateral: Boolean,
-) {
-    FULL_MULTISCALE(
-        backend = FrameInterpolationBackend.OPTICAL_FLOW_GPU,
-        maxPyramidLevels = 5,
-        coarseSearchRadiusBalanced = 3,
-        coarseSearchRadiusUltra = 4,
-        fineSearchRadiusBalanced = 2,
-        fineSearchRadiusUltra = 3,
-        ultraWideBilateral = true,
-    ),
-    FAST_LIGHTWEIGHT(
-        backend = FrameInterpolationBackend.FAST_BLOCK_GPU,
-        maxPyramidLevels = 3,
-        coarseSearchRadiusBalanced = 2,
-        coarseSearchRadiusUltra = 3,
-        fineSearchRadiusBalanced = 1,
-        fineSearchRadiusUltra = 2,
-        ultraWideBilateral = false,
-    ),
-}
-
-/**
- * 基于 OpenGL ES 3.1/3.2 Compute Shader 的多尺度双向光流估算器：
- * - 支持 `FULL_MULTISCALE`（5 级金字塔高精双向光流）与 `FAST_LIGHTWEIGHT`（3 级低功耗快速光流）两套方案配置；
- * - 双金字塔指针交换使每帧仅需构建 1 次金字塔；
- * - Coarse-to-Fine 5 候选空间传播 + 双向 3×3 块匹配 + 抛物线亚像素拟合 + 边缘感知双边滤波 + 双向一致性遮挡掩码 + GPU 硬切检测。
- */
-internal class OpticalFlowMotionEstimator(
-    private val profile: OpticalFlowProfile = OpticalFlowProfile.FULL_MULTISCALE,
-) : MotionFlowEstimator {
-    override val backend: FrameInterpolationBackend = profile.backend
+/** 五级双向光流，最细两级执行亚像素拟合和 5×5 双边滤波。 */
+internal class OpticalFlowMotionEstimator {
 
     private var progPyrBase = 0
     private var progPyrDown = 0
@@ -65,7 +26,6 @@ internal class OpticalFlowMotionEstimator(
     private var programsReady = false
     private var configuredVideoW = 0
     private var configuredVideoH = 0
-    private var configuredMode = FrameInterpolationMode.OFF
     private var dimensions = FlowDimensions(0, 0, 0)
     private var levelWidths = IntArray(0)
     private var levelHeights = IntArray(0)
@@ -78,37 +38,29 @@ internal class OpticalFlowMotionEstimator(
     private var sceneMetaTex = 0
     private var hasPrevPyramid = false
 
-    override val flowWidth: Int get() = dimensions.width
-    override val flowHeight: Int get() = dimensions.height
-    override val flowTextureId: Int get() = flowSmooth.firstOrNull() ?: 0
-    override val occlusionTextureId: Int get() = occlusionTex
-    override val sceneMetaTextureId: Int get() = sceneMetaTex
+    val flowWidth: Int get() = dimensions.width
+    val flowHeight: Int get() = dimensions.height
+    val flowTextureId: Int get() = flowSmooth.firstOrNull() ?: 0
+    val occlusionTextureId: Int get() = occlusionTex
+    val sceneMetaTextureId: Int get() = sceneMetaTex
 
-    override fun ensureConfigured(
+    fun ensureConfigured(
         videoWidth: Int,
         videoHeight: Int,
-        mode: FrameInterpolationMode,
     ): Boolean {
-        if (videoWidth <= 0 || videoHeight <= 0 || mode == FrameInterpolationMode.OFF) return false
+        if (videoWidth <= 0 || videoHeight <= 0) return false
         if (!programsReady && !initPrograms()) return false
         if (configuredVideoW == videoWidth &&
             configuredVideoH == videoHeight &&
-            configuredMode == mode &&
             flowSmooth.isNotEmpty()
         ) {
             return true
         }
         releaseTextures()
-        val dims = computeFlowResolution(
-            videoWidth = videoWidth,
-            videoHeight = videoHeight,
-            mode = mode,
-            maxPyramidLevels = profile.maxPyramidLevels,
-        )
+        val dims = computeFlowResolution(videoWidth, videoHeight)
         dimensions = dims
         configuredVideoW = videoWidth
         configuredVideoH = videoHeight
-        configuredMode = mode
 
         val levels = dims.pyramidLevels
         levelWidths = IntArray(levels)
@@ -136,15 +88,12 @@ internal class OpticalFlowMotionEstimator(
         return true
     }
 
-    override fun onFramePair(
+    fun onFramePair(
         prevFrameTexId: Int,
         currFrameTexId: Int,
         isFirstFrame: Boolean,
-    ): MotionEstimateMetrics {
-        if (!programsReady || flowSmooth.isEmpty() || currFrameTexId == 0) {
-            return MotionEstimateMetrics()
-        }
-        val startNs = System.nanoTime()
+    ): Boolean {
+        if (!programsReady || flowSmooth.isEmpty() || currFrameTexId == 0) return false
 
         val tmp = pyrPrev
         pyrPrev = pyrCurr
@@ -154,14 +103,11 @@ internal class OpticalFlowMotionEstimator(
 
         if (isFirstFrame || !hasPrevPyramid || prevFrameTexId == 0) {
             hasPrevPyramid = true
-            return MotionEstimateMetrics(
-                flowDispatchMs = (System.nanoTime() - startNs) / 1_000_000f,
-            )
+            return false
         }
 
         val levels = dimensions.pyramidLevels
         val top = levels - 1
-        val ultra = configuredMode == FrameInterpolationMode.ULTRA
 
         dispatchSceneCut(pyrPrev[top], pyrCurr[top], levelWidths[top], levelHeights[top])
 
@@ -171,11 +117,11 @@ internal class OpticalFlowMotionEstimator(
             val hasCoarse = level < top
             val coarseTex = if (hasCoarse) flowSmooth[level + 1] else flowSmooth[level]
             val searchRadius = when {
-                level >= top - 1 -> if (ultra) profile.coarseSearchRadiusUltra else profile.coarseSearchRadiusBalanced
-                level == 1 -> if (ultra) profile.fineSearchRadiusUltra else profile.fineSearchRadiusBalanced
-                else -> if (ultra) profile.fineSearchRadiusBalanced else 1.coerceAtLeast(profile.fineSearchRadiusBalanced)
+                level >= top - 1 -> 4
+                level == 1 -> 3
+                else -> 2
             }
-            val subpixel = if (level == 0 || (profile.ultraWideBilateral && level == 1)) 1 else 0
+            val subpixel = if (level <= 1) 1 else 0
 
             dispatchFlowEstimate(
                 prevPyrTex = pyrPrev[level],
@@ -190,7 +136,7 @@ internal class OpticalFlowMotionEstimator(
             )
 
             val isFinest = level == 0
-            val filterRadius = if (ultra && profile.ultraWideBilateral && level <= 1) 2 else 1
+            val filterRadius = if (level <= 1) 2 else 1
             dispatchFlowFilter(
                 rawFlowTex = flowRaw[level],
                 prevPyrTex = pyrPrev[level],
@@ -202,16 +148,14 @@ internal class OpticalFlowMotionEstimator(
                 computeOcclusion = isFinest,
             )
         }
-
-        val elapsedMs = (System.nanoTime() - startNs) / 1_000_000f
-        return MotionEstimateMetrics(flowDispatchMs = elapsedMs)
+        return true
     }
 
-    override fun resetHistory() {
+    fun resetHistory() {
         hasPrevPyramid = false
     }
 
-    override fun release() {
+    fun release() {
         releaseTextures()
         deleteProgram(progPyrBase)
         deleteProgram(progPyrDown)
@@ -226,7 +170,6 @@ internal class OpticalFlowMotionEstimator(
         programsReady = false
         configuredVideoW = 0
         configuredVideoH = 0
-        configuredMode = FrameInterpolationMode.OFF
         dimensions = FlowDimensions(0, 0, 0)
         hasPrevPyramid = false
     }

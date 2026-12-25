@@ -20,13 +20,11 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -60,8 +58,6 @@ import coil.compose.AsyncImage
 import coil.size.Scale
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
-import com.smdaf.app.domain.FrameInterpolationBackend
-import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.VideoCodecPreference
@@ -74,7 +70,6 @@ import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
 import com.smdaf.app.feature.video.player.ui.DetailPlayerStageSlot
 import com.smdaf.app.feature.video.player.ui.LocalPlayerSurfaceStage
 import com.smdaf.app.feature.video.player.ui.LocalVideoViewportFrameReader
-import com.smdaf.app.feature.video.player.ui.MemcTelemetryHud
 import com.smdaf.app.feature.video.player.ui.PlayerControls
 import com.smdaf.app.feature.video.player.ui.PlayerCoverOverlay
 import com.smdaf.app.feature.video.player.ui.PlayerErrorOverlay
@@ -166,9 +161,7 @@ fun NativeVideoPlayer(
     volumeEqualizerEnabled: Boolean = true,
     videoCodecPreference: VideoCodecPreference = VideoCodecPreference.AUTO,
     playerEngine: PlayerEngineType = PlayerEngineType.MEDIA3,
-    frameInterpolationMode: FrameInterpolationMode = FrameInterpolationMode.OFF,
-    frameInterpolationBackend: FrameInterpolationBackend = FrameInterpolationBackend.OPTICAL_FLOW_GPU,
-    frameInterpolationHudEnabled: Boolean = false,
+    frameInterpolationEnabled: Boolean = false,
     playStartSignal: Int = 0,
     playerSettingsVisible: Boolean = false,
     onPlayerSettingsVisibleChange: (Boolean) -> Unit = {},
@@ -277,9 +270,7 @@ fun NativeVideoPlayer(
         volumeEqualizerEnabled,
         defaultPlaybackSpeed,
         videoCodecPreference,
-        frameInterpolationMode,
-        frameInterpolationBackend,
-        frameInterpolationHudEnabled,
+        frameInterpolationEnabled,
         canControlSession,
     ) {
         if (canControlSession && activePlayback == null) {
@@ -287,11 +278,7 @@ fun NativeVideoPlayer(
             engine.setVolumeEqualizerEnabled(volumeEqualizerEnabled)
             engine.setDefaultPlaybackSpeed(defaultPlaybackSpeed, applyImmediately = true)
             engine.setVideoCodecPreference(videoCodecPreference)
-            (engine as? FrameInterpolationCapable)?.apply {
-                setFrameInterpolationBackend(frameInterpolationBackend)
-                setFrameInterpolationHudEnabled(frameInterpolationHudEnabled)
-                setFrameInterpolationMode(frameInterpolationMode)
-            }
+            (engine as? FrameInterpolationCapable)?.setFrameInterpolationEnabled(frameInterpolationEnabled)
         }
     }
     LaunchedEffect(engine, backgroundPlayback, canControlSession) {
@@ -694,22 +681,6 @@ fun NativeVideoPlayer(
                         .then(safeControls),
                 )
             }
-        }
-
-        val memcCapable = engine as? FrameInterpolationCapable
-        if (frameInterpolationHudEnabled &&
-            frameInterpolationMode != FrameInterpolationMode.OFF &&
-            memcCapable != null &&
-            displayPlayer
-        ) {
-            val memcTelemetry by memcCapable.frameInterpolationTelemetry.collectAsStateWithLifecycle()
-            MemcTelemetryHud(
-                telemetry = memcTelemetry,
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .then(safeControls)
-                    .padding(start = 10.dp, top = 10.dp),
-            )
         }
 
         // 仅在横屏全屏态挂载侧边栏，避免普通竖屏播放/加载期订阅 qualities/speed 引起播放器重组

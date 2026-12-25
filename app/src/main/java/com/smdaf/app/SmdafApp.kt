@@ -733,8 +733,6 @@ fun SmdafApp(
                     singleLoop = settingsState.settings.playerSingleLoop,
                     listLoop = settingsState.settings.playerListLoop,
                     backgroundPlayback = settingsState.settings.backgroundPlayback,
-                    frameInterpolationMode = settingsState.settings.frameInterpolationMode,
-                    frameInterpolationHudEnabled = settingsState.settings.frameInterpolationHudEnabled,
                     fallbackItem = fallbackItem,
                     onExitFullscreen = exitFullscreenAndSync,
                     playerSettingsCallbacks = fullscreenSettingsCallbacks,

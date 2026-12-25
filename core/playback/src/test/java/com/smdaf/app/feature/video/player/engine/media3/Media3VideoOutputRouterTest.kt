@@ -1,6 +1,5 @@
 package com.smdaf.app.feature.video.player.engine.media3
 
-import com.smdaf.app.domain.FrameInterpolationMode
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -105,7 +104,7 @@ class Media3VideoOutputRouterTest {
                     surfaceHolderValid = false,
                     surfaceWidth = 0,
                     surfaceHeight = 0,
-                    mode = FrameInterpolationMode.ULTRA,
+                    enabled = true,
                     isSdr = false,
                     sourceFps = 24f,
                     memcFallbackDisabled = false,
@@ -125,7 +124,7 @@ class Media3VideoOutputRouterTest {
                     surfaceHolderValid = true,
                     surfaceWidth = 1920,
                     surfaceHeight = 1080,
-                    mode = FrameInterpolationMode.ULTRA,
+                    enabled = true,
                     isSdr = false,
                     sourceFps = 24f,
                     memcFallbackDisabled = false,
@@ -151,7 +150,7 @@ class Media3VideoOutputRouterTest {
                 surfaceHolderValid = false,
                 surfaceWidth = 0,
                 surfaceHeight = 0,
-                mode = FrameInterpolationMode.BALANCED,
+                enabled = true,
                 isSdr = true,
                 sourceFps = 60f,
                 memcFallbackDisabled = false,
@@ -168,7 +167,7 @@ class Media3VideoOutputRouterTest {
                     surfaceHolderValid = true,
                     surfaceWidth = 1920,
                     surfaceHeight = 1080,
-                    mode = FrameInterpolationMode.BALANCED,
+                    enabled = true,
                     isSdr = true,
                     sourceFps = 60f,
                     memcFallbackDisabled = false,
@@ -196,7 +195,7 @@ class Media3VideoOutputRouterTest {
                     surfaceHolderValid = true,
                     surfaceWidth = 1920,
                     surfaceHeight = 1080,
-                    mode = FrameInterpolationMode.ULTRA,
+                    enabled = true,
                     isSdr = true,
                     sourceFps = 24f,
                     memcFallbackDisabled = false,
@@ -215,7 +214,7 @@ class Media3VideoOutputRouterTest {
                 surfaceHolderValid = false,
                 surfaceWidth = 0,
                 surfaceHeight = 0,
-                mode = FrameInterpolationMode.ULTRA,
+                enabled = true,
                 isSdr = true,
                 sourceFps = 24f,
                 memcFallbackDisabled = true,
@@ -234,7 +233,7 @@ class Media3VideoOutputRouterTest {
                     surfaceHolderValid = true,
                     surfaceWidth = 1920,
                     surfaceHeight = 1080,
-                    mode = FrameInterpolationMode.ULTRA,
+                    enabled = true,
                     isSdr = true,
                     sourceFps = 24f,
                     memcFallbackDisabled = true,
@@ -261,7 +260,7 @@ class Media3VideoOutputRouterTest {
                     surfaceHolderValid = true,
                     surfaceWidth = 1920,
                     surfaceHeight = 1080,
-                    mode = FrameInterpolationMode.ULTRA,
+                    enabled = true,
                     isSdr = true,
                     sourceFps = 30f,
                     memcFallbackDisabled = false,
@@ -285,7 +284,7 @@ class Media3VideoOutputRouterTest {
                     surfaceHolderValid = true,
                     surfaceWidth = 1920,
                     surfaceHeight = 1080,
-                    mode = FrameInterpolationMode.OFF,
+                    enabled = false,
                     isSdr = true,
                     sourceFps = 30f,
                     memcFallbackDisabled = false,
@@ -323,7 +322,7 @@ class Media3VideoOutputRouterTest {
                     surfaceHolderValid = false,
                     surfaceWidth = 0,
                     surfaceHeight = 0,
-                    mode = FrameInterpolationMode.BALANCED,
+                    enabled = true,
                     isSdr = true,
                     sourceFps = 24f,
                     memcFallbackDisabled = false,
@@ -342,7 +341,7 @@ class Media3VideoOutputRouterTest {
                     surfaceHolderValid = true,
                     surfaceWidth = 1920,
                     surfaceHeight = 1080,
-                    mode = FrameInterpolationMode.BALANCED,
+                    enabled = true,
                     isSdr = true,
                     sourceFps = 24f,
                     memcFallbackDisabled = false,
@@ -367,9 +366,9 @@ class Media3VideoOutputRouterTest {
         val waiting = VideoOutputRouteRequest<String, String, String>(
             surfaceView = "detail", textureView = null, surfaceHolderSurface = null,
             surfaceHolderValid = false, surfaceWidth = 0, surfaceHeight = 0,
-            mode = FrameInterpolationMode.BALANCED, isSdr = true, sourceFps = 30f, memcFallbackDisabled = false,
+            enabled = true, isSdr = true, sourceFps = 30f, memcFallbackDisabled = false,
         )
-        router.reconcile(waiting.copy(mode = FrameInterpolationMode.OFF))
+        router.reconcile(waiting.copy(enabled = false))
         assertEquals("detail", ops.activePlayerSurfaceView)
         router.reconcile(waiting)
         assertNull(ops.activePlayerSurfaceView)

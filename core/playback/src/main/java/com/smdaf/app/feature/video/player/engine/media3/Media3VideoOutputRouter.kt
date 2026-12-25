@@ -1,6 +1,5 @@
 package com.smdaf.app.feature.video.player.engine.media3
 
-import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.memc.shouldAttachMemcPipeline
 
 internal enum class Media3VideoOutputState {
@@ -18,7 +17,7 @@ internal data class VideoOutputRouteRequest<SV : Any, TV : Any, S : Any>(
     val surfaceHolderValid: Boolean,
     val surfaceWidth: Int,
     val surfaceHeight: Int,
-    val mode: FrameInterpolationMode,
+    val enabled: Boolean,
     val isSdr: Boolean,
     val sourceFps: Float,
     val memcFallbackDisabled: Boolean,
@@ -65,7 +64,7 @@ internal class Media3VideoOutputRouter<SV : Any, TV : Any, S : Any>(
     fun reconcile(request: VideoOutputRouteRequest<SV, TV, S>): Media3VideoOutputState {
         val textureView = request.textureView
         val surfaceView = request.surfaceView
-        val releaseMemc = request.mode == FrameInterpolationMode.OFF || request.memcFallbackDisabled
+        val releaseMemc = !request.enabled || request.memcFallbackDisabled
 
         // 1. TextureView 优先（小窗、转场动画、三指缩放态）：始终走原生 TextureView 直出
         if (textureView != null) {
@@ -100,7 +99,7 @@ internal class Media3VideoOutputRouter<SV : Any, TV : Any, S : Any>(
         // 3. 有 SurfaceView：判断是否需要挂载 MEMC
         val wantsMemc = !request.memcFallbackDisabled &&
             shouldAttachMemcPipeline(
-                mode = request.mode,
+                enabled = request.enabled,
                 useTextureView = false,
                 isSdr = request.isSdr,
                 sourceFps = request.sourceFps,

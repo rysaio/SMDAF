@@ -7,8 +7,6 @@ import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
-import com.smdaf.app.domain.FrameInterpolationBackend
-import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.SmdafSettings
@@ -50,9 +48,7 @@ class SettingsStore(private val context: Context) {
             volumeEqualizerEnabled = values[VOLUME_EQUALIZER_ENABLED] ?: true,
             videoCodecPreference = parseVideoCodecPreference(values[VIDEO_CODEC_PREFERENCE]),
             playerEngine = parsePlayerEngine(values[PLAYER_ENGINE]),
-            frameInterpolationMode = parseFrameInterpolationMode(values[FRAME_INTERPOLATION_MODE]),
-            frameInterpolationBackend = parseFrameInterpolationBackend(values[FRAME_INTERPOLATION_BACKEND]),
-            frameInterpolationHudEnabled = values[FRAME_INTERPOLATION_HUD_ENABLED] ?: false,
+            frameInterpolationEnabled = values[FRAME_INTERPOLATION_ENABLED] ?: false,
             preferOfficialUposCdn = values[PREFER_OFFICIAL_UPOS_CDN] ?: false,
             enableWebPlayinfoFallback = values[ENABLE_WEB_PLAYINFO_FALLBACK] ?: false,
             discoverDualColumn = values[DISCOVER_DUAL_COLUMN] ?: false,
@@ -183,22 +179,8 @@ class SettingsStore(private val context: Context) {
         }
     }
 
-    suspend fun setFrameInterpolationMode(mode: FrameInterpolationMode) {
-        context.settingsDataStore.edit {
-            it[FRAME_INTERPOLATION_MODE] = mode.name
-        }
-    }
-
-    suspend fun setFrameInterpolationBackend(backend: FrameInterpolationBackend) {
-        context.settingsDataStore.edit {
-            it[FRAME_INTERPOLATION_BACKEND] = backend.name
-        }
-    }
-
-    suspend fun setFrameInterpolationHudEnabled(enabled: Boolean) {
-        context.settingsDataStore.edit {
-            it[FRAME_INTERPOLATION_HUD_ENABLED] = enabled
-        }
+    suspend fun setFrameInterpolationEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[FRAME_INTERPOLATION_ENABLED] = enabled }
     }
 
     suspend fun setPreferOfficialUposCdn(enabled: Boolean) {
@@ -275,12 +257,6 @@ class SettingsStore(private val context: Context) {
     private fun parsePlayerEngine(raw: String?): PlayerEngineType =
         PlayerEngineType.entries.firstOrNull { it.name == raw } ?: PlayerEngineType.MEDIA3
 
-    private fun parseFrameInterpolationMode(raw: String?): FrameInterpolationMode =
-        FrameInterpolationMode.entries.firstOrNull { it.name == raw } ?: FrameInterpolationMode.OFF
-
-    private fun parseFrameInterpolationBackend(raw: String?): FrameInterpolationBackend =
-        FrameInterpolationBackend.entries.firstOrNull { it.name == raw } ?: FrameInterpolationBackend.OPTICAL_FLOW_GPU
-
     companion object {
         const val MIN_APP_BRIGHTNESS = 0.30f
         const val MAX_APP_BRIGHTNESS = 1.00f
@@ -312,9 +288,7 @@ class SettingsStore(private val context: Context) {
         private val VOLUME_EQUALIZER_ENABLED = booleanPreferencesKey("volume_equalizer_enabled")
         private val VIDEO_CODEC_PREFERENCE = stringPreferencesKey("video_codec_preference")
         private val PLAYER_ENGINE = stringPreferencesKey("player_engine")
-        private val FRAME_INTERPOLATION_MODE = stringPreferencesKey("frame_interpolation_mode")
-        private val FRAME_INTERPOLATION_BACKEND = stringPreferencesKey("frame_interpolation_backend")
-        private val FRAME_INTERPOLATION_HUD_ENABLED = booleanPreferencesKey("frame_interpolation_hud_enabled")
+        private val FRAME_INTERPOLATION_ENABLED = booleanPreferencesKey("frame_interpolation_enabled")
         private val PREFER_OFFICIAL_UPOS_CDN = booleanPreferencesKey("prefer_official_upos_cdn")
         private val ENABLE_WEB_PLAYINFO_FALLBACK = booleanPreferencesKey("enable_web_playinfo_fallback")
         private val DISCOVER_DUAL_COLUMN = booleanPreferencesKey("discover_dual_column")
