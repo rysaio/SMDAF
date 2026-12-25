@@ -9,6 +9,8 @@ import kotlin.math.roundToLong
 
 internal const val COMPACT_PROGRESS_REVEAL_DELAY_MS = 260L
 internal const val LOCK_HINT_AUTO_HIDE_MS = 2_500L
+/** 竖屏下拉隐藏详情后，横屏视频在竖屏中的纵向中心位置比例（略高于正中央 0.50，视觉更舒展并为底部悬浮控件留足空间）。 */
+const val PORTRAIT_THEATER_CENTER_Y_FRACTION = 0.455f
 internal const val PLAYER_ZOOM_MIN_SCALE = 1f
 internal const val PLAYER_ZOOM_MAX_SCALE = 4f
 internal const val PLAYER_ZOOM_ACTIVE_THRESHOLD = 1.01f
@@ -128,6 +130,35 @@ internal fun shouldShowFullscreenTitle(
     fullscreen: Boolean,
     videoTitle: String,
 ): Boolean = fullscreen && videoTitle.isNotBlank()
+
+/** 判定当前是否应采用竖屏全屏悬浮控件布局（顶部按键+标题位于左上箭头下方；底部播放/时间/全屏位于进度条上方）。 */
+internal fun shouldUsePortraitFullscreenLayout(
+    fullscreen: Boolean,
+    fullscreenPortrait: Boolean,
+): Boolean = fullscreen && fullscreenPortrait
+
+/** 判定当前全屏底部右侧全屏键是否展示「退出全屏」：横屏全屏与竖屏视频全屏为退出；横屏视频下拉竖屏影院态为进入横向全屏。 */
+internal fun portraitFullscreenButtonExits(
+    fullscreen: Boolean,
+    fullscreenPortrait: Boolean,
+    isPortraitVideo: Boolean,
+): Boolean = when {
+    !fullscreen -> false
+    !fullscreenPortrait -> true
+    else -> isPortraitVideo
+}
+
+/** 计算横屏视频在竖屏下拉隐藏详情后的目标顶边像素位置（接近屏幕中央但略微偏上，不越过状态栏与屏底）。 */
+fun computePortraitTheaterVideoTopPx(
+    screenHeightPx: Float,
+    statusBarPx: Float,
+    playerHeightPx: Float,
+): Float {
+    val minTop = statusBarPx.coerceAtLeast(0f)
+    val maxTop = (screenHeightPx - playerHeightPx).coerceAtLeast(minTop)
+    val idealTop = screenHeightPx * PORTRAIT_THEATER_CENTER_Y_FRACTION - playerHeightPx * 0.5f
+    return idealTop.coerceIn(minTop, maxTop)
+}
 
 /** 将毫秒时长格式化为 `MM:SS` 或 `H:MM:SS`（四舍五入到整秒，与播放器时间轴一致）。 */
 internal fun formatClockTimeMs(positionMs: Long): String {

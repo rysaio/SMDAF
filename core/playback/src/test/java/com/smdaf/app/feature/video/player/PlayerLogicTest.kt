@@ -52,7 +52,10 @@ import com.smdaf.app.feature.video.player.ui.applyThreeFingerZoomStep
 import com.smdaf.app.feature.video.player.ui.clampZoomState
 import com.smdaf.app.feature.video.player.ui.classifyPhysicalOrientation
 import com.smdaf.app.feature.video.player.ui.computePointerCluster
+import com.smdaf.app.feature.video.player.ui.computePortraitTheaterVideoTopPx
+import com.smdaf.app.feature.video.player.ui.computePortraitVideoExpandTransform
 import com.smdaf.app.feature.video.player.ui.formatQualityDisplayLabel
+import com.smdaf.app.feature.video.player.ui.portraitFullscreenButtonExits
 import com.smdaf.app.feature.video.player.ui.SeekPillAnchorSpec
 import com.smdaf.app.feature.video.player.ui.SeekPillVerticalAnchor
 import com.smdaf.app.feature.video.player.ui.computeSeekPillTopOffsetPx
@@ -69,6 +72,7 @@ import com.smdaf.app.feature.video.player.ui.shouldCaptureSurfaceSwitchBridge
 import com.smdaf.app.feature.video.player.ui.shouldMountSharedPlayerSurface
 import com.smdaf.app.feature.video.player.ui.shouldShowCompactBottomProgress
 import com.smdaf.app.feature.video.player.ui.shouldShowResetZoomButton
+import com.smdaf.app.feature.video.player.ui.shouldUsePortraitFullscreenLayout
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.abs
@@ -1348,6 +1352,74 @@ class PlayerLogicTest {
         session = session.withOverride("BV1B", PlayerAspectMode.RATIO_16_9)
         session = session.withDefault(PlayerAspectMode.STRETCH)
         assertEquals(PlayerAspectMode.STRETCH, session.resolve("BV1B"))
+    }
+
+    @Test
+    fun `portrait theater layout and portrait video expand transform preserve aspect and stay slightly above center`() {
+        // 1. 竖屏全屏布局与全屏键行为：横屏视频下拉后全屏键用于进入横向全屏，竖屏视频全屏键用于退出竖屏全屏
+        assertFalse(shouldUsePortraitFullscreenLayout(fullscreen = false, fullscreenPortrait = false))
+        assertFalse(shouldUsePortraitFullscreenLayout(fullscreen = true, fullscreenPortrait = false))
+        assertTrue(shouldUsePortraitFullscreenLayout(fullscreen = true, fullscreenPortrait = true))
+
+        assertFalse(portraitFullscreenButtonExits(fullscreen = false, fullscreenPortrait = false, isPortraitVideo = false))
+        assertTrue(portraitFullscreenButtonExits(fullscreen = true, fullscreenPortrait = false, isPortraitVideo = false))
+        assertFalse(portraitFullscreenButtonExits(fullscreen = true, fullscreenPortrait = true, isPortraitVideo = false))
+        assertTrue(portraitFullscreenButtonExits(fullscreen = true, fullscreenPortrait = true, isPortraitVideo = true))
+
+        // 2. 横屏视频在 1080x2400 竖屏中的目标位置：接近居中但略微偏上，不侵入状态栏
+        val theaterTop = computePortraitTheaterVideoTopPx(
+            screenHeightPx = 2400f,
+            statusBarPx = 96f,
+            playerHeightPx = 607.5f,
+        )
+        val exactCenterTop = (2400f - 607.5f) / 2f
+        assertTrue("Portrait theater video should sit slightly above exact vertical center", theaterTop < exactCenterTop)
+        assertTrue("Portrait theater video should remain close to center", theaterTop > exactCenterTop - 160f)
+        assertTrue("Portrait theater video must never overshoot above status bar", theaterTop >= 96f)
+
+        // 3. 竖屏 9:16 视频等比缩放：p=0 精确对齐详情槽（y=96..703.5），p=1 精确对齐满屏（y=0..2400）
+        val startFit = computePortraitVideoExpandTransform(
+            progress = 0f,
+            screenWidthPx = 1080f,
+            screenHeightPx = 2400f,
+            statusBarPx = 96f,
+            normalPlayerHeightPx = 607.5f,
+            videoAspectRatio = 9f / 16f,
+            fullscreenAspectMode = PlayerAspectMode.FIT,
+        )
+        assertEquals(96f, startFit.clipTopPx, 0.01f)
+        assertEquals(703.5f, startFit.clipBottomPx, 0.01f)
+        val renderedStartHeight = 1920f * startFit.uniformScale
+        assertEquals(607.5f, renderedStartHeight, 0.5f)
+        val renderedStartCenterY = 1200f + startFit.translationYPx
+        assertEquals(96f + 607.5f * 0.5f, renderedStartCenterY, 0.5f)
+
+        val endFit = computePortraitVideoExpandTransform(
+            progress = 1f,
+            screenWidthPx = 1080f,
+            screenHeightPx = 2400f,
+            statusBarPx = 96f,
+            normalPlayerHeightPx = 607.5f,
+            videoAspectRatio = 9f / 16f,
+            fullscreenAspectMode = PlayerAspectMode.FIT,
+        )
+        assertEquals(0f, endFit.clipTopPx, 0.01f)
+        assertEquals(2400f, endFit.clipBottomPx, 0.01f)
+        assertEquals(1f, endFit.uniformScale, 0.0001f)
+        assertEquals(0f, endFit.translationYPx, 0.01f)
+
+        // 4. FILL 模式下中段缩放始终严丝合缝贴合 clipBounds，永不溢出压盖下滑详情
+        val midFill = computePortraitVideoExpandTransform(
+            progress = 0.5f,
+            screenWidthPx = 1080f,
+            screenHeightPx = 2400f,
+            statusBarPx = 96f,
+            normalPlayerHeightPx = 607.5f,
+            videoAspectRatio = 9f / 16f,
+            fullscreenAspectMode = PlayerAspectMode.FILL,
+        )
+        val renderedMidHeight = 2400f * midFill.uniformScale
+        assertEquals(midFill.clipBottomPx - midFill.clipTopPx, renderedMidHeight, 0.5f)
     }
 
     private fun track(

@@ -22,12 +22,17 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.rememberScrollableState
 import androidx.compose.foundation.gestures.scrollable
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,7 +48,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.systemBars
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyListState
@@ -80,6 +85,9 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.zIndex
@@ -143,6 +151,8 @@ import com.smdaf.app.ui.components.SlideTabPager
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
 import com.smdaf.app.ui.components.rememberFeedListState
 import com.smdaf.app.ui.components.switchToPage
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import com.smdaf.app.ui.designsystem.SmdafIcons
@@ -175,6 +185,7 @@ import com.smdaf.app.ui.theme.clampedControlSp
 import com.smdaf.app.ui.theme.fixedControlSp
 import com.smdaf.app.ui.designsystem.withStrokeWidth
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -226,6 +237,7 @@ internal fun resolveExternalSyncedCid(
     return snapshotLoadedCid.takeIf { cid -> pages.any { it.cid == cid } }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun VideoScreen(
     viewModel: VideoViewModel,
@@ -291,9 +303,36 @@ fun VideoScreen(
     val morphAnchors = remember(viewModel) { VideoDetailMorphAnchors() }
     var playStartSignal by remember(viewModel) { mutableIntStateOf(0) }
     val fullscreen = fullscreenPortrait != null
-    // 外层根级 FullscreenPlayerSession 接管全屏时，详情页保持静默竖屏布局不与全屏播放层抢占舞台或返回键
-    val delegatedFullscreenActive = externallyManagedFullscreen && fullscreen
+    // 横屏全屏由外层根级 FullscreenPlayerSession 托管；竖屏全屏/下拉隐藏详情在当前页内无缝连续承接，支持随时上滑拉回详情
+    val delegatedFullscreenActive = externallyManagedFullscreen && fullscreenMode == PlayerFullscreenMode.LANDSCAPE
     val localUiFullscreen = fullscreen && !delegatedFullscreenActive
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val flingThresholdPxPerSec = with(density) { 480.dp.toPx() }
+    val portraitCollapseProgress = remember(viewModel) {
+        Animatable(if (fullscreenPortrait == true) 1f else 0f)
+    }
+    var portraitCollapseAnimJob by remember(viewModel) { mutableStateOf<Job?>(null) }
+    var portraitDragging by remember(viewModel) { mutableStateOf(false) }
+    var isPortraitVideo by remember(viewModel) { mutableStateOf(false) }
+    var detailTravelPx by remember(viewModel) { mutableFloatStateOf(1f) }
+    var hostSettled by remember(viewModel) { mutableStateOf(transitionSeed.skipExpandAnimation || fullscreen) }
+    val portraitCollapseActive by remember(viewModel, fullscreenMode, localFullscreenPortrait) {
+        derivedStateOf {
+            portraitDragging ||
+                fullscreenPortrait == true ||
+                portraitCollapseProgress.value > 0.001f
+        }
+    }
+    val portraitTransitioning by remember(viewModel, fullscreenMode, localFullscreenPortrait) {
+        derivedStateOf {
+            isPortraitCollapseTransitioning(
+                progress = portraitCollapseProgress.value,
+                isPortraitFullscreen = fullscreenPortrait == true,
+                isDragging = portraitDragging,
+            )
+        }
+    }
     val detailScroll = rememberFeedListState()
     val dismissDetailSheets = {
         playerSettingsVisible = false
@@ -327,9 +366,60 @@ fun VideoScreen(
             localFullscreenPortrait = null
         }
     }
-    val latestExitFullscreen by rememberUpdatedState(exitFullscreenAction)
+    val settlePortraitCollapsed: (Boolean) -> Unit = { targetCollapsed ->
+        portraitCollapseAnimJob?.cancel()
+        portraitDragging = false
+        if (targetCollapsed) dismissDetailSheets()
+        portraitCollapseAnimJob = scope.launch {
+            try {
+                portraitCollapseProgress.animateTo(
+                    targetValue = if (targetCollapsed) 1f else 0f,
+                    animationSpec = portraitCollapseAnimSpec(),
+                )
+                if (targetCollapsed) {
+                    if (fullscreenPortrait != true) {
+                        enterFullscreenAction(true)
+                    }
+                } else {
+                    if (fullscreenPortrait == true) {
+                        exitFullscreenAction()
+                    }
+                }
+            } catch (_: CancellationException) {
+                // 新手势或外部方向切换接管时静默取消
+            }
+        }
+    }
+    val immediateExitFullscreen: () -> Unit = {
+        portraitCollapseAnimJob?.cancel()
+        portraitDragging = false
+        scope.launch { portraitCollapseProgress.snapTo(0f) }
+        exitFullscreenAction()
+    }
+    val latestExitFullscreen by rememberUpdatedState(immediateExitFullscreen)
     LaunchedEffect(fullscreen, fullscreenPortrait) {
         dismissDetailSheets()
+    }
+    LaunchedEffect(fullscreenPortrait) {
+        when (fullscreenPortrait) {
+            false -> {
+                portraitCollapseAnimJob?.cancel()
+                portraitDragging = false
+                portraitCollapseProgress.snapTo(0f)
+            }
+            true -> {
+                if (!portraitDragging && portraitCollapseProgress.value < 0.999f) {
+                    portraitCollapseAnimJob?.cancel()
+                    portraitCollapseProgress.animateTo(1f, portraitCollapseAnimSpec())
+                }
+            }
+            null -> {
+                if (!portraitDragging && portraitCollapseProgress.value > 0.001f) {
+                    portraitCollapseAnimJob?.cancel()
+                    portraitCollapseProgress.animateTo(0f, portraitCollapseAnimSpec())
+                }
+            }
+        }
     }
 
     val effectivePlaceholderKey = transitionSeed.coverPlaceholderKey.ifBlank { coverPlaceholderKey }
@@ -442,9 +532,19 @@ fun VideoScreen(
         }
     }
 
-    BackHandler(enabled = isTopRoute && !fullscreen, onBack = onBack)
+    BackHandler(enabled = isTopRoute && !fullscreen && !portraitCollapseActive, onBack = onBack)
+    BackHandler(
+        enabled = isTopRoute && !delegatedFullscreenActive && ((localUiFullscreen && fullscreenPortrait == true) || portraitCollapseActive),
+        onBack = { settlePortraitCollapsed(false) },
+    )
     if (!externallyManagedFullscreen) {
-        PlayerFullscreen(localFullscreenPortrait) { localFullscreenPortrait = null }
+        PlayerFullscreen(localFullscreenPortrait) {
+            if (localFullscreenPortrait == true) {
+                settlePortraitCollapsed(false)
+            } else {
+                localFullscreenPortrait = null
+            }
+        }
     }
     val activity = LocalActivity.current
     val view = LocalView.current
@@ -562,14 +662,54 @@ fun VideoScreen(
     }
 
     val latestOnFolded by rememberUpdatedState(onFolded)
+    val portraitPullDownEnabled = {
+        isTopRoute &&
+            hostSettled &&
+            !fullscreen &&
+            portraitCollapseProgress.value < 0.95f &&
+            !descriptionSheetVisible &&
+            !playerSettingsVisible &&
+            !playbackQueueVisible &&
+            !pagesSheetVisible &&
+            !categorySheetVisible &&
+            !moreSheetVisible &&
+            !relatedSheetVisible &&
+            !staffSheetVisible
+    }
+    val applyPortraitDragDelta: (Float) -> Unit = { deltaY ->
+        val travel = detailTravelPx.coerceAtLeast(1f)
+        val next = (portraitCollapseProgress.value + deltaY / travel).coerceIn(0f, 1f)
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
+            portraitCollapseProgress.snapTo(next)
+        }
+    }
+    val activePageIndex = activePages.indexOfFirst { it.cid == activeCid }.coerceAtLeast(0)
+    val activePage = activePages.getOrNull(activePageIndex)
+    val fullscreenTitle = if (localUiFullscreen && activePages.size > 1 && activePage != null && activePage.part.isNotBlank()) {
+        "$displayTitle · P${activePage.page} ${activePage.part}"
+    } else {
+        displayTitle
+    }
+    val fullscreenPageButtonLabel = if (localUiFullscreen && activePages.size > 1) {
+        val pageNum = activePage?.page ?: (activePageIndex + 1)
+        "P$pageNum/${activePages.size}"
+    } else {
+        null
+    }
     VideoTransitionHost(
         bvid = viewModel.videoBvid,
         launchRect = transitionSeed.launchRect,
         isFromMiniPlayer = transitionSeed.isFromMiniPlayer,
         preferBottomReveal = transitionSeed.preferBottomReveal,
         transitionStyle = videoTransitionStyle,
-        skipExpandAnimation = transitionSeed.skipExpandAnimation,
+        skipExpandAnimation = transitionSeed.skipExpandAnimation || fullscreenPortrait == true,
         bottomBarRestoredVisible = closeTarget?.aboveBottomBar == true,
+        portraitFullscreen = localUiFullscreen && fullscreenPortrait == true,
+        portraitCollapseActive = portraitCollapseActive,
+        readPortraitCollapseProgress = { portraitCollapseProgress.value },
+        isPortraitVideo = isPortraitVideo,
+        onDetailTravelPxChanged = { detailTravelPx = it },
+        onPhaseSettledChanged = { hostSettled = it },
         onExpandSettled = onExpandSettled,
         onClosingStart = {},
         onCloseComplete = { latestOnFolded() },
@@ -580,9 +720,12 @@ fun VideoScreen(
         },
         fullscreen = localUiFullscreen,
         videoCanvas = { canvasModifier, folding, revealReady, surfaceReady, useTextureSurface, blockStageTouches ->
-            val playerSettingsCallbacks = remember(viewModel, onOpenSettings) {
+            val playerSettingsCallbacks = remember(viewModel, activePlayback, onOpenSettings) {
                 PlayerSettingsCallbacks(
-                    onAspectModeChange = viewModel::setAspectMode,
+                    onAspectModeChange = { mode ->
+                        viewModel.setAspectMode(mode)
+                        activePlayback?.selectVideoAspectMode(viewModel.videoBvid, mode)
+                    },
                     onSingleLoopChange = viewModel::setSingleLoop,
                     onListLoopChange = viewModel::setListLoop,
                     onBackgroundPlaybackChange = viewModel::setBackgroundPlayback,
@@ -596,15 +739,78 @@ fun VideoScreen(
                 source = matchedPlaybackSource,
                 revision = state.playbackRevision,
                 fallbackMessage = state.playbackError,
-                onBack = { if (fullscreen) exitFullscreenAction() else onBack() },
+                onBack = {
+                    when {
+                        localUiFullscreen && fullscreenPortrait == true -> settlePortraitCollapsed(false)
+                        fullscreen -> exitFullscreenAction()
+                        portraitCollapseActive -> settlePortraitCollapsed(false)
+                        else -> onBack()
+                    }
+                },
                 fullscreen = localUiFullscreen,
                 fullscreenPortrait = localUiFullscreen && fullscreenPortrait == true,
                 fullscreenExitNonce = fullscreenExitNonce,
+                portraitTransitioning = portraitTransitioning,
+                portraitCollapseProgressReader = { portraitCollapseProgress.value },
+                onVerticalSwipeUpStart = {
+                    portraitCollapseAnimJob?.cancel()
+                    portraitDragging = true
+                },
+                onVerticalSwipeUpDelta = applyPortraitDragDelta,
+                onVerticalSwipeUpEnd = { velocityY ->
+                    val stayCollapsed = shouldSettlePortraitCollapsed(
+                        progress = portraitCollapseProgress.value,
+                        velocityPxPerSec = velocityY,
+                        flingThresholdPxPerSec = flingThresholdPxPerSec,
+                        fromCollapsed = true,
+                    )
+                    settlePortraitCollapsed(stayCollapsed)
+                },
+                onVerticalSwipeUpCancel = {
+                    val stayCollapsed = shouldSettlePortraitCollapsed(
+                        progress = portraitCollapseProgress.value,
+                        velocityPxPerSec = 0f,
+                        flingThresholdPxPerSec = flingThresholdPxPerSec,
+                        fromCollapsed = true,
+                    )
+                    settlePortraitCollapsed(stayCollapsed)
+                },
                 onToggleFullscreen = { portrait ->
-                    if (fullscreen) exitFullscreenAction() else enterFullscreenAction(portrait)
+                    if (fullscreen) {
+                        if (localUiFullscreen && fullscreenPortrait == true) {
+                            settlePortraitCollapsed(false)
+                        } else {
+                            exitFullscreenAction()
+                        }
+                    } else if (portrait) {
+                        settlePortraitCollapsed(true)
+                    } else {
+                        enterFullscreenAction(false)
+                    }
+                },
+                onFullscreenButtonClick = { videoIsPortrait ->
+                    when {
+                        localUiFullscreen && fullscreenPortrait == true -> {
+                            if (videoIsPortrait) {
+                                settlePortraitCollapsed(false)
+                            } else {
+                                enterFullscreenAction(false)
+                            }
+                        }
+                        fullscreen -> exitFullscreenAction()
+                        videoIsPortrait -> settlePortraitCollapsed(true)
+                        else -> enterFullscreenAction(false)
+                    }
+                },
+                onVideoPortraitStateChanged = { isPortraitVideo = it },
+                pageButtonLabel = fullscreenPageButtonLabel,
+                onOpenPages = {
+                    playerSettingsVisible = false
+                    playbackQueueVisible = false
+                    pagesSheetVisible = true
                 },
                 videoBvid = viewModel.videoBvid,
-                videoTitle = displayTitle,
+                videoTitle = fullscreenTitle,
                 coverUrl = activeCoverUrl,
                 coverPlaceholderKey = effectivePlaceholderKey,
                 revealReady = revealReady,
@@ -632,12 +838,16 @@ fun VideoScreen(
                 playStartSignal = playStartSignal,
                 playerSettingsVisible = playerSettingsVisible,
                 onPlayerSettingsVisibleChange = { visible ->
-                    if (visible) playbackQueueVisible = false
+                    if (visible) {
+                        playbackQueueVisible = false
+                        pagesSheetVisible = false
+                    }
                     playerSettingsVisible = visible
                 },
-                externalPanelVisible = playbackQueueVisible,
+                externalPanelVisible = playbackQueueVisible || pagesSheetVisible,
                 onOpenPlaybackQueue = {
                     playerSettingsVisible = false
+                    pagesSheetVisible = false
                     playbackQueueVisible = true
                 },
                 fullscreenSidebarOverlay = {
@@ -690,7 +900,7 @@ fun VideoScreen(
                         }
                     }
                     .windowInsetsPadding(
-                        WindowInsets.systemBars.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
+                        WindowInsets.systemBarsIgnoringVisibility.only(WindowInsetsSides.Horizontal + WindowInsetsSides.Bottom),
                     ),
             ) {
                 when {
@@ -799,6 +1009,31 @@ fun VideoScreen(
                             isPagePlaying = isCurrentVideoPlaying,
                             onSelectPage = handleSelectPage,
                             onOpenAllPages = { pagesSheetVisible = true },
+                            canPullDownDetail = portraitPullDownEnabled,
+                            onPullDownDetailStart = {
+                                portraitCollapseAnimJob?.cancel()
+                                dismissDetailSheets()
+                                portraitDragging = true
+                            },
+                            onPullDownDetailDelta = applyPortraitDragDelta,
+                            onPullDownDetailEnd = { velocityY ->
+                                val settleCollapsed = shouldSettlePortraitCollapsed(
+                                    progress = portraitCollapseProgress.value,
+                                    velocityPxPerSec = velocityY,
+                                    flingThresholdPxPerSec = flingThresholdPxPerSec,
+                                    fromCollapsed = false,
+                                )
+                                settlePortraitCollapsed(settleCollapsed)
+                            },
+                            onPullDownDetailCancel = {
+                                val settleCollapsed = shouldSettlePortraitCollapsed(
+                                    progress = portraitCollapseProgress.value,
+                                    velocityPxPerSec = 0f,
+                                    flingThresholdPxPerSec = flingThresholdPxPerSec,
+                                    fromCollapsed = false,
+                                )
+                                settlePortraitCollapsed(settleCollapsed)
+                            },
                         )
 
                         if (!fullscreen) {
@@ -872,11 +1107,13 @@ fun VideoScreen(
     }
 
     if (pagesSheetVisible && activePages.size > 1 && isTopRoute) {
+        val isPortraitFullscreen = localUiFullscreen && fullscreenPortrait == true
         PlayerPagesSheet(
             pages = activePages,
             currentCid = activeCid,
-            darkSurface = false,
-            anchorTopPx = settingsAnchorTopPx,
+            darkSurface = isPortraitFullscreen,
+            anchorTopPx = if (isPortraitFullscreen) null else settingsAnchorTopPx,
+            heightFraction = if (isPortraitFullscreen) 0.5f else null,
             onSelectPage = handleSelectPage,
             onDismiss = { pagesSheetVisible = false },
         )
@@ -1003,6 +1240,11 @@ private fun YouTubeVideoDetailFeed(
     isPagePlaying: Boolean = false,
     onSelectPage: (VideoPage) -> Unit = {},
     onOpenAllPages: () -> Unit = {},
+    canPullDownDetail: () -> Boolean = { false },
+    onPullDownDetailStart: () -> Unit = {},
+    onPullDownDetailDelta: (Float) -> Unit = {},
+    onPullDownDetailEnd: (Float) -> Unit = {},
+    onPullDownDetailCancel: () -> Unit = {},
 ) {
     val activeNativeCollection = nativeCollection?.takeIf { it.orderedItems().isNotEmpty() }
     val bannerPushModifier = if (descriptionMorphProgress > 0.001f) {
@@ -1015,33 +1257,45 @@ private fun YouTubeVideoDetailFeed(
     } else {
         Modifier
     }
-    val detailHeaderSlot: @Composable () -> Unit = {
-        VideoDetailHeaderBlock(
-            state = state,
-            displayTitle = displayTitle,
-            displayCreatorName = displayCreatorName,
-            displayCreatorId = displayCreatorId,
-            displayCreatorAvatar = displayCreatorAvatar,
-            displayPublishedAt = displayPublishedAt,
-            displayViewCount = displayViewCount,
-            blockedAuthorMid = blockedAuthorMid,
-            morphAnchors = morphAnchors,
-            descriptionMorphProgress = descriptionMorphProgress,
-            onCollapsedHeaderHeightChanged = onCollapsedHeaderHeightChanged,
-            onRetryDetail = onRetryDetail,
-            onOpenDescription = onOpenDescription,
-            onOpenMore = onOpenMore,
-            onOpenStaffSheet = onOpenStaffSheet,
-            onToggleLike = onToggleLike,
-            onToggleDislike = onToggleDislike,
-            onFavoriteClick = onFavoriteClick,
-            onShare = onShare,
-            onClearInteractionNotice = onClearInteractionNotice,
-            onToggleFollow = onToggleFollow,
-            onClearFollowError = onClearFollowError,
-            onOpenAuthor = onOpenAuthor,
-            onLogin = onLogin,
-        )
+    val detailHeaderSlot: @Composable (
+        canPullDown: () -> Boolean,
+        consumePrePullDownDelta: (Float) -> Float,
+    ) -> Unit = { canPullDown, consumePrePullDown ->
+        DetailHeaderPullDownBox(
+            enabled = canPullDown,
+            consumePrePullDownDelta = consumePrePullDown,
+            onPullDownStart = onPullDownDetailStart,
+            onPullDownDelta = onPullDownDetailDelta,
+            onPullDownEnd = onPullDownDetailEnd,
+            onPullDownCancel = onPullDownDetailCancel,
+        ) {
+            VideoDetailHeaderBlock(
+                state = state,
+                displayTitle = displayTitle,
+                displayCreatorName = displayCreatorName,
+                displayCreatorId = displayCreatorId,
+                displayCreatorAvatar = displayCreatorAvatar,
+                displayPublishedAt = displayPublishedAt,
+                displayViewCount = displayViewCount,
+                blockedAuthorMid = blockedAuthorMid,
+                morphAnchors = morphAnchors,
+                descriptionMorphProgress = descriptionMorphProgress,
+                onCollapsedHeaderHeightChanged = onCollapsedHeaderHeightChanged,
+                onRetryDetail = onRetryDetail,
+                onOpenDescription = onOpenDescription,
+                onOpenMore = onOpenMore,
+                onOpenStaffSheet = onOpenStaffSheet,
+                onToggleLike = onToggleLike,
+                onToggleDislike = onToggleDislike,
+                onFavoriteClick = onFavoriteClick,
+                onShare = onShare,
+                onClearInteractionNotice = onClearInteractionNotice,
+                onToggleFollow = onToggleFollow,
+                onClearFollowError = onClearFollowError,
+                onOpenAuthor = onOpenAuthor,
+                onLogin = onLogin,
+            )
+        }
     }
 
     if (!state.commentsEnabled) {
@@ -1052,7 +1306,16 @@ private fun YouTubeVideoDetailFeed(
             verticalArrangement = Arrangement.spacedBy(FEED_CARD_SPACING),
             blockHorizontalDragClick = true,
         ) {
-            item(key = "yt-detail-header", contentType = "detail-header") { detailHeaderSlot() }
+            item(key = "yt-detail-header", contentType = "detail-header") {
+                detailHeaderSlot(
+                    {
+                        canPullDownDetail() &&
+                            scroll.firstVisibleItemIndex == 0 &&
+                            scroll.firstVisibleItemScrollOffset == 0
+                    },
+                    { 0f },
+                )
+            }
             if (pages.size > 1) {
                 item(key = "video-pages-strip", contentType = "video-pages") {
                     Box(modifier = bannerPushModifier) {
@@ -1169,7 +1432,7 @@ private fun YouTubeVideoDetailFeed(
                 },
         ) {
             Column(Modifier.fillMaxWidth().onSizeChanged { headerHeightPx = it.height }, verticalArrangement = Arrangement.spacedBy(FEED_CARD_SPACING)) {
-                detailHeaderSlot()
+                detailHeaderSlot(canPullDownDetail, ::consumeHeaderDelta)
                 if (pages.size > 1) {
                     Box(modifier = bannerPushModifier) {
                         VideoPagesStrip(pages, activeCid, isPagePlaying, onSelectPage, onOpenAllPages)
@@ -1240,6 +1503,104 @@ private fun YouTubeVideoDetailFeed(
                 VideoCommentsPane(bvid, state, viewModel, displayCreatorId, blockedAuthorMid, commentsListState, threadListState, collapseHeaderForInput, onOpenAuthor, onLogin)
             }
         }
+    }
+}
+
+/**
+ * 详情标题栏竖屏下拉手势容器：
+ * - 基于根坐标（`localToRoot`）计算位移与速度，彻底消除容器随手指 `translationY` 平移带来的坐标反馈抖动；
+ * - 仅捕获明显向下的垂直拖动，保留标题点击、按钮点击与上滑折叠头部交互。
+ */
+@Composable
+private fun DetailHeaderPullDownBox(
+    enabled: () -> Boolean,
+    consumePrePullDownDelta: (Float) -> Float,
+    onPullDownStart: () -> Unit,
+    onPullDownDelta: (Float) -> Unit,
+    onPullDownEnd: (Float) -> Unit,
+    onPullDownCancel: () -> Unit,
+    content: @Composable () -> Unit,
+) {
+    val latestEnabled by rememberUpdatedState(enabled)
+    val latestConsumePrePullDown by rememberUpdatedState(consumePrePullDownDelta)
+    val latestOnStart by rememberUpdatedState(onPullDownStart)
+    val latestOnDelta by rememberUpdatedState(onPullDownDelta)
+    val latestOnEnd by rememberUpdatedState(onPullDownEnd)
+    val latestOnCancel by rememberUpdatedState(onPullDownCancel)
+    var headerCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .onGloballyPositioned { headerCoords = it }
+            .pointerInput(Unit) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    if (!latestEnabled()) return@awaitEachGesture
+                    var downwardDrag = false
+                    var initialDy = 0f
+                    val start = awaitTouchSlopOrCancellation(down.id) { change, _ ->
+                        if (!latestEnabled()) return@awaitTouchSlopOrCancellation
+                        val offset = change.position - down.position
+                        if (offset.y > 0f && offset.y > abs(offset.x) * 1.15f) {
+                            downwardDrag = true
+                            initialDy = offset.y
+                            change.consume()
+                        }
+                    } ?: return@awaitEachGesture
+                    if (!downwardDrag || !latestEnabled()) return@awaitEachGesture
+
+                    fun toRootY(localPos: Offset): Float =
+                        headerCoords?.takeIf { it.isAttached }?.localToRoot(localPos)?.y ?: localPos.y
+
+                    var prevRootY = toRootY(start.position)
+                    val velocityTracker = VelocityTracker()
+                    velocityTracker.addPosition(down.uptimeMillis, Offset(0f, toRootY(down.position)))
+                    velocityTracker.addPosition(start.uptimeMillis, Offset(0f, prevRootY))
+                    var pullStarted = false
+                    var settled = false
+
+                    fun applyDelta(dy: Float) {
+                        if (!pullStarted) {
+                            val consumedByHeader = if (dy > 0f) latestConsumePrePullDown(dy) else 0f
+                            val remaining = dy - consumedByHeader
+                            if (remaining > 0.5f) {
+                                pullStarted = true
+                                latestOnStart()
+                                latestOnDelta(remaining)
+                            }
+                        } else {
+                            latestOnDelta(dy)
+                        }
+                    }
+
+                    try {
+                        applyDelta(initialDy)
+                        val finished = verticalDrag(start.id) { change ->
+                            val curRootY = toRootY(change.position)
+                            val dy = curRootY - prevRootY
+                            prevRootY = curRootY
+                            velocityTracker.addPosition(change.uptimeMillis, Offset(0f, curRootY))
+                            change.consume()
+                            if (dy != 0f) applyDelta(dy)
+                        }
+                        settled = true
+                        if (pullStarted) {
+                            if (finished) {
+                                latestOnEnd(velocityTracker.calculateVelocity().y)
+                            } else {
+                                latestOnCancel()
+                            }
+                        }
+                    } finally {
+                        if (pullStarted && !settled) {
+                            latestOnCancel()
+                        }
+                    }
+                }
+            },
+    ) {
+        content()
     }
 }
 

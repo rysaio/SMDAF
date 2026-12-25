@@ -191,6 +191,13 @@ internal data class EnginePlaybackState(
     val pixelWidthHeightRatio: Float = 1f,
     val failure: String? = null,
 ) {
+    val displayAspectRatio: Float
+        get() {
+            if (videoWidth <= 0 || videoHeight <= 0) return 0f
+            val par = pixelWidthHeightRatio.takeIf { it.isFinite() && it > 0f } ?: 1f
+            return (videoWidth.toFloat() * par) / videoHeight.toFloat()
+        }
+
     val isPortraitVideo: Boolean
         get() = videoHeight > videoWidth * pixelWidthHeightRatio
 

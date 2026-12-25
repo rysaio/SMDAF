@@ -326,4 +326,64 @@ class VideoTransitionGeometryTest {
         assertTrue(annotated.text.startsWith("@黑鸦Heya  2.5万次观看  "))
         assertFalse(annotated.text.contains("赞"))
     }
+
+    @Test
+    fun `portrait pull-down geometry moves landscape video near center, expands portrait video, and fades detail smoothly off bottom`() {
+        val statusBarPx = 96f
+        val playerH = 607.5f
+        val settledDetailTop = statusBarPx + playerH
+
+        // 1. 详情透明度曲线：全程渐隐，接近屏幕底沿（p=0.90）仍可见半透明元素，p=1.0 彻底隐去
+        assertEquals(1f, computePortraitCollapseDetailAlpha(0f), 0.001f)
+        assertTrue(computePortraitCollapseDetailAlpha(0.5f) in 0.45f..0.65f)
+        assertTrue("Elements near bottom edge should remain faintly visible", computePortraitCollapseDetailAlpha(0.90f) in 0.14f..0.28f)
+        assertEquals(0f, computePortraitCollapseDetailAlpha(1f), 0.001f)
+
+        // 2. 横屏视频下拉：保持 1080x607.5 横屏画幅不拉伸，下移至屏幕居中偏上；详情等高下移不改变内部尺寸
+        val landStart = computePortraitCollapseFrame(0f, 1080f, 2400f, statusBarPx, playerH, isPortraitVideo = false)
+        assertEquals(statusBarPx, landStart.videoTopPx, 0.01f)
+        assertEquals(playerH, landStart.videoHeightPx, 0.01f)
+        assertEquals(settledDetailTop, landStart.detailTopPx, 0.01f)
+        assertEquals(1f, landStart.detailAlpha, 0.001f)
+
+        val landMid = computePortraitCollapseFrame(0.5f, 1080f, 2400f, statusBarPx, playerH, isPortraitVideo = false)
+        assertEquals(playerH, landMid.videoHeightPx, 0.01f)
+        assertTrue(landMid.videoTopPx > statusBarPx)
+        assertTrue("Video bottom must remain above sliding detail top", landMid.videoTopPx + landMid.videoHeightPx < landMid.detailTopPx)
+        assertEquals(2400f - settledDetailTop, landMid.detailVisibleHeightPx, 0.01f)
+
+        val landEnd = computePortraitCollapseFrame(1f, 1080f, 2400f, statusBarPx, playerH, isPortraitVideo = false)
+        assertEquals(playerH, landEnd.videoHeightPx, 0.01f)
+        assertTrue(landEnd.videoTopPx < (2400f - playerH) / 2f)
+        assertEquals(2400f, landEnd.detailTopPx, 0.01f)
+        assertEquals(0f, landEnd.detailAlpha, 0.001f)
+
+        // 3. 竖屏视频下拉：画幅平滑展开至满屏，且底边与下滑详情顶边严格齐平
+        val portStart = computePortraitCollapseFrame(0f, 1080f, 2400f, statusBarPx, playerH, isPortraitVideo = true)
+        assertEquals(statusBarPx, portStart.videoTopPx, 0.01f)
+        assertEquals(playerH, portStart.videoHeightPx, 0.01f)
+
+        val portMid = computePortraitCollapseFrame(0.5f, 1080f, 2400f, statusBarPx, playerH, isPortraitVideo = true)
+        assertEquals(48f, portMid.videoTopPx, 0.01f)
+        assertEquals(portMid.detailTopPx, portMid.videoTopPx + portMid.videoHeightPx, 0.01f)
+
+        val portEnd = computePortraitCollapseFrame(1f, 1080f, 2400f, statusBarPx, playerH, isPortraitVideo = true)
+        assertEquals(0f, portEnd.videoTopPx, 0.01f)
+        assertEquals(2400f, portEnd.videoHeightPx, 0.01f)
+        assertEquals(2400f, portEnd.detailTopPx, 0.01f)
+
+        // 4. 松手落位判定（进度阈值 + 甩动速度）与过渡态防 1 帧闪跳守卫
+        assertTrue(shouldSettlePortraitCollapsed(0.30f, 0f, 1440f, fromCollapsed = false))
+        assertFalse(shouldSettlePortraitCollapsed(0.15f, 0f, 1440f, fromCollapsed = false))
+        assertTrue(shouldSettlePortraitCollapsed(0.08f, 1600f, 1440f, fromCollapsed = false))
+        assertFalse(shouldSettlePortraitCollapsed(0.70f, 0f, 1440f, fromCollapsed = true))
+        assertTrue(shouldSettlePortraitCollapsed(0.85f, 0f, 1440f, fromCollapsed = true))
+        assertFalse(shouldSettlePortraitCollapsed(0.92f, -1600f, 1440f, fromCollapsed = true))
+
+        assertFalse(isPortraitCollapseTransitioning(progress = 0f, isPortraitFullscreen = false, isDragging = false))
+        assertTrue(isPortraitCollapseTransitioning(progress = 1f, isPortraitFullscreen = false, isDragging = false))
+        assertFalse(isPortraitCollapseTransitioning(progress = 1f, isPortraitFullscreen = true, isDragging = false))
+        assertTrue(isPortraitCollapseTransitioning(progress = 0f, isPortraitFullscreen = true, isDragging = false))
+        assertTrue(isPortraitCollapseTransitioning(progress = 0f, isPortraitFullscreen = false, isDragging = true))
+    }
 }

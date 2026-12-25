@@ -70,6 +70,7 @@ import com.smdaf.app.feature.video.player.ui.FloatingMiniPlayerOverlay
 import com.smdaf.app.feature.video.player.ui.FullscreenPlayerSession
 import com.smdaf.app.feature.video.player.ui.LocalPlayerSurfaceStage
 import com.smdaf.app.feature.video.player.ui.PlayerFullscreenHost
+import com.smdaf.app.feature.video.player.ui.PlayerFullscreenMode
 import com.smdaf.app.feature.video.player.ui.PlayerSettingsCallbacks
 import com.smdaf.app.feature.video.player.ui.PlayerSurfaceStageState
 import com.smdaf.app.feature.video.player.ui.SharedPlayerSurfaceHost
@@ -143,7 +144,7 @@ fun SmdafApp(
                 currentRoute = latestCurrent,
                 pinnedMiniBvid = container.activePlayback.pinnedMiniBvid.value,
                 nextBvid = activeSnap.bvid,
-                inFullscreen = fullscreenController.isFullscreen,
+                inFullscreen = fullscreenController.fullscreenMode == PlayerFullscreenMode.LANDSCAPE,
             ) && container.activePlayback.hasPendingRouteSyncFor(activeSnap.bvid) &&
             container.activePlayback.canShowMini(activeSnap.bvid)
         ) {
@@ -470,7 +471,9 @@ fun SmdafApp(
     )
 
     val isVideoFullscreen = isVideoRoute && fullscreenController.isFullscreen
-    SideEffect { container.isFullscreenPlayback = isVideoFullscreen }
+    val isLandscapeFullscreen = isVideoRoute &&
+        fullscreenController.fullscreenMode == PlayerFullscreenMode.LANDSCAPE
+    SideEffect { container.isFullscreenPlayback = isLandscapeFullscreen }
     DisposableEffect(container) {
         onDispose { container.isFullscreenPlayback = false }
     }
@@ -557,7 +560,7 @@ fun SmdafApp(
                             blockedAuthorMid = route.blockedAuthorMid,
                             initialCoverUrl = route.initialCoverUrl,
                             autoPlay = openAutoPlay,
-                            ownsDisplay = !isVideoFullscreen && route.visit == surfaceOwner,
+                            ownsDisplay = !isLandscapeFullscreen && route.visit == surfaceOwner,
                             blockedByMiniPlayer = blockedByMini,
                             deferPlaybackTakeover = deferTakeover,
                             allowMinimizeOnBack = settingsState.settings.keepMiniPlayerOnNewVideo || !hasParentVideo,
@@ -691,7 +694,7 @@ fun SmdafApp(
                 }
             }
 
-            if (isVideoFullscreen) {
+            if (isLandscapeFullscreen) {
                 val fallbackItem = remember(current) {
                     PlaylistItem(
                         bvid = current.bvid,

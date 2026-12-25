@@ -8,11 +8,22 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -36,6 +47,9 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -62,6 +76,8 @@ import com.smdaf.app.feature.video.player.ui.PlayerSettingsCallbacks
 import com.smdaf.app.feature.video.player.ui.PlayerSettingsSheet
 import com.smdaf.app.feature.video.player.ui.PlayerSettingsSidebar
 import com.smdaf.app.feature.video.player.ui.PlayerZoomState
+import com.smdaf.app.feature.video.player.ui.computePortraitTheaterVideoTopPx
+import com.smdaf.app.feature.video.player.ui.portraitFullscreenButtonExits
 import com.smdaf.app.ui.theme.LocalAppBrightness
 import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
 import com.smdaf.app.ui.applyPlaybackRefreshRate
@@ -96,6 +112,7 @@ internal fun resolveDetailUseTextureView(
     useTextureSurface: Boolean,
 ): Boolean = useTextureSurface
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun NativeVideoPlayer(
     source: PlaybackSource?,
@@ -107,6 +124,16 @@ fun NativeVideoPlayer(
     modifier: Modifier = Modifier,
     fullscreenPortrait: Boolean = false,
     fullscreenExitNonce: Int = 0,
+    portraitTransitioning: Boolean = false,
+    portraitCollapseProgressReader: () -> Float = { 0f },
+    onVerticalSwipeUpStart: () -> Unit = {},
+    onVerticalSwipeUpDelta: (Float) -> Unit = {},
+    onVerticalSwipeUpEnd: (Float) -> Unit = {},
+    onVerticalSwipeUpCancel: () -> Unit = {},
+    onFullscreenButtonClick: ((Boolean) -> Unit)? = null,
+    onVideoPortraitStateChanged: ((Boolean) -> Unit)? = null,
+    pageButtonLabel: String? = null,
+    onOpenPages: () -> Unit = {},
     videoBvid: String = "",
     videoTitle: String = "",
     coverUrl: String = "",
@@ -335,7 +362,16 @@ fun NativeVideoPlayer(
     val effectiveSource = source ?: if (ownsCurrentPart) activePlayback?.currentSourceFor(videoBvid) else null
     val displayPlayer = playRequested && ownsSource && ownsDisplay && !blockedByMiniPlayer && surfaceReady
 
-    val effectiveAspectMode = if (fullscreen) aspectMode else PlayerAspectMode.FIT
+    val latestOnVideoPortraitStateChanged by rememberUpdatedState(onVideoPortraitStateChanged)
+    LaunchedEffect(engineState.isPortraitVideo) {
+        latestOnVideoPortraitStateChanged?.invoke(engineState.isPortraitVideo)
+    }
+
+    val effectiveAspectMode = if (fullscreen || (portraitTransitioning && engineState.isPortraitVideo)) {
+        aspectMode
+    } else {
+        PlayerAspectMode.FIT
+    }
     var zoomState by remember { mutableStateOf(PlayerZoomState.Identity) }
     var lastZoomResetKey by remember { mutableStateOf(listOf<Any>(videoBvid, fullscreen, fullscreenPortrait, effectiveAspectMode)) }
     val currentZoomResetKey = listOf<Any>(videoBvid, fullscreen, fullscreenPortrait, effectiveAspectMode)
@@ -345,7 +381,7 @@ fun NativeVideoPlayer(
     }
 
     // 稳态详情页与全屏统一使用 SurfaceView 硬件直出；仅过渡动画期间或三指放大态切 TextureView
-    val effectiveUseTextureSurface = resolveDetailUseTextureView(useTextureSurface) || zoomState.isZoomed
+    val effectiveUseTextureSurface = resolveDetailUseTextureView(useTextureSurface) || zoomState.isZoomed || portraitTransitioning
 
     // 仅在 SurfaceView 实际播放 HDR / 杜比视界流时动态开启窗口 HDR 色彩模式，SDR 内容保持默认避免压暗界面
     val activity = LocalActivity.current
@@ -452,9 +488,34 @@ fun NativeVideoPlayer(
         label = "player-cover-reveal",
     )
 
-    val safeControls = if (fullscreen) Modifier.windowInsetsPadding(
-        WindowInsets.displayCutout.union(WindowInsets.navigationBars),
-    ) else Modifier
+    val density = LocalDensity.current
+    val visibleStatusBarPx = with(density) {
+        WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx()
+    }
+    val stableStatusBarPx = maxOf(
+        visibleStatusBarPx,
+        with(density) {
+            WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding().toPx()
+        },
+    )
+    val safeControls = when {
+        fullscreen && fullscreenPortrait -> Modifier.windowInsetsPadding(
+            WindowInsets.displayCutout
+                .union(WindowInsets.statusBarsIgnoringVisibility)
+                .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                .union(WindowInsets.navigationBarsIgnoringVisibility.only(WindowInsetsSides.Bottom)),
+        )
+        fullscreen -> Modifier.windowInsetsPadding(
+            WindowInsets.displayCutout.union(WindowInsets.navigationBars),
+        )
+        else -> Modifier
+    }
+    val verticalSwipeUpEnabled = fullscreen && fullscreenPortrait
+    val fullscreenButtonExits = portraitFullscreenButtonExits(
+        fullscreen = fullscreen,
+        fullscreenPortrait = fullscreenPortrait,
+        isPortraitVideo = engineState.isPortraitVideo,
+    )
 
     val renderOverlaysContent: @Composable BoxScope.() -> Unit = {
         if (!playRequested && exitFrame == null && coverSpec.url.isNotBlank()) {
@@ -475,17 +536,43 @@ fun NativeVideoPlayer(
                     placeholderMemoryCacheKey = compatiblePlaceholderKey,
                 )
             }
-            AsyncImage(
-                model = coverRequest,
-                contentDescription = "视频封面",
-                contentScale = ContentScale.Fit,
-                filterQuality = FilterQuality.High,
-                onSuccess = { coverImageLoaded = true },
-                onError = { coverImageLoaded = true },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer { alpha = coverRevealAlphaState.value },
-            )
+            if (fullscreen && fullscreenPortrait && !engineState.isPortraitVideo) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val screenH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+                    val normalPlayerH = minOf(maxWidth * 9f / 16f, maxHeight * 0.40f)
+                    val normalPlayerHPx = with(density) { normalPlayerH.toPx() }.coerceAtLeast(1f)
+                    val coverTopPx = computePortraitTheaterVideoTopPx(
+                        screenHeightPx = screenH,
+                        statusBarPx = stableStatusBarPx,
+                        playerHeightPx = normalPlayerHPx,
+                    )
+                    AsyncImage(
+                        model = coverRequest,
+                        contentDescription = "视频封面",
+                        contentScale = ContentScale.Fit,
+                        filterQuality = FilterQuality.High,
+                        onSuccess = { coverImageLoaded = true },
+                        onError = { coverImageLoaded = true },
+                        modifier = Modifier
+                            .offset { IntOffset(0, coverTopPx.roundToInt()) }
+                            .width(maxWidth)
+                            .height(normalPlayerH)
+                            .graphicsLayer { alpha = coverRevealAlphaState.value },
+                    )
+                }
+            } else {
+                AsyncImage(
+                    model = coverRequest,
+                    contentDescription = "视频封面",
+                    contentScale = ContentScale.Fit,
+                    filterQuality = FilterQuality.High,
+                    onSuccess = { coverImageLoaded = true },
+                    onError = { coverImageLoaded = true },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer { alpha = coverRevealAlphaState.value },
+                )
+            }
         }
 
         if (interactive && revealReady) {
@@ -496,6 +583,11 @@ fun NativeVideoPlayer(
                     onRetry = onRetry,
                     fullscreen = fullscreen,
                     minimizeOnBack = minimizeOnBack,
+                    verticalSwipeUpEnabled = verticalSwipeUpEnabled,
+                    onVerticalSwipeUpStart = onVerticalSwipeUpStart,
+                    onVerticalSwipeUpDelta = onVerticalSwipeUpDelta,
+                    onVerticalSwipeUpEnd = onVerticalSwipeUpEnd,
+                    onVerticalSwipeUpCancel = onVerticalSwipeUpCancel,
                     modifier = Modifier.fillMaxSize().then(safeControls),
                 )
                 showVideoControls -> PlayerControls(
@@ -503,9 +595,22 @@ fun NativeVideoPlayer(
                     engineState = engineState,
                     fullscreen = fullscreen,
                     fullscreenPortrait = fullscreenPortrait,
+                    fullscreenButtonExits = fullscreenButtonExits,
                     initialControlsVisible = !fullscreen && fullscreenExitNonce == 0,
                     fullscreenExitNonce = fullscreenExitNonce,
-                    onToggleFullscreen = { onToggleFullscreen(engineState.isPortraitVideo) },
+                    suppressOverlay = portraitTransitioning,
+                    verticalSwipeUpEnabled = verticalSwipeUpEnabled,
+                    onVerticalSwipeUpStart = onVerticalSwipeUpStart,
+                    onVerticalSwipeUpDelta = onVerticalSwipeUpDelta,
+                    onVerticalSwipeUpEnd = onVerticalSwipeUpEnd,
+                    onVerticalSwipeUpCancel = onVerticalSwipeUpCancel,
+                    onToggleFullscreen = {
+                        if (onFullscreenButtonClick != null) {
+                            onFullscreenButtonClick(engineState.isPortraitVideo)
+                        } else {
+                            onToggleFullscreen(engineState.isPortraitVideo)
+                        }
+                    },
                     failed = false,
                     onBack = onBack,
                     onTogglePlayback = {
@@ -532,6 +637,11 @@ fun NativeVideoPlayer(
                     onDismissSponsorPrompt = { uuid -> activePlayback?.dismissSponsorPrompt(uuid) },
                     onUndoSponsorSkip = { activePlayback?.undoSponsorSkip() },
                     onDismissSponsorUndo = { activePlayback?.dismissSponsorUndo() },
+                    pageButtonLabel = pageButtonLabel,
+                    onOpenPages = {
+                        onPlayerSettingsVisibleChange(false)
+                        onOpenPages()
+                    },
                     minimizeOnBack = minimizeOnBack,
                     panelVisible = playerSettingsVisible || externalPanelVisible,
                     modifier = Modifier.fillMaxSize().then(safeControls),
@@ -544,6 +654,15 @@ fun NativeVideoPlayer(
                 else -> PlayerCoverOverlay(
                     showPlayIcon = !playRequested || blockedByMiniPlayer,
                     fullscreen = fullscreen,
+                    fullscreenPortrait = fullscreenPortrait,
+                    portraitTheaterLandscapeVideo = fullscreen && fullscreenPortrait && !engineState.isPortraitVideo,
+                    videoTitle = videoTitle,
+                    suppressOverlay = portraitTransitioning,
+                    verticalSwipeUpEnabled = verticalSwipeUpEnabled,
+                    onVerticalSwipeUpStart = onVerticalSwipeUpStart,
+                    onVerticalSwipeUpDelta = onVerticalSwipeUpDelta,
+                    onVerticalSwipeUpEnd = onVerticalSwipeUpEnd,
+                    onVerticalSwipeUpCancel = onVerticalSwipeUpCancel,
                     minimizeOnBack = minimizeOnBack,
                     onBack = onBack,
                     onPlay = startPlayback,
@@ -583,11 +702,19 @@ fun NativeVideoPlayer(
         }
     }
 
+    val videoFillsFullscreen = !fullscreenPortrait || engineState.isPortraitVideo
+    val portraitVideoExpanding = portraitTransitioning && engineState.isPortraitVideo
     val detailSlotToken = remember { Any() }
     val detailSlot = remember(detailSlotToken) {
         DetailPlayerStageSlot(detailSlotToken).apply {
             if (useSharedStage) {
                 isFullscreen = fullscreen
+                this.videoFillsFullscreen = videoFillsFullscreen
+                portraitTransitionActive = portraitTransitioning
+                this.portraitVideoExpanding = portraitVideoExpanding
+                videoAspectRatio = engineState.displayAspectRatio
+                portraitStatusBarPx = stableStatusBarPx
+                this.portraitCollapseProgressReader = portraitCollapseProgressReader
                 this.aspectMode = effectiveAspectMode
                 this.zoomState = zoomState
                 useTextureView = effectiveUseTextureSurface
@@ -603,6 +730,12 @@ fun NativeVideoPlayer(
     SideEffect {
         if (useSharedStage) {
             detailSlot.isFullscreen = fullscreen
+            detailSlot.videoFillsFullscreen = videoFillsFullscreen
+            detailSlot.portraitTransitionActive = portraitTransitioning
+            detailSlot.portraitVideoExpanding = portraitVideoExpanding
+            detailSlot.videoAspectRatio = engineState.displayAspectRatio
+            detailSlot.portraitStatusBarPx = stableStatusBarPx
+            detailSlot.portraitCollapseProgressReader = portraitCollapseProgressReader
             detailSlot.aspectMode = effectiveAspectMode
             detailSlot.zoomState = zoomState
             detailSlot.useTextureView = effectiveUseTextureSurface

@@ -2,21 +2,25 @@ package com.smdaf.app.feature.video
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.TweenSpec
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
@@ -51,6 +55,7 @@ import com.smdaf.app.domain.VideoTransitionStyle
 import com.smdaf.app.feature.video.player.ui.LocalVideoViewportFrameReader
 import com.smdaf.app.feature.video.player.ui.PlayerSurfaceViewportFrame
 import com.smdaf.app.feature.video.player.ui.computeDefaultMiniPlayerRect
+import com.smdaf.app.feature.video.player.ui.computePortraitTheaterVideoTopPx
 import com.smdaf.app.navigation.VideoLaunchRect
 import com.smdaf.app.ui.components.ROOT_BOTTOM_BAR_HEIGHT
 import com.smdaf.app.ui.theme.LocalAppBrightness
@@ -69,10 +74,113 @@ internal const val VIDEO_EXPAND_REVEAL_DELAY_MS = VIDEO_EXPAND_DURATION_MS - VID
 internal const val VIDEO_CLOSE_DURATION_MS = 360
 internal const val EXPAND_TOUCH_RELEASE_PROGRESS = 0.72f
 internal const val CLOSE_TOUCH_RELEASE_PROGRESS = 0.54f
+internal const val PORTRAIT_COLLAPSE_SETTLE_DURATION_MS = 280
+internal const val PORTRAIT_COLLAPSE_ENTER_THRESHOLD = 0.22f
+internal const val PORTRAIT_COLLAPSE_EXIT_THRESHOLD = 0.78f
 
 // 顺滑的 Apple 风格非线性快出慢停曲线：在原有顺滑观感上略缩短时长，前段明快起势、后段柔和减速并干脆落位，无突兀闪跳与回弹
 internal val VideoExpandEasing = CubicBezierEasing(0.28f, 0.52f, 0.42f, 1.0f)
 internal val VideoCloseEasing = CubicBezierEasing(0.28f, 0.50f, 0.42f, 1.0f)
+internal val PortraitCollapseEasing = CubicBezierEasing(0.24f, 0.56f, 0.36f, 1.0f)
+
+internal fun portraitCollapseAnimSpec(): TweenSpec<Float> = tween(
+    durationMillis = PORTRAIT_COLLAPSE_SETTLE_DURATION_MS,
+    easing = PortraitCollapseEasing,
+)
+
+/**
+ * 竖屏下拉隐藏详情的透明度曲线：
+ * - 详情内部排版全程静止，整块沿屏幕下沿滑出；
+ * - 滑至屏幕下沿前保持清晰可见的高透明过渡（约 0.16），最后 6% 自然归零，上滑返回时对称自底沿渐显。
+ */
+internal fun computePortraitCollapseDetailAlpha(progress: Float): Float {
+    val p = progress.coerceIn(0f, 1f)
+    if (p >= 0.995f) return 0f
+    val mainFade = lerp(1f, 0.16f, (p / 0.94f).coerceIn(0f, 1f))
+    val edgeOut = if (p > 0.94f) 1f - ((p - 0.94f) / 0.06f).coerceIn(0f, 1f) else 1f
+    return (mainFade * edgeOut).coerceIn(0f, 1f)
+}
+
+/** 判定松手后竖屏详情应落位到「隐藏 / 竖屏全屏（true）」还是「回到详情页（false）」。 */
+internal fun shouldSettlePortraitCollapsed(
+    progress: Float,
+    velocityPxPerSec: Float,
+    flingThresholdPxPerSec: Float,
+    fromCollapsed: Boolean,
+): Boolean {
+    if (velocityPxPerSec >= flingThresholdPxPerSec) return true
+    if (velocityPxPerSec <= -flingThresholdPxPerSec) return false
+    val threshold = if (fromCollapsed) PORTRAIT_COLLAPSE_EXIT_THRESHOLD else PORTRAIT_COLLAPSE_ENTER_THRESHOLD
+    return progress >= threshold
+}
+
+/**
+ * 判定竖屏下拉/上滑是否处于未落定过渡态：
+ * - 拖拽期间恒为 true；
+ * - 进度尚未与当前 `isPortraitFullscreen` 稳态目标对齐时（含落位前最后 1 帧）保持 true，
+ *   消除进度到达 0/1 与全屏状态切换之间的 1 帧黑屏或全屏闪跳。
+ */
+internal fun isPortraitCollapseTransitioning(
+    progress: Float,
+    isPortraitFullscreen: Boolean,
+    isDragging: Boolean,
+): Boolean {
+    if (isDragging) return true
+    val p = progress.coerceIn(0f, 1f)
+    return if (isPortraitFullscreen) p < 0.999f else p > 0.001f
+}
+
+/**
+ * 竖屏下拉隐藏详情 / 竖屏全屏逐帧几何：
+ * - 横屏视频：保持竖屏内横屏比例不旋转，顺滑下移至接近屏幕中央偏上位置，闲置区域为纯黑；
+ * - 竖屏视频：平滑展开至竖屏全屏，画幅底沿与下滑详情顶沿严格齐平；
+ * - 详情区：保持内部元素位置不变，整块向屏幕下沿滑出并柔和渐隐。
+ */
+internal fun computePortraitCollapseFrame(
+    progress: Float,
+    screenWidthPx: Float,
+    screenHeightPx: Float,
+    statusBarPx: Float,
+    playerHeightPx: Float,
+    isPortraitVideo: Boolean,
+): VideoOverlayFrame {
+    val p = progress.coerceIn(0f, 1f)
+    val settledDetailTop = statusBarPx + playerHeightPx
+    val fullDetailHeight = (screenHeightPx - settledDetailTop).coerceAtLeast(0f)
+    val detailTop = lerp(settledDetailTop, screenHeightPx, p)
+    val detailAlpha = computePortraitCollapseDetailAlpha(p)
+
+    val videoTop: Float
+    val videoHeight: Float
+    if (isPortraitVideo) {
+        videoTop = lerp(statusBarPx, 0f, p)
+        videoHeight = (detailTop - videoTop).coerceAtLeast(1f)
+    } else {
+        val targetTop = computePortraitTheaterVideoTopPx(
+            screenHeightPx = screenHeightPx,
+            statusBarPx = statusBarPx,
+            playerHeightPx = playerHeightPx,
+        )
+        videoTop = lerp(statusBarPx, targetTop, p)
+        videoHeight = playerHeightPx
+    }
+
+    return VideoOverlayFrame(
+        videoLeftPx = 0f,
+        videoTopPx = videoTop,
+        videoWidthPx = screenWidthPx,
+        videoHeightPx = videoHeight,
+        videoCornerRadiusDp = 0f,
+        videoAlpha = 1f,
+        detailTopPx = detailTop,
+        detailVisibleHeightPx = fullDetailHeight,
+        detailAlpha = detailAlpha,
+        topBackdropTopPx = 0f,
+        topBackdropBottomPx = statusBarPx,
+        topBackdropAlpha = 1f,
+        veilAlpha = 0f,
+    )
+}
 
 internal enum class VideoOverlayPhase {
     EXPANDING,
@@ -288,6 +396,7 @@ internal class VideoOverlayController(
 /**
  * 独立视频页开合动画容器（与外部卡片封面零共享节点，纯 GPU `graphicsLayer` 平移缩放 + 底边裁切）。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun VideoTransitionHost(
     bvid: String,
@@ -297,7 +406,13 @@ internal fun VideoTransitionHost(
     transitionStyle: VideoTransitionStyle = VideoTransitionStyle.DEFAULT,
     skipExpandAnimation: Boolean = false,
     fullscreen: Boolean,
+    portraitFullscreen: Boolean = false,
+    portraitCollapseActive: Boolean = false,
+    readPortraitCollapseProgress: () -> Float = { 0f },
+    isPortraitVideo: Boolean = false,
     bottomBarRestoredVisible: Boolean,
+    onDetailTravelPxChanged: (Float) -> Unit = {},
+    onPhaseSettledChanged: (Boolean) -> Unit = {},
     onExpandSettled: () -> Unit = {},
     onClosingStart: (keepMiniPlayer: Boolean) -> Unit,
     onCloseComplete: (keepMiniPlayer: Boolean) -> Unit,
@@ -308,15 +423,26 @@ internal fun VideoTransitionHost(
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val latestTransitionStyle by rememberUpdatedState(transitionStyle)
+    val latestOnDetailTravelPxChanged by rememberUpdatedState(onDetailTravelPxChanged)
+    val latestOnPhaseSettledChanged by rememberUpdatedState(onPhaseSettledChanged)
     val latestOnExpandSettled by rememberUpdatedState(onExpandSettled)
     val latestOnClosingStart by rememberUpdatedState(onClosingStart)
     val latestOnCloseComplete by rememberUpdatedState(onCloseComplete)
-    val statusBarPx = with(density) {
+    // 忽略系统栏可见性获取稳定状态栏与导航栏高度：退出竖屏全屏恢复状态栏期间避免 statusBarPx 瞬时归零导致视频上冲后下跳
+    val visibleStatusBarPx = with(density) {
         WindowInsets.statusBars.asPaddingValues().calculateTopPadding().toPx()
     }
-    val navBottomPx = with(density) {
+    val stableStatusBarPx = with(density) {
+        WindowInsets.statusBarsIgnoringVisibility.asPaddingValues().calculateTopPadding().toPx()
+    }
+    val statusBarPx = maxOf(visibleStatusBarPx, stableStatusBarPx)
+    val visibleNavBottomPx = with(density) {
         WindowInsets.navigationBars.only(WindowInsetsSides.Bottom).asPaddingValues().calculateBottomPadding().toPx()
     }
+    val stableNavBottomPx = with(density) {
+        WindowInsets.navigationBarsIgnoringVisibility.only(WindowInsetsSides.Bottom).asPaddingValues().calculateBottomPadding().toPx()
+    }
+    val navBottomPx = maxOf(visibleNavBottomPx, stableNavBottomPx)
     val bottomBarPx = with(density) { ROOT_BOTTOM_BAR_HEIGHT.toPx() }
     val miniMarginPx = with(density) { 12.dp.toPx() }
     val miniMinWidthPx = with(density) { 176.dp.toPx() }
@@ -326,6 +452,9 @@ internal fun VideoTransitionHost(
     val progress = remember(bvid) { Animatable(if (hasExpandedOnce) 1f else 0f) }
     var phase by remember(bvid) {
         mutableStateOf(if (hasExpandedOnce) VideoOverlayPhase.SETTLED else VideoOverlayPhase.EXPANDING)
+    }
+    LaunchedEffect(phase) {
+        latestOnPhaseSettledChanged(phase == VideoOverlayPhase.SETTLED)
     }
     var expandRevealReached by remember(bvid) { mutableStateOf(hasExpandedOnce) }
     var closingKeepMiniPlayer by remember(bvid) { mutableStateOf(false) }
@@ -482,6 +611,12 @@ internal fun VideoTransitionHost(
         val normalPlayerHeightDp = minOf(maxWidth * 9f / 16f, maxHeight * 0.40f)
         val playerHeightPx = with(density) { normalPlayerHeightDp.toPx() }.coerceAtLeast(1f)
         val detailHeightDp = (maxHeight - with(density) { statusBarPx.toDp() } - normalPlayerHeightDp).coerceAtLeast(0.dp)
+        val detailTravelPx = (screenHeightPx - statusBarPx - playerHeightPx).coerceAtLeast(1f)
+        LaunchedEffect(detailTravelPx) {
+            latestOnDetailTravelPxChanged(detailTravelPx)
+        }
+        val isLandscapeFullscreen = fullscreen && !portraitFullscreen
+        val effectivePortraitCollapse = !isLandscapeFullscreen && phase == VideoOverlayPhase.SETTLED && portraitCollapseActive
 
         val bottomOffsetPx = navBottomPx + if (bottomBarRestoredVisible) bottomBarPx else 0f
         val targetMiniRect = remember(
@@ -547,7 +682,18 @@ internal fun VideoTransitionHost(
                         preferBottomReveal = preferBottomReveal,
                     )
                 }
-                VideoOverlayPhase.SETTLED -> settledFrame
+                VideoOverlayPhase.SETTLED -> if (effectivePortraitCollapse) {
+                    computePortraitCollapseFrame(
+                        progress = readPortraitCollapseProgress(),
+                        screenWidthPx = screenWidthPx,
+                        screenHeightPx = screenHeightPx,
+                        statusBarPx = statusBarPx,
+                        playerHeightPx = playerHeightPx,
+                        isPortraitVideo = isPortraitVideo,
+                    )
+                } else {
+                    settledFrame
+                }
                 VideoOverlayPhase.CLOSING -> if (transitionStyle == VideoTransitionStyle.CUPERTINO) {
                     computeCupertinoVideoCloseFrame(
                         progress = progress.value,
@@ -577,20 +723,20 @@ internal fun VideoTransitionHost(
         }
         liveFrameReader.read = resolveFrame
 
-        if (fullscreen) {
+        if (isLandscapeFullscreen) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(Color.Black),
             )
         } else {
-            // 1. 过渡背景渐消层（展开/关闭期平滑衔接，稳态用实底兜底防止底层上级页面透过播放器/接缝闪出）
+            // 1. 过渡背景渐消层（竖屏下拉/竖屏全屏露纯黑底；稳态详情页实底兜底防止透出上级页面）
             if (phase == VideoOverlayPhase.SETTLED) {
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .brightnessDimOverlay(appDimAlpha)
-                        .background(backgroundColor),
+                        .background(if (effectivePortraitCollapse) Color.Black else backgroundColor),
                 )
             } else {
                 Box(
@@ -613,7 +759,7 @@ internal fun VideoTransitionHost(
                 )
             }
 
-            // 3. 下方详情区（全程常驻挂载，固定最终高度测量一次，消除展开第 1 帧突变挂载卡顿；纯 GPU 位移 + 底边裁切）
+            // 3. 下方详情区（全程常驻挂载，固定最终高度测量一次，消除展开/下滑/上滑重排；纯 GPU 位移 + 渐隐）
             Box(
                 modifier = Modifier
                     .width(maxWidth)
@@ -643,7 +789,7 @@ internal fun VideoTransitionHost(
 
         // 4. 独立视频画布（全屏与稳态像素对齐，过渡态纯 GPU 平移缩放；与根舞台 SharedPlayerSurfaceHost 严格共享同一几何帧）
         val canvasContainerModifier = when {
-            fullscreen -> Modifier.fillMaxSize()
+            isLandscapeFullscreen -> Modifier.fillMaxSize()
             phase == VideoOverlayPhase.SETTLED -> Modifier
                 .offset { IntOffset(0, statusBarPx.roundToInt()) }
                 .width(maxWidth)
@@ -676,7 +822,7 @@ internal fun VideoTransitionHost(
                 }
         }
         val readViewportFrame: () -> PlayerSurfaceViewportFrame = {
-            if (fullscreen) {
+            if (isLandscapeFullscreen) {
                 PlayerSurfaceViewportFrame(
                     leftPx = 0f,
                     topPx = 0f,
@@ -699,11 +845,18 @@ internal fun VideoTransitionHost(
         }
         val blockStageTouches = !fullscreen && touchMode == VideoOverlayTouchMode.BLOCK_ALL
         CompositionLocalProvider(LocalVideoViewportFrameReader provides readViewportFrame) {
-            // 播放器槽位常驻纯黑底色，杜绝 SharedPlayerSurfaceHost 挂载/切换或封面加载间隙透出上级页面
+            // 常规态播放器槽位常驻纯黑底色防止间隙透出上级页面；竖屏下拉/竖屏全屏态底层已铺纯黑，占位壳透明不压盖详情
             Box(
                 modifier = canvasContainerModifier
-                    .background(Color.Black)
-                    .brightnessDimOverlay(appDimAlpha),
+                    .then(
+                        if (effectivePortraitCollapse) {
+                            Modifier
+                        } else {
+                            Modifier
+                                .background(Color.Black)
+                                .brightnessDimOverlay(appDimAlpha)
+                        },
+                    ),
             ) {
                 videoCanvas(
                     Modifier.fillMaxSize(),

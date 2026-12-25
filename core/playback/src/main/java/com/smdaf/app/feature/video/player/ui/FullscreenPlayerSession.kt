@@ -4,10 +4,15 @@ import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.LocalActivity
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsIgnoringVisibility
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.statusBarsIgnoringVisibility
 import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
@@ -45,6 +50,7 @@ import com.smdaf.app.ui.theme.computeAppDimOverlayAlpha
  * - 全屏内切集仅在播放层就地切换媒体源，不触发详情页/ViewModel/推荐流重建，也不卸载 `SurfaceView`；
  * - 进入或退出全屏默认隐藏单击悬浮控件；退出全屏时再由外层一次性将详情页路由追齐至当前播放视频。
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun FullscreenPlayerSession(
     activePlayback: ActivePlaybackHost,
@@ -158,9 +164,18 @@ fun FullscreenPlayerSession(
 
     val appDimAlpha = computeAppDimOverlayAlpha(LocalAppBrightness.current)
     val useSidebarPanels = !fullscreenPortrait
-    val safeControls = Modifier.windowInsetsPadding(
-        WindowInsets.displayCutout.union(WindowInsets.navigationBars),
-    )
+    val safeControls = if (fullscreenPortrait) {
+        Modifier.windowInsetsPadding(
+            WindowInsets.displayCutout
+                .union(WindowInsets.statusBarsIgnoringVisibility)
+                .only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)
+                .union(WindowInsets.navigationBarsIgnoringVisibility.only(WindowInsetsSides.Bottom)),
+        )
+    } else {
+        Modifier.windowInsetsPadding(
+            WindowInsets.displayCutout.union(WindowInsets.navigationBars),
+        )
+    }
 
     val showVideoControls = shouldShowPlayerControls(
         displayPlayer = displayPlayer,

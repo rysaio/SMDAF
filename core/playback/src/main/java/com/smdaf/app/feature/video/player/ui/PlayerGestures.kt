@@ -9,6 +9,7 @@ import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
 import androidx.compose.foundation.gestures.drag
+import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -39,6 +40,8 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -102,6 +105,11 @@ internal fun PlayerGestures(
     zoomState: PlayerZoomState = PlayerZoomState.Identity,
     onZoomStateChange: (PlayerZoomState) -> Unit = {},
     onZoomGestureActiveChange: (Boolean) -> Unit = {},
+    verticalSwipeUpEnabled: Boolean = false,
+    onVerticalSwipeUpStart: () -> Unit = {},
+    onVerticalSwipeUpDelta: (Float) -> Unit = {},
+    onVerticalSwipeUpEnd: (Float) -> Unit = {},
+    onVerticalSwipeUpCancel: () -> Unit = {},
 ) {
     val toggleControls by rememberUpdatedState(onControls)
     val togglePlayback by rememberUpdatedState(onPlayback)
@@ -113,11 +121,17 @@ internal fun PlayerGestures(
     val latestZoomState by rememberUpdatedState(zoomState)
     val zoomStateChange by rememberUpdatedState(onZoomStateChange)
     val zoomGestureActiveChange by rememberUpdatedState(onZoomGestureActiveChange)
+    val latestVerticalSwipeUpEnabled by rememberUpdatedState(verticalSwipeUpEnabled)
+    val latestOnVerticalSwipeUpStart by rememberUpdatedState(onVerticalSwipeUpStart)
+    val latestOnVerticalSwipeUpDelta by rememberUpdatedState(onVerticalSwipeUpDelta)
+    val latestOnVerticalSwipeUpEnd by rememberUpdatedState(onVerticalSwipeUpEnd)
+    val latestOnVerticalSwipeUpCancel by rememberUpdatedState(onVerticalSwipeUpCancel)
     val haptics = LocalHapticFeedback.current
     var feedbackMs by remember { mutableLongStateOf(0) }
     var dragging by remember { mutableStateOf(false) }
     var speedBoosting by remember { mutableStateOf(false) }
     var zooming by remember { mutableStateOf(false) }
+    var verticalSwiping by remember { mutableStateOf(false) }
 
     fun stopSpeedBoost() {
         if (speedBoosting) {
@@ -127,14 +141,14 @@ internal fun PlayerGestures(
     }
 
     suspend fun AwaitPointerEventScope.holdSpeedBoostUntilRelease() {
-        if (!enabled || !canBoost || dragging || zooming) return
+        if (!enabled || !canBoost || dragging || zooming || verticalSwiping) return
         speedBoosting = true
         speedBoostChange(true)
         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
         try {
             while (true) {
                 val event = awaitPointerEvent(PointerEventPass.Main)
-                if (zooming || event.changes.count { it.pressed } >= 3) break
+                if (zooming || verticalSwiping || event.changes.count { it.pressed } >= 3) break
                 event.changes.forEach { it.consume() }
                 if (event.changes.none { it.pressed }) break
             }
@@ -272,17 +286,17 @@ internal fun PlayerGestures(
             val edge = 24.dp.toPx()
             awaitEachGesture {
                 val down = awaitFirstDown(requireUnconsumed = false)
-                if (speedBoosting || zooming || down.position.x !in edge..(size.width - edge) || down.position.y > size.height - edge) {
+                if (speedBoosting || zooming || verticalSwiping || down.position.x !in edge..(size.width - edge) || down.position.y > size.height - edge) {
                     return@awaitEachGesture
                 }
                 var axis: DragAxis? = null
                 val start = awaitTouchSlopOrCancellation(down.id) { change, _ ->
-                    if (speedBoosting || zooming) return@awaitTouchSlopOrCancellation
+                    if (speedBoosting || zooming || verticalSwiping) return@awaitTouchSlopOrCancellation
                     val offset = change.position - down.position
                     axis = dragAxis(offset.x, offset.y)
                     if (axis == DragAxis.Horizontal) change.consume()
                 } ?: return@awaitEachGesture
-                if (axis != DragAxis.Horizontal || speedBoosting || zooming) return@awaitEachGesture
+                if (axis != DragAxis.Horizontal || speedBoosting || zooming || verticalSwiping) return@awaitEachGesture
                 val origin = position
                 var offset = start.position - down.position
                 fun updatePreview() {
@@ -294,15 +308,64 @@ internal fun PlayerGestures(
                 try {
                     updatePreview()
                     val finished = drag(start.id) { change ->
-                        if (zooming) return@drag
+                        if (zooming || verticalSwiping) return@drag
                         offset = change.position - down.position
                         change.consume()
                         updatePreview()
                     }
-                    if (finished && !zooming) seek(feedbackMs)
+                    if (finished && !zooming && !verticalSwiping) seek(feedbackMs)
                 } finally {
                     preview(null)
                     dragging = false
+                }
+            }
+        }.pointerInput(enabled) {
+            if (!enabled) return@pointerInput
+            val topEdge = 24.dp.toPx()
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                if (!latestVerticalSwipeUpEnabled || speedBoosting || zooming || dragging || down.position.y < topEdge) {
+                    return@awaitEachGesture
+                }
+                var axis: DragAxis? = null
+                var initialDy = 0f
+                val start = awaitTouchSlopOrCancellation(down.id) { change, _ ->
+                    if (!latestVerticalSwipeUpEnabled || speedBoosting || zooming || dragging) return@awaitTouchSlopOrCancellation
+                    val offset = change.position - down.position
+                    val detected = dragAxis(offset.x, offset.y)
+                    if (detected == DragAxis.Vertical && offset.y < 0f) {
+                        axis = detected
+                        initialDy = offset.y
+                        change.consume()
+                    }
+                } ?: return@awaitEachGesture
+                if (axis != DragAxis.Vertical || !latestVerticalSwipeUpEnabled || speedBoosting || zooming || dragging) {
+                    return@awaitEachGesture
+                }
+                val velocityTracker = VelocityTracker()
+                velocityTracker.addPosition(down.uptimeMillis, down.position)
+                velocityTracker.addPosition(start.uptimeMillis, start.position)
+                verticalSwiping = true
+                var settled = false
+                try {
+                    latestOnVerticalSwipeUpStart()
+                    if (initialDy != 0f) latestOnVerticalSwipeUpDelta(initialDy)
+                    val finished = verticalDrag(start.id) { change ->
+                        if (zooming) return@verticalDrag
+                        val dy = change.positionChange().y
+                        velocityTracker.addPosition(change.uptimeMillis, change.position)
+                        change.consume()
+                        if (dy != 0f) latestOnVerticalSwipeUpDelta(dy)
+                    }
+                    settled = true
+                    if (finished && !zooming) {
+                        latestOnVerticalSwipeUpEnd(velocityTracker.calculateVelocity().y)
+                    } else {
+                        latestOnVerticalSwipeUpCancel()
+                    }
+                } finally {
+                    verticalSwiping = false
+                    if (!settled) latestOnVerticalSwipeUpCancel()
                 }
             }
         })
