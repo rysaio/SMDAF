@@ -20,6 +20,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -1993,14 +1994,14 @@ private fun DetailFollowButton(
     val lineHeight = fixedControlSp(if (compact) 14.5f else 16.25f)
 
     Surface(
-        onClick = onClick,
-        enabled = !loading,
         shape = CircleShape,
         color = containerColor,
         contentColor = contentColor,
         modifier = Modifier
             .height(height)
-            .defaultMinSize(minWidth = minWidth),
+            .defaultMinSize(minWidth = minWidth)
+            .clip(CircleShape)
+            .clickable(enabled = !loading, onClick = onClick),
     ) {
         Box(
             modifier = Modifier.padding(horizontal = horizontalPad),
@@ -2050,6 +2051,7 @@ private fun DetailVideoInteractionActions(
             icon = if (isLiked) SmdafIcons.ThumbUpFilled else SmdafIcons.ThumbUpOutline,
             contentDescription = if (isLiked) "取消点赞" else "点赞",
             tiltDegrees = -12f,
+            hasCustomFeedback = true,
             onClick = onToggleLike,
         )
         DetailInlineActionIconButton(
@@ -2057,6 +2059,7 @@ private fun DetailVideoInteractionActions(
             icon = if (isDisliked) SmdafIcons.ThumbDownFilled else SmdafIcons.ThumbDownOutline,
             contentDescription = if (isDisliked) "取消点踩" else "点踩",
             tiltDegrees = 12f,
+            hasCustomFeedback = true,
             onClick = onToggleDislike,
         )
         DetailInlineActionIconButton(
@@ -2066,6 +2069,7 @@ private fun DetailVideoInteractionActions(
             tiltDegrees = -14f,
             sparkleBurst = true,
             pulseWhenSelectedTap = true,
+            hasCustomFeedback = true,
             onClick = onFavoriteClick,
         )
         DetailInlineActionIconButton(
@@ -2074,12 +2078,14 @@ private fun DetailVideoInteractionActions(
             contentDescription = "分享视频链接",
             nudgeRight = true,
             pulseWhenSelectedTap = true,
+            hasCustomFeedback = true,
             onClick = onShare,
         )
         DetailInlineActionIconButton(
             selected = false,
             icon = SmdafIcons.MoreHorizontalDots,
             contentDescription = "更多选项",
+            hasCustomFeedback = false,
             onClick = onOpenMore,
         )
     }
@@ -2098,6 +2104,7 @@ private fun DetailInlineActionIconButton(
     sparkleBurst: Boolean = false,
     nudgeRight: Boolean = false,
     pulseWhenSelectedTap: Boolean = false,
+    hasCustomFeedback: Boolean = false,
     onClick: () -> Unit,
 ) {
     val activeColor = MaterialTheme.colorScheme.primary
@@ -2169,11 +2176,17 @@ private fun DetailInlineActionIconButton(
     val density = LocalDensity.current
     val maxNudgePx = with(density) { 4.dp.toPx() }
 
+    val interactionSource = remember { MutableInteractionSource() }
+    val buttonIndication = if (hasCustomFeedback) null else LocalIndication.current
+
     Box(
         modifier = Modifier
             .size(width = VIDEO_DETAIL_ACTION_BUTTON_WIDTH, height = VIDEO_DETAIL_ACTION_HEIGHT)
             .clip(CircleShape)
-            .clickable {
+            .clickable(
+                interactionSource = interactionSource,
+                indication = buttonIndication,
+            ) {
                 if (pulseWhenSelectedTap && (selected || nudgeRight)) {
                     tapPulseNonce += 1
                 }

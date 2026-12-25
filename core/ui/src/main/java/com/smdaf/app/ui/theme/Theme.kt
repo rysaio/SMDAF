@@ -1,9 +1,12 @@
 package com.smdaf.app.ui.theme
 
 import android.app.Activity
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.ColorScheme
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.LocalRippleConfiguration
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -23,6 +26,7 @@ import androidx.core.view.WindowCompat
 import com.smdaf.app.core.settings.SettingsStore
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafDesignTokens
+import com.smdaf.app.ui.designsystem.SmdafPressIndication
 
 private val LightColors = lightColorScheme(
     primary = BiliPink,
@@ -92,6 +96,7 @@ fun Modifier.brightnessDimOverlay(dimAlpha: Float): Modifier =
         }
     }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SmdafTheme(
     darkTheme: Boolean = isSystemInDarkTheme(),
@@ -126,7 +131,13 @@ fun SmdafTheme(
         MaterialTheme(
             colorScheme = colors,
             typography = SmdafTypography,
-            content = content,
-        )
+        ) {
+            // 置于 MaterialTheme 内层覆盖其默认 Ripple：禁用扩散白点与灰框，统一采用无扩散轻按压态
+            CompositionLocalProvider(
+                LocalRippleConfiguration provides null,
+                LocalIndication provides SmdafPressIndication,
+                content = content,
+            )
+        }
     }
 }

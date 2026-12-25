@@ -36,8 +36,11 @@ import com.smdaf.app.ui.components.shouldTriggerFeedLoadMore
 import com.smdaf.app.ui.components.sheetContentColor
 import com.smdaf.app.ui.components.videoCardTransitionKey
 import com.smdaf.app.ui.components.videoCoverTransitionKey
+import com.smdaf.app.ui.designsystem.SMDAF_PRESS_PRESSED_ALPHA
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafMotionTokens
+import com.smdaf.app.ui.designsystem.SmdafPressIndication
+import com.smdaf.app.ui.designsystem.computeSmdafPressTargetAlpha
 import com.smdaf.app.ui.theme.APP_FONT_SCALE_MAX
 import com.smdaf.app.ui.theme.Ink
 import com.smdaf.app.ui.theme.NightText
@@ -423,6 +426,12 @@ class UiCoreTest {
             prevValue = current
         }
         assertEquals(1f, vectorizedEnter.getValueFromNanos(durationNanos, zeroVec, oneVec, zeroVec).value, 0.005f)
+
+        // 全局无扩散按压反馈：替代默认水波纹与点击灰框，按下柔和降透明度、松手恢复 1f
+        assertEquals(SMDAF_PRESS_PRESSED_ALPHA, computeSmdafPressTargetAlpha(pressed = true), 0.0001f)
+        assertEquals(1f, computeSmdafPressTargetAlpha(pressed = false), 0.0001f)
+        assertTrue(SMDAF_PRESS_PRESSED_ALPHA in 0.55f..0.85f)
+        assertEquals(SmdafPressIndication, SmdafPressIndication)
 
         // 零延迟双击追踪器
         val tracker = DoubleTapTracker(windowMillis = 300L)

@@ -14,3 +14,9 @@ SMDAF 前端设计系统优先复用业界成熟的 Jetpack Compose 官方组件
 | 骨架屏微光动效 | `com.valentinilk.shimmer:compose-shimmer` | `1.3.3`；标准 Compose Shimmer 渲染管线 |
 | 细线条扁平矢量图标 | `com.composables:icons-lucide-cmp` | `2.2.1` |
 | 图像加载与缓存承接 | `io.coil-kt:coil-compose` | `2.7.0` |
+
+2. **现代克制审美（对齐 iOS / Liquid Glass / Airbnb / Patreon 质感）**：
+   - 拒绝笨重的经典 Material 3 样式（如厚边框输入框、高饱和实色大方块按钮、默认弹窗），拒绝浮夸的 B 站装饰风或 AI 模板味（无霓虹渐变、无多余角标和堆砌图标）。
+   - 采用零色偏中性灰阶构建清晰的底色 / 卡片 / 胶囊明度阶梯，辅以极细半透高光/描边（Liquid Glass 轻质感）与紧凑克制的排版字距行距。
+3. **连续、非线性的物理动效**：
+   - 交互转场优先使用物理弹簧与非线性曲线（如弧线位移、可中断手势衔接），保持既有视觉元素的空间连续性，避免生硬的整页直线切入与生硬叠盖。
