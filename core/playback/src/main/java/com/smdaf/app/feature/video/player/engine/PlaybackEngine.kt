@@ -15,8 +15,6 @@ import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.memc.FrameInterpolationTelemetry
-import com.smdaf.app.memc.MEMC_TARGET_OUTPUT_FPS
-import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 internal const val LONG_PRESS_BOOST_SPEED = 2f
@@ -191,14 +189,15 @@ internal data class EnginePlaybackState(
     val activeVideoCodecLabel: String? = null,
     val activeVideoDynamicRange: VideoDynamicRange = VideoDynamicRange.SDR,
     val activeVideoFrameRate: Float = 0f,
-    val isFrameInterpolationActive: Boolean = false,
+    val outputFrameRate: Float = 0f,
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val pixelWidthHeightRatio: Float = 1f,
     val failure: String? = null,
 ) {
+    /** 实际输出帧率（优先采用管线实际输出帧率，未提供时回退源视频帧率）。 */
     val effectiveOutputFrameRate: Float
-        get() = if (isFrameInterpolationActive) MEMC_TARGET_OUTPUT_FPS else activeVideoFrameRate
+        get() = outputFrameRate.takeIf { it.isFinite() && it > 0f } ?: activeVideoFrameRate
 
     val displayAspectRatio: Float
         get() {
@@ -249,14 +248,20 @@ internal class EngineCallbacks {
  * - `engine/media3` 与 `engine/mpv` 各自独立实现、各自专项优化，两者之间严禁互相依赖；
  * - 契约保持精简，只暴露宿主与 UI 必需的控制面、状态快照、表面渲染与系统媒体会话桥接。
  */
-internal val EMPTY_MEMC_TELEMETRY: StateFlow<FrameInterpolationTelemetry> =
-    MutableStateFlow(FrameInterpolationTelemetry())
+/**
+ * 可选实时补帧（MEMC）能力接口：
+ * 仅支持该能力的播放内核（如 `Media3PlaybackEngine`）实现，避免向 `MpvPlaybackEngine` 及其他内核暴露空方法。
+ */
+internal interface FrameInterpolationCapable {
+    val frameInterpolationTelemetry: StateFlow<FrameInterpolationTelemetry>
+    fun setFrameInterpolationMode(mode: FrameInterpolationMode)
+    fun setFrameInterpolationBackend(backend: FrameInterpolationBackend)
+    fun setFrameInterpolationHudEnabled(enabled: Boolean)
+}
 
 internal interface PlaybackEngine {
     val engineType: PlayerEngineType
     val state: StateFlow<EnginePlaybackState>
-    val frameInterpolationTelemetry: StateFlow<FrameInterpolationTelemetry>
-        get() = EMPTY_MEMC_TELEMETRY
     val currentSource: PlaybackSource?
     val currentMediaId: String
     var allowBackgroundPlayback: Boolean
@@ -297,9 +302,6 @@ internal interface PlaybackEngine {
 
     fun selectQuality(label: String?)
     fun setVideoCodecPreference(preference: VideoCodecPreference)
-    fun setFrameInterpolationMode(mode: FrameInterpolationMode) = Unit
-    fun setFrameInterpolationBackend(backend: FrameInterpolationBackend) = Unit
-    fun setFrameInterpolationHudEnabled(enabled: Boolean) = Unit
     fun setDefaultPlaybackSpeed(speed: Float, applyImmediately: Boolean = false)
     fun selectPlaybackSpeed(speed: Float)
     fun setLongPressBoost(active: Boolean)

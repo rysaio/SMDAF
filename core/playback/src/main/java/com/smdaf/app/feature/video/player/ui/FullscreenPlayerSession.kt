@@ -38,9 +38,9 @@ import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.FrameInterpolationBackend
 import com.smdaf.app.domain.FrameInterpolationMode
-import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
+import com.smdaf.app.feature.video.player.engine.FrameInterpolationCapable
 import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
 import com.smdaf.app.ui.applyPlaybackRefreshRate
 import com.smdaf.app.ui.applyPreferredHighRefreshRate
@@ -311,12 +311,13 @@ fun FullscreenPlayerSession(
             )
         }
 
+        val memcCapable = engine as? FrameInterpolationCapable
         if (frameInterpolationHudEnabled &&
             frameInterpolationMode != FrameInterpolationMode.OFF &&
-            engine.engineType == PlayerEngineType.MEDIA3 &&
+            memcCapable != null &&
             displayPlayer
         ) {
-            val memcTelemetry by engine.frameInterpolationTelemetry.collectAsStateWithLifecycle()
+            val memcTelemetry by memcCapable.frameInterpolationTelemetry.collectAsStateWithLifecycle()
             MemcTelemetryHud(
                 telemetry = memcTelemetry,
                 modifier = Modifier
@@ -340,7 +341,7 @@ fun FullscreenPlayerSession(
                 backgroundPlayback = backgroundPlayback,
                 frameInterpolationMode = frameInterpolationMode,
                 frameInterpolationBackend = frameInterpolationBackend,
-                showFrameInterpolation = engine.engineType == PlayerEngineType.MEDIA3,
+                showFrameInterpolation = memcCapable != null,
                 sleepTimerState = sleepTimerState,
                 showSleepTimer = true,
                 onSelectQuality = engine::selectQuality,
@@ -415,7 +416,7 @@ fun FullscreenPlayerSession(
             backgroundPlayback = backgroundPlayback,
             frameInterpolationMode = frameInterpolationMode,
             frameInterpolationBackend = frameInterpolationBackend,
-            showFrameInterpolation = engine.engineType == PlayerEngineType.MEDIA3,
+            showFrameInterpolation = engine is FrameInterpolationCapable,
             sleepTimerState = sleepTimerState,
             showSleepTimer = true,
             onSelectQuality = engine::selectQuality,

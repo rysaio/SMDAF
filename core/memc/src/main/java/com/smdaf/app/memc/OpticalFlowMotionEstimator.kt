@@ -155,8 +155,7 @@ internal class OpticalFlowMotionEstimator(
         if (isFirstFrame || !hasPrevPyramid || prevFrameTexId == 0) {
             hasPrevPyramid = true
             return MotionEstimateMetrics(
-                flowTimeMs = (System.nanoTime() - startNs) / 1_000_000f,
-                sceneCutDetected = false,
+                flowDispatchMs = (System.nanoTime() - startNs) / 1_000_000f,
             )
         }
 
@@ -205,7 +204,7 @@ internal class OpticalFlowMotionEstimator(
         }
 
         val elapsedMs = (System.nanoTime() - startNs) / 1_000_000f
-        return MotionEstimateMetrics(flowTimeMs = elapsedMs, sceneCutDetected = false)
+        return MotionEstimateMetrics(flowDispatchMs = elapsedMs)
     }
 
     override fun resetHistory() {
