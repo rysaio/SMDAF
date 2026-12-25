@@ -22,6 +22,7 @@ import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Ellipsis
 import com.composables.icons.lucide.EllipsisVertical
 import com.composables.icons.lucide.Gauge
+import com.composables.icons.lucide.Globe
 import com.composables.icons.lucide.Headphones
 import com.composables.icons.lucide.History
 import com.composables.icons.lucide.House
@@ -77,6 +78,7 @@ object SmdafIcons {
     val Close: ImageVector get() = Lucide.X
     val Settings: ImageVector get() = Lucide.Settings
     val Play: ImageVector get() = Lucide.Play
+    val Network: ImageVector get() = Lucide.Globe
     val Pause: ImageVector get() = Lucide.Pause
     val Check: ImageVector get() = Lucide.Check
     val Refresh: ImageVector get() = Lucide.RefreshCw

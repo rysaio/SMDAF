@@ -47,7 +47,7 @@ data class VideoTransitionSeed(
 enum class LibrarySubPage { HISTORY, FAVORITES, LIKED, FOLLOWINGS }
 
 @Serializable
-enum class SettingsCategory { ACCOUNT, APPEARANCE, PLAYBACK, AI, NOTIFICATIONS, DISCOVER }
+enum class SettingsCategory { ACCOUNT, PLAYBACK, NETWORK, APPEARANCE, DISCOVER, AI, NOTIFICATIONS }
 
 @Serializable
 sealed interface AppRoute : NavKey {

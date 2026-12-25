@@ -169,6 +169,7 @@ class AppNavigatorTest {
             AppRoute.Library,
             AppRoute.Settings,
             AppRoute.SettingsPage(SettingsCategory.PLAYBACK),
+            AppRoute.SettingsPage(SettingsCategory.NETWORK),
             AppRoute.Login,
             AppRoute.Video(bvid = "BV1NAV3", blockedAuthorMid = 42L, initialCoverUrl = "https://example.invalid/a.jpg", autoPlay = true),
             AppRoute.Author(mid = 42L, initialName = "UP", initialAvatar = "https://example.invalid/u.jpg", isSelf = false),

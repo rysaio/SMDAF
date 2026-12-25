@@ -11,6 +11,9 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -19,8 +22,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.ButtonColors
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderColors
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
@@ -184,6 +189,65 @@ fun smdafNeutralTextButtonColors(): ButtonColors {
     val colors = MaterialTheme.colorScheme
     return ButtonDefaults.textButtonColors(
         contentColor = colors.onSurface,
+    )
+}
+
+/**
+ * 现代细轨道圆滑块（对齐 iOS / Airbnb 克制风格，替代 Material 3 粗条竖杠与端点圆点）。
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SmdafSlider(
+    value: Float,
+    onValueChange: (Float) -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    valueRange: ClosedFloatingPointRange<Float> = 0f..1f,
+    onValueChangeFinished: (() -> Unit)? = null,
+) {
+    val colors = MaterialTheme.colorScheme
+    val isDark = colors.background.luminance() < 0.5f
+    val activeTrack = if (enabled) colors.onSurface else colors.onSurface.copy(alpha = 0.38f)
+    val inactiveTrack = (if (isDark) IosGrayDark else IosGrayLight).copy(alpha = if (enabled) 1f else 0.5f)
+    val thumbBorder = Color.Black.copy(alpha = if (isDark) 0.16f else 0.10f)
+
+    Slider(
+        value = value,
+        onValueChange = onValueChange,
+        onValueChangeFinished = onValueChangeFinished,
+        enabled = enabled,
+        valueRange = valueRange,
+        modifier = modifier,
+        thumb = {
+            Box(
+                modifier = Modifier
+                    .size(20.dp)
+                    .shadow(elevation = if (isDark) 1.5.dp else 2.5.dp, shape = CircleShape, clip = false)
+                    .clip(CircleShape)
+                    .background(Color.White)
+                    .border(0.5.dp, thumbBorder, CircleShape),
+            )
+        },
+        track = { sliderState ->
+            val span = (sliderState.valueRange.endInclusive - sliderState.valueRange.start).takeIf { it > 0f } ?: 1f
+            val fraction = ((sliderState.value - sliderState.valueRange.start) / span).coerceIn(0f, 1f)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(inactiveTrack),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .fillMaxWidth(fraction)
+                        .align(Alignment.CenterStart)
+                        .clip(CircleShape)
+                        .background(activeTrack),
+                )
+            }
+        },
     )
 }
 

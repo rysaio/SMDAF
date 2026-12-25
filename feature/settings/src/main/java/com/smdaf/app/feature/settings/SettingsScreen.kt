@@ -36,7 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -75,10 +74,10 @@ import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoTransitionStyle
 import com.smdaf.app.navigation.SettingsCategory
 import com.smdaf.app.ui.components.SmdafChoiceChip
+import com.smdaf.app.ui.components.SmdafSlider
 import com.smdaf.app.ui.components.SmdafSwitch
 import com.smdaf.app.ui.components.smdafNeutralButtonColors
 import com.smdaf.app.ui.components.smdafNeutralOutlinedTextFieldColors
-import com.smdaf.app.ui.components.smdafNeutralSliderColors
 import com.smdaf.app.ui.components.smdafNeutralTextButtonColors
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.theme.LocalAppBrightnessPreview
@@ -181,16 +180,24 @@ fun SettingsScreen(
                         SettingsCategory.APPEARANCE -> AppearanceSettingsSection(
                             appBrightness = state.settings.appBrightness,
                             autoCollapseBars = state.settings.autoCollapseBars,
+                            commentsEnabled = state.settings.commentsEnabled,
                             videoTransitionStyle = state.settings.videoTransitionStyle,
                             animatedDescriptionExpand = state.settings.animatedDescriptionExpand,
                             onAppBrightnessChange = viewModel::updateAppBrightness,
                             onAutoCollapseBarsChange = viewModel::setAutoCollapseBars,
+                            onCommentsEnabledChange = viewModel::setCommentsEnabled,
                             onVideoTransitionStyleChange = viewModel::setVideoTransitionStyle,
                             onAnimatedDescriptionExpandChange = viewModel::setAnimatedDescriptionExpand,
                         )
                         SettingsCategory.PLAYBACK -> PlaybackSettingsSection(
                             state = state,
                             viewModel = viewModel,
+                        )
+                        SettingsCategory.NETWORK -> NetworkSettingsSection(
+                            preferOfficialUposCdn = state.settings.preferOfficialUposCdn,
+                            enableWebPlayinfoFallback = state.settings.enableWebPlayinfoFallback,
+                            onPreferOfficialUposCdnChange = viewModel::setPreferOfficialUposCdn,
+                            onEnableWebPlayinfoFallbackChange = viewModel::setEnableWebPlayinfoFallback,
                         )
                         SettingsCategory.AI -> AiSettingsSection(
                             state = state,
@@ -217,11 +224,12 @@ fun SettingsScreen(
 
 private fun SettingsCategory.label(): String = when (this) {
     SettingsCategory.ACCOUNT -> "账号"
+    SettingsCategory.PLAYBACK -> "播放"
+    SettingsCategory.NETWORK -> "网络"
     SettingsCategory.APPEARANCE -> "外观"
-    SettingsCategory.PLAYBACK -> "播放设置"
+    SettingsCategory.DISCOVER -> "发现"
     SettingsCategory.AI -> "AI"
     SettingsCategory.NOTIFICATIONS -> "通知"
-    SettingsCategory.DISCOVER -> "发现与推送"
 }
 
 @Composable
@@ -230,11 +238,17 @@ private fun SettingsCategoryIndex(
     onOpenCategory: (SettingsCategory) -> Unit,
 ) {
     val settings = state.settings
+    val networkSummary = when {
+        settings.preferOfficialUposCdn && settings.enableWebPlayinfoFallback -> "官方 CDN · 网页补取"
+        settings.preferOfficialUposCdn -> "优先官方 CDN"
+        settings.enableWebPlayinfoFallback -> "网页高画质补取"
+        else -> "默认线路"
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         SettingsSectionLabel("账号")
         YouTubeCategoryRow(
             icon = SmdafIcons.Profile,
-            title = "账号",
+            title = SettingsCategory.ACCOUNT.label(),
             summary = if (state.loggedIn) state.accountName.ifBlank { "已登录" } else "未登录",
             onClick = { onOpenCategory(SettingsCategory.ACCOUNT) },
         )
@@ -242,19 +256,32 @@ private fun SettingsCategoryIndex(
         SettingsSectionLabel("偏好设置")
         YouTubeCategoryRow(
             icon = SmdafIcons.Play,
-            title = "播放设置",
+            title = SettingsCategory.PLAYBACK.label(),
             summary = "${settings.playerEngine.shortLabel} · ${settings.videoCodecPreference.shortLabel}",
             onClick = { onOpenCategory(SettingsCategory.PLAYBACK) },
         )
         YouTubeCategoryRow(
+            icon = SmdafIcons.Network,
+            title = SettingsCategory.NETWORK.label(),
+            summary = networkSummary,
+            onClick = { onOpenCategory(SettingsCategory.NETWORK) },
+        )
+        YouTubeCategoryRow(
             icon = SmdafIcons.Palette,
-            title = "外观",
+            title = SettingsCategory.APPEARANCE.label(),
             summary = "亮度 ${(settings.appBrightness * 100f).roundToInt()}% · ${settings.videoTransitionStyle.label}",
             onClick = { onOpenCategory(SettingsCategory.APPEARANCE) },
         )
         YouTubeCategoryRow(
+            icon = SmdafIcons.Discover,
+            title = SettingsCategory.DISCOVER.label(),
+            summary = "${if (settings.discoverDualColumn) "双列" else "单列"} · " +
+                "光效 ${(settings.discoverAmbientStrength * 100f).roundToInt()}%",
+            onClick = { onOpenCategory(SettingsCategory.DISCOVER) },
+        )
+        YouTubeCategoryRow(
             icon = SmdafIcons.Sparkles,
-            title = "AI",
+            title = SettingsCategory.AI.label(),
             summary = when {
                 state.hasAiKey && settings.aiModel.isNotBlank() -> settings.aiModel
                 state.hasAiKey -> "已配置"
@@ -264,16 +291,33 @@ private fun SettingsCategoryIndex(
         )
         YouTubeCategoryRow(
             icon = SmdafIcons.Bell,
-            title = "通知",
+            title = SettingsCategory.NOTIFICATIONS.label(),
             summary = if (settings.notificationsEnabled) "已开启" else "已关闭",
             onClick = { onOpenCategory(SettingsCategory.NOTIFICATIONS) },
         )
-        YouTubeCategoryRow(
-            icon = SmdafIcons.Discover,
-            title = SettingsCategory.DISCOVER.label(),
-            summary = "${if (settings.discoverDualColumn) "双列布局" else "单列布局"} · " +
-                "光效 ${(settings.discoverAmbientStrength * 100f).roundToInt()}%",
-            onClick = { onOpenCategory(SettingsCategory.DISCOVER) },
+    }
+}
+
+@Composable
+private fun NetworkSettingsSection(
+    preferOfficialUposCdn: Boolean,
+    enableWebPlayinfoFallback: Boolean,
+    onPreferOfficialUposCdnChange: (Boolean) -> Unit,
+    onEnableWebPlayinfoFallbackChange: (Boolean) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsSectionLabel("线路与画质来源")
+        YouTubeSettingsSwitchRow(
+            title = "优先官方 CDN 节点",
+            subtitle = "避开限速 PCDN，减少高码率缓冲卡顿",
+            checked = preferOfficialUposCdn,
+            onCheckedChange = onPreferOfficialUposCdnChange,
+        )
+        YouTubeSettingsSwitchRow(
+            title = "高画质网页补取",
+            subtitle = "画质受限时从播放页尝试补取更高清晰度",
+            checked = enableWebPlayinfoFallback,
+            onCheckedChange = onEnableWebPlayinfoFallbackChange,
         )
     }
 }
@@ -286,6 +330,7 @@ private fun DiscoverSettingsSection(
     onToggleAppDiscoverPush: (Boolean) -> Unit,
 ) {
     val settings = state.settings
+    val colors = MaterialTheme.colorScheme
     var sliderStrength by remember { mutableFloatStateOf(settings.discoverAmbientStrength) }
     val setStrengthPreview = LocalDiscoverAmbientStrengthPreview.current
     LaunchedEffect(settings.discoverAmbientStrength) {
@@ -294,33 +339,47 @@ private fun DiscoverSettingsSection(
     DisposableEffect(setStrengthPreview) {
         onDispose { setStrengthPreview(null) }
     }
+    val strengthPercent = (sliderStrength * 100f).roundToInt()
+    val isDefaultStrength = abs(sliderStrength - SettingsStore.DEFAULT_DISCOVER_AMBIENT_STRENGTH) < 0.015f
+
     Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsSectionLabel("卡片与布局")
         YouTubeSettingsSwitchRow(
             title = "发现页双列布局",
             subtitle = null,
             checked = settings.discoverDualColumn,
             onCheckedChange = onToggleDualColumn,
         )
-        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 10.dp),
+        ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text("卡片光效强度", fontSize = 14.sp, fontWeight = FontWeight.Medium)
                 Text(
-                    "${(sliderStrength * 100f).roundToInt()}%",
+                    text = "卡片光效强度",
+                    fontSize = 16.sp,
+                    color = colors.onSurface,
+                )
+                Text(
+                    text = if (isDefaultStrength) "$strengthPercent%（默认）" else "$strengthPercent%",
                     fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = colors.onSurfaceVariant,
+                    fontWeight = FontWeight.Medium,
                 )
             }
             Text(
-                "调整封面颜色在视频信息卡片上的显现强度",
+                text = "调整封面色彩在卡片上的柔和光效强度",
                 fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(top = 3.dp),
+                lineHeight = 18.sp,
+                color = colors.onSurfaceVariant,
+                modifier = Modifier.padding(top = 4.dp),
             )
-            Slider(
+            SmdafSlider(
                 value = sliderStrength,
                 onValueChange = {
                     sliderStrength = it
@@ -332,13 +391,15 @@ private fun DiscoverSettingsSection(
                 },
                 valueRange = SettingsStore.MIN_DISCOVER_AMBIENT_STRENGTH..
                     SettingsStore.MAX_DISCOVER_AMBIENT_STRENGTH,
-                steps = 29,
-                colors = smdafNeutralSliderColors(),
+                modifier = Modifier.padding(top = 6.dp),
             )
         }
+
+        SettingsSectionDivider()
+        SettingsSectionLabel("内容来源")
         YouTubeSettingsSwitchRow(
             title = "应用推送",
-            subtitle = "关闭时默认使用哔哩哔哩 App 端推荐；开启后切换为应用内置精选推送",
+            subtitle = "开启后切换为应用内置精选推送，关闭则使用 B 站 App 推荐",
             checked = settings.enableAppDiscoverPush,
             onCheckedChange = onToggleAppDiscoverPush,
         )
@@ -468,10 +529,12 @@ private fun AccountSettingsSection(
 private fun AppearanceSettingsSection(
     appBrightness: Float,
     autoCollapseBars: Boolean,
+    commentsEnabled: Boolean,
     videoTransitionStyle: VideoTransitionStyle,
     animatedDescriptionExpand: Boolean,
     onAppBrightnessChange: (Float) -> Unit,
     onAutoCollapseBarsChange: (Boolean) -> Unit,
+    onCommentsEnabledChange: (Boolean) -> Unit,
     onVideoTransitionStyleChange: (VideoTransitionStyle) -> Unit,
     onAnimatedDescriptionExpandChange: (Boolean) -> Unit,
 ) {
@@ -530,7 +593,7 @@ private fun AppearanceSettingsSection(
                 color = colors.onSurfaceVariant,
                 modifier = Modifier.padding(top = 4.dp),
             )
-            Slider(
+            SmdafSlider(
                 value = sliderBrightness,
                 onValueChange = {
                     sliderBrightness = it
@@ -541,7 +604,6 @@ private fun AppearanceSettingsSection(
                     setBrightnessPreview(null)
                 },
                 valueRange = SettingsStore.MIN_APP_BRIGHTNESS..SettingsStore.MAX_APP_BRIGHTNESS,
-                colors = smdafNeutralSliderColors(),
                 modifier = Modifier.padding(top = 6.dp),
             )
             FlowRow(
@@ -564,12 +626,18 @@ private fun AppearanceSettingsSection(
         }
 
         SettingsSectionDivider()
-        SettingsSectionLabel("导航栏")
+        SettingsSectionLabel("界面")
         YouTubeSettingsSwitchRow(
             title = "上下边栏自动收回",
             subtitle = "滑动列表时自动隐藏顶栏与底栏",
             checked = autoCollapseBars,
             onCheckedChange = onAutoCollapseBarsChange,
+        )
+        YouTubeSettingsSwitchRow(
+            title = "显示评论区",
+            subtitle = "在视频详情页显示相关推荐与评论切换栏",
+            checked = commentsEnabled,
+            onCheckedChange = onCommentsEnabledChange,
         )
 
         SettingsSectionDivider()
@@ -607,7 +675,7 @@ private fun AppearanceSettingsSection(
         }
         YouTubeSettingsSwitchRow(
             title = "动效简介展开",
-            subtitle = "展开视频简介时以曲线物理动效延续标题、头像与数据",
+            subtitle = "展开简介时以曲线动效延续标题、头像与数据",
             checked = animatedDescriptionExpand,
             onCheckedChange = onAnimatedDescriptionExpandChange,
         )
@@ -627,12 +695,6 @@ private fun PlaybackSettingsSection(
 
     Column(modifier = Modifier.fillMaxWidth()) {
         SettingsSectionLabel("常规")
-        YouTubeSettingsSwitchRow(
-            title = "显示评论区",
-            subtitle = "在视频详情页显示相关推荐与评论切换栏；关闭后仅显示相关推荐",
-            checked = settings.commentsEnabled,
-            onCheckedChange = viewModel::setCommentsEnabled,
-        )
         YouTubeSettingsSwitchRow(
             title = "进入视频直接播放",
             subtitle = "打开视频页后自动起播",
@@ -809,12 +871,11 @@ private fun PlaybackSettingsSection(
                     fontWeight = FontWeight.Medium,
                 )
             }
-            Slider(
+            SmdafSlider(
                 value = sliderPlayerVolume,
                 onValueChange = { sliderPlayerVolume = it },
                 onValueChangeFinished = { viewModel.setPlayerVolume(sliderPlayerVolume) },
                 valueRange = 0f..1f,
-                colors = smdafNeutralSliderColors(),
                 modifier = Modifier.padding(top = 4.dp),
             )
         }
@@ -919,25 +980,10 @@ private fun PlaybackSettingsSection(
         }
 
         SettingsSectionDivider()
-        SettingsSectionLabel("网络与画质线路")
-        YouTubeSettingsSwitchRow(
-            title = "优先官方 CDN 节点",
-            subtitle = "避开限速 PCDN，减少高码率缓冲卡顿",
-            checked = settings.preferOfficialUposCdn,
-            onCheckedChange = viewModel::setPreferOfficialUposCdn,
-        )
-        YouTubeSettingsSwitchRow(
-            title = "高画质网页补取",
-            subtitle = "接口受限或画质低于 1080P 时，尝试从播放页获取更高画质",
-            checked = settings.enableWebPlayinfoFallback,
-            onCheckedChange = viewModel::setEnableWebPlayinfoFallback,
-        )
-
-        SettingsSectionDivider()
         SettingsSectionLabel("空降助手（SponsorBlock）")
         YouTubeSettingsSwitchRow(
             title = "启用空降助手",
-            subtitle = "开启后将向第三方众包接口（bsbsb.top）查询当前视频 BV/CID 的广告与恰饭片段，不附带 B 站 Cookie；默认关闭",
+            subtitle = "查询众包接口（bsbsb.top）跳过广告与恰饭片段，不含 B 站 Cookie",
             checked = settings.sponsorBlockEnabled,
             onCheckedChange = viewModel::setSponsorBlockEnabled,
         )
