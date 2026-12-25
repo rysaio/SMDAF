@@ -545,7 +545,7 @@ private fun MorphFlyingHeroesLayer(
             )
         }
 
-        // 5. 发布时间：错峰沿更舒展的下抛弧线滑落，由相对时间转化为「M月d日」大号粗体日期
+        // 5. 发布时间：错峰沿更舒展的下抛弧线滑落，由相对时间转化为大号粗体日期（今年为月日，非今年为年份）
         if (startTime != null && endDate != null && dateParts != null && data.publishedAtEpochSeconds > 0L) {
             val timeT = easeInOutCubic(intervalProgress(progress, 0.08f, 0.98f))
             val pos = evaluateQuadraticBezier(

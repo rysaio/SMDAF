@@ -26,7 +26,7 @@ import androidx.core.view.WindowCompat
 import com.smdaf.app.core.settings.SettingsStore
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafDesignTokens
-import com.smdaf.app.ui.designsystem.SmdafPressIndication
+import com.smdaf.app.ui.designsystem.SmdafNoIndication
 
 private val LightColors = lightColorScheme(
     primary = BiliPink,
@@ -132,10 +132,10 @@ fun SmdafTheme(
             colorScheme = colors,
             typography = SmdafTypography,
         ) {
-            // 置于 MaterialTheme 内层覆盖其默认 Ripple：禁用扩散白点与灰框，统一采用无扩散轻按压态
+            // 置于 MaterialTheme 内层覆盖其默认 Ripple 与 Foundation Indication：全局关闭水波纹、灰框与默认点击圆圈
             CompositionLocalProvider(
                 LocalRippleConfiguration provides null,
-                LocalIndication provides SmdafPressIndication,
+                LocalIndication provides SmdafNoIndication,
                 content = content,
             )
         }

@@ -1,8 +1,11 @@
 package com.smdaf.app.feature.video
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 
 /** 视频简介时间戳解析与分享链接格式化单测。 */
 class VideoDescriptionParserTest {
@@ -105,5 +108,42 @@ class VideoDescriptionParserTest {
         parsed.forEach { link ->
             assertEquals(link.rawText, desc.substring(link.start, link.end))
         }
+    }
+
+    @Test
+    fun `formats description date with month-day primary for current year and year primary for other years`() {
+        val zone = ZoneOffset.UTC
+        val currentYearEpoch = ZonedDateTime.of(2026, 8, 16, 12, 0, 0, 0, zone).toEpochSecond()
+        val previousYearEpoch = ZonedDateTime.of(2025, 3, 9, 12, 0, 0, 0, zone).toEpochSecond()
+
+        assertEquals(
+            "8月16日" to "2026年",
+            formatDescriptionDateParts(currentYearEpoch, zoneId = zone, currentYear = 2026),
+        )
+        assertEquals(
+            "2025" to "3月9日",
+            formatDescriptionDateParts(previousYearEpoch, zoneId = zone, currentYear = 2026),
+        )
+        assertNull(formatDescriptionDateParts(0L, zoneId = zone, currentYear = 2026))
+    }
+
+    @Test
+    fun `playing wave bars share one continuous cyclic wave shifted evenly across three bars`() {
+        for (i in 0..2) {
+            assertEquals(
+                computePlayingWaveBarFraction(0f, i),
+                computePlayingWaveBarFraction(1f, i),
+                0.0001f,
+            )
+            val atMin = computePlayingWaveBarFraction(i / 3f, i)
+            val atMax = computePlayingWaveBarFraction((i / 3f + 0.5f) % 1f, i)
+            assertEquals(0.28f, atMin, 0.0001f)
+            assertEquals(0.96f, atMax, 0.0001f)
+        }
+        assertEquals(
+            computePlayingWaveBarFraction(0.25f, 0),
+            computePlayingWaveBarFraction(0.25f + 1f / 3f, 1),
+            0.0001f,
+        )
     }
 }

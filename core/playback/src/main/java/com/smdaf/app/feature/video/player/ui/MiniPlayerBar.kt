@@ -43,6 +43,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.PlayerAspectMode
@@ -291,16 +292,21 @@ fun FloatingMiniPlayerOverlay(
                             .fillMaxSize()
                             .background(Color.Black.copy(alpha = 0.36f)),
                     ) {
-                        // 右上角：关闭迷你播放器（清除唯一小窗占位，允许后续层视频接管小窗）
-                        IconButton(
-                            onClick = {
-                                controlsVisible = false
-                                activePlayback.dismissMiniPlayer()
-                            },
+                        // 右上角：关闭迷你播放器（触控区严格限定在叉叉图标自身 18dp 方形区域内，避免误触小窗画面）
+                        Box(
                             modifier = Modifier
                                 .align(Alignment.TopEnd)
-                                .padding(2.dp)
-                                .size(36.dp),
+                                .padding(top = 11.dp, end = 11.dp)
+                                .size(18.dp)
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    role = Role.Button,
+                                ) {
+                                    controlsVisible = false
+                                    activePlayback.dismissMiniPlayer()
+                                },
+                            contentAlignment = Alignment.Center,
                         ) {
                             Icon(
                                 imageVector = SmdafIcons.Close,

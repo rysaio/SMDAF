@@ -3,7 +3,9 @@ package com.smdaf.app.ui
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VectorConverter
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.node.DrawModifierNode
 import androidx.compose.ui.unit.dp
 import androidx.navigation3.runtime.NavEntry
 import androidx.navigation3.scene.OverlayScene
@@ -36,11 +38,9 @@ import com.smdaf.app.ui.components.shouldTriggerFeedLoadMore
 import com.smdaf.app.ui.components.sheetContentColor
 import com.smdaf.app.ui.components.videoCardTransitionKey
 import com.smdaf.app.ui.components.videoCoverTransitionKey
-import com.smdaf.app.ui.designsystem.SMDAF_PRESS_PRESSED_ALPHA
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafMotionTokens
-import com.smdaf.app.ui.designsystem.SmdafPressIndication
-import com.smdaf.app.ui.designsystem.computeSmdafPressTargetAlpha
+import com.smdaf.app.ui.designsystem.SmdafNoIndication
 import com.smdaf.app.ui.theme.APP_FONT_SCALE_MAX
 import com.smdaf.app.ui.theme.Ink
 import com.smdaf.app.ui.theme.NightText
@@ -427,11 +427,12 @@ class UiCoreTest {
         }
         assertEquals(1f, vectorizedEnter.getValueFromNanos(durationNanos, zeroVec, oneVec, zeroVec).value, 0.005f)
 
-        // 全局无扩散按压反馈：替代默认水波纹与点击灰框，按下柔和降透明度、松手恢复 1f
-        assertEquals(SMDAF_PRESS_PRESSED_ALPHA, computeSmdafPressTargetAlpha(pressed = true), 0.0001f)
-        assertEquals(1f, computeSmdafPressTargetAlpha(pressed = false), 0.0001f)
-        assertTrue(SMDAF_PRESS_PRESSED_ALPHA in 0.55f..0.85f)
-        assertEquals(SmdafPressIndication, SmdafPressIndication)
+        // 全局静默点击指示器：禁用默认水波纹、灰框、点击圆圈与自定义按压遮罩，且不挂载绘制节点
+        val firstIndicationNode = SmdafNoIndication.create(MutableInteractionSource())
+        val secondIndicationNode = SmdafNoIndication.create(MutableInteractionSource())
+        assertEquals(SmdafNoIndication, SmdafNoIndication)
+        assertTrue(firstIndicationNode !== secondIndicationNode)
+        assertFalse(firstIndicationNode is DrawModifierNode)
 
         // 零延迟双击追踪器
         val tracker = DoubleTapTracker(windowMillis = 300L)

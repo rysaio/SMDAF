@@ -10,8 +10,8 @@ import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.StartOffset
 import androidx.compose.animation.core.animate
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -19,7 +19,6 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
@@ -90,7 +89,6 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -1849,6 +1847,13 @@ private fun VideoPagesStrip(
     }
 }
 
+/** 三条分 P 播放音波竖杠共用同一平滑周期波形，仅按 1/3 周期等距错相循环。 */
+internal fun computePlayingWaveBarFraction(phase: Float, barIndex: Int): Float {
+    val shifted = (phase - barIndex / 3f) * (2.0 * PI)
+    val wave = (0.5 - 0.5 * cos(shifted)).toFloat()
+    return 0.28f + 0.68f * wave
+}
+
 @Composable
 private fun PlayingWaveBarsIcon(
     color: Color,
@@ -1857,40 +1862,20 @@ private fun PlayingWaveBarsIcon(
 ) {
     if (animated) {
         val transition = rememberInfiniteTransition(label = "page-playing-wave")
-        val bar0 = transition.animateFloat(
-            initialValue = 0.30f,
-            targetValue = 0.96f,
+        val phase = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 420, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
+                animation = tween(durationMillis = 900, easing = LinearEasing),
+                repeatMode = RepeatMode.Restart,
             ),
-            label = "wave-bar-0",
-        )
-        val bar1 = transition.animateFloat(
-            initialValue = 0.92f,
-            targetValue = 0.26f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 520, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-                initialStartOffset = StartOffset(140),
-            ),
-            label = "wave-bar-1",
-        )
-        val bar2 = transition.animateFloat(
-            initialValue = 0.28f,
-            targetValue = 0.86f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 470, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-                initialStartOffset = StartOffset(260),
-            ),
-            label = "wave-bar-2",
+            label = "wave-phase",
         )
         PlayingWaveBarsCanvas(
             color = color,
-            bar0Fraction = { bar0.value },
-            bar1Fraction = { bar1.value },
-            bar2Fraction = { bar2.value },
+            bar0Fraction = { computePlayingWaveBarFraction(phase.value, 0) },
+            bar1Fraction = { computePlayingWaveBarFraction(phase.value, 1) },
+            bar2Fraction = { computePlayingWaveBarFraction(phase.value, 2) },
             modifier = modifier,
         )
     } else {
@@ -2051,7 +2036,6 @@ private fun DetailVideoInteractionActions(
             icon = if (isLiked) SmdafIcons.ThumbUpFilled else SmdafIcons.ThumbUpOutline,
             contentDescription = if (isLiked) "取消点赞" else "点赞",
             tiltDegrees = -12f,
-            hasCustomFeedback = true,
             onClick = onToggleLike,
         )
         DetailInlineActionIconButton(
@@ -2059,7 +2043,6 @@ private fun DetailVideoInteractionActions(
             icon = if (isDisliked) SmdafIcons.ThumbDownFilled else SmdafIcons.ThumbDownOutline,
             contentDescription = if (isDisliked) "取消点踩" else "点踩",
             tiltDegrees = 12f,
-            hasCustomFeedback = true,
             onClick = onToggleDislike,
         )
         DetailInlineActionIconButton(
@@ -2069,7 +2052,6 @@ private fun DetailVideoInteractionActions(
             tiltDegrees = -14f,
             sparkleBurst = true,
             pulseWhenSelectedTap = true,
-            hasCustomFeedback = true,
             onClick = onFavoriteClick,
         )
         DetailInlineActionIconButton(
@@ -2078,14 +2060,12 @@ private fun DetailVideoInteractionActions(
             contentDescription = "分享视频链接",
             nudgeRight = true,
             pulseWhenSelectedTap = true,
-            hasCustomFeedback = true,
             onClick = onShare,
         )
         DetailInlineActionIconButton(
             selected = false,
             icon = SmdafIcons.MoreHorizontalDots,
             contentDescription = "更多选项",
-            hasCustomFeedback = false,
             onClick = onOpenMore,
         )
     }
@@ -2093,7 +2073,7 @@ private fun DetailVideoInteractionActions(
 
 /**
  * YouTube 风格单排线框互动按键（赞 / 踩 / 收藏 / 分享 / 更多）：
- * 常规态保持干净线框，选中态切为实心主题色并原位播放轻摆/扩散动效。
+ * 常规态保持干净线框，点击仅播放图标自身的缩放/倾摆/位移与颜色切换（收藏附带星点），不绘制外圈扩散圆环或默认点击波纹。
  */
 @Composable
 private fun DetailInlineActionIconButton(
@@ -2104,7 +2084,6 @@ private fun DetailInlineActionIconButton(
     sparkleBurst: Boolean = false,
     nudgeRight: Boolean = false,
     pulseWhenSelectedTap: Boolean = false,
-    hasCustomFeedback: Boolean = false,
     onClick: () -> Unit,
 ) {
     val activeColor = MaterialTheme.colorScheme.primary
@@ -2114,7 +2093,6 @@ private fun DetailInlineActionIconButton(
         animationSpec = tween(180),
         label = "actionTint",
     )
-    val burstColor = if (selected || !nudgeRight) activeColor else inactiveColor
     val popScale = remember { Animatable(1f) }
     val tiltAngle = remember { Animatable(0f) }
     val nudgeProgress = remember { Animatable(0f) }
@@ -2124,10 +2102,12 @@ private fun DetailInlineActionIconButton(
 
     LaunchedEffect(selected) {
         if (selected && !prevSelected) {
-            launch {
-                burstProgress.snapTo(0f)
-                burstProgress.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
-                burstProgress.snapTo(0f)
+            if (sparkleBurst) {
+                launch {
+                    burstProgress.snapTo(0f)
+                    burstProgress.animateTo(1f, tween(420, easing = FastOutSlowInEasing))
+                    burstProgress.snapTo(0f)
+                }
             }
             launch {
                 popScale.snapTo(0.86f)
@@ -2154,10 +2134,12 @@ private fun DetailInlineActionIconButton(
 
     LaunchedEffect(tapPulseNonce) {
         if (tapPulseNonce == 0) return@LaunchedEffect
-        launch {
-            burstProgress.snapTo(0f)
-            burstProgress.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
-            burstProgress.snapTo(0f)
+        if (sparkleBurst) {
+            launch {
+                burstProgress.snapTo(0f)
+                burstProgress.animateTo(1f, tween(340, easing = FastOutSlowInEasing))
+                burstProgress.snapTo(0f)
+            }
         }
         launch {
             popScale.snapTo(0.92f)
@@ -2175,9 +2157,7 @@ private fun DetailInlineActionIconButton(
 
     val density = LocalDensity.current
     val maxNudgePx = with(density) { 4.dp.toPx() }
-
     val interactionSource = remember { MutableInteractionSource() }
-    val buttonIndication = if (hasCustomFeedback) null else LocalIndication.current
 
     Box(
         modifier = Modifier
@@ -2185,7 +2165,7 @@ private fun DetailInlineActionIconButton(
             .clip(CircleShape)
             .clickable(
                 interactionSource = interactionSource,
-                indication = buttonIndication,
+                indication = null,
             ) {
                 if (pulseWhenSelectedTap && (selected || nudgeRight)) {
                     tapPulseNonce += 1
@@ -2194,22 +2174,13 @@ private fun DetailInlineActionIconButton(
             },
         contentAlignment = Alignment.Center,
     ) {
-        Canvas(modifier = Modifier.size(VIDEO_DETAIL_ACTION_HEIGHT)) {
-            val t = burstProgress.value
-            if (t <= 0.001f || t >= 0.999f) return@Canvas
-            val center = Offset(size.width / 2f, size.height / 2f)
-            val fade = (1f - t).coerceIn(0f, 1f)
-            val eased = 1f - (1f - t) * (1f - t)
-            val ringRadius = 8.dp.toPx() + 9.dp.toPx() * eased
-            val ringStroke = (1.5.dp.toPx() * fade).coerceAtLeast(0.4f)
-            drawCircle(
-                color = burstColor,
-                radius = ringRadius,
-                center = center,
-                alpha = fade * 0.45f,
-                style = Stroke(width = ringStroke),
-            )
-            if (sparkleBurst) {
+        if (sparkleBurst) {
+            Canvas(modifier = Modifier.size(VIDEO_DETAIL_ACTION_HEIGHT)) {
+                val t = burstProgress.value
+                if (t <= 0.001f || t >= 0.999f) return@Canvas
+                val center = Offset(size.width / 2f, size.height / 2f)
+                val fade = (1f - t).coerceIn(0f, 1f)
+                val eased = 1f - (1f - t) * (1f - t)
                 val dotDistance = 9.dp.toPx() + 8.dp.toPx() * eased
                 val dotRadius = 1.8.dp.toPx() * fade
                 for (i in 0 until ACTION_SPARKLE_COUNT) {
@@ -2219,7 +2190,7 @@ private fun DetailInlineActionIconButton(
                         y = center.y + (sin(angle) * dotDistance).toFloat(),
                     )
                     drawCircle(
-                        color = burstColor,
+                        color = activeColor,
                         radius = dotRadius,
                         center = dotCenter,
                         alpha = fade * 0.85f,

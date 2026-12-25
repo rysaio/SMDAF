@@ -5,11 +5,8 @@ import android.graphics.drawable.BitmapDrawable
 import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.tween
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.indication
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -269,11 +266,9 @@ fun DiscoverVideoCard(
     val typeScale = if (compact) (coverWidth / 172.dp).coerceIn(0.92f, 1.12f) else 1f
     val titleStyle = if (compact) CompactTitleTextStyle else DiscoverTitleTextStyle
     val creatorStyle = if (compact) CompactCreatorTextStyle else DiscoverCreatorTextStyle
-    val cardInteraction = remember { MutableInteractionSource() }
 
     Surface(
         onClick = handleCardClick,
-        interactionSource = cardInteraction,
         color = Color.Transparent,
         shape = cardShape,
         modifier = modifier.fillMaxWidth(),
@@ -334,7 +329,6 @@ fun DiscoverVideoCard(
                             )
                         } else Modifier,
                     )
-                    .indication(cardInteraction, LocalIndication.current)
                     .padding(
                         start = if (compact) 9.dp else DISCOVER_HORIZONTAL_PADDING,
                         end = if (compact) 4.dp else DISCOVER_HORIZONTAL_PADDING,

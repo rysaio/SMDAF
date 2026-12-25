@@ -8,8 +8,8 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
@@ -69,6 +69,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Velocity
@@ -85,13 +86,13 @@ import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.time.Instant
+import java.time.Year
 import java.time.ZoneId
 
 internal val DESCRIPTION_TITLE_START_PADDING = 12.dp
 internal val DESCRIPTION_TITLE_TOP_PADDING = VIDEO_DETAIL_HEADER_TOP_PADDING
 internal val DESCRIPTION_TITLE_END_PADDING = 40.dp
 internal val DESCRIPTION_AVATAR_SIZE = 30.dp
-internal val DESCRIPTION_CLOSE_BUTTON_VISUAL_SIZE = 28.dp
 internal val DESCRIPTION_CLOSE_BUTTON_TOUCH_SIZE = 36.dp
 internal val DESCRIPTION_CLOSE_TOP_OFFSET = 4.dp
 internal val DESCRIPTION_CLOSE_END_OFFSET = 4.dp
@@ -141,10 +142,24 @@ internal data class VideoDescriptionDisplayData(
     val durationSeconds: Long,
 )
 
-internal fun formatDescriptionDateParts(publishedAtEpochSeconds: Long): Pair<String, String>? {
+/**
+ * 格式化简介三列统计中的发布日期：
+ * - 今年发布的视频：大字展示「M月d日」，下方展示「YYYY年」；
+ * - 非今年发布的视频（如 2025）：大字展示年份「YYYY」，下方展示「M月d日」。
+ */
+internal fun formatDescriptionDateParts(
+    publishedAtEpochSeconds: Long,
+    zoneId: ZoneId = ZoneId.systemDefault(),
+    currentYear: Int = Year.now(zoneId).value,
+): Pair<String, String>? {
     if (publishedAtEpochSeconds <= 0L) return null
-    val zoned = Instant.ofEpochSecond(publishedAtEpochSeconds).atZone(ZoneId.systemDefault())
-    return "${zoned.monthValue}月${zoned.dayOfMonth}日" to "${zoned.year}年"
+    val zoned = Instant.ofEpochSecond(publishedAtEpochSeconds).atZone(zoneId)
+    val monthDay = "${zoned.monthValue}月${zoned.dayOfMonth}日"
+    return if (zoned.year == currentYear) {
+        monthDay to "${zoned.year}年"
+    } else {
+        "${zoned.year}" to monthDay
+    }
 }
 
 /**
@@ -152,7 +167,7 @@ internal fun formatDescriptionDateParts(publishedAtEpochSeconds: Long): Pair<Str
  * - 锚定于视频画面底沿（`y = 0`），展开时从上往下直接向下延伸铺展，收回时向上缩回视频底沿；
  * - 全程保持实色不透明（`alpha = 1f`，无淡入淡出消失效果），且内容原位锚定（零纵向偏移），保证展开与收回时首行标题与外层未展开标题严格重合、零上下跳动与闪烁；
  * - 使用 GPU `clipPath` 按当前进度精确裁切可见区域，运动过程中零子项重排、零重组；
- * - 支持右上角轻玻璃关闭键、系统返回键或向上拖动/轻甩即时收回。
+ * - 支持右上角关闭叉叉键、系统返回键或向上拖动/轻甩即时收回。
  */
 @Composable
 internal fun VideoDescriptionDropSheet(
@@ -473,7 +488,7 @@ internal data class VideoDescriptionTargetCallbacks(
 
 /**
  * 简介详情统一内容主体（默认下拉面板与动效展开最终态共用同一份布局，确保终态像素级一致）：
- * - 右上角轻玻璃圆形 `×` 贴右上角放置，释放更多标题横向空间；
+ * - 右上角无外圈圆环的纯叉叉 `×` 贴右上角放置，释放更多标题横向空间；
  * - 标题左上角与折叠态标题严格对齐（12dp, 12dp）；
  * - 无简介内容时不展示任何说明占位文字，仅保留简洁 BV 号复制胶囊。
  */
@@ -490,7 +505,6 @@ internal fun VideoDescriptionPanelContent(
     targetCallbacks: VideoDescriptionTargetCallbacks = VideoDescriptionTargetCallbacks(),
 ) {
     val context = LocalContext.current
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val titleColor = videoDetailTitleColor()
     val primaryText = videoDetailPrimaryContentColor()
     val secondaryText = videoDetailSecondaryContentColor()
@@ -717,16 +731,18 @@ internal fun VideoDescriptionPanelContent(
             }
         }
 
-        // 右上角轻玻璃关闭键（向右上收拢，为标题释放更宽横向阅读空间）
-        val glassFill = if (isDark) Color.White.copy(alpha = 0.10f) else Color.Black.copy(alpha = 0.06f)
-        val glassRim = if (isDark) Color.White.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.08f)
+        // 右上角关闭叉叉（仅保留叉叉图标，无外圈圆环，释放标题横向空间）
         Box(
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(top = DESCRIPTION_CLOSE_TOP_OFFSET, end = DESCRIPTION_CLOSE_END_OFFSET)
                 .size(DESCRIPTION_CLOSE_BUTTON_TOUCH_SIZE)
-                .clip(CircleShape)
-                .clickable(onClick = onDismiss)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    role = Role.Button,
+                    onClick = onDismiss,
+                )
                 .graphicsLayer {
                     alpha = slotMotion.closeButtonAlpha
                     scaleX = slotMotion.closeButtonScale
@@ -734,21 +750,12 @@ internal fun VideoDescriptionPanelContent(
                 },
             contentAlignment = Alignment.Center,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(DESCRIPTION_CLOSE_BUTTON_VISUAL_SIZE)
-                    .clip(CircleShape)
-                    .background(glassFill)
-                    .border(0.5.dp, glassRim, CircleShape),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    imageVector = SmdafIcons.Close.withStrokeWidth(2.2f),
-                    contentDescription = "关闭简介",
-                    tint = primaryText.copy(alpha = 0.90f),
-                    modifier = Modifier.size(14.5.dp),
-                )
-            }
+            Icon(
+                imageVector = SmdafIcons.Close.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
+                contentDescription = "关闭简介",
+                tint = primaryText.copy(alpha = 0.88f),
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
