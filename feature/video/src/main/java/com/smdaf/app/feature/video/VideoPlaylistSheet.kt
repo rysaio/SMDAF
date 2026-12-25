@@ -105,7 +105,8 @@ internal fun VideoPlaylistCard(
     val primaryText = videoDetailPrimaryContentColor()
     val secondaryText = videoDetailSecondaryContentColor()
     val borderColor = videoDetailDividerColor()
-    // 与参考图评论卡一致的 12dp 大圆角，收起/展开保持同一圆角避免形变跳动。
+    val cardBorderColor = videoDetailCardBorderColor()
+    // 与相关推荐横幅一致的 12dp 圆角与细腻玻璃描边，收起/展开保持统一质感。
     val panelShape = RoundedCornerShape(12.dp)
     val creatorLabel = playlist.subtitle.ifBlank {
         ordered.getOrNull(activeIndex)?.creatorName.orEmpty()
@@ -119,10 +120,10 @@ internal fun VideoPlaylistCard(
     Surface(
         color = if (expanded) listBg else headerBg,
         shape = panelShape,
-        border = if (expanded) BorderStroke(0.5.dp, borderColor.copy(alpha = 0.90f)) else null,
+        border = BorderStroke(0.5.dp, if (expanded) borderColor.copy(alpha = 0.90f) else cardBorderColor),
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 5.dp)
+            .padding(horizontal = 12.dp, vertical = 4.dp)
             .clip(panelShape)
             .animateContentSize(animationSpec = motion.spatialSpring()),
     ) {
@@ -132,7 +133,7 @@ internal fun VideoPlaylistCard(
                     .fillMaxWidth()
                     .background(headerBg)
                     .clickable(onClick = onToggleExpanded)
-                    .padding(start = 12.dp, end = 8.dp, top = 11.dp, bottom = 11.dp),
+                    .padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
@@ -386,8 +387,8 @@ private fun PlaybackQueueContent(
     }
     val thumbBg = if (darkSurface) Color(0xFF1F1F1F) else colors.surfaceVariant
     val subtitle = when {
-        playlist == null || ordered.isEmpty() -> "暂无队列视频"
-        editing -> "点击右侧删除图标移出播放队列"
+        playlist == null || ordered.isEmpty() -> ""
+        editing -> ""
         playlist.sourceType.isNativeCollectionOrSeries ->
             "${playlist.title} · ${playlist.currentIndex.coerceIn(0, ordered.lastIndex) + 1} / ${ordered.size}"
         else -> "${playlist.currentIndex.coerceIn(0, ordered.lastIndex) + 1} / ${ordered.size} 个视频"
@@ -409,14 +410,16 @@ private fun PlaybackQueueContent(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                Spacer(Modifier.height(2.dp))
-                Text(
-                    text = subtitle,
-                    fontSize = 12.5.sp,
-                    color = mutedText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                if (subtitle.isNotBlank()) {
+                    Spacer(Modifier.height(2.dp))
+                    Text(
+                        text = subtitle,
+                        fontSize = 12.5.sp,
+                        color = mutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             if (canEdit) {
                 TextButton(
@@ -435,21 +438,7 @@ private fun PlaybackQueueContent(
         HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
 
         if (playlist == null || ordered.isEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f, fill = true)
-                    .padding(horizontal = 24.dp, vertical = 28.dp),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = "开始播放视频，或在视频卡片菜单点击「下一个播放」即可加入播放队列",
-                    fontSize = 13.sp,
-                    lineHeight = 19.sp,
-                    color = mutedText,
-                    textAlign = TextAlign.Center,
-                )
-            }
+            Spacer(modifier = Modifier.fillMaxWidth().weight(1f, fill = true))
             return
         }
 

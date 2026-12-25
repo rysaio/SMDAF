@@ -79,6 +79,19 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun `animatedDescriptionExpand defaults to disabled and persists toggle`() = runTest {
+        val gateway = FakeSettingsGateway()
+        val viewModel = viewModel(gateway)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.settings.animatedDescriptionExpand)
+
+        viewModel.setAnimatedDescriptionExpand(true)
+        advanceUntilIdle()
+        assertTrue(gateway.settings.value.animatedDescriptionExpand)
+        assertTrue(viewModel.state.value.settings.animatedDescriptionExpand)
+    }
+
+    @Test
     fun `commentsEnabled defaults to enabled and persists toggle`() = runTest {
         val gateway = FakeSettingsGateway()
         val viewModel = viewModel(gateway)
@@ -455,6 +468,10 @@ class SettingsViewModelTest {
 
         override suspend fun setVideoTransitionStyle(style: VideoTransitionStyle) {
             this.settings.value = this.settings.value.copy(videoTransitionStyle = style)
+        }
+
+        override suspend fun setAnimatedDescriptionExpand(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(animatedDescriptionExpand = enabled)
         }
 
         override suspend fun setCommentsEnabled(enabled: Boolean) {

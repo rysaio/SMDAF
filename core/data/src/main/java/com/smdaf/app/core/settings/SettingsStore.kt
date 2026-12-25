@@ -58,6 +58,7 @@ class SettingsStore(private val context: Context) {
             sponsorBlockEnabled = values[SPONSOR_BLOCK_ENABLED] ?: false,
             sponsorBlockSkipMode = parseSponsorBlockSkipMode(values[SPONSOR_BLOCK_SKIP_MODE]),
             videoTransitionStyle = parseVideoTransitionStyle(values[VIDEO_TRANSITION_STYLE]),
+            animatedDescriptionExpand = values[ANIMATED_DESCRIPTION_EXPAND] ?: false,
             commentsEnabled = values[COMMENTS_ENABLED] ?: true,
         )
     }
@@ -224,6 +225,12 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setAnimatedDescriptionExpand(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[ANIMATED_DESCRIPTION_EXPAND] = enabled
+        }
+    }
+
     suspend fun setCommentsEnabled(enabled: Boolean) {
         context.settingsDataStore.edit {
             it[COMMENTS_ENABLED] = enabled
@@ -284,6 +291,7 @@ class SettingsStore(private val context: Context) {
         private val SPONSOR_BLOCK_ENABLED = booleanPreferencesKey("sponsor_block_enabled")
         private val SPONSOR_BLOCK_SKIP_MODE = stringPreferencesKey("sponsor_block_skip_mode")
         private val VIDEO_TRANSITION_STYLE = stringPreferencesKey("video_transition_style")
+        private val ANIMATED_DESCRIPTION_EXPAND = booleanPreferencesKey("animated_description_expand")
         private val COMMENTS_ENABLED = booleanPreferencesKey("comments_enabled")
     }
 }

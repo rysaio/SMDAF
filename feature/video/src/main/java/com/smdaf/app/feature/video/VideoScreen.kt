@@ -89,6 +89,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
@@ -109,6 +110,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.util.lerp
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.PlaybackPlaylist
@@ -149,6 +151,8 @@ import com.smdaf.app.ui.theme.FollowPillContentDark
 import com.smdaf.app.ui.theme.FollowPillContentLight
 import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
 import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
+import com.smdaf.app.ui.theme.VideoDetailCardBorderDark
+import com.smdaf.app.ui.theme.VideoDetailCardBorderLight
 import com.smdaf.app.ui.theme.VideoDetailChipDark
 import com.smdaf.app.ui.theme.VideoDetailChipLight
 import com.smdaf.app.ui.theme.VideoDetailDividerDark
@@ -165,8 +169,6 @@ import com.smdaf.app.ui.theme.VideoDetailTextSecondaryLight
 import com.smdaf.app.ui.theme.VideoDetailTitleDark
 import com.smdaf.app.ui.theme.fixedControlSp
 import com.smdaf.app.ui.designsystem.withStrokeWidth
-import java.time.Instant
-import java.time.ZoneId
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.roundToInt
@@ -174,13 +176,13 @@ import kotlin.math.sin
 
 internal val VIDEO_DETAIL_HEADER_TOP_PADDING = 12.dp
 internal val VIDEO_DETAIL_TITLE_FONT_SIZE = 19.sp
-internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 24.sp
-// 标题字体家族固定：中文使用系统 CJK 字体 Bold 搭配紧凑字距与行距；英文/数字保持 Barlow Semi Condensed SemiBold。
+internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 25.sp
+// 标题字体家族固定：中文使用系统 CJK 字体 Bold + 克制微收字距；英文/数字保持 Barlow Semi Condensed SemiBold 原生字距。
 internal val VIDEO_DETAIL_TITLE_FONT_WEIGHT = FontWeight.Bold
-internal val VIDEO_DETAIL_TITLE_LETTER_SPACING = (-0.3).sp
+internal val VIDEO_DETAIL_TITLE_LETTER_SPACING = (-0.1).sp
 internal val VIDEO_DETAIL_TITLE_LATIN_FONT_SIZE = 19.5.sp
 internal val VIDEO_DETAIL_TITLE_LATIN_FONT_WEIGHT = FontWeight.SemiBold
-internal val VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING = (-0.15).sp
+internal val VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING = 0.sp
 internal val VIDEO_DETAIL_META_FONT_SIZE = 12.5.sp
 internal val VIDEO_DETAIL_META_LINE_HEIGHT = 16.5.sp
 internal val VIDEO_DETAIL_DESCRIPTION_FONT_SIZE = 13.sp
@@ -262,7 +264,10 @@ fun VideoScreen(
     var playlistExpanded by remember(viewModel) { mutableStateOf(false) }
     var collectionReverseOverride by remember(viewModel) { mutableStateOf<Boolean?>(null) }
     var detailTopPx by remember(viewModel) { mutableStateOf<Int?>(null) }
+    var detailContainerHeightPx by remember(viewModel) { mutableIntStateOf(0) }
     var collapsedHeaderHeightPx by remember(viewModel) { mutableStateOf<Int?>(null) }
+    var descriptionMorphProgress by remember(viewModel) { mutableFloatStateOf(0f) }
+    val morphAnchors = remember(viewModel) { VideoDetailMorphAnchors() }
     var playStartSignal by remember(viewModel) { mutableIntStateOf(0) }
     val fullscreen = fullscreenPortrait != null
     // 外层根级 FullscreenPlayerSession 接管全屏时，详情页保持静默竖屏布局不与全屏播放层抢占舞台或返回键
@@ -278,6 +283,12 @@ fun VideoScreen(
         moreSheetVisible = false
         relatedSheetVisible = false
         staffSheetVisible = false
+        descriptionMorphProgress = 0f
+    }
+    LaunchedEffect(state.animatedDescriptionExpand) {
+        if (!state.animatedDescriptionExpand) {
+            descriptionMorphProgress = 0f
+        }
     }
     val enterFullscreenAction: (Boolean) -> Unit = { portrait ->
         dismissDetailSheets()
@@ -626,11 +637,16 @@ fun VideoScreen(
             )
         },
         detailContent = { detailModifier ->
+            val staffMembers = state.detail?.staff.orEmpty()
+            val hasMultiStaff = staffMembers.size > 1
             Box(
                 modifier = detailModifier
+                    .onSizeChanged { detailContainerHeightPx = it.height }
                     .onGloballyPositioned { coords ->
                         if (coords.isAttached) {
-                            detailTopPx = coords.positionInRoot().y.roundToInt()
+                            val origin = coords.positionInRoot()
+                            detailTopPx = origin.y.roundToInt()
+                            morphAnchors.detailOriginInRoot = origin
                         }
                     }
                     .windowInsetsPadding(
@@ -674,6 +690,9 @@ fun VideoScreen(
                             playlistExpanded = playlistExpanded,
                             scroll = detailScroll,
                             blockedAuthorMid = blockedAuthorMid,
+                            morphAnchors = morphAnchors,
+                            descriptionMorphProgress = descriptionMorphProgress,
+                            detailContainerHeightPx = detailContainerHeightPx,
                             isTopRoute = isTopRoute,
                             fullscreen = fullscreen,
                             onCollapsedHeaderHeightChanged = { heightPx -> collapsedHeaderHeightPx = heightPx },
@@ -745,6 +764,56 @@ fun VideoScreen(
                             },
                             onOpenAllPages = { pagesSheetVisible = true },
                         )
+
+                        if (!fullscreen) {
+                            val descriptionData = VideoDescriptionDisplayData(
+                                bvid = viewModel.videoBvid,
+                                title = displayTitle,
+                                creatorName = displayCreatorName,
+                                creatorId = displayCreatorId,
+                                creatorAvatar = displayCreatorAvatar,
+                                hasMultiStaff = hasMultiStaff,
+                                blockedAuthorMid = blockedAuthorMid,
+                                likeCount = state.detail?.stat?.like ?: 0L,
+                                viewCount = displayViewCount,
+                                publishedAtEpochSeconds = displayPublishedAt,
+                                description = state.detail?.description?.trim().orEmpty(),
+                                durationSeconds = state.detail?.durationSeconds ?: 0L,
+                            )
+                            val handleOpenDescriptionAuthor = {
+                                descriptionSheetVisible = false
+                                if (hasMultiStaff) {
+                                    staffSheetVisible = true
+                                } else if (displayCreatorId > 0L && displayCreatorId != blockedAuthorMid) {
+                                    onOpenAuthor(displayCreatorId, displayCreatorName, displayCreatorAvatar)
+                                }
+                            }
+                            if (state.animatedDescriptionExpand) {
+                                VideoDescriptionMorphOverlay(
+                                    visible = descriptionSheetVisible,
+                                    data = descriptionData,
+                                    anchors = morphAnchors,
+                                    enabledBackHandler = isTopRoute,
+                                    onProgressChanged = { progress -> descriptionMorphProgress = progress },
+                                    onOpenAuthor = handleOpenDescriptionAuthor,
+                                    onSeekToTimestamp = handleSeekToTimestamp,
+                                    onOpenUrl = handleOpenUrl,
+                                    onDismiss = { descriptionSheetVisible = false },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                VideoDescriptionDropSheet(
+                                    visible = descriptionSheetVisible,
+                                    data = descriptionData,
+                                    enabledBackHandler = isTopRoute,
+                                    onOpenAuthor = handleOpenDescriptionAuthor,
+                                    onSeekToTimestamp = handleSeekToTimestamp,
+                                    onOpenUrl = handleOpenUrl,
+                                    onDismiss = { descriptionSheetVisible = false },
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -813,35 +882,6 @@ fun VideoScreen(
             },
             onToggleFollowMember = viewModel::toggleFollowFor,
             onDismiss = { staffSheetVisible = false },
-        )
-    }
-
-    if (descriptionSheetVisible && !fullscreen && isTopRoute) {
-        VideoDescriptionSheet(
-            bvid = viewModel.videoBvid,
-            title = displayTitle,
-            creatorName = displayCreatorName,
-            creatorId = displayCreatorId,
-            creatorAvatar = displayCreatorAvatar,
-            hasMultiStaff = hasMultiStaff,
-            blockedAuthorMid = blockedAuthorMid,
-            likeCount = state.detail?.stat?.like ?: 0L,
-            viewCount = displayViewCount,
-            publishedAtEpochSeconds = displayPublishedAt,
-            description = state.detail?.description?.trim().orEmpty(),
-            durationSeconds = state.detail?.durationSeconds ?: 0L,
-            anchorTopPx = detailTopPx,
-            onOpenAuthor = {
-                descriptionSheetVisible = false
-                if (hasMultiStaff) {
-                    staffSheetVisible = true
-                } else if (displayCreatorId > 0L && displayCreatorId != blockedAuthorMid) {
-                    onOpenAuthor(displayCreatorId, displayCreatorName, displayCreatorAvatar)
-                }
-            },
-            onSeekToTimestamp = handleSeekToTimestamp,
-            onOpenUrl = handleOpenUrl,
-            onDismiss = { descriptionSheetVisible = false },
         )
     }
 
@@ -922,6 +962,9 @@ private fun YouTubeVideoDetailFeed(
     playlistExpanded: Boolean,
     scroll: LazyListState,
     blockedAuthorMid: Long?,
+    morphAnchors: VideoDetailMorphAnchors,
+    descriptionMorphProgress: Float,
+    detailContainerHeightPx: Int,
     isTopRoute: Boolean = true,
     fullscreen: Boolean = false,
     onCollapsedHeaderHeightChanged: (Int) -> Unit,
@@ -949,7 +992,16 @@ private fun YouTubeVideoDetailFeed(
     onOpenAllPages: () -> Unit = {},
 ) {
     val activeNativeCollection = nativeCollection?.takeIf { it.orderedItems().isNotEmpty() }
-    val recommendationsLoading = state.recommendationsLoading || (state.detail == null && state.error == null)
+    val bannerPushModifier = if (descriptionMorphProgress > 0.001f) {
+        val pushY = computeBannerPushTranslationY(descriptionMorphProgress, detailContainerHeightPx.toFloat())
+        val pushAlpha = computeBannerPushAlpha(descriptionMorphProgress)
+        Modifier.graphicsLayer {
+            translationY = pushY
+            alpha = pushAlpha
+        }
+    } else {
+        Modifier
+    }
     val detailHeaderSlot: @Composable () -> Unit = {
         VideoDetailHeaderBlock(
             state = state,
@@ -960,6 +1012,8 @@ private fun YouTubeVideoDetailFeed(
             displayPublishedAt = displayPublishedAt,
             displayViewCount = displayViewCount,
             blockedAuthorMid = blockedAuthorMid,
+            morphAnchors = morphAnchors,
+            descriptionMorphProgress = descriptionMorphProgress,
             onCollapsedHeaderHeightChanged = onCollapsedHeaderHeightChanged,
             onRetryDetail = onRetryDetail,
             onOpenDescription = onOpenDescription,
@@ -988,20 +1042,29 @@ private fun YouTubeVideoDetailFeed(
             item(key = "yt-detail-header", contentType = "detail-header") { detailHeaderSlot() }
             if (pages.size > 1) {
                 item(key = "video-pages-strip", contentType = "video-pages") {
-                    VideoPagesStrip(pages, activeCid, onSelectPage, onOpenAllPages)
+                    Box(modifier = bannerPushModifier) {
+                        VideoPagesStrip(pages, activeCid, onSelectPage, onOpenAllPages)
+                    }
                 }
             }
             if (activeNativeCollection != null) {
                 item(key = "intro-playlist", contentType = "playlist") {
-                    VideoPlaylistCard(activeNativeCollection, state.detail?.bvid ?: bvid, playlistExpanded, onTogglePlaylistExpanded, onSelectPlaylistItem, onTogglePlaylistReverse, onPlayCollectionInCurrentOrder)
+                    VideoPlaylistCard(
+                        playlist = activeNativeCollection,
+                        currentBvid = state.detail?.bvid ?: bvid,
+                        expanded = playlistExpanded,
+                        onToggleExpanded = onTogglePlaylistExpanded,
+                        onSelectItem = onSelectPlaylistItem,
+                        onToggleReverse = onTogglePlaylistReverse,
+                        onPlayInCurrentOrder = onPlayCollectionInCurrentOrder,
+                        modifier = bannerPushModifier,
+                    )
                 }
             }
             item(key = "related-recommendations-banner", contentType = "related-banner") {
                 RelatedRecommendationsBanner(
-                    batch = state.recommendations,
-                    loading = recommendationsLoading,
-                    error = state.recommendationsError,
                     onClick = onOpenRelatedSheet,
+                    modifier = bannerPushModifier,
                 )
             }
         }
@@ -1094,9 +1157,22 @@ private fun YouTubeVideoDetailFeed(
         ) {
             Column(Modifier.fillMaxWidth().onSizeChanged { headerHeightPx = it.height }, verticalArrangement = Arrangement.spacedBy(FEED_CARD_SPACING)) {
                 detailHeaderSlot()
-                if (pages.size > 1) VideoPagesStrip(pages, activeCid, onSelectPage, onOpenAllPages)
+                if (pages.size > 1) {
+                    Box(modifier = bannerPushModifier) {
+                        VideoPagesStrip(pages, activeCid, onSelectPage, onOpenAllPages)
+                    }
+                }
                 if (activeNativeCollection != null) {
-                    VideoPlaylistCard(activeNativeCollection, state.detail?.bvid ?: bvid, playlistExpanded, onTogglePlaylistExpanded, onSelectPlaylistItem, onTogglePlaylistReverse, onPlayCollectionInCurrentOrder)
+                    VideoPlaylistCard(
+                        playlist = activeNativeCollection,
+                        currentBvid = state.detail?.bvid ?: bvid,
+                        expanded = playlistExpanded,
+                        onToggleExpanded = onTogglePlaylistExpanded,
+                        onSelectItem = onSelectPlaylistItem,
+                        onToggleReverse = onTogglePlaylistReverse,
+                        onPlayInCurrentOrder = onPlayCollectionInCurrentOrder,
+                        modifier = bannerPushModifier,
+                    )
                 }
                 Spacer(Modifier.height(2.dp))
             }
@@ -1118,7 +1194,9 @@ private fun YouTubeVideoDetailFeed(
                     animate(headerOffsetPx, 0f, animationSpec = tween(240, easing = FastOutSlowInEasing)) { v, _ -> headerOffsetPx = v }
                 }
             },
-            modifier = Modifier.scrollable(headerDragScrollState, Orientation.Vertical),
+            modifier = Modifier
+                .then(bannerPushModifier)
+                .scrollable(headerDragScrollState, Orientation.Vertical),
         )
 
         SlideTabPager(
@@ -1126,7 +1204,10 @@ private fun YouTubeVideoDetailFeed(
             onPageSettled = { page ->
                 if (page == 1) viewModel.openComments() else viewModel.leaveComments()
             },
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .then(bannerPushModifier),
         ) { page ->
             if (page == 0) {
                 SmdafVerticalFeedList(
@@ -1138,9 +1219,6 @@ private fun YouTubeVideoDetailFeed(
                 ) {
                     item(key = "related-recommendations-banner", contentType = "related-banner") {
                         RelatedRecommendationsBanner(
-                            batch = state.recommendations,
-                            loading = recommendationsLoading,
-                            error = state.recommendationsError,
                             onClick = onOpenRelatedSheet,
                         )
                     }
@@ -1162,6 +1240,8 @@ private fun VideoDetailHeaderBlock(
     displayPublishedAt: Long,
     displayViewCount: Long,
     blockedAuthorMid: Long?,
+    morphAnchors: VideoDetailMorphAnchors,
+    descriptionMorphProgress: Float,
     onCollapsedHeaderHeightChanged: (Int) -> Unit,
     onRetryDetail: () -> Unit,
     onOpenDescription: () -> Unit,
@@ -1182,6 +1262,11 @@ private fun VideoDetailHeaderBlock(
     val secondaryTextColor = videoDetailSecondaryContentColor()
     val staffMembers = state.detail?.staff.orEmpty()
     val hasMultiStaff = staffMembers.size > 1
+    val morphActive = descriptionMorphProgress > 0.001f
+    val heroAlpha = if (morphActive) 0f else 1f
+    val chromeAlpha = if (morphActive) computeCollapsedChromeAlpha(descriptionMorphProgress) else 1f
+    val chromeScale = if (morphActive) lerp(1f, 0.94f, descriptionMorphProgress.coerceIn(0f, 1f)) else 1f
+    val chromeOffsetPx = with(LocalDensity.current) { 10.dp.toPx() } * descriptionMorphProgress.coerceIn(0f, 1f)
 
     Column(
         modifier = Modifier
@@ -1196,7 +1281,7 @@ private fun VideoDetailHeaderBlock(
                 bottom = 8.dp,
             ),
     ) {
-        // 1. 全宽单行渐隐主标题 + 紧凑元信息（@UP主名  观看次数  时间  更多），点击弹出简介详情面板
+        // 1. 全宽单行渐隐主标题 + 紧凑元信息（@UP主名  观看次数  时间  更多），点击向下展开简介面板
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1218,39 +1303,72 @@ private fun VideoDetailHeaderBlock(
                 color = titleTextColor,
                 maxLines = 1,
                 fadeWidth = VIDEO_DETAIL_TITLE_FADE_WIDTH,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .onGloballyPositioned { coords ->
+                        if (coords.isAttached) morphAnchors.collapsedTitleRect = coords.boundsInRoot()
+                    }
+                    .graphicsLayer { alpha = heroAlpha },
             )
             Spacer(Modifier.height(5.dp))
-            val metaSummary = remember(
-                displayCreatorName,
-                displayViewCount,
-                displayPublishedAt,
-                titleTextColor,
-                secondaryTextColor,
-            ) {
-                buildDetailMetaAnnotatedString(
-                    creatorName = displayCreatorName,
-                    viewCount = displayViewCount,
-                    publishedAtEpochSeconds = displayPublishedAt,
-                    creatorColor = titleTextColor,
-                    metaColor = secondaryTextColor,
-                )
-            }
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                FadingTitle(
-                    text = metaSummary,
-                    style = MaterialTheme.typography.bodySmall.copy(
-                        fontSize = VIDEO_DETAIL_META_FONT_SIZE,
-                        lineHeight = VIDEO_DETAIL_META_LINE_HEIGHT,
-                    ),
-                    maxLines = 1,
-                    fadeWidth = 20.dp,
-                    modifier = Modifier.weight(1f, fill = false),
-                )
+                if (displayCreatorName.isNotBlank()) {
+                    Text(
+                        text = "@$displayCreatorName",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = VIDEO_DETAIL_META_FONT_SIZE,
+                            lineHeight = VIDEO_DETAIL_META_LINE_HEIGHT,
+                            fontWeight = FontWeight.Medium,
+                        ),
+                        color = titleTextColor,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .onGloballyPositioned { coords ->
+                                if (coords.isAttached) morphAnchors.collapsedCreatorNameRect = coords.boundsInRoot()
+                            }
+                            .graphicsLayer { alpha = heroAlpha },
+                    )
+                }
+                if (displayViewCount > 0L) {
+                    Text(
+                        text = "${formatViewCount(displayViewCount)}次观看",
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = VIDEO_DETAIL_META_FONT_SIZE,
+                            lineHeight = VIDEO_DETAIL_META_LINE_HEIGHT,
+                        ),
+                        color = secondaryTextColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .onGloballyPositioned { coords ->
+                                if (coords.isAttached) morphAnchors.collapsedViewsRect = coords.boundsInRoot()
+                            }
+                            .graphicsLayer { alpha = heroAlpha },
+                    )
+                }
+                if (displayPublishedAt > 0L) {
+                    Text(
+                        text = relativePublishedTime(displayPublishedAt),
+                        style = MaterialTheme.typography.bodySmall.copy(
+                            fontSize = VIDEO_DETAIL_META_FONT_SIZE,
+                            lineHeight = VIDEO_DETAIL_META_LINE_HEIGHT,
+                        ),
+                        color = secondaryTextColor,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier
+                            .onGloballyPositioned { coords ->
+                                if (coords.isAttached) morphAnchors.collapsedTimeRect = coords.boundsInRoot()
+                            }
+                            .graphicsLayer { alpha = heroAlpha },
+                    )
+                }
                 Text(
                     text = "更多",
                     style = MaterialTheme.typography.bodySmall.copy(
@@ -1261,13 +1379,14 @@ private fun VideoDetailHeaderBlock(
                     color = primaryTextColor.copy(alpha = 0.92f),
                     maxLines = 1,
                     softWrap = false,
+                    modifier = Modifier.graphicsLayer { alpha = chromeAlpha },
                 )
             }
         }
 
         Spacer(Modifier.height(12.dp))
 
-        // 2. 单排创作者与互动区（对齐 YouTube 样式）：左侧头像 + 关注胶囊（或联合投稿叠放头像），右侧 4 个线框互动按键 + 三点更多
+        // 2. 单排创作者与互动区：左侧头像 + 关注胶囊（或联合投稿叠放头像），右侧 4 个线框互动按键 + 三点更多
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -1278,12 +1397,19 @@ private fun VideoDetailHeaderBlock(
                 VideoStaffAvatarStack(
                     staff = staffMembers,
                     onClick = onOpenStaffSheet,
+                    primaryAvatarAlpha = heroAlpha,
+                    secondaryAvatarsAlpha = chromeAlpha,
+                    onPrimaryAvatarBounds = { morphAnchors.collapsedAvatarRect = it },
                 )
             } else {
                 val canOpenAuthor = displayCreatorId > 0L && displayCreatorId != blockedAuthorMid
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
+                        .onGloballyPositioned { coords ->
+                            if (coords.isAttached) morphAnchors.collapsedAvatarRect = coords.boundsInRoot()
+                        }
+                        .graphicsLayer { alpha = heroAlpha }
                         .then(
                             if (canOpenAuthor) {
                                 Modifier.clickable {
@@ -1302,26 +1428,44 @@ private fun VideoDetailHeaderBlock(
 
                 if (displayCreatorId > 0L) {
                     Spacer(Modifier.width(9.dp))
-                    DetailFollowButton(
-                        followed = state.isFollowed,
-                        loading = state.followLoading,
-                        onClick = onToggleFollow,
-                    )
+                    Box(
+                        modifier = Modifier.graphicsLayer {
+                            alpha = chromeAlpha
+                            scaleX = chromeScale
+                            scaleY = chromeScale
+                            translationY = chromeOffsetPx
+                        },
+                    ) {
+                        DetailFollowButton(
+                            followed = state.isFollowed,
+                            loading = state.followLoading,
+                            onClick = onToggleFollow,
+                        )
+                    }
                 }
             }
 
             Spacer(Modifier.weight(1f))
 
-            DetailVideoInteractionActions(
-                isLiked = state.isLiked,
-                isDisliked = state.isDisliked,
-                isFavorite = state.isFavorite,
-                onToggleLike = onToggleLike,
-                onToggleDislike = onToggleDislike,
-                onFavoriteClick = onFavoriteClick,
-                onShare = onShare,
-                onOpenMore = onOpenMore,
-            )
+            Box(
+                modifier = Modifier.graphicsLayer {
+                    alpha = chromeAlpha
+                    scaleX = chromeScale
+                    scaleY = chromeScale
+                    translationY = chromeOffsetPx
+                },
+            ) {
+                DetailVideoInteractionActions(
+                    isLiked = state.isLiked,
+                    isDisliked = state.isDisliked,
+                    isFavorite = state.isFavorite,
+                    onToggleLike = onToggleLike,
+                    onToggleDislike = onToggleDislike,
+                    onFavoriteClick = onFavoriteClick,
+                    onShare = onShare,
+                    onOpenMore = onOpenMore,
+                )
+            }
         }
 
         if (state.interactionNotice != null && state.interactionRequiresLogin) {
@@ -1384,6 +1528,9 @@ internal val STAFF_STACK_STEP = 26.dp
 private fun VideoStaffAvatarStack(
     staff: List<VideoStaffMember>,
     onClick: () -> Unit,
+    primaryAvatarAlpha: Float = 1f,
+    secondaryAvatarsAlpha: Float = 1f,
+    onPrimaryAvatarBounds: (androidx.compose.ui.geometry.Rect) -> Unit = {},
 ) {
     if (staff.isEmpty()) return
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -1405,8 +1552,18 @@ private fun VideoStaffAvatarStack(
                     .offset(x = STAFF_STACK_STEP * index)
                     .zIndex((shown.size - index).toFloat())
                     .size(itemSize)
+                    .graphicsLayer { alpha = if (index == 0) primaryAvatarAlpha else secondaryAvatarsAlpha }
                     .background(ringColor, CircleShape)
-                    .padding(STAFF_STACK_RING_WIDTH),
+                    .padding(STAFF_STACK_RING_WIDTH)
+                    .then(
+                        if (index == 0) {
+                            Modifier.onGloballyPositioned { coords ->
+                                if (coords.isAttached) onPrimaryAvatarBounds(coords.boundsInRoot())
+                            }
+                        } else {
+                            Modifier
+                        },
+                    ),
             ) {
                 AuthorAvatar(
                     avatarUrl = member.avatarUrl,
@@ -1686,6 +1843,10 @@ internal fun videoDetailDividerColor(): Color =
 @Composable
 internal fun videoDetailPageCardColor(): Color =
     if (MaterialTheme.colorScheme.background.luminance() < 0.5f) VideoDetailPageCardDark else VideoDetailPageCardLight
+
+@Composable
+internal fun videoDetailCardBorderColor(): Color =
+    if (MaterialTheme.colorScheme.background.luminance() < 0.5f) VideoDetailCardBorderDark else VideoDetailCardBorderLight
 
 @Composable
 internal fun videoDetailChipColor(): androidx.compose.ui.graphics.Color =
@@ -1971,259 +2132,6 @@ private fun DetailInlineActionIconButton(
     }
 }
 
-/**
- * YouTube 风格视频简介详情弹层（对齐参考图一）：
- * 从播放器底部弹出，包含完整多行标题、关闭按钮、UP 主行、赞/观看次数/日期统计三列与圆角简介正文卡。
- */
-@Composable
-private fun VideoDescriptionSheet(
-    bvid: String,
-    title: String,
-    creatorName: String,
-    creatorId: Long,
-    creatorAvatar: String,
-    hasMultiStaff: Boolean,
-    blockedAuthorMid: Long?,
-    likeCount: Long,
-    viewCount: Long,
-    publishedAtEpochSeconds: Long,
-    description: String,
-    durationSeconds: Long,
-    anchorTopPx: Int?,
-    onOpenAuthor: () -> Unit,
-    onSeekToTimestamp: (Long) -> Unit,
-    onOpenUrl: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val context = LocalContext.current
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val sheetBg = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
-    val titleColor = videoDetailTitleColor()
-    val primaryText = videoDetailPrimaryContentColor()
-    val secondaryText = videoDetailSecondaryContentColor()
-    val cardBg = videoDetailPageCardColor()
-    val dividerColor = videoDetailDividerColor()
-    val timestampColor = MaterialTheme.colorScheme.primary
-    val urlLinkColor = videoDetailLinkBlueColor()
-    val latestOnSeek by rememberUpdatedState(onSeekToTimestamp)
-    val latestOnOpenUrl by rememberUpdatedState(onOpenUrl)
-    val canOpenAuthor = hasMultiStaff || (creatorId > 0L && creatorId != blockedAuthorMid)
-
-    val dateParts = remember(publishedAtEpochSeconds) {
-        if (publishedAtEpochSeconds <= 0L) {
-            null
-        } else {
-            val zoned = Instant.ofEpochSecond(publishedAtEpochSeconds).atZone(ZoneId.systemDefault())
-            "${zoned.monthValue}月${zoned.dayOfMonth}日" to "${zoned.year}年"
-        }
-    }
-
-    SmdafBottomSheet(
-        onDismissRequest = onDismiss,
-        anchorTopPx = anchorTopPx,
-        containerColor = sheetBg,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.Top,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val styledTitle = remember(title) { buildVideoDetailTitleAnnotatedString(title) }
-                Text(
-                    text = styledTitle,
-                    style = MaterialTheme.typography.titleLarge.copy(
-                        fontSize = VIDEO_DETAIL_TITLE_FONT_SIZE,
-                        lineHeight = VIDEO_DETAIL_TITLE_LINE_HEIGHT,
-                        fontWeight = VIDEO_DETAIL_TITLE_FONT_WEIGHT,
-                        letterSpacing = VIDEO_DETAIL_TITLE_LETTER_SPACING,
-                    ),
-                    color = titleColor,
-                    modifier = Modifier.weight(1f),
-                )
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = SmdafIcons.Close.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
-                        contentDescription = "关闭简介",
-                        tint = primaryText,
-                        modifier = Modifier.size(20.dp),
-                    )
-                }
-            }
-
-            if (creatorName.isNotBlank()) {
-                Spacer(Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(16.dp))
-                        .then(if (canOpenAuthor) Modifier.clickable(onClick = onOpenAuthor) else Modifier)
-                        .padding(vertical = 2.dp, horizontal = 2.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    AuthorAvatar(avatarUrl = creatorAvatar, size = 28.dp)
-                    Text(
-                        text = creatorName,
-                        fontSize = 15.sp,
-                        lineHeight = 20.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = primaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-
-            if (likeCount > 0L || viewCount > 0L || dateParts != null) {
-                Spacer(Modifier.height(18.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    if (likeCount > 0L) {
-                        DescriptionStatColumn(
-                            value = formatViewCount(likeCount),
-                            label = "赞",
-                            primaryColor = titleColor,
-                            secondaryColor = secondaryText,
-                        )
-                    }
-                    if (viewCount > 0L) {
-                        DescriptionStatColumn(
-                            value = formatViewCount(viewCount),
-                            label = "观看次数",
-                            primaryColor = titleColor,
-                            secondaryColor = secondaryText,
-                        )
-                    }
-                    if (dateParts != null) {
-                        DescriptionStatColumn(
-                            value = dateParts.first,
-                            label = dateParts.second,
-                            primaryColor = titleColor,
-                            secondaryColor = secondaryText,
-                        )
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(16.dp))
-
-            Surface(
-                color = cardBg,
-                shape = RoundedCornerShape(12.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    if (description.isNotBlank()) {
-                        val annotatedDesc = remember(description, durationSeconds, timestampColor, urlLinkColor) {
-                            buildDescriptionAnnotatedString(
-                                description = description,
-                                durationSeconds = durationSeconds,
-                                timestampLinkColor = timestampColor,
-                                urlLinkColor = urlLinkColor,
-                                onSeekToTimestamp = { targetMs -> latestOnSeek(targetMs) },
-                                onOpenUrl = { url -> latestOnOpenUrl(url) },
-                            )
-                        }
-                        Text(
-                            text = annotatedDesc,
-                            style = MaterialTheme.typography.bodyMedium.copy(
-                                fontSize = VIDEO_DETAIL_DESCRIPTION_FONT_SIZE,
-                                lineHeight = VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT,
-                            ),
-                            color = primaryText.copy(alpha = 0.90f),
-                            modifier = Modifier.fillMaxWidth(),
-                        )
-                    } else {
-                        Text(
-                            text = "暂无视频简介",
-                            fontSize = 13.sp,
-                            lineHeight = 18.sp,
-                            color = secondaryText,
-                        )
-                    }
-
-                    HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
-
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .clickable {
-                                val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
-                                clipboard?.setPrimaryClip(ClipData.newPlainText("BV号", bvid))
-                                Toast.makeText(context, "已复制 $bvid", Toast.LENGTH_SHORT).show()
-                            }
-                            .padding(vertical = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Icon(
-                            imageVector = SmdafIcons.Copy,
-                            contentDescription = "复制 BV 号",
-                            tint = secondaryText,
-                            modifier = Modifier.size(14.dp),
-                        )
-                        Text(
-                            text = bvid,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                            letterSpacing = 0.2.sp,
-                            color = secondaryText,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun DescriptionStatColumn(
-    value: String,
-    label: String,
-    primaryColor: Color,
-    secondaryColor: Color,
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
-    ) {
-        Text(
-            text = value,
-            fontSize = 18.sp,
-            lineHeight = 22.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.2).sp,
-            color = primaryColor,
-            maxLines = 1,
-        )
-        Text(
-            text = label,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
-            color = secondaryColor,
-            maxLines = 1,
-        )
-    }
-}
-
 /** 详情页互动行右侧 `•••` 弹出的更多操作面板。 */
 @Composable
 private fun VideoDetailMoreSheet(
@@ -2387,7 +2295,7 @@ private fun DetailMoreSheetRow(
     }
 }
 
-private fun buildDescriptionAnnotatedString(
+internal fun buildDescriptionAnnotatedString(
     description: String,
     durationSeconds: Long,
     timestampLinkColor: Color,
@@ -2530,7 +2438,7 @@ private fun VideoDetailLoadingSkeleton(modifier: Modifier = Modifier) {
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp)
-                .height(62.dp),
+                .height(44.dp),
         )
     }
 }

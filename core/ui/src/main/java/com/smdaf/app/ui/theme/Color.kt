@@ -38,28 +38,29 @@ val DiscoverCardTitleDark = Color(0xFFE4E4E4)
 val DiscoverCardMetaLight = Color(0xFF606060)
 val DiscoverCardMetaDark = Color(0xFFAAAAAA)
 
-// 视频详情页与下方平铺相关推荐统一底色：
-// 深色采用零色偏纯中性深灰 #111111；浅色纯白 #FFFFFF，文字/表面/分割线均保持零色相中性灰（对齐参考图，去掉偏蓝冷灰）
+// 视频详情页与弹层统一中性灰阶体系（深色纯炭黑底 + 清晰明度阶梯 + 轻透描边，浅色纯白底 + 柔和微灰卡片）
 val VideoDetailBackgroundLight = Color(0xFFFFFFFF)
-val VideoDetailBackgroundDark = Color(0xFF111111)
-val VideoDetailChipLight = Color(0xFFF2F2F2)
-val VideoDetailChipDark = Color(0xFF262626)
-val VideoDetailTextPrimaryLight = Color(0xFF0F0F0F)
-val VideoDetailTextPrimaryDark = Color(0xFFF1F1F1)
+val VideoDetailBackgroundDark = Color(0xFF0B0B0C)
+val VideoDetailChipLight = Color(0xFFEBEBEF)
+val VideoDetailChipDark = Color(0xFF262629)
+val VideoDetailTextPrimaryLight = Color(0xFF111113)
+val VideoDetailTextPrimaryDark = Color(0xFFEBEBF0)
 
-// 深色模式标题专用：详情页主标题对齐 YouTube 高对比近白 #F1F1F1，卡片标题清朗耐看 #ECECEC
+// 深色模式标题专用：详情页主标题对齐现代高对比柔和近白 #F5F5F7，卡片标题清朗耐看 #ECECEC
 val VideoCardTitleDark = Color(0xFFECECEC)
-val VideoDetailTitleDark = Color(0xFFF1F1F1)
-val VideoDetailTextSecondaryLight = Color(0xFF606060)
-val VideoDetailTextSecondaryDark = Color(0xFFAAAAAA)
-// 视频详情页超链接蓝字、轻表面卡片与柔和分割线
+val VideoDetailTitleDark = Color(0xFFF5F5F7)
+val VideoDetailTextSecondaryLight = Color(0xFF636369)
+val VideoDetailTextSecondaryDark = Color(0xFF98989F)
+// 视频详情页超链接蓝字、轻表面卡片、极细玻璃感描边与柔和分割线
 val VideoDetailLinkBlueLight = Color(0xFF1A6FD1)
 val VideoDetailLinkBlueDark = Color(0xFF64AEFF)
-// 合集/分P 轻表面卡与参考图评论卡同档 #F2F2F2（浅色）/ 纯中性深灰 #1C1C1C（深色）
-val VideoDetailPageCardLight = Color(0xFFF2F2F2)
-val VideoDetailPageCardDark = Color(0xFF1C1C1C)
-val VideoDetailDividerLight = Color(0xFFE5E5E5)
-val VideoDetailDividerDark = Color(0xFF262626)
+// 横幅/合集/简介卡表面色：与画布底色拉开明确明度对比，避免灰蒙贴平
+val VideoDetailPageCardLight = Color(0xFFF3F3F5)
+val VideoDetailPageCardDark = Color(0xFF19191B)
+val VideoDetailCardBorderLight = Color(0x0D000000)
+val VideoDetailCardBorderDark = Color(0x14FFFFFF)
+val VideoDetailDividerLight = Color(0xFFE6E6EA)
+val VideoDetailDividerDark = Color(0xFF232326)
 val FollowPillContainerLight = Color(0xFF0F0F0F)
 // 黑底胶囊内白字收一档到 #F6F6F6（对齐参考图），避免纯白字在纯黑底上刺眼晕光
 val FollowPillContentLight = Color(0xFFF6F6F6)

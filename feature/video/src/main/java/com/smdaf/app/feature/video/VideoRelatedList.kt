@@ -1,5 +1,6 @@
 package com.smdaf.app.feature.video
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -93,129 +94,50 @@ private val RelatedCompactTitleStyle = TextStyle(
 
 /**
  * 播放页下方「相关推荐」点击弹出横幅：
- * 默认收起不直接展示推荐大卡片（保持零干扰观影体验），点击后从播放器下方弹出推荐视频列表面板。
+ * 极简克制，仅保留「相关推荐」标题与右侧展开小三角，点击后从播放器下方弹出推荐视频列表面板。
  */
 @Composable
 internal fun RelatedRecommendationsBanner(
-    batch: RecommendationBatch?,
-    loading: Boolean,
-    error: String?,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val primaryText = videoDetailPrimaryContentColor()
     val secondaryText = videoDetailSecondaryContentColor()
     val cardBg = videoDetailPageCardColor()
-    val chipBg = videoDetailChipColor()
-    val itemCount = batch?.items?.size ?: 0
+    val borderColor = videoDetailCardBorderColor()
     val bannerShape = RoundedCornerShape(12.dp)
 
     Surface(
         color = cardBg,
         shape = bannerShape,
+        border = BorderStroke(0.5.dp, borderColor),
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 12.dp)
             .clip(bannerShape)
             .clickable(onClick = onClick),
     ) {
-        Column(
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                Icon(
-                    imageVector = SmdafIcons.ListVideo.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
-                    contentDescription = null,
-                    tint = primaryText.copy(alpha = 0.88f),
-                    modifier = Modifier.size(17.dp),
-                )
-                Text(
-                    text = "相关推荐",
-                    fontSize = 14.sp,
-                    lineHeight = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = primaryText,
-                    maxLines = 1,
-                )
-                if (itemCount > 0) {
-                    Surface(
-                        color = chipBg,
-                        shape = CircleShape,
-                    ) {
-                        Text(
-                            text = "$itemCount",
-                            fontSize = 11.sp,
-                            lineHeight = 14.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = secondaryText,
-                            maxLines = 1,
-                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp),
-                        )
-                    }
-                }
-                Spacer(Modifier.weight(1f))
-                Text(
-                    text = if (error != null && batch == null) "重试" else "展开",
-                    fontSize = 12.sp,
-                    lineHeight = 16.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = secondaryText,
-                    maxLines = 1,
-                )
-                Icon(
-                    imageVector = SmdafIcons.ChevronRight.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
-                    contentDescription = "展开相关推荐",
-                    tint = secondaryText,
-                    modifier = Modifier.size(16.dp),
-                )
-            }
-            Spacer(Modifier.height(6.dp))
-            when {
-                loading && batch == null -> {
-                    SmdafShimmerBox(
-                        shape = RoundedCornerShape(4.dp),
-                        modifier = Modifier
-                            .fillMaxWidth(0.52f)
-                            .height(12.dp),
-                    )
-                }
-                error != null && batch == null -> {
-                    Text(
-                        text = "加载失败，点击弹出并重试",
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
-                        color = secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                itemCount > 0 -> {
-                    Text(
-                        text = "点击弹出推荐视频列表",
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
-                        color = secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                else -> {
-                    Text(
-                        text = "暂无相关推荐",
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
-                        color = secondaryText,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
+            Text(
+                text = "相关推荐",
+                fontSize = 14.sp,
+                lineHeight = 19.sp,
+                fontWeight = FontWeight.Medium,
+                color = primaryText,
+                maxLines = 1,
+                modifier = Modifier.weight(1f),
+            )
+            Icon(
+                imageVector = SmdafIcons.ChevronRight.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
+                contentDescription = "展开相关推荐",
+                tint = secondaryText,
+                modifier = Modifier.size(18.dp),
+            )
         }
     }
 }
@@ -370,22 +292,7 @@ internal fun RelatedRecommendationsSheet(
                             )
                         }
                     }
-                    else -> {
-                        item(key = "related-empty") {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 36.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "暂无相关推荐",
-                                    fontSize = 13.5.sp,
-                                    color = secondaryText,
-                                )
-                            }
-                        }
-                    }
+                    else -> Unit
                 }
             }
         }

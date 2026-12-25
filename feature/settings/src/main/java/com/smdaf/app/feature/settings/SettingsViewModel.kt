@@ -61,6 +61,7 @@ internal interface SettingsGateway {
     suspend fun setSponsorBlockEnabled(enabled: Boolean)
     suspend fun setSponsorBlockSkipMode(mode: SponsorBlockSkipMode)
     suspend fun setVideoTransitionStyle(style: VideoTransitionStyle)
+    suspend fun setAnimatedDescriptionExpand(enabled: Boolean)
     suspend fun setCommentsEnabled(enabled: Boolean)
     fun putAiKey(apiKey: String?)
 }
@@ -176,6 +177,10 @@ private class StoreSettingsGateway(
 
     override suspend fun setVideoTransitionStyle(style: VideoTransitionStyle) {
         store.setVideoTransitionStyle(style)
+    }
+
+    override suspend fun setAnimatedDescriptionExpand(enabled: Boolean) {
+        store.setAnimatedDescriptionExpand(enabled)
     }
 
     override suspend fun setCommentsEnabled(enabled: Boolean) {
@@ -479,6 +484,15 @@ class SettingsViewModel internal constructor(
             optimistic = { it.copy(videoTransitionStyle = style) },
         ) {
             gateway.setVideoTransitionStyle(style)
+        }
+    }
+
+    fun setAnimatedDescriptionExpand(enabled: Boolean) {
+        updateSetting(
+            fallbackError = "动效简介展开设置保存失败",
+            optimistic = { it.copy(animatedDescriptionExpand = enabled) },
+        ) {
+            gateway.setAnimatedDescriptionExpand(enabled)
         }
     }
 

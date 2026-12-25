@@ -182,9 +182,11 @@ fun SettingsScreen(
                             appBrightness = state.settings.appBrightness,
                             autoCollapseBars = state.settings.autoCollapseBars,
                             videoTransitionStyle = state.settings.videoTransitionStyle,
+                            animatedDescriptionExpand = state.settings.animatedDescriptionExpand,
                             onAppBrightnessChange = viewModel::updateAppBrightness,
                             onAutoCollapseBarsChange = viewModel::setAutoCollapseBars,
                             onVideoTransitionStyleChange = viewModel::setVideoTransitionStyle,
+                            onAnimatedDescriptionExpandChange = viewModel::setAnimatedDescriptionExpand,
                         )
                         SettingsCategory.PLAYBACK -> PlaybackSettingsSection(
                             state = state,
@@ -467,9 +469,11 @@ private fun AppearanceSettingsSection(
     appBrightness: Float,
     autoCollapseBars: Boolean,
     videoTransitionStyle: VideoTransitionStyle,
+    animatedDescriptionExpand: Boolean,
     onAppBrightnessChange: (Float) -> Unit,
     onAutoCollapseBarsChange: (Boolean) -> Unit,
     onVideoTransitionStyleChange: (VideoTransitionStyle) -> Unit,
+    onAnimatedDescriptionExpandChange: (Boolean) -> Unit,
 ) {
     var sliderBrightness by remember { mutableFloatStateOf(appBrightness) }
     val setBrightnessPreview = LocalAppBrightnessPreview.current
@@ -601,6 +605,12 @@ private fun AppearanceSettingsSection(
                 }
             }
         }
+        YouTubeSettingsSwitchRow(
+            title = "动效简介展开",
+            subtitle = "展开视频简介时以曲线物理动效延续标题、头像与数据",
+            checked = animatedDescriptionExpand,
+            onCheckedChange = onAnimatedDescriptionExpandChange,
+        )
     }
 }
 

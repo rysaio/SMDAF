@@ -249,10 +249,6 @@ private fun LibraryHomeContent(
                     showCategoryTag = state.selectedCategory == null,
                     onOpenVideo = onOpenVideo,
                 )
-            } else {
-                FavoritesRailEmptyCard(
-                    message = if (state.favorites.isEmpty()) "收藏喜欢的视频后会展示在这里" else "当前分类下暂无收藏视频",
-                )
             }
             Spacer(Modifier.height(18.dp))
         }
@@ -493,41 +489,6 @@ private fun VideoPosterRail(
                     }
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun FavoritesRailEmptyCard(message: String) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val cardBg = if (isDark) VideoDetailPageCardDark else VideoDetailPageCardLight
-    val secondaryText = if (isDark) VideoDetailTextSecondaryDark else VideoDetailTextSecondaryLight
-    Surface(
-        color = cardBg,
-        shape = RoundedCornerShape(12.dp),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp),
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
-        ) {
-            Icon(
-                imageVector = SmdafIcons.StarOutline,
-                contentDescription = null,
-                tint = secondaryText,
-                modifier = Modifier.size(18.dp),
-            )
-            Text(
-                text = message,
-                fontSize = 13.sp,
-                lineHeight = 18.sp,
-                color = secondaryText,
-            )
         }
     }
 }

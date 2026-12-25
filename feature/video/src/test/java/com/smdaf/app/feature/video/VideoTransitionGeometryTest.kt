@@ -218,12 +218,12 @@ class VideoTransitionGeometryTest {
     fun `video detail typography and related spacing scale match hierarchy`() {
         assertEquals(12f, VIDEO_DETAIL_HEADER_TOP_PADDING.value, 0.01f)
         assertEquals(19f, VIDEO_DETAIL_TITLE_FONT_SIZE.value, 0.01f)
-        assertEquals(24f, VIDEO_DETAIL_TITLE_LINE_HEIGHT.value, 0.01f)
+        assertEquals(25f, VIDEO_DETAIL_TITLE_LINE_HEIGHT.value, 0.01f)
         assertEquals(FontWeight.Bold, VIDEO_DETAIL_TITLE_FONT_WEIGHT)
-        assertEquals(-0.3f, VIDEO_DETAIL_TITLE_LETTER_SPACING.value, 0.01f)
+        assertEquals(-0.1f, VIDEO_DETAIL_TITLE_LETTER_SPACING.value, 0.01f)
         assertEquals(19.5f, VIDEO_DETAIL_TITLE_LATIN_FONT_SIZE.value, 0.01f)
         assertEquals(FontWeight.SemiBold, VIDEO_DETAIL_TITLE_LATIN_FONT_WEIGHT)
-        assertEquals(-0.15f, VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING.value, 0.01f)
+        assertEquals(0f, VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING.value, 0.01f)
         assertEquals(36f, VIDEO_DETAIL_TITLE_FADE_WIDTH.value, 0.01f)
         assertEquals(12.5f, VIDEO_DETAIL_META_FONT_SIZE.value, 0.01f)
         assertEquals(16.5f, VIDEO_DETAIL_META_LINE_HEIGHT.value, 0.01f)
@@ -249,13 +249,42 @@ class VideoTransitionGeometryTest {
             assertEquals(com.smdaf.app.ui.theme.VideoDetailLatinTitleFontFamily, span.item.fontFamily)
             assertEquals(19.5f, span.item.fontSize.value, 0.01f)
             assertEquals(FontWeight.SemiBold, span.item.fontWeight)
-            assertEquals(-0.15f, span.item.letterSpacing.value, 0.01f)
+            assertEquals(0f, span.item.letterSpacing.value, 0.01f)
         }
 
         val english = "Steal the Spotlight (ft. C!naH) - Honka"
         val englishSpans = buildVideoDetailTitleAnnotatedString(english)
             .spanStyles.map { english.substring(it.start, it.end) }
         assertEquals(listOf("Steal", "the", "Spotlight", "(ft.", "C!naH)", "Honka"), englishSpans)
+    }
+
+    @Test
+    fun `video description fluid morph curve and banner push preserve exact endpoints`() {
+        val start = androidx.compose.ui.geometry.Offset(30f, 180f)
+        val target = androidx.compose.ui.geometry.Offset(27f, 110f)
+        val atZero = evaluateQuadraticBezier(start, target, arcLiftX = -24f, arcLiftY = -12f, t = 0f)
+        val atMid = evaluateQuadraticBezier(start, target, arcLiftX = -24f, arcLiftY = -12f, t = 0.5f)
+        val atOne = evaluateQuadraticBezier(start, target, arcLiftX = -24f, arcLiftY = -12f, t = 1f)
+
+        assertEquals(start.x, atZero.x, 0.001f)
+        assertEquals(start.y, atZero.y, 0.001f)
+        assertEquals(target.x, atOne.x, 0.001f)
+        assertEquals(target.y, atOne.y, 0.001f)
+        assertTrue("Arc midpoint should curve outward along arcLiftX", atMid.x < (start.x + target.x) * 0.5f - 8f)
+
+        assertEquals(0f, computeBannerPushTranslationY(0f, 1600f), 0.01f)
+        assertTrue(computeBannerPushTranslationY(1f, 1600f) > 1000f)
+        assertEquals(1f, computeBannerPushAlpha(0f), 0.001f)
+        assertEquals(0f, computeBannerPushAlpha(1f), 0.001f)
+        assertEquals(1f, computeCollapsedChromeAlpha(0f), 0.001f)
+        assertEquals(0f, computeCollapsedChromeAlpha(0.5f), 0.001f)
+
+        assertEquals(1.2f, computeHeroScale(startSizePx = 36f, targetSizePx = 30f, t = 0f), 0.001f)
+        assertEquals(1.0f, computeHeroScale(startSizePx = 36f, targetSizePx = 30f, t = 1f), 0.001f)
+
+        assertEquals(0f, intervalProgress(0.1f, 0.2f, 0.8f), 0.001f)
+        assertEquals(0.5f, intervalProgress(0.5f, 0.2f, 0.8f), 0.001f)
+        assertEquals(1f, intervalProgress(0.9f, 0.2f, 0.8f), 0.001f)
     }
 
     @Test

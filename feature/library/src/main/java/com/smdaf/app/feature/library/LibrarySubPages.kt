@@ -163,7 +163,6 @@ internal fun LibrarySubPageView(
                 videos = state.history,
                 timePrefix = "浏览于",
                 removeActionLabel = "删除此条浏览记录",
-                emptyTitle = "暂无浏览记录",
                 padding = innerPadding,
                 onOpenVideo = onOpenVideo,
                 onOpenAuthor = onOpenAuthor,
@@ -174,7 +173,6 @@ internal fun LibrarySubPageView(
                 videos = state.likedVideos,
                 timePrefix = "赞于",
                 removeActionLabel = "从赞过列表移除",
-                emptyTitle = "暂无赞过的视频",
                 padding = innerPadding,
                 onOpenVideo = onOpenVideo,
                 onOpenAuthor = onOpenAuthor,
@@ -210,16 +208,13 @@ private fun VideoListSubPage(
     videos: List<LibraryVideo>,
     timePrefix: String,
     removeActionLabel: String,
-    emptyTitle: String,
     padding: PaddingValues,
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit,
     onRemove: (String) -> Unit,
 ) {
     if (videos.isEmpty()) {
-        Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-            EmptyCanvas(title = emptyTitle)
-        }
+        Spacer(modifier = Modifier.fillMaxSize().padding(padding))
         return
     }
     LazyColumn(
@@ -312,9 +307,7 @@ private fun FavoritesSubPage(
         }
 
         if (shown.isEmpty()) {
-            EmptyCanvas(
-                title = if (state.favorites.isEmpty()) "暂无收藏" else "该分类下暂无视频",
-            )
+            Spacer(modifier = Modifier.weight(1f))
         } else {
             LazyColumn(
                 modifier = Modifier.weight(1f),
@@ -417,9 +410,11 @@ private fun FollowingsSubPage(
         }
 
         if (creators.isEmpty()) {
-            EmptyCanvas(
-                title = if (state.followingsFilterQuery.isBlank()) "暂无关注 UP 主" else "没有匹配的 UP 主",
-            )
+            if (state.followingsFilterQuery.isNotBlank()) {
+                EmptyCanvas(title = "没有匹配的 UP 主")
+            } else {
+                Spacer(modifier = Modifier.weight(1f))
+            }
             return
         }
 

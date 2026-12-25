@@ -477,23 +477,18 @@ private fun MainCommentsList(
                         modifier = Modifier.padding(horizontal = 14.dp, vertical = 18.dp),
                     )
                 }
-            state.commentsLoaded && state.comments.isEmpty() ->
-                item("comments-empty") {
-                    Column(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                    ) {
-                        Text(
-                            text = "暂无评论，来发一条吧",
-                            fontSize = 13.5.sp,
-                            color = secondaryText,
-                        )
-                        if (state.commentsHasMore) {
+            state.commentsLoaded && state.comments.isEmpty() -> {
+                if (state.commentsHasMore) {
+                    item("comments-empty-next") {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 24.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
                             TextButton(onClick = viewModel::loadMoreComments) { Text("加载下一页评论", fontSize = 13.sp) }
                         }
                     }
                 }
+            }
             else -> {
                 items(state.comments, key = { "comment-${it.id}" }, contentType = { "comment-item" }) { comment ->
                     CommentCard(
@@ -510,7 +505,7 @@ private fun MainCommentsList(
                     )
                     HorizontalDivider(Modifier.padding(start = 56.dp, end = 12.dp), 0.5.dp, dividerColor.copy(alpha = 0.65f))
                 }
-                commentListFooter("comments", state.commentsLoadingMore, state.commentsHasMore, "已经到底了", secondaryText)
+                commentListFooter("comments", state.commentsLoadingMore, secondaryText)
             }
         }
     }
@@ -519,20 +514,12 @@ private fun MainCommentsList(
 private fun LazyListScope.commentListFooter(
     keyPrefix: String,
     loadingMore: Boolean,
-    hasMore: Boolean,
-    endLabel: String,
     secondaryText: Color,
 ) {
     if (loadingMore) {
         item("$keyPrefix-loading-more") {
             Box(Modifier.fillMaxWidth().padding(vertical = 15.dp), Alignment.Center) {
                 CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = secondaryText)
-            }
-        }
-    } else if (!hasMore) {
-        item("$keyPrefix-end") {
-            Box(Modifier.fillMaxWidth().padding(vertical = 15.dp), Alignment.Center) {
-                Text(endLabel, fontSize = 12.sp, color = secondaryText.copy(alpha = 0.78f))
             }
         }
     }
@@ -722,12 +709,7 @@ private fun CommentThreadView(
                             modifier = Modifier.padding(14.dp, 18.dp),
                         )
                     }
-                state.threadReplies.isEmpty() ->
-                    item("thread-empty") {
-                        Box(Modifier.fillMaxWidth().padding(vertical = 28.dp), Alignment.Center) {
-                            Text("暂无更多回复", fontSize = 13.sp, color = secondaryText)
-                        }
-                    }
+                state.threadReplies.isEmpty() -> Unit
                 else -> {
                     items(threadedNodes, key = { "sub-reply-${it.comment.id}" }, contentType = { "sub-reply-item" }) { node ->
                         val reply = node.comment
@@ -743,7 +725,7 @@ private fun CommentThreadView(
                             onPreviewImage = onPreviewImage,
                         )
                     }
-                    commentListFooter("thread", state.threadLoadingMore, state.threadHasMore, "已展示全部回复", secondaryText)
+                    commentListFooter("thread", state.threadLoadingMore, secondaryText)
                 }
             }
         }

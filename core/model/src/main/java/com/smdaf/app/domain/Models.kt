@@ -352,6 +352,7 @@ data class SmdafSettings(
     val sponsorBlockEnabled: Boolean = false,
     val sponsorBlockSkipMode: SponsorBlockSkipMode = SponsorBlockSkipMode.AUTO,
     val videoTransitionStyle: VideoTransitionStyle = VideoTransitionStyle.DEFAULT,
+    val animatedDescriptionExpand: Boolean = false,
     val commentsEnabled: Boolean = true,
 )
 
