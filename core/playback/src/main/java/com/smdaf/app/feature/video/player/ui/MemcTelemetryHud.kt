@@ -49,7 +49,7 @@ internal fun formatMemcTelemetryText(telemetry: FrameInterpolationTelemetry): St
     }
     val src = telemetry.sourceFps.takeIf { it > 0f }?.roundToInt() ?: 0
     val out = telemetry.outputFps.takeIf { it > 0f }?.roundToInt() ?: 60
-    val flowStr = String.format(Locale.US, "%.1f", telemetry.flowMs)
-    val warpStr = String.format(Locale.US, "%.1f", telemetry.warpMs)
-    return "MEMC[$backendLabel] ${src}→${out}fps · 流${flowStr}ms · 合成${warpStr}ms"
+    val dispatchStr = String.format(Locale.US, "%.1f", telemetry.flowDispatchMs)
+    val presentStr = String.format(Locale.US, "%.1f", telemetry.presentMs)
+    return "MEMC[$backendLabel] ${src}→${out}fps · 提交${dispatchStr}ms · 呈现${presentStr}ms"
 }

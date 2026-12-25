@@ -65,6 +65,7 @@ import com.smdaf.app.domain.FrameInterpolationMode
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.VideoCodecPreference
+import com.smdaf.app.feature.video.player.engine.FrameInterpolationCapable
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
 import com.smdaf.app.feature.video.player.engine.media3.Media3PlaybackEngine
 import com.smdaf.app.feature.video.player.engine.mpv.MpvPlaybackEngine
@@ -288,9 +289,11 @@ fun NativeVideoPlayer(
             engine.setVolumeEqualizerEnabled(volumeEqualizerEnabled)
             engine.setDefaultPlaybackSpeed(defaultPlaybackSpeed, applyImmediately = true)
             engine.setVideoCodecPreference(videoCodecPreference)
-            engine.setFrameInterpolationBackend(frameInterpolationBackend)
-            engine.setFrameInterpolationHudEnabled(frameInterpolationHudEnabled)
-            engine.setFrameInterpolationMode(frameInterpolationMode)
+            (engine as? FrameInterpolationCapable)?.apply {
+                setFrameInterpolationBackend(frameInterpolationBackend)
+                setFrameInterpolationHudEnabled(frameInterpolationHudEnabled)
+                setFrameInterpolationMode(frameInterpolationMode)
+            }
         }
     }
     LaunchedEffect(engine, backgroundPlayback, canControlSession) {
@@ -695,12 +698,13 @@ fun NativeVideoPlayer(
             }
         }
 
+        val memcCapable = engine as? FrameInterpolationCapable
         if (frameInterpolationHudEnabled &&
             frameInterpolationMode != FrameInterpolationMode.OFF &&
-            engine.engineType == PlayerEngineType.MEDIA3 &&
+            memcCapable != null &&
             displayPlayer
         ) {
-            val memcTelemetry by engine.frameInterpolationTelemetry.collectAsStateWithLifecycle()
+            val memcTelemetry by memcCapable.frameInterpolationTelemetry.collectAsStateWithLifecycle()
             MemcTelemetryHud(
                 telemetry = memcTelemetry,
                 modifier = Modifier
@@ -725,7 +729,7 @@ fun NativeVideoPlayer(
                 backgroundPlayback = backgroundPlayback,
                 frameInterpolationMode = frameInterpolationMode,
                 frameInterpolationBackend = frameInterpolationBackend,
-                showFrameInterpolation = engine.engineType == PlayerEngineType.MEDIA3,
+                showFrameInterpolation = memcCapable != null,
                 sleepTimerState = sleepTimerState,
                 showSleepTimer = activePlayback != null,
                 onSelectQuality = engine::selectQuality,
@@ -814,7 +818,7 @@ fun NativeVideoPlayer(
                     backgroundPlayback = backgroundPlayback,
                     frameInterpolationMode = frameInterpolationMode,
                     frameInterpolationBackend = frameInterpolationBackend,
-                    showFrameInterpolation = engine.engineType == PlayerEngineType.MEDIA3,
+                    showFrameInterpolation = engine is FrameInterpolationCapable,
                     sleepTimerState = sleepTimerState,
                     showSleepTimer = true,
                     onSelectQuality = engine::selectQuality,
@@ -899,7 +903,7 @@ fun NativeVideoPlayer(
                 backgroundPlayback = backgroundPlayback,
                 frameInterpolationMode = frameInterpolationMode,
                 frameInterpolationBackend = frameInterpolationBackend,
-                showFrameInterpolation = engine.engineType == PlayerEngineType.MEDIA3,
+                showFrameInterpolation = engine is FrameInterpolationCapable,
                 sleepTimerState = sleepTimerState,
                 showSleepTimer = activePlayback != null,
                 onSelectQuality = engine::selectQuality,

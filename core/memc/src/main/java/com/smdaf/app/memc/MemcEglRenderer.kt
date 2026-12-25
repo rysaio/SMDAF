@@ -103,15 +103,15 @@ class MemcEglRenderer(
     private var quadVbo = 0
 
     private val pacer = MemcFramePacer(MEMC_TARGET_OUTPUT_FPS)
+    private val temporalSync = MemcTemporalSyncController(pacer)
     private var mode: FrameInterpolationMode = FrameInterpolationMode.BALANCED
     private var hudEnabled = false
     private var playbackSpeed = 1f
     private var isPlaying = false
     private var isBuffering = false
     private var hintSourceFps = 0f
-    private var lastFlowMs = 0f
-    private var lastWarpMs = 0f
-    private var lastSceneCut = false
+    private var lastFlowDispatchMs = 0f
+    private var lastPresentMs = 0f
     private var renderedFramesInWindow = 0
     private var lastTelemetryPublishNs = 0L
     private var measuredOutputFps = 0f
@@ -226,7 +226,7 @@ class MemcEglRenderer(
                 estimator.release()
                 activeBackend = backend
                 estimator = FrameInterpolationBackendRegistry.create(backend)
-                pacer.reset()
+                temporalSync.invalidateAll()
                 if (frameWidth > 0 && frameHeight > 0 && mode != FrameInterpolationMode.OFF) {
                     if (!estimator.ensureConfigured(frameWidth, frameHeight, mode)) {
                         onFatalFallback("补帧方案切换失败")
@@ -236,6 +236,17 @@ class MemcEglRenderer(
             } else if (modeChanged && frameWidth > 0 && frameHeight > 0 && mode != FrameInterpolationMode.OFF) {
                 makeContextCurrentOnThread()
                 estimator.ensureConfigured(frameWidth, frameHeight, mode)
+                estimator.resetHistory()
+                temporalSync.invalidateAll()
+            }
+            if (temporalSync.onRuntimeConfigChanged(
+                    modeChanged = modeChanged,
+                    backendChanged = backendChanged,
+                    playbackSpeed = playbackSpeed,
+                    isPlaying = isPlaying,
+                    isBuffering = isBuffering,
+                )
+            ) {
                 estimator.resetHistory()
             }
             if (isPlaying && !isBuffering) {
@@ -264,7 +275,7 @@ class MemcEglRenderer(
         if (released) return
         glHandler.post {
             if (released || !initializedOk) return@post
-            pacer.reset()
+            temporalSync.invalidateAll()
             estimator.resetHistory()
             hasAnyFrame = false
         }
@@ -457,7 +468,8 @@ class MemcEglRenderer(
         }
         GLES30.glBindFramebuffer(GLES30.GL_FRAMEBUFFER, 0)
         GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, 0)
-        pacer.reset()
+        temporalSync.invalidateAll()
+        estimator.resetHistory()
         hasAnyFrame = false
         if (mode != FrameInterpolationMode.OFF) {
             if (!estimator.ensureConfigured(width, height, mode)) {
@@ -493,39 +505,44 @@ class MemcEglRenderer(
         blitOesToFrameSlot(currSlot)
         hasAnyFrame = true
 
-        val pairUpdate = pacer.onNewSourceFrame(
+        val action = temporalSync.onNewSourceFrame(
             ptsNs = ptsNs,
             arrivalNs = arrivalNs,
             hintSourceFps = hintSourceFps,
-        )
-        val passthrough = shouldPassthroughFrame(
             playbackSpeed = playbackSpeed,
             isPlaying = isPlaying,
             isBuffering = isBuffering,
-            hasValidPair = pairUpdate.pairValid,
         )
-        if (!passthrough && mode != FrameInterpolationMode.OFF) {
-            if (estimator.ensureConfigured(frameWidth, frameHeight, mode)) {
-                val metrics = estimator.onFramePair(
-                    prevFrameTexId = frameTexIds[prevSlot],
-                    currFrameTexId = frameTexIds[currSlot],
-                    isFirstFrame = !pairUpdate.pairValid,
-                )
-                lastFlowMs = metrics.flowTimeMs
-                lastSceneCut = metrics.sceneCutDetected
+        when (action) {
+            MemcFrameAction.PASSTHROUGH_ONLY -> {
+                estimator.resetHistory()
+                renderToWindowSurface(alpha = 1f, passthrough = true, presentTimeNs = arrivalNs)
             }
-        } else if (!pairUpdate.pairValid) {
-            if (mode != FrameInterpolationMode.OFF && estimator.ensureConfigured(frameWidth, frameHeight, mode)) {
-                estimator.onFramePair(
-                    prevFrameTexId = frameTexIds[prevSlot],
-                    currFrameTexId = frameTexIds[currSlot],
-                    isFirstFrame = true,
-                )
+            MemcFrameAction.WARM_FIRST_FRAME -> {
+                if (mode != FrameInterpolationMode.OFF && estimator.ensureConfigured(frameWidth, frameHeight, mode)) {
+                    estimator.onFramePair(
+                        prevFrameTexId = frameTexIds[prevSlot],
+                        currFrameTexId = frameTexIds[currSlot],
+                        isFirstFrame = true,
+                    )
+                }
+                renderToWindowSurface(alpha = 1f, passthrough = true, presentTimeNs = arrivalNs)
             }
-        }
-
-        if (passthrough || !isPlaying) {
-            renderToWindowSurface(alpha = 1f, passthrough = true, presentTimeNs = arrivalNs)
+            MemcFrameAction.ESTIMATE_AND_INTERPOLATE -> {
+                if (mode != FrameInterpolationMode.OFF && estimator.ensureConfigured(frameWidth, frameHeight, mode)) {
+                    val metrics = estimator.onFramePair(
+                        prevFrameTexId = frameTexIds[prevSlot],
+                        currFrameTexId = frameTexIds[currSlot],
+                        isFirstFrame = false,
+                    )
+                    lastFlowDispatchMs = metrics.flowDispatchMs
+                    temporalSync.markFlowReady()
+                } else {
+                    temporalSync.invalidateAll()
+                    estimator.resetHistory()
+                    renderToWindowSurface(alpha = 1f, passthrough = true, presentTimeNs = arrivalNs)
+                }
+            }
         }
         scheduleVsyncIfNeeded()
     }
@@ -533,16 +550,16 @@ class MemcEglRenderer(
     private fun onVsync(frameTimeNanos: Long) {
         if (released || !initializedOk || windowSurface == EGL14.EGL_NO_SURFACE || !hasAnyFrame) return
 
-        val passthrough = shouldPassthroughFrame(
+        val canInterpolate = temporalSync.canInterpolateNow(
             playbackSpeed = playbackSpeed,
             isPlaying = isPlaying,
             isBuffering = isBuffering,
-            hasValidPair = pacer.isPairValid,
         )
+        val passthrough = !canInterpolate
 
         if (pacer.shouldEmitOnVsync(frameTimeNanos)) {
             val alpha = if (passthrough) 1f else pacer.computeAlpha(frameTimeNanos)
-            val presentTimeNs = frameTimeNanos + pacer.outputPeriodNs
+            val presentTimeNs = frameTimeNanos + pacer.currentVsyncPeriodNs
             renderToWindowSurface(alpha = alpha, passthrough = passthrough, presentTimeNs = presentTimeNs)
             maybePublishTelemetry(frameTimeNanos, passthrough)
         }
@@ -554,12 +571,12 @@ class MemcEglRenderer(
 
     private fun renderImmediateIfReady() {
         if (!hasAnyFrame || windowSurface == EGL14.EGL_NO_SURFACE) return
-        val passthrough = shouldPassthroughFrame(
+        val canInterpolate = temporalSync.canInterpolateNow(
             playbackSpeed = playbackSpeed,
             isPlaying = isPlaying,
             isBuffering = isBuffering,
-            hasValidPair = pacer.isPairValid,
         )
+        val passthrough = !canInterpolate
         val nowNs = System.nanoTime()
         val alpha = if (passthrough) 1f else pacer.computeAlpha(nowNs)
         renderToWindowSurface(alpha = alpha, passthrough = passthrough, presentTimeNs = nowNs)
@@ -639,7 +656,7 @@ class MemcEglRenderer(
 
         EGLExt.eglPresentationTimeANDROID(eglDisplay, windowSurface, presentTimeNs)
         EGL14.eglSwapBuffers(eglDisplay, windowSurface)
-        lastWarpMs = (System.nanoTime() - startNs) / 1_000_000f
+        lastPresentMs = (System.nanoTime() - startNs) / 1_000_000f
         renderedFramesInWindow += 1
     }
 
@@ -676,9 +693,8 @@ class MemcEglRenderer(
             bypassReason = bypassReason,
             sourceFps = srcFps,
             outputFps = measuredOutputFps,
-            flowMs = lastFlowMs,
-            warpMs = lastWarpMs,
-            sceneCutActive = lastSceneCut,
+            flowDispatchMs = lastFlowDispatchMs,
+            presentMs = lastPresentMs,
             flowWidth = estimator.flowWidth,
             flowHeight = estimator.flowHeight,
         )

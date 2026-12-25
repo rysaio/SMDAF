@@ -4,8 +4,8 @@ import com.smdaf.app.domain.FrameInterpolationBackend
 import com.smdaf.app.domain.FrameInterpolationMode
 
 data class MotionEstimateMetrics(
-    val flowTimeMs: Float = 0f,
-    val sceneCutDetected: Boolean = false,
+    /** CPU 端提交光流 Compute Shader 耗时（毫秒），不含 GPU 异步执行时间。 */
+    val flowDispatchMs: Float = 0f,
 )
 
 /**

@@ -38,6 +38,7 @@ import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.feature.video.player.engine.EngineTransitionReason
+import com.smdaf.app.feature.video.player.engine.FrameInterpolationCapable
 import com.smdaf.app.feature.video.player.engine.PROACTIVE_REFRESH_RETRY_BACKOFFS_MS
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
 import com.smdaf.app.feature.video.player.engine.PlaybackWakeLocks
@@ -279,9 +280,11 @@ class ActivePlaybackHost(
         created.setVolumeEqualizerEnabled(volumeEqualizerEnabled)
         created.setDefaultPlaybackSpeed(defaultPlaybackSpeed, applyImmediately = true)
         created.setVideoCodecPreference(videoCodecPreference)
-        created.setFrameInterpolationBackend(frameInterpolationBackend)
-        created.setFrameInterpolationHudEnabled(frameInterpolationHudEnabled)
-        created.setFrameInterpolationMode(frameInterpolationMode)
+        (created as? FrameInterpolationCapable)?.apply {
+            setFrameInterpolationBackend(frameInterpolationBackend)
+            setFrameInterpolationHudEnabled(frameInterpolationHudEnabled)
+            setFrameInterpolationMode(frameInterpolationMode)
+        }
         fun isCurrent() = created === engineInstance && ownsSource(created.currentMediaId)
         created.callbacks.onPlaybackStarted = { if (isCurrent()) notifyPlaybackStarted() }
         created.callbacks.onPlaybackConfirmed = {
@@ -371,19 +374,19 @@ class ActivePlaybackHost(
     fun setFrameInterpolationMode(mode: FrameInterpolationMode) {
         if (frameInterpolationMode == mode) return
         frameInterpolationMode = mode
-        engineInstance?.setFrameInterpolationMode(mode)
+        (engineInstance as? FrameInterpolationCapable)?.setFrameInterpolationMode(mode)
     }
 
     fun setFrameInterpolationBackend(backend: FrameInterpolationBackend) {
         if (frameInterpolationBackend == backend) return
         frameInterpolationBackend = backend
-        engineInstance?.setFrameInterpolationBackend(backend)
+        (engineInstance as? FrameInterpolationCapable)?.setFrameInterpolationBackend(backend)
     }
 
     fun setFrameInterpolationHudEnabled(enabled: Boolean) {
         if (frameInterpolationHudEnabled == enabled) return
         frameInterpolationHudEnabled = enabled
-        engineInstance?.setFrameInterpolationHudEnabled(enabled)
+        (engineInstance as? FrameInterpolationCapable)?.setFrameInterpolationHudEnabled(enabled)
     }
 
     /** 配置空降助手（默认关闭，未开启时绝不发出任何第三方请求）。 */

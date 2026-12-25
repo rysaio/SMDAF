@@ -26,7 +26,9 @@ import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.feature.video.player.engine.EngineCallbacks
 import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
+import com.smdaf.app.feature.video.player.engine.FrameInterpolationCapable
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
+import com.smdaf.app.memc.FrameInterpolationTelemetry
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -667,9 +669,11 @@ class ActivePlaybackHostRuntimeTest {
 
     private class FakePlaybackEngine(
         override val engineType: PlayerEngineType,
-    ) : PlaybackEngine {
+    ) : PlaybackEngine, FrameInterpolationCapable {
         private val mutableState = MutableStateFlow(EnginePlaybackState(engineType = engineType))
         override val state: StateFlow<EnginePlaybackState> = mutableState.asStateFlow()
+        override val frameInterpolationTelemetry: StateFlow<FrameInterpolationTelemetry> =
+            MutableStateFlow(FrameInterpolationTelemetry())
         override var currentSource: PlaybackSource? = null
             private set
         override var currentMediaId: String = ""

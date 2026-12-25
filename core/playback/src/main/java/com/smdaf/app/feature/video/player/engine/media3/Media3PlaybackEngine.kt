@@ -2,6 +2,7 @@ package com.smdaf.app.feature.video.player.engine.media3
 
 import android.content.Context
 import android.os.Handler
+import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.TextureView
@@ -60,15 +61,16 @@ import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.memc.FrameInterpolationTelemetry
+import com.smdaf.app.memc.MEMC_TARGET_OUTPUT_FPS
 import com.smdaf.app.memc.MemcEglRenderer
 import com.smdaf.app.memc.resolveMemcBypassReason
-import com.smdaf.app.memc.shouldAttachMemcPipeline
 import com.smdaf.app.memc.shouldPassthroughFrame
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.feature.video.player.engine.EngineCallbacks
 import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.feature.video.player.engine.EngineTransitionReason
+import com.smdaf.app.feature.video.player.engine.FrameInterpolationCapable
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
 import com.smdaf.app.feature.video.player.engine.PlaybackProgress
 import com.smdaf.app.feature.video.player.engine.StreamRecoveryPolicy
@@ -105,7 +107,7 @@ internal class Media3PlaybackEngine(
     private val runtime: PlaybackRuntime? = null,
     private val resolveScope: CoroutineScope? = null,
     exoPlayerBuilderCustomizer: ((ExoPlayer.Builder) -> Unit)? = null,
-) : PlaybackEngine, Player.Listener {
+) : PlaybackEngine, Player.Listener, FrameInterpolationCapable {
 
     override val engineType: PlayerEngineType = PlayerEngineType.MEDIA3
     override val callbacks = EngineCallbacks()
@@ -271,7 +273,6 @@ internal class Media3PlaybackEngine(
     private var memcFallbackDisabled: Boolean = false
     private var memcFallbackReason: String = ""
     private var memcRenderer: MemcEglRenderer? = null
-    private var memcBoundToPlayer: Boolean = false
     private var surfaceHolderCallbackView: SurfaceView? = null
     private val surfaceHolderCallback = object : SurfaceHolder.Callback {
         override fun surfaceCreated(holder: SurfaceHolder) {
@@ -282,22 +283,57 @@ internal class Media3PlaybackEngine(
 
         override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
             if (frameInterpolationMode == FrameInterpolationMode.OFF) return
-            if (memcBoundToPlayer) {
-                memcRenderer?.resizeOutputSurface(width, height)
-            } else {
-                reconcileVideoSurfaceBinding()
-            }
+            reconcileVideoSurfaceBinding()
         }
 
         override fun surfaceDestroyed(holder: SurfaceHolder) {
-            if (memcBoundToPlayer) {
-                memcRenderer?.inputSurface?.let(player::clearVideoSurface)
-                memcRenderer?.detachOutputSurfaceSync()
-                memcBoundToPlayer = false
-                publishState()
-            }
+            videoOutputRouter.onSurfaceDestroyed()
+            publishState()
         }
     }
+
+    private val videoOutputRouter = Media3VideoOutputRouter(
+        object : Media3VideoOutputOps<SurfaceView, TextureView, Surface> {
+            override fun setVideoSurfaceView(view: SurfaceView) = player.setVideoSurfaceView(view)
+            override fun clearVideoSurfaceView(view: SurfaceView) = player.clearVideoSurfaceView(view)
+            override fun setVideoTextureView(view: TextureView) = player.setVideoTextureView(view)
+            override fun clearVideoTextureView(view: TextureView) = player.clearVideoTextureView(view)
+            override fun setVideoSurface(surface: Surface) = player.setVideoSurface(surface)
+            override fun clearVideoSurface(surface: Surface) = player.clearVideoSurface(surface)
+
+            override fun registerSurfaceHolderCallback(view: SurfaceView) =
+                this@Media3PlaybackEngine.registerSurfaceHolderCallback(view)
+
+            override fun unregisterSurfaceHolderCallback() =
+                this@Media3PlaybackEngine.unregisterSurfaceHolderCallback()
+
+            override fun acquireMemcDecoderSurface(): Surface? {
+                val renderer = ensureMemcRenderer() ?: return null
+                return renderer.inputSurface?.takeIf { it.isValid }
+            }
+
+            override fun attachMemcOutputSurface(surface: Surface, width: Int, height: Int) {
+                memcRenderer?.attachOutputSurface(surface, width, height)
+            }
+
+            override fun resizeMemcOutputSurface(width: Int, height: Int) {
+                memcRenderer?.resizeOutputSurface(width, height)
+            }
+
+            override fun detachMemcOutputSurfaceSync() {
+                memcRenderer?.detachOutputSurfaceSync()
+            }
+
+            override fun releaseMemcRenderer() {
+                this@Media3PlaybackEngine.releaseMemcRenderer()
+            }
+
+            override fun onMemcInitFailed() {
+                memcFallbackDisabled = true
+                if (memcFallbackReason.isBlank()) memcFallbackReason = "GLES不支持"
+            }
+        },
+    )
 
     private val appHandler = Handler(player.applicationLooper)
     private var pendingTransitionToken: Long = 0L
@@ -497,44 +533,25 @@ internal class Media3PlaybackEngine(
 
     private fun attachSurfaceView(view: SurfaceView) {
         if (attachedSurfaceView === view && attachedTexture == null) return
-        unregisterSurfaceHolderCallback()
         attachedTexture = null
         attachedSurfaceView = view
-        if (frameInterpolationMode == FrameInterpolationMode.OFF) {
-            player.setVideoSurfaceView(view)
-            return
-        }
-        registerSurfaceHolderCallback(view)
         reconcileVideoSurfaceBinding()
+        publishState()
     }
 
     private fun detachSurfaceView(view: SurfaceView) {
         if (attachedSurfaceView === view) {
-            unregisterSurfaceHolderCallback()
-            if (memcBoundToPlayer) {
-                memcRenderer?.inputSurface?.let(player::clearVideoSurface)
-                memcRenderer?.detachOutputSurfaceSync()
-                memcBoundToPlayer = false
-            } else {
-                player.clearVideoSurfaceView(view)
-            }
             attachedSurfaceView = null
+            reconcileVideoSurfaceBinding()
         }
     }
 
     private fun attachTextureView(view: TextureView) {
         if (attachedTexture === view && attachedSurfaceView == null) return
-        unregisterSurfaceHolderCallback()
-        if (memcBoundToPlayer) {
-            memcRenderer?.inputSurface?.let(player::clearVideoSurface)
-            memcRenderer?.detachOutputSurfaceSync()
-            memcBoundToPlayer = false
-        }
         attachedSurfaceView = null
         attachedTexture = view
-        player.setVideoTextureView(view)
+        reconcileVideoSurfaceBinding()
         if (frameInterpolationMode != FrameInterpolationMode.OFF) {
-            updateBypassTelemetryIfNeeded()
             publishState()
         }
     }
@@ -542,7 +559,7 @@ internal class Media3PlaybackEngine(
     private fun detachTextureView(view: TextureView) {
         if (attachedTexture === view) {
             attachedTexture = null
-            player.clearVideoTextureView(view)
+            reconcileVideoSurfaceBinding()
         }
     }
 
@@ -571,7 +588,6 @@ internal class Media3PlaybackEngine(
                     memcFallbackDisabled = true
                     memcFallbackReason = reason
                     reconcileVideoSurfaceBinding()
-                    updateBypassTelemetryIfNeeded()
                     publishState()
                 }
             },
@@ -588,10 +604,6 @@ internal class Media3PlaybackEngine(
 
     private fun releaseMemcRenderer() {
         val renderer = memcRenderer ?: return
-        if (memcBoundToPlayer) {
-            renderer.inputSurface?.let(player::clearVideoSurface)
-            memcBoundToPlayer = false
-        }
         renderer.release()
         memcRenderer = null
         mutableMemcTelemetry.value = FrameInterpolationTelemetry(backend = frameInterpolationBackend)
@@ -605,67 +617,27 @@ internal class Media3PlaybackEngine(
 
     private fun reconcileVideoSurfaceBinding() {
         val surfaceView = attachedSurfaceView
-        val textureView = attachedTexture
-        val dynamicRange = currentVideoDynamicRange()
-        val sourceFps = currentSourceFrameRate()
-        val wantsMemc = !memcFallbackDisabled &&
-            shouldAttachMemcPipeline(
+        val holderSurface = surfaceView?.holder?.surface
+        val outputState = videoOutputRouter.reconcile(
+            VideoOutputRouteRequest(
+                surfaceView = surfaceView,
+                textureView = attachedTexture,
+                surfaceHolderSurface = holderSurface,
+                surfaceHolderValid = holderSurface?.isValid == true,
+                surfaceWidth = surfaceView?.width ?: 0,
+                surfaceHeight = surfaceView?.height ?: 0,
                 mode = frameInterpolationMode,
-                useTextureView = textureView != null,
-                isSdr = dynamicRange == VideoDynamicRange.SDR,
-                sourceFps = sourceFps,
-            )
-
-        if (wantsMemc && surfaceView != null) {
-            registerSurfaceHolderCallback(surfaceView)
-            val holderSurface = surfaceView.holder?.surface
-            val surfaceW = surfaceView.width
-            val surfaceH = surfaceView.height
-            if (holderSurface != null && holderSurface.isValid && surfaceW > 0 && surfaceH > 0) {
-                val renderer = ensureMemcRenderer()
-                val decoderSurface = renderer?.inputSurface
-                if (renderer != null && decoderSurface != null && decoderSurface.isValid) {
-                    if (!memcBoundToPlayer) {
-                        player.clearVideoSurfaceView(surfaceView)
-                        renderer.attachOutputSurface(holderSurface, surfaceW, surfaceH)
-                        player.setVideoSurface(decoderSurface)
-                        memcBoundToPlayer = true
-                    } else {
-                        renderer.attachOutputSurface(holderSurface, surfaceW, surfaceH)
-                    }
-                    val size = player.videoSize
-                    if (size.width > 0 && size.height > 0) {
-                        renderer.updateVideoSize(size.width, size.height)
-                    }
-                    syncMemcPlaybackParams()
-                    return
-                }
+                isSdr = currentVideoDynamicRange() == VideoDynamicRange.SDR,
+                sourceFps = currentSourceFrameRate(),
+                memcFallbackDisabled = memcFallbackDisabled,
+            ),
+        )
+        if (outputState == Media3VideoOutputState.MEMC_ACTIVE) {
+            val size = player.videoSize
+            if (size.width > 0 && size.height > 0) {
+                memcRenderer?.updateVideoSize(size.width, size.height)
             }
-            // SurfaceView 尚未就绪或 GLES 降级时，保持标准直出等待下次 surfaceCreated/surfaceChanged
-            if (!memcBoundToPlayer) {
-                player.setVideoSurfaceView(surfaceView)
-            }
-            updateBypassTelemetryIfNeeded()
-            return
-        }
-
-        if (memcBoundToPlayer) {
-            memcRenderer?.inputSurface?.let(player::clearVideoSurface)
-            memcRenderer?.detachOutputSurfaceSync()
-            memcBoundToPlayer = false
-            when {
-                textureView != null -> player.setVideoTextureView(textureView)
-                surfaceView != null -> player.setVideoSurfaceView(surfaceView)
-            }
-        } else if (frameInterpolationMode == FrameInterpolationMode.OFF) {
-            unregisterSurfaceHolderCallback()
-            if (surfaceView != null && textureView == null) {
-                player.setVideoSurfaceView(surfaceView)
-            }
-        }
-
-        if (frameInterpolationMode == FrameInterpolationMode.OFF) {
-            releaseMemcRenderer()
+            syncMemcPlaybackParams()
         } else {
             updateBypassTelemetryIfNeeded()
         }
@@ -673,7 +645,7 @@ internal class Media3PlaybackEngine(
 
     private fun syncMemcPlaybackParams() {
         val renderer = memcRenderer ?: return
-        if (!memcBoundToPlayer) return
+        if (!videoOutputRouter.isMemcActive) return
         renderer.updatePlaybackParams(
             mode = frameInterpolationMode,
             backend = frameInterpolationBackend,
@@ -1083,14 +1055,14 @@ internal class Media3PlaybackEngine(
         if (frameInterpolationBackend == backend) return
         frameInterpolationBackend = backend
         syncMemcPlaybackParams()
-        if (!memcBoundToPlayer) updateBypassTelemetryIfNeeded()
+        if (!videoOutputRouter.isMemcActive) updateBypassTelemetryIfNeeded()
     }
 
     override fun setFrameInterpolationHudEnabled(enabled: Boolean) {
         if (frameInterpolationHudEnabled == enabled) return
         frameInterpolationHudEnabled = enabled
         syncMemcPlaybackParams()
-        if (!memcBoundToPlayer) updateBypassTelemetryIfNeeded()
+        if (!videoOutputRouter.isMemcActive) updateBypassTelemetryIfNeeded()
     }
 
     override fun setDefaultPlaybackSpeed(speed: Float, applyImmediately: Boolean) {
@@ -1281,10 +1253,7 @@ internal class Media3PlaybackEngine(
         appHandler.removeCallbacksAndMessages(null)
         deferredRequests.clear()
         deferredSourceFactories.clear()
-        unregisterSurfaceHolderCallback()
-        releaseMemcRenderer()
-        attachedSurfaceView?.let(player::clearVideoSurfaceView)
-        attachedTexture?.let(player::clearVideoTextureView)
+        videoOutputRouter.releaseAll()
         attachedSurfaceView = null
         attachedTexture = null
         player.removeListener(this)
@@ -1678,7 +1647,7 @@ internal class Media3PlaybackEngine(
         val codecLabel = activeFormat?.let { shortVideoCodecLabel(it.sampleMimeType, it.codecs.orEmpty()) }
         val dynamicRange = activeFormat?.let(::resolveFormatDynamicRange) ?: VideoDynamicRange.SDR
         val fps = activeFormat?.frameRate?.takeIf { it.isFinite() && it > 0f } ?: 0f
-        val memcActive = memcBoundToPlayer &&
+        val memcActive = videoOutputRouter.isMemcActive &&
             frameInterpolationMode != FrameInterpolationMode.OFF &&
             !shouldPassthroughFrame(
                 playbackSpeed = player.playbackParameters.speed,
@@ -1713,7 +1682,7 @@ internal class Media3PlaybackEngine(
             activeVideoCodecLabel = codecLabel,
             activeVideoDynamicRange = dynamicRange,
             activeVideoFrameRate = fps,
-            isFrameInterpolationActive = memcActive,
+            outputFrameRate = if (memcActive) MEMC_TARGET_OUTPUT_FPS else fps,
             videoWidth = size.width,
             videoHeight = size.height,
             pixelWidthHeightRatio = size.pixelWidthHeightRatio.takeIf { it.isFinite() && it > 0f } ?: 1f,
