@@ -11,6 +11,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.draggable
 import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Arrangement
@@ -37,6 +38,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -45,17 +47,24 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.RoundRect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
-import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -73,6 +82,7 @@ import com.smdaf.app.ui.designsystem.withStrokeWidth
 import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
 import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import java.time.Instant
 import java.time.ZoneId
@@ -85,6 +95,36 @@ internal val DESCRIPTION_CLOSE_BUTTON_VISUAL_SIZE = 28.dp
 internal val DESCRIPTION_CLOSE_BUTTON_TOUCH_SIZE = 36.dp
 internal val DESCRIPTION_CLOSE_TOP_OFFSET = 4.dp
 internal val DESCRIPTION_CLOSE_END_OFFSET = 4.dp
+internal val DROP_SHEET_MOTION_BOTTOM_CORNER = 16.dp
+internal val DROP_SHEET_EDGE_SHADOW_HEIGHT = 22.dp
+/** 折叠态首行标题底沿保护高度（12dp 顶距 + 25sp 行高 + 余量）：底缘圆角与投影仅在此高度以下渐显，避免扫过标题造成闪烁。 */
+internal val DROP_SHEET_TITLE_CLEARANCE = 44.dp
+internal val DROP_SHEET_EDGE_RAMP_SPAN = 52.dp
+
+/** 计算顶部下拉面板当前从视频底沿向下延伸的可见高度（像素），严格满足 [0, containerHeightPx]。 */
+internal fun computeDropSheetShownHeightPx(containerHeightPx: Int, progress: Float): Int {
+    val safeHeight = containerHeightPx.coerceAtLeast(0)
+    return (safeHeight * progress.coerceIn(0f, 1f)).roundToInt().coerceIn(0, safeHeight)
+}
+
+/**
+ * 计算下拉面板延伸底缘圆角、高光线与投影的动态权重：
+ * - 当延伸底缘尚未越过首行标题保护区（`clipBottomPx <= titleClearancePx`）时恒为 `0f`，避免阴影或底边线扫过标题引发闪烁；
+ * - 越过标题区后在 `[titleClearancePx, titleClearancePx + rampSpanPx]` 内平滑渐显，临近满屏落位（`progress >= 0.90f`）时自然归零。
+ */
+internal fun computeDropSheetEdgeWeight(
+    clipBottomPx: Float,
+    progress: Float,
+    titleClearancePx: Float,
+    rampSpanPx: Float,
+): Float {
+    val p = progress.coerceIn(0f, 1f)
+    val safeClearance = titleClearancePx.coerceAtLeast(0f)
+    val safeRamp = rampSpanPx.coerceAtLeast(1f)
+    val enter = ((clipBottomPx - safeClearance) / safeRamp).coerceIn(0f, 1f)
+    val settle = 1f - intervalProgress(p, 0.90f, 1f)
+    return (enter * settle).coerceIn(0f, 1f)
+}
 
 internal data class VideoDescriptionDisplayData(
     val bvid: String,
@@ -108,9 +148,11 @@ internal fun formatDescriptionDateParts(publishedAtEpochSeconds: Long): Pair<Str
 }
 
 /**
- * 顶部锚定下拉简介面板（Top-Anchored Drop-Down Sheet）的默认呈现模式：
- * 从视频画面底沿（原未展开标题位置）向下平滑展开，不遮挡视频画面；
- * 支持点击右上角轻玻璃关闭键、系统返回键或向上拖动收回。
+ * 顶部锚定下拉简介面板（Top-Anchored DropSheet）：
+ * - 锚定于视频画面底沿（`y = 0`），展开时从上往下直接向下延伸铺展，收回时向上缩回视频底沿；
+ * - 全程保持实色不透明（`alpha = 1f`，无淡入淡出消失效果），且内容原位锚定（零纵向偏移），保证展开与收回时首行标题与外层未展开标题严格重合、零上下跳动与闪烁；
+ * - 使用 GPU `clipPath` 按当前进度精确裁切可见区域，运动过程中零子项重排、零重组；
+ * - 支持右上角轻玻璃关闭键、系统返回键或向上拖动/轻甩即时收回。
  */
 @Composable
 internal fun VideoDescriptionDropSheet(
@@ -123,25 +165,48 @@ internal fun VideoDescriptionDropSheet(
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    var mounted by remember { mutableStateOf(visible) }
+    if (visible && !mounted) {
+        mounted = true
+    }
+
     val reveal = remember { Animatable(if (visible) 1f else 0f) }
     var dragOffsetPx by remember { mutableFloatStateOf(0f) }
     var dismissVelocityPx by remember { mutableFloatStateOf(0f) }
     var containerHeightPx by remember { mutableIntStateOf(0) }
+    var settleJob by remember { mutableStateOf<Job?>(null) }
     val scope = rememberCoroutineScope()
     val motion = LocalSmdafDesignTokens.current.motion
     val density = LocalDensity.current
     val dismissVelocityThresholdPx = with(density) { 950.dp.toPx() }
+    val titleClearancePx = with(density) { DROP_SHEET_TITLE_CLEARANCE.toPx() }
+    val edgeRampSpanPx = with(density) { DROP_SHEET_EDGE_RAMP_SPAN.toPx() }
+    val maxCornerPx = with(density) { DROP_SHEET_MOTION_BOTTOM_CORNER.toPx() }
+    val edgeShadowHeightPx = with(density) { DROP_SHEET_EDGE_SHADOW_HEIGHT.toPx() }
+    val rimStrokeWidthPx = with(density) { 0.75.dp.toPx() }
     val latestOnDismiss by rememberUpdatedState(onDismiss)
 
+    val readEffectiveProgress: () -> Float = {
+        val h = containerHeightPx
+        if (h > 0) {
+            (reveal.value + dragOffsetPx / h.toFloat()).coerceIn(0f, 1f)
+        } else {
+            reveal.value.coerceIn(0f, 1f)
+        }
+    }
+
     LaunchedEffect(visible, motion) {
+        settleJob?.cancel()
+        settleJob = null
         dragOffsetPx = 0f
         if (visible) {
+            mounted = true
             dismissVelocityPx = 0f
             reveal.animateTo(
                 targetValue = 1f,
                 animationSpec = motion.sheetEnterSpring(),
             )
-        } else {
+        } else if (mounted) {
             val initialRevealVelocity = if (containerHeightPx > 0 && dismissVelocityPx < 0f) {
                 (dismissVelocityPx / containerHeightPx.toFloat()).coerceIn(-12f, 0f)
             } else {
@@ -153,32 +218,31 @@ internal fun VideoDescriptionDropSheet(
                 animationSpec = motion.sheetExitSpring(),
                 initialVelocity = initialRevealVelocity,
             )
+            mounted = false
+        } else {
+            reveal.snapTo(0f)
         }
     }
 
-    if (!visible && reveal.value <= 0.002f) return
+    if (!mounted) return
 
     BackHandler(enabled = visible && enabledBackHandler) { latestOnDismiss() }
-
-    val effectiveProgress = if (containerHeightPx > 0) {
-        (reveal.value + dragOffsetPx / containerHeightPx.toFloat()).coerceIn(0f, 1f)
-    } else {
-        reveal.value.coerceIn(0f, 1f)
-    }
 
     val settleUpwardDrag: (Float) -> Unit = { velocityY ->
         val pulledUp = -dragOffsetPx
         val threshold = (containerHeightPx * 0.16f).coerceAtLeast(with(density) { 56.dp.toPx() })
+        settleJob?.cancel()
         if (pulledUp > threshold || velocityY < -dismissVelocityThresholdPx) {
-            scope.launch {
+            val snappedProgress = readEffectiveProgress()
+            settleJob = scope.launch {
                 dismissVelocityPx = velocityY.coerceAtMost(0f)
-                reveal.snapTo(effectiveProgress)
+                reveal.snapTo(snappedProgress)
                 dragOffsetPx = 0f
                 latestOnDismiss()
             }
         } else {
-            scope.launch {
-                val start = dragOffsetPx
+            val start = dragOffsetPx
+            settleJob = scope.launch {
                 val anim = Animatable(start)
                 anim.animateTo(
                     targetValue = 0f,
@@ -195,6 +259,7 @@ internal fun VideoDescriptionDropSheet(
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (available.y > 0f && dragOffsetPx < 0f) {
+                    settleJob?.cancel()
                     val prev = dragOffsetPx
                     dragOffsetPx = (dragOffsetPx + available.y).coerceAtMost(0f)
                     return Offset(0f, dragOffsetPx - prev)
@@ -204,6 +269,7 @@ internal fun VideoDescriptionDropSheet(
 
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
                 if (source == NestedScrollSource.UserInput && available.y < 0f && scrollState.value == scrollState.maxValue) {
+                    settleJob?.cancel()
                     val prev = dragOffsetPx
                     dragOffsetPx = (dragOffsetPx + available.y).coerceAtMost(0f)
                     return Offset(0f, dragOffsetPx - prev)
@@ -221,7 +287,8 @@ internal fun VideoDescriptionDropSheet(
 
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val sheetBg = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
-    val slideOffsetPx = with(density) { 18.dp.toPx() }
+    val sheetPath = remember { Path() }
+    val bottomRimPath = remember { Path() }
 
     Box(
         modifier = modifier
@@ -229,29 +296,133 @@ internal fun VideoDescriptionDropSheet(
             .onSizeChanged { containerHeightPx = it.height }
             .clipToBounds(),
     ) {
-        val revealedFraction = effectiveProgress
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .layout { measurable, constraints ->
-                    val placeable = measurable.measure(constraints)
-                    val shownHeight = (placeable.height * revealedFraction).roundToInt().coerceIn(0, placeable.height)
-                    layout(placeable.width, shownHeight) {
-                        placeable.placeRelative(0, 0)
+                .drawWithContent {
+                    val progress = readEffectiveProgress()
+                    if (progress >= 0.999f) {
+                        drawContent()
+                        return@drawWithContent
+                    }
+                    val clipBottom = (size.height * progress).coerceIn(0f, size.height)
+                    if (clipBottom <= 0.5f) return@drawWithContent
+
+                    val edgeWeight = computeDropSheetEdgeWeight(
+                        clipBottomPx = clipBottom,
+                        progress = progress,
+                        titleClearancePx = titleClearancePx,
+                        rampSpanPx = edgeRampSpanPx,
+                    )
+                    val corner = (maxCornerPx * edgeWeight).coerceAtMost(minOf(clipBottom * 0.5f, size.width * 0.5f))
+
+                    // 1. 延伸底缘正下方的柔和投影（绘制在裁切区之外下方，随面板下沿 1:1 向下延伸/向上收回）
+                    if (edgeWeight > 0.005f && clipBottom < size.height) {
+                        val shadowAlpha = (if (isDark) 0.50f else 0.18f) * edgeWeight
+                        val shadowTop = (clipBottom - corner * 0.65f).coerceAtLeast(0f)
+                        drawRect(
+                            brush = Brush.verticalGradient(
+                                colors = listOf(
+                                    Color.Black.copy(alpha = shadowAlpha),
+                                    Color.Transparent,
+                                ),
+                                startY = shadowTop,
+                                endY = shadowTop + edgeShadowHeightPx,
+                            ),
+                            topLeft = Offset(0f, shadowTop),
+                            size = Size(size.width, edgeShadowHeightPx),
+                        )
+                    }
+
+                    // 2. 顶部锚定实体区域 [0 .. clipBottom] GPU 裁切，背景与全部内容全程 alpha = 1f 实色延伸
+                    sheetPath.rewind()
+                    sheetPath.addRoundRect(
+                        RoundRect(
+                            left = 0f,
+                            top = 0f,
+                            right = size.width,
+                            bottom = clipBottom,
+                            topLeftCornerRadius = CornerRadius.Zero,
+                            topRightCornerRadius = CornerRadius.Zero,
+                            bottomLeftCornerRadius = CornerRadius(corner, corner),
+                            bottomRightCornerRadius = CornerRadius(corner, corner),
+                        ),
+                    )
+                    clipPath(sheetPath) {
+                        this@drawWithContent.drawContent()
+
+                        // 3. 延伸底缘内侧极细微高光线，仅勾勒底边与底圆角，落位后自然归零
+                        if (edgeWeight > 0.005f) {
+                            val rimColor = if (isDark) {
+                                Color.White.copy(alpha = 0.14f * edgeWeight)
+                            } else {
+                                Color.Black.copy(alpha = 0.10f * edgeWeight)
+                            }
+                            val halfStroke = rimStrokeWidthPx * 0.5f
+                            val rimBottom = (clipBottom - halfStroke).coerceAtLeast(0f)
+                            val rimRadius = (corner - halfStroke).coerceAtLeast(0f)
+                            if (rimRadius > 0.5f) {
+                                bottomRimPath.rewind()
+                                bottomRimPath.moveTo(halfStroke, rimBottom - rimRadius)
+                                bottomRimPath.arcTo(
+                                    rect = Rect(
+                                        left = halfStroke,
+                                        top = rimBottom - rimRadius * 2f,
+                                        right = halfStroke + rimRadius * 2f,
+                                        bottom = rimBottom,
+                                    ),
+                                    startAngleDegrees = 180f,
+                                    sweepAngleDegrees = -90f,
+                                    forceMoveTo = false,
+                                )
+                                bottomRimPath.lineTo(size.width - halfStroke - rimRadius, rimBottom)
+                                bottomRimPath.arcTo(
+                                    rect = Rect(
+                                        left = size.width - halfStroke - rimRadius * 2f,
+                                        top = rimBottom - rimRadius * 2f,
+                                        right = size.width - halfStroke,
+                                        bottom = rimBottom,
+                                    ),
+                                    startAngleDegrees = 90f,
+                                    sweepAngleDegrees = -90f,
+                                    forceMoveTo = false,
+                                )
+                                drawPath(
+                                    path = bottomRimPath,
+                                    color = rimColor,
+                                    style = Stroke(width = rimStrokeWidthPx),
+                                )
+                            } else {
+                                drawLine(
+                                    color = rimColor,
+                                    start = Offset(0f, rimBottom),
+                                    end = Offset(size.width, rimBottom),
+                                    strokeWidth = rimStrokeWidthPx,
+                                )
+                            }
+                        }
                     }
                 }
-                .clipToBounds()
                 .background(sheetBg)
-                .nestedScroll(nestedConnection)
-                .draggable(
-                    orientation = Orientation.Vertical,
-                    state = rememberDraggableState { delta ->
-                        if (delta < 0f || dragOffsetPx < 0f) {
-                            dragOffsetPx = (dragOffsetPx + delta).coerceAtMost(0f)
-                        }
-                    },
-                    onDragStopped = { velocity ->
-                        if (dragOffsetPx < 0f) settleUpwardDrag(velocity)
+                .then(
+                    if (visible) {
+                        Modifier
+                            .pointerInput(Unit) { detectTapGestures { } }
+                            .nestedScroll(nestedConnection)
+                            .draggable(
+                                orientation = Orientation.Vertical,
+                                state = rememberDraggableState { delta ->
+                                    if (delta < 0f || dragOffsetPx < 0f) {
+                                        settleJob?.cancel()
+                                        dragOffsetPx = (dragOffsetPx + delta).coerceAtMost(0f)
+                                    }
+                                },
+                                onDragStopped = { velocity ->
+                                    if (dragOffsetPx < 0f) settleUpwardDrag(velocity)
+                                },
+                            )
+                    } else {
+                        Modifier
                     },
                 ),
         ) {
@@ -262,31 +433,8 @@ internal fun VideoDescriptionDropSheet(
                 onSeekToTimestamp = onSeekToTimestamp,
                 onOpenUrl = onOpenUrl,
                 onDismiss = latestOnDismiss,
-                modifier = Modifier
-                    .fillMaxSize()
-                    .graphicsLayer {
-                        alpha = (effectiveProgress / 0.35f).coerceIn(0f, 1f)
-                        translationY = -slideOffsetPx * (1f - revealedFraction)
-                    },
+                modifier = Modifier.fillMaxSize(),
             )
-
-            // 展开或收回过程中在底缘叠加轻柔阴影层次
-            if (effectiveProgress in 0.01f..0.99f) {
-                Box(
-                    modifier = Modifier
-                        .align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(14.dp)
-                        .background(
-                            Brush.verticalGradient(
-                                listOf(
-                                    Color.Transparent,
-                                    Color.Black.copy(alpha = (if (isDark) 0.32f else 0.10f) * (1f - effectiveProgress)),
-                                ),
-                            ),
-                        ),
-                )
-            }
         }
     }
 }
@@ -447,11 +595,13 @@ internal fun VideoDescriptionPanelContent(
                             secondaryColor = secondaryText,
                             valueAlpha = slotMotion.likeStatAlpha,
                             labelAlpha = slotMotion.likeStatAlpha,
-                            modifier = Modifier.graphicsLayer {
-                                translationY = slotMotion.likeStatTranslationYPx
-                                scaleX = slotMotion.likeStatScale
-                                scaleY = slotMotion.likeStatScale
-                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .graphicsLayer {
+                                    translationY = slotMotion.likeStatTranslationYPx
+                                    scaleX = slotMotion.likeStatScale
+                                    scaleY = slotMotion.likeStatScale
+                                },
                         )
                     }
                     if (data.viewCount > 0L) {
@@ -464,6 +614,7 @@ internal fun VideoDescriptionPanelContent(
                             labelAlpha = slotMotion.viewsLabelAlpha,
                             labelTranslationYPx = slotMotion.viewsLabelTranslationYPx,
                             onValueBounds = targetCallbacks.onViewsValueBounds,
+                            modifier = Modifier.weight(1f),
                         )
                     }
                     if (dateParts != null) {
@@ -476,6 +627,7 @@ internal fun VideoDescriptionPanelContent(
                             labelAlpha = slotMotion.dateLabelAlpha,
                             labelTranslationYPx = slotMotion.dateLabelTranslationYPx,
                             onValueBounds = targetCallbacks.onDateValueBounds,
+                            modifier = Modifier.weight(1f),
                         )
                     }
                 }
@@ -655,26 +807,31 @@ private fun DescriptionStatColumn(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(3.dp),
     ) {
-        Text(
-            text = value,
-            fontSize = 18.sp,
-            lineHeight = 22.sp,
-            fontWeight = FontWeight.Bold,
-            letterSpacing = (-0.2).sp,
-            color = primaryColor,
-            maxLines = 1,
-            modifier = Modifier
-                .then(
-                    if (onValueBounds != null) {
-                        Modifier.onGloballyPositioned { coords ->
-                            if (coords.isAttached) onValueBounds(coords.boundsInRoot())
-                        }
-                    } else {
-                        Modifier
-                    },
-                )
-                .graphicsLayer { alpha = valueAlpha },
-        )
+        Box(
+            modifier = Modifier.height(26.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = value,
+                fontSize = 18.sp,
+                lineHeight = 22.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = (-0.2).sp,
+                color = primaryColor,
+                maxLines = 1,
+                modifier = Modifier
+                    .then(
+                        if (onValueBounds != null) {
+                            Modifier.onGloballyPositioned { coords ->
+                                if (coords.isAttached) onValueBounds(coords.boundsInRoot())
+                            }
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .graphicsLayer { alpha = valueAlpha },
+            )
+        }
         Text(
             text = label,
             fontSize = 12.sp,

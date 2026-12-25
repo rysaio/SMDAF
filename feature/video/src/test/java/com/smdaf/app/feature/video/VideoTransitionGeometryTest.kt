@@ -288,6 +288,28 @@ class VideoTransitionGeometryTest {
     }
 
     @Test
+    fun `video description drop sheet extends top-down monotonically without title flicker`() {
+        val heightPx = 1400
+        val titleClearancePx = 132f
+        val rampSpanPx = 156f
+
+        assertEquals(0, computeDropSheetShownHeightPx(heightPx, 0f))
+        assertEquals(350, computeDropSheetShownHeightPx(heightPx, 0.25f))
+        assertEquals(700, computeDropSheetShownHeightPx(heightPx, 0.5f))
+        assertEquals(1400, computeDropSheetShownHeightPx(heightPx, 1f))
+        assertEquals(0, computeDropSheetShownHeightPx(heightPx, -0.2f))
+        assertEquals(1400, computeDropSheetShownHeightPx(heightPx, 1.3f))
+
+        // 底缘圆角与投影在经过首行标题保护区时保持为 0（避免扫过标题引发闪烁），越过标题区后平顺显现并于满屏归零
+        assertEquals(0f, computeDropSheetEdgeWeight(0f, 0f, titleClearancePx, rampSpanPx), 0.001f)
+        assertEquals(0f, computeDropSheetEdgeWeight(100f, 100f / heightPx, titleClearancePx, rampSpanPx), 0.001f)
+        assertEquals(0f, computeDropSheetEdgeWeight(titleClearancePx, titleClearancePx / heightPx, titleClearancePx, rampSpanPx), 0.001f)
+        assertEquals(0.5f, computeDropSheetEdgeWeight(titleClearancePx + rampSpanPx * 0.5f, 0.15f, titleClearancePx, rampSpanPx), 0.001f)
+        assertEquals(1f, computeDropSheetEdgeWeight(700f, 0.5f, titleClearancePx, rampSpanPx), 0.001f)
+        assertEquals(0f, computeDropSheetEdgeWeight(heightPx.toFloat(), 1f, titleClearancePx, rampSpanPx), 0.001f)
+    }
+
+    @Test
     fun `video detail meta keeps creator name views and time without like count`() {
         val annotated = buildDetailMetaAnnotatedString(
             creatorName = "黑鸦Heya",
