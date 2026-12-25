@@ -171,6 +171,7 @@ import com.smdaf.app.ui.theme.VideoDetailTextPrimaryLight
 import com.smdaf.app.ui.theme.VideoDetailTextSecondaryDark
 import com.smdaf.app.ui.theme.VideoDetailTextSecondaryLight
 import com.smdaf.app.ui.theme.VideoDetailTitleDark
+import com.smdaf.app.ui.theme.clampedControlSp
 import com.smdaf.app.ui.theme.fixedControlSp
 import com.smdaf.app.ui.designsystem.withStrokeWidth
 import kotlin.math.PI
@@ -179,25 +180,25 @@ import kotlin.math.roundToInt
 import kotlin.math.sin
 
 internal val VIDEO_DETAIL_HEADER_TOP_PADDING = 12.dp
-internal val VIDEO_DETAIL_TITLE_FONT_SIZE = 19.sp
-internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 25.sp
+internal val VIDEO_DETAIL_TITLE_FONT_SIZE = 20.5.sp
+internal val VIDEO_DETAIL_TITLE_LINE_HEIGHT = 26.5.sp
 // 标题字体家族固定：中文使用系统 CJK 字体 Bold + 克制微收字距；英文/数字保持 Barlow Semi Condensed SemiBold 原生字距。
 internal val VIDEO_DETAIL_TITLE_FONT_WEIGHT = FontWeight.Bold
 internal val VIDEO_DETAIL_TITLE_LETTER_SPACING = (-0.1).sp
-internal val VIDEO_DETAIL_TITLE_LATIN_FONT_SIZE = 19.5.sp
+internal val VIDEO_DETAIL_TITLE_LATIN_FONT_SIZE = 21.sp
 internal val VIDEO_DETAIL_TITLE_LATIN_FONT_WEIGHT = FontWeight.SemiBold
 internal val VIDEO_DETAIL_TITLE_LATIN_LETTER_SPACING = 0.sp
-internal val VIDEO_DETAIL_META_FONT_SIZE = 12.5.sp
-internal val VIDEO_DETAIL_META_LINE_HEIGHT = 16.5.sp
-internal val VIDEO_DETAIL_DESCRIPTION_FONT_SIZE = 13.sp
-internal val VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT = 19.5.sp
+internal val VIDEO_DETAIL_META_FONT_SIZE = 13.5.sp
+internal val VIDEO_DETAIL_META_LINE_HEIGHT = 18.sp
+internal val VIDEO_DETAIL_DESCRIPTION_FONT_SIZE = 14.5.sp
+internal val VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT = 21.5.sp
 internal val VIDEO_DETAIL_RELATED_TOP_SPACING = 12.dp
-internal val VIDEO_DETAIL_ACTION_HEIGHT = 38.dp
+internal val VIDEO_DETAIL_ACTION_HEIGHT = 40.dp
 /** 详情区线性图标描边（24 视口单位）：兼顾清晰度与克制感，避免过粗抢标题重心。 */
 internal const val VIDEO_DETAIL_ICON_STROKE = 2.05f
 /** 赞/踩/收藏/分享/更多单排紧凑线框互动图标尺寸（对齐 YouTube 样式）。 */
-internal val VIDEO_DETAIL_ACTION_ICON_SIZE = 22.dp
-internal val VIDEO_DETAIL_ACTION_BUTTON_WIDTH = 38.dp
+internal val VIDEO_DETAIL_ACTION_ICON_SIZE = 24.dp
+internal val VIDEO_DETAIL_ACTION_BUTTON_WIDTH = 40.dp
 internal val VIDEO_DETAIL_ACTION_LABEL_FONT_SIZE = 13.sp
 internal val VIDEO_DETAIL_ACTION_LABEL_LINE_HEIGHT = 17.sp
 /** 单行主标题折叠时的右侧渐隐宽度（对齐参考图无箭头全宽标题的柔和淡出）。 */
@@ -1269,7 +1270,6 @@ private fun VideoDetailHeaderBlock(
     onOpenAuthor: (Long, String, String) -> Unit,
     onLogin: () -> Unit,
 ) {
-    val primaryTextColor = videoDetailPrimaryContentColor()
     val titleTextColor = videoDetailTitleColor()
     val secondaryTextColor = videoDetailSecondaryContentColor()
     val staffMembers = state.detail?.staff.orEmpty()
@@ -1391,7 +1391,7 @@ private fun VideoDetailHeaderBlock(
                         lineHeight = VIDEO_DETAIL_META_LINE_HEIGHT,
                         fontWeight = FontWeight.Medium,
                     ),
-                    color = primaryTextColor.copy(alpha = 0.92f),
+                    color = titleTextColor,
                     maxLines = 1,
                     softWrap = false,
                     modifier = Modifier.graphicsLayer { alpha = chromeAlpha },
@@ -1775,8 +1775,8 @@ private fun VideoPagesStrip(
                             Text(
                                 text = selectedTitle,
                                 inlineContent = inlinePlayingIcon,
-                                fontSize = 13.sp,
-                                lineHeight = 17.5.sp,
+                                fontSize = 13.5.sp,
+                                lineHeight = 18.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = colors.primary,
                                 maxLines = 2,
@@ -1785,8 +1785,8 @@ private fun VideoPagesStrip(
                         } else {
                             Text(
                                 text = page.part,
-                                fontSize = 13.sp,
-                                lineHeight = 17.5.sp,
+                                fontSize = 13.5.sp,
+                                lineHeight = 18.sp,
                                 fontWeight = FontWeight.Normal,
                                 color = primaryText,
                                 maxLines = 2,
@@ -1956,11 +1956,11 @@ private fun DetailFollowButton(
         isDark -> FollowPillContentDark
         else -> FollowPillContentLight
     }
-    val height = if (compact) 26.dp else 32.dp
-    val minWidth = if (compact) 50.dp else 56.dp
+    val height = if (compact) 26.dp else 33.dp
+    val minWidth = if (compact) 50.dp else 58.dp
     val horizontalPad = if (compact) 11.dp else 14.dp
-    val fontSize = fixedControlSp(if (compact) 11.5f else 13f)
-    val lineHeight = fixedControlSp(if (compact) 14.5f else 16.25f)
+    val fontSize = if (compact) fixedControlSp(11.5f) else clampedControlSp(13.5f)
+    val lineHeight = if (compact) fixedControlSp(14.5f) else clampedControlSp(17f)
 
     Surface(
         shape = CircleShape,
@@ -2071,7 +2071,7 @@ private fun DetailInlineActionIconButton(
     onClick: () -> Unit,
 ) {
     val activeColor = MaterialTheme.colorScheme.primary
-    val inactiveColor = videoDetailPrimaryContentColor().copy(alpha = 0.94f)
+    val inactiveColor = videoDetailTitleColor()
     val iconTint by animateColorAsState(
         targetValue = if (selected) activeColor else inactiveColor,
         animationSpec = tween(180),

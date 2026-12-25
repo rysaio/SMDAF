@@ -365,7 +365,6 @@ private fun MorphFlyingHeroesLayer(
 ) {
     val density = LocalDensity.current
     val titleColor = videoDetailTitleColor()
-    val primaryText = videoDetailPrimaryContentColor()
     val secondaryText = videoDetailSecondaryContentColor()
 
     val startTitle = anchors.toLocal(anchors.collapsedTitleRect)
@@ -469,7 +468,7 @@ private fun MorphFlyingHeroesLayer(
             }
         }
 
-        // 3. UP 主名字：沿轻柔向右弧线滑入头像右侧，同时 `@` 前缀优雅淡去并缩放至 15sp
+        // 3. UP 主名字：沿轻柔向右弧线滑入头像右侧，同时 `@` 前缀优雅淡去并缩放至展开态字号
         if (startCreator != null && endCreator != null && data.creatorName.isNotBlank()) {
             val creatorT = easeInOutCubic(intervalProgress(progress, 0.02f, 0.94f))
             val arcLiftX = with(density) { 16.dp.toPx() }
@@ -497,10 +496,10 @@ private fun MorphFlyingHeroesLayer(
                 if (collapsedNameAlpha > 0.01f) {
                     Text(
                         text = "@${data.creatorName}",
-                        fontSize = 15.sp,
-                        lineHeight = 20.sp,
+                        fontSize = DESCRIPTION_CREATOR_NAME_FONT_SIZE,
+                        lineHeight = DESCRIPTION_CREATOR_NAME_LINE_HEIGHT,
                         fontWeight = FontWeight.Medium,
-                        color = primaryText,
+                        color = titleColor,
                         maxLines = 1,
                         modifier = Modifier.graphicsLayer { alpha = collapsedNameAlpha },
                     )
@@ -508,10 +507,10 @@ private fun MorphFlyingHeroesLayer(
                 if (expandedNameAlpha > 0.01f) {
                     Text(
                         text = data.creatorName,
-                        fontSize = 15.sp,
-                        lineHeight = 20.sp,
+                        fontSize = DESCRIPTION_CREATOR_NAME_FONT_SIZE,
+                        lineHeight = DESCRIPTION_CREATOR_NAME_LINE_HEIGHT,
                         fontWeight = FontWeight.Medium,
-                        color = primaryText,
+                        color = titleColor,
                         maxLines = 1,
                         modifier = Modifier.graphicsLayer { alpha = expandedNameAlpha },
                     )
@@ -612,8 +611,8 @@ private fun MorphCrossfadeCenterText(
         if (targetAlpha > 0.01f) {
             Text(
                 text = targetText,
-                fontSize = 18.sp,
-                lineHeight = 22.sp,
+                fontSize = DESCRIPTION_STAT_VALUE_FONT_SIZE,
+                lineHeight = DESCRIPTION_STAT_VALUE_LINE_HEIGHT,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.2).sp,
                 color = targetColor,

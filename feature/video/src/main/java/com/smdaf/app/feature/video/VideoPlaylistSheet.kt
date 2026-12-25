@@ -102,6 +102,7 @@ internal fun VideoPlaylistCard(
     val isDark = colors.background.luminance() < 0.5f
     val headerBg = videoDetailPageCardColor()
     val listBg = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
+    val titleText = videoDetailTitleColor()
     val primaryText = videoDetailPrimaryContentColor()
     val secondaryText = videoDetailSecondaryContentColor()
     val borderColor = videoDetailDividerColor()
@@ -139,17 +140,17 @@ internal fun VideoPlaylistCard(
             ) {
                 FadingTitle(
                     text = "合集 · ${playlist.title}",
-                    fontSize = 14.sp,
-                    lineHeight = 19.sp,
+                    fontSize = 15.sp,
+                    lineHeight = 20.sp,
                     fontWeight = FontWeight.Medium,
-                    color = primaryText,
+                    color = titleText,
                     maxLines = 1,
                     modifier = Modifier.weight(1f),
                 )
                 Text(
                     text = "${activeIndex + 1}/${ordered.size}",
-                    fontSize = 12.5.sp,
-                    lineHeight = 16.sp,
+                    fontSize = 13.sp,
+                    lineHeight = 17.sp,
                     color = secondaryText,
                     maxLines = 1,
                 )
@@ -157,7 +158,7 @@ internal fun VideoPlaylistCard(
                     imageVector = SmdafIcons.ChevronRight.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
                     contentDescription = null,
                     tint = secondaryText,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(19.dp),
                 )
             }
         } else {

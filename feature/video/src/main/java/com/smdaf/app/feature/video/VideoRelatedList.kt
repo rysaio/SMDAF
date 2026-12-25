@@ -101,7 +101,7 @@ internal fun RelatedRecommendationsBanner(
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    val primaryText = videoDetailPrimaryContentColor()
+    val titleText = videoDetailTitleColor()
     val secondaryText = videoDetailSecondaryContentColor()
     val cardBg = videoDetailPageCardColor()
     val borderColor = videoDetailCardBorderColor()
@@ -125,10 +125,10 @@ internal fun RelatedRecommendationsBanner(
         ) {
             Text(
                 text = "相关推荐",
-                fontSize = 14.sp,
-                lineHeight = 19.sp,
+                fontSize = 15.sp,
+                lineHeight = 20.sp,
                 fontWeight = FontWeight.Medium,
-                color = primaryText,
+                color = titleText,
                 maxLines = 1,
                 modifier = Modifier.weight(1f),
             )
@@ -136,7 +136,7 @@ internal fun RelatedRecommendationsBanner(
                 imageVector = SmdafIcons.ChevronRight.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
                 contentDescription = "展开相关推荐",
                 tint = secondaryText,
-                modifier = Modifier.size(18.dp),
+                modifier = Modifier.size(19.dp),
             )
         }
     }

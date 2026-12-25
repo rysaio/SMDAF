@@ -130,9 +130,9 @@ object SmdafIcons {
 }
 
 private val solidBlack = SolidColor(Color.Black)
-private const val ACTION_OUTLINE_STROKE = 1.85f
+private const val ACTION_OUTLINE_STROKE = 2.15f
 
-/** YouTube 风格实心三点更多图标（清晰均匀的水平三圆点，避免小尺寸细描边发虚）。 */
+/** YouTube 风格实心三点更多图标（清晰饱满的水平三圆点，匹配 2.15 描边线框互动图标量感）。 */
 private val moreHorizontalDotsVector: ImageVector by lazy {
     ImageVector.Builder(
         name = "Smdaf.MoreHorizontalDots",
@@ -141,8 +141,8 @@ private val moreHorizontalDotsVector: ImageVector by lazy {
         viewportWidth = 24f,
         viewportHeight = 24f,
     ).apply {
-        val r = 1.65f
-        for (cx in floatArrayOf(5.5f, 12.0f, 18.5f)) {
+        val r = 1.85f
+        for (cx in floatArrayOf(5.0f, 12.0f, 19.0f)) {
             path(fill = solidBlack) {
                 moveTo(cx - r, 12.0f)
                 curveTo(cx - r, 12.0f - r, cx, 12.0f - r, cx, 12.0f - r)

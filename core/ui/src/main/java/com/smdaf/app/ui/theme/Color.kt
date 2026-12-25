@@ -20,8 +20,8 @@ val Night = Color(0xFF080808)
 val NightRaised = Color(0xFF151515)
 val NightLow = Color(0xFF1E1E1E)
 val NightSurfaceContainerLow = Color(0xFF262626)
-val NightText = Color(0xFFEEEEEE)
-val NightMuted = Color(0xFFA2A2A2)
+val NightText = Color(0xFFF5F5F5)
+val NightMuted = Color(0xFFB4B4B4)
 val NightHairline = Color(0xFF282828)
 
 // 视频卡片标题栏低纯度中性底色（柔和清淡、零色偏）
@@ -34,37 +34,37 @@ val DiscoverFeedBackgroundDark = Color(0xFF0F0F0F)
 val DiscoverCardSurfaceLight = Color(0xFFF7F7FA)
 val DiscoverCardSurfaceDark = Color(0xFF1D1F22)
 val DiscoverCardTitleLight = Color(0xFF0F0F0F)
-val DiscoverCardTitleDark = Color(0xFFE4E4E4)
+val DiscoverCardTitleDark = Color(0xFFF2F2F2)
 val DiscoverCardMetaLight = Color(0xFF606060)
-val DiscoverCardMetaDark = Color(0xFFAAAAAA)
+val DiscoverCardMetaDark = Color(0xFFB4B4B4)
 
-// 视频详情页与弹层统一中性灰阶体系（深色纯炭黑底 + 清晰明度阶梯 + 轻透描边，浅色纯白底 + 柔和微灰卡片）
+// 视频详情页与弹层统一中性灰阶体系（深色纯中性炭黑底 + 清晰高对比白字与中性灰阶卡片，浅色纯白底 + 柔和微灰卡片）
 val VideoDetailBackgroundLight = Color(0xFFFFFFFF)
-val VideoDetailBackgroundDark = Color(0xFF0B0B0C)
+val VideoDetailBackgroundDark = Color(0xFF0C0C0C)
 val VideoDetailChipLight = Color(0xFFEBEBEF)
-val VideoDetailChipDark = Color(0xFF262629)
+val VideoDetailChipDark = Color(0xFF282828)
 val VideoDetailTextPrimaryLight = Color(0xFF111113)
-val VideoDetailTextPrimaryDark = Color(0xFFEBEBF0)
+val VideoDetailTextPrimaryDark = Color(0xFFF7F7F7)
 
-// 深色模式标题专用：详情页主标题对齐现代高对比柔和近白 #F5F5F7，卡片标题清朗耐看 #ECECEC
-val VideoCardTitleDark = Color(0xFFECECEC)
-val VideoDetailTitleDark = Color(0xFFF5F5F7)
+// 深色模式标题专用：详情页主标题/大数字/横幅与互动图标使用纯白 #FFFFFF 拉足对比度，卡片标题清朗亮白 #F5F5F5
+val VideoCardTitleDark = Color(0xFFF5F5F5)
+val VideoDetailTitleDark = Color(0xFFFFFFFF)
 val VideoDetailTextSecondaryLight = Color(0xFF636369)
-val VideoDetailTextSecondaryDark = Color(0xFF98989F)
+val VideoDetailTextSecondaryDark = Color(0xFFB4B4B4)
 // 视频详情页超链接蓝字、轻表面卡片、极细玻璃感描边与柔和分割线
 val VideoDetailLinkBlueLight = Color(0xFF1A6FD1)
 val VideoDetailLinkBlueDark = Color(0xFF64AEFF)
-// 横幅/合集/简介卡表面色：与画布底色拉开明确明度对比，避免灰蒙贴平
+// 横幅/合集/简介卡表面色：深色模式采用纯中性炭灰 #212121（无蓝偏、不发白，与 #0C0C0C 底色清晰分层）
 val VideoDetailPageCardLight = Color(0xFFF3F3F5)
-val VideoDetailPageCardDark = Color(0xFF19191B)
+val VideoDetailPageCardDark = Color(0xFF212121)
 val VideoDetailCardBorderLight = Color(0x0D000000)
-val VideoDetailCardBorderDark = Color(0x14FFFFFF)
+val VideoDetailCardBorderDark = Color(0x12FFFFFF)
 val VideoDetailDividerLight = Color(0xFFE6E6EA)
-val VideoDetailDividerDark = Color(0xFF232326)
+val VideoDetailDividerDark = Color(0xFF2E2E2E)
 val FollowPillContainerLight = Color(0xFF0F0F0F)
 // 黑底胶囊内白字收一档到 #F6F6F6（对齐参考图），避免纯白字在纯黑底上刺眼晕光
 val FollowPillContentLight = Color(0xFFF6F6F6)
-val FollowPillContainerDark = Color(0xFFF2F2F2)
+val FollowPillContainerDark = Color(0xFFFFFFFF)
 val FollowPillContentDark = Color(0xFF0F0F0F)
 
 // 设置页纯净底色（浅色纯白、深色对齐参考图 #0F0F0F，去除此前偏灰表面底色）

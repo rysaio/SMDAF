@@ -92,14 +92,21 @@ import java.time.ZoneId
 internal val DESCRIPTION_TITLE_START_PADDING = 12.dp
 internal val DESCRIPTION_TITLE_TOP_PADDING = VIDEO_DETAIL_HEADER_TOP_PADDING
 internal val DESCRIPTION_TITLE_END_PADDING = 40.dp
-internal val DESCRIPTION_AVATAR_SIZE = 30.dp
+internal val DESCRIPTION_AVATAR_SIZE = 32.dp
+internal val DESCRIPTION_CREATOR_NAME_FONT_SIZE = 17.sp
+internal val DESCRIPTION_CREATOR_NAME_LINE_HEIGHT = 22.sp
+internal val DESCRIPTION_STAT_VALUE_FONT_SIZE = 20.sp
+internal val DESCRIPTION_STAT_VALUE_LINE_HEIGHT = 24.sp
+internal val DESCRIPTION_STAT_LABEL_FONT_SIZE = 13.sp
+internal val DESCRIPTION_STAT_LABEL_LINE_HEIGHT = 17.sp
+internal val DESCRIPTION_STAT_VALUE_LABEL_SPACING = 1.5.dp
 internal val DESCRIPTION_CLOSE_BUTTON_TOUCH_SIZE = 36.dp
 internal val DESCRIPTION_CLOSE_TOP_OFFSET = 4.dp
 internal val DESCRIPTION_CLOSE_END_OFFSET = 4.dp
 internal val DROP_SHEET_MOTION_BOTTOM_CORNER = 16.dp
 internal val DROP_SHEET_EDGE_SHADOW_HEIGHT = 22.dp
-/** 折叠态首行标题底沿保护高度（12dp 顶距 + 25sp 行高 + 余量）：底缘圆角与投影仅在此高度以下渐显，避免扫过标题造成闪烁。 */
-internal val DROP_SHEET_TITLE_CLEARANCE = 44.dp
+/** 折叠态首行标题底沿保护高度（12dp 顶距 + 26.5sp 行高 + 余量）：底缘圆角与投影仅在此高度以下渐显，避免扫过标题造成闪烁。 */
+internal val DROP_SHEET_TITLE_CLEARANCE = 46.dp
 internal val DROP_SHEET_EDGE_RAMP_SPAN = 52.dp
 
 /** 计算顶部下拉面板当前从视频底沿向下延伸的可见高度（像素），严格满足 [0, containerHeightPx]。 */
@@ -589,10 +596,10 @@ internal fun VideoDescriptionPanelContent(
                     if (data.creatorName.isNotBlank()) {
                         Text(
                             text = data.creatorName,
-                            fontSize = 15.sp,
-                            lineHeight = 20.sp,
+                            fontSize = DESCRIPTION_CREATOR_NAME_FONT_SIZE,
+                            lineHeight = DESCRIPTION_CREATOR_NAME_LINE_HEIGHT,
                             fontWeight = FontWeight.Medium,
-                            color = primaryText,
+                            color = titleColor,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
                             modifier = Modifier
@@ -713,7 +720,7 @@ internal fun VideoDescriptionPanelContent(
                                     fontSize = VIDEO_DETAIL_DESCRIPTION_FONT_SIZE,
                                     lineHeight = VIDEO_DETAIL_DESCRIPTION_LINE_HEIGHT,
                                 ),
-                                color = primaryText.copy(alpha = 0.90f),
+                                color = primaryText,
                                 modifier = Modifier.fillMaxWidth(),
                             )
                             HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
@@ -767,7 +774,7 @@ internal fun VideoDescriptionPanelContent(
             Icon(
                 imageVector = SmdafIcons.Close.withStrokeWidth(VIDEO_DETAIL_ICON_STROKE),
                 contentDescription = "关闭简介",
-                tint = primaryText.copy(alpha = 0.88f),
+                tint = titleColor,
                 modifier = Modifier.size(18.dp),
             )
         }
@@ -799,12 +806,12 @@ private fun BvidCopyRow(
             imageVector = SmdafIcons.Copy,
             contentDescription = "复制 BV 号",
             tint = tint,
-            modifier = Modifier.size(13.5.dp),
+            modifier = Modifier.size(14.5.dp),
         )
         Text(
             text = bvid,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
+            fontSize = 13.sp,
+            lineHeight = 17.sp,
             letterSpacing = 0.2.sp,
             color = tint,
         )
@@ -826,16 +833,13 @@ private fun DescriptionStatColumn(
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(3.dp),
+        verticalArrangement = Arrangement.spacedBy(DESCRIPTION_STAT_VALUE_LABEL_SPACING),
     ) {
-        Box(
-            modifier = Modifier.height(26.dp),
-            contentAlignment = Alignment.Center,
-        ) {
+        Box(contentAlignment = Alignment.Center) {
             Text(
                 text = value,
-                fontSize = 18.sp,
-                lineHeight = 22.sp,
+                fontSize = DESCRIPTION_STAT_VALUE_FONT_SIZE,
+                lineHeight = DESCRIPTION_STAT_VALUE_LINE_HEIGHT,
                 fontWeight = FontWeight.Bold,
                 letterSpacing = (-0.2).sp,
                 color = primaryColor,
@@ -855,8 +859,8 @@ private fun DescriptionStatColumn(
         }
         Text(
             text = label,
-            fontSize = 12.sp,
-            lineHeight = 16.sp,
+            fontSize = DESCRIPTION_STAT_LABEL_FONT_SIZE,
+            lineHeight = DESCRIPTION_STAT_LABEL_LINE_HEIGHT,
             color = secondaryColor,
             maxLines = 1,
             modifier = Modifier.graphicsLayer {
