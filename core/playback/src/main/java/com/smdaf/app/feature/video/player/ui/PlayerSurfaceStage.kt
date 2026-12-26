@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,26 +27,23 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.lerp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
-import com.smdaf.app.feature.video.player.engine.computeVideoSurfaceSize
 import com.smdaf.app.ui.theme.brightnessDimOverlay
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -67,73 +63,12 @@ data class PlayerSurfaceViewportFrame(
     val alpha: Float = 1f,
 )
 
-@Immutable
-internal data class PortraitVideoExpandTransform(
-    val uniformScale: Float,
-    val startScale: Float,
-    val translationYPx: Float,
-    val clipTopPx: Float,
-    val clipBottomPx: Float,
-)
-
-/**
- * 竖屏视频在详情态（`progress = 0`）与竖屏全屏（`progress = 1`）之间过渡的纯 GPU 等比缩放几何：
- * - 底层 `TextureView` 保持全屏尺寸零重建，仅按等比缩放 + 纵向平移对齐当前可视窗口中心；
- * - 外层严格裁切在 `[clipTopPx, clipBottomPx]` 内，与下滑详情页顶边齐平且永不压盖详情内容。
- */
-internal fun computePortraitVideoExpandTransform(
-    progress: Float,
-    screenWidthPx: Float,
-    screenHeightPx: Float,
-    statusBarPx: Float,
-    normalPlayerHeightPx: Float,
-    videoAspectRatio: Float,
-    fullscreenAspectMode: PlayerAspectMode,
-): PortraitVideoExpandTransform {
-    val p = progress.coerceIn(0f, 1f)
-    val safeW = screenWidthPx.coerceAtLeast(1f)
-    val safeH = screenHeightPx.coerceAtLeast(1f)
-    val safeNormalH = normalPlayerHeightPx.coerceAtLeast(1f)
-    val clipTop = lerp(statusBarPx.coerceAtLeast(0f), 0f, p)
-    val clipBottom = lerp(statusBarPx.coerceAtLeast(0f) + safeNormalH, safeH, p)
-    val detailFitted = computeVideoSurfaceSize(
-        containerWidthPx = safeW,
-        containerHeightPx = safeNormalH,
-        videoAspectRatio = videoAspectRatio,
-        aspectMode = PlayerAspectMode.FIT,
-    )
-    val fullFitted = computeVideoSurfaceSize(
-        containerWidthPx = safeW,
-        containerHeightPx = safeH,
-        videoAspectRatio = videoAspectRatio,
-        aspectMode = fullscreenAspectMode,
-    )
-    val startScale = (detailFitted.heightPx / fullFitted.heightPx.coerceAtLeast(1f))
-        .coerceIn(0.05f, 2f)
-    val scale = lerp(startScale, 1f, p)
-    val startCenterY = statusBarPx.coerceAtLeast(0f) + safeNormalH * 0.5f
-    val endCenterY = safeH * 0.5f
-    val currentCenterY = lerp(startCenterY, endCenterY, p)
-    return PortraitVideoExpandTransform(
-        uniformScale = scale,
-        startScale = startScale,
-        translationYPx = currentCenterY - endCenterY,
-        clipTopPx = clipTop,
-        clipBottomPx = clipBottom,
-    )
-}
-
 @Stable
 internal class DetailPlayerStageSlot(
     val token: Any,
 ) {
     var isFullscreen by mutableStateOf(false)
-    var videoFillsFullscreen by mutableStateOf(true)
-    var portraitTransitionActive by mutableStateOf(false)
-    var portraitVideoExpanding by mutableStateOf(false)
-    var videoAspectRatio by mutableFloatStateOf(0f)
-    var portraitStatusBarPx by mutableFloatStateOf(0f)
-    var portraitCollapseProgressReader: () -> Float by mutableStateOf({ 0f })
+    var dimVideoOnly by mutableStateOf(false)
     var aspectMode by mutableStateOf(PlayerAspectMode.FIT)
     var zoomState by mutableStateOf(PlayerZoomState.Identity)
     var useTextureView by mutableStateOf(true)
@@ -143,6 +78,23 @@ internal class DetailPlayerStageSlot(
     var dimOverlayAlpha by mutableFloatStateOf(0f)
     var readFrame: () -> PlayerSurfaceViewportFrame by mutableStateOf({ PlayerSurfaceViewportFrame() })
     var overlayContent: @Composable BoxScope.() -> Unit by mutableStateOf({})
+
+    fun resolveFrame(maxWidthPx: Float, maxHeightPx: Float): PlayerSurfaceViewportFrame {
+        val raw = readFrame()
+        return if (raw.widthPx > 0.5f && raw.heightPx > 0.5f) {
+            raw
+        } else if (isFullscreen) {
+            PlayerSurfaceViewportFrame(
+                leftPx = 0f,
+                topPx = 0f,
+                widthPx = maxWidthPx,
+                heightPx = maxHeightPx,
+                alpha = raw.alpha,
+            )
+        } else {
+            raw
+        }
+    }
 }
 
 @Stable
@@ -375,27 +327,19 @@ fun SharedPlayerSurfaceHost(
     }
 
     val isFullscreen = detail?.isFullscreen == true
-    val portraitTransitionActive = detail?.portraitTransitionActive == true
-    val portraitVideoExpanding = surfaceVisibleForDetail && detail.portraitVideoExpanding
-    val videoFillsFullscreen = detail?.videoFillsFullscreen != false
-    val aspectMode = if (isFullscreen || portraitVideoExpanding) detail.aspectMode else PlayerAspectMode.FIT
+    val dimVideoOnly = surfaceVisibleForDetail && detail.dimVideoOnly
+    val aspectMode = if (isFullscreen) detail.aspectMode else PlayerAspectMode.FIT
     val dimAlpha = detail?.dimOverlayAlpha ?: mini?.dimOverlayAlpha ?: 0f
-    // 详情态与稳态全屏由顶层 DetailStageOverlayLayer 承担单层亮度遮罩；竖屏下拉/上滑过渡期由 Layer 1 仅压暗视频区域避免对底部滑出详情双重压暗
-    val overlayDimAlpha = if (portraitTransitionActive && surfaceVisibleForDetail) 0f else dimAlpha
-    val surfaceDimAlpha = when {
-        detail == null -> dimAlpha
-        portraitTransitionActive && surfaceVisibleForDetail -> dimAlpha
-        else -> 0f
-    }
+    // 稳态详情与全屏由 Layer 2 统一承担单层亮度遮罩；竖屏下拉/上滑期间仅压暗视频矩形避免对滑出详情双重压暗
+    val overlayDimAlpha = if (dimVideoOnly) 0f else dimAlpha
+    val surfaceDimAlpha = if (detail == null || dimVideoOnly) dimAlpha else 0f
 
     val density = LocalDensity.current
     val cornerShapeCache = remember { HashMap<Int, RoundedCornerShape>() }
 
-    // 切勿在根 BoxWithConstraints 上按 portraitTransitionActive 动态增删 clickable：
-    // 否则上滑拖动第 1 帧移除祖先 PointerInputModifierNode 会触发 HitPathTracker 级联取消子层 PlayerGestures 的 verticalDrag。
-    // 全屏纯黑兜底与触控拦截改由位于 Layer 1/2 之下的独立兄弟 Box 承担。
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        if (isFullscreen && !portraitTransitionActive) {
+        // 独立横屏全屏层（stage.fullscreenSlot）的纯黑兜底与触控拦截置于独立兄弟节点，避免影响 Layer 1/2 手势树
+        if (stage.fullscreenSlot != null && detail === stage.fullscreenSlot) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -412,7 +356,8 @@ fun SharedPlayerSurfaceHost(
         val normalPlayerHeightDp = minOf(maxWidth * 9f / 16f, maxHeight * 0.40f)
         val normalPlayerHeightPx = with(density) { normalPlayerHeightDp.toPx() }.coerceAtLeast(1f)
 
-        val useFullStageHeight = (isFullscreen && videoFillsFullscreen && !portraitTransitionActive) || portraitVideoExpanding
+        val useFullStageHeight = isFullscreen &&
+            detail.resolveFrame(screenWidthPx, screenHeightPx).heightPx >= screenHeightPx - 1f
         val baseWidthDp = maxWidth
         val baseHeightDp = if (useFullStageHeight) maxHeight else normalPlayerHeightDp
         val baseWidthPx = screenWidthPx
@@ -438,66 +383,23 @@ fun SharedPlayerSurfaceHost(
             }
         }
 
-        // Layer 1: 全应用唯一常驻视频画布容器
+        // Layer 1: 全应用唯一常驻视频画布容器（SurfaceView 直出态完全由 detail.resolveFrame() 驱动，零表面切换）
         if (shouldMountSurface) {
-            val readPortraitTransform: () -> PortraitVideoExpandTransform = {
-                computePortraitVideoExpandTransform(
-                    progress = detail?.portraitCollapseProgressReader?.invoke() ?: 0f,
-                    screenWidthPx = screenWidthPx,
-                    screenHeightPx = screenHeightPx,
-                    statusBarPx = detail?.portraitStatusBarPx ?: 0f,
-                    normalPlayerHeightPx = normalPlayerHeightPx,
-                    videoAspectRatio = detail?.videoAspectRatio ?: 0f,
-                    fullscreenAspectMode = aspectMode,
-                )
-            }
-            val surfaceContainerModifier = if (surfaceVisibleForDetail && isFullscreen && videoFillsFullscreen && !portraitTransitionActive) {
-                val fullscreenFrame = PlayerSurfaceViewportFrame(
-                    leftPx = 0f,
-                    topPx = 0f,
-                    widthPx = screenWidthPx,
-                    heightPx = screenHeightPx,
-                    cornerRadiusDp = 0f,
-                    alpha = 1f,
-                )
-                handoverLatch.record(snapshot.bvid, fullscreenFrame, useTextureView = resolvedUseTextureView)
+            val surfaceContainerModifier = if (!resolvedUseTextureView && surfaceVisibleForDetail) {
                 Modifier
-                    .fillMaxSize()
-                    .then(if (zoomState.isZoomed) Modifier.clipToBounds() else Modifier)
-                    .background(Color.Black)
-                    .brightnessDimOverlay(surfaceDimAlpha)
-            } else if (portraitVideoExpanding) {
-                Modifier
-                    .fillMaxSize()
-                    .drawWithContent {
-                        val t = readPortraitTransform()
-                        val clipTop = t.clipTopPx.coerceIn(0f, size.height)
-                        val clipBottom = t.clipBottomPx.coerceIn(clipTop, size.height)
-                        handoverLatch.record(
-                            snapshot.bvid,
-                            PlayerSurfaceViewportFrame(
-                                leftPx = 0f,
-                                topPx = clipTop,
-                                widthPx = screenWidthPx,
-                                heightPx = (clipBottom - clipTop).coerceAtLeast(1f),
-                                cornerRadiusDp = 0f,
-                                alpha = 1f,
-                            ),
-                            useTextureView = true,
+                    .layout { measurable, constraints ->
+                        val frame = detail.resolveFrame(
+                            maxWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f),
+                            maxHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f),
                         )
-                        clipRect(left = 0f, top = clipTop, right = size.width, bottom = clipBottom) {
-                            this@drawWithContent.drawContent()
+                        handoverLatch.record(snapshot.bvid, frame, useTextureView = false)
+                        val targetW = frame.widthPx.roundToInt().coerceIn(1, constraints.maxWidth)
+                        val targetH = frame.heightPx.roundToInt().coerceIn(1, constraints.maxHeight)
+                        val placeable = measurable.measure(Constraints.fixed(targetW, targetH))
+                        layout(constraints.maxWidth, constraints.maxHeight) {
+                            placeable.place(frame.leftPx.roundToInt(), frame.topPx.roundToInt())
                         }
                     }
-                    .brightnessDimOverlay(surfaceDimAlpha)
-            } else if (!resolvedUseTextureView && surfaceVisibleForDetail) {
-                // 稳态详情页与竖屏下拉影院态使用 SurfaceView 硬件直出：避免非恒等 graphicsLayer 裁切干扰 HWC 色彩与 10-bit/HDR 管线
-                val frame = detail.readFrame()
-                handoverLatch.record(snapshot.bvid, frame, useTextureView = false)
-                Modifier
-                    .offset { IntOffset(frame.leftPx.roundToInt(), frame.topPx.roundToInt()) }
-                    .width(baseWidthDp)
-                    .height(baseHeightDp)
                     .background(Color.Black)
                     .brightnessDimOverlay(surfaceDimAlpha)
             } else {
@@ -506,7 +408,7 @@ fun SharedPlayerSurfaceHost(
                     .height(baseHeightDp)
                     .graphicsLayer {
                         val rawFrame = when {
-                            surfaceVisibleForDetail -> detail.readFrame()
+                            surfaceVisibleForDetail -> detail.resolveFrame(screenWidthPx, screenHeightPx)
                             mini != null -> mini.readFrame()
                             else -> null
                         }
@@ -568,15 +470,7 @@ fun SharedPlayerSurfaceHost(
                 modifier = surfaceContainerModifier,
                 contentAlignment = Alignment.Center,
             ) {
-                val contentTransformModifier = if (portraitVideoExpanding) {
-                    Modifier.graphicsLayer {
-                        val t = readPortraitTransform()
-                        transformOrigin = TransformOrigin.Center
-                        scaleX = t.uniformScale
-                        scaleY = t.uniformScale
-                        translationY = t.translationYPx
-                    }
-                } else if (zoomState.isZoomed) {
+                val contentTransformModifier = if (zoomState.isZoomed) {
                     Modifier.graphicsLayer {
                         scaleX = zoomState.scale
                         scaleY = zoomState.scale
@@ -603,22 +497,11 @@ fun SharedPlayerSurfaceHost(
                         } else {
                             ContentScale.Fit
                         }
-                        val bridgeCounterScale = if (portraitVideoExpanding && frame.width > frame.height) {
-                            Modifier.graphicsLayer {
-                                val inv = (1f / readPortraitTransform().startScale).coerceIn(1f, 8f)
-                                scaleX = inv
-                                scaleY = inv
-                            }
-                        } else {
-                            Modifier
-                        }
                         Image(
                             bitmap = frame,
                             contentDescription = null,
                             contentScale = bridgeScale,
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .then(bridgeCounterScale),
+                            modifier = Modifier.fillMaxSize(),
                         )
                     }
                 }

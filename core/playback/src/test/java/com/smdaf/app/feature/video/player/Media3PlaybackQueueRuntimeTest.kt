@@ -428,6 +428,30 @@ class Media3PlaybackQueueRuntimeTest {
     }
 
     @Test
+    fun `rapid seek inside tail rebuffer margin with slow unresolved next item does not stall`() {
+        createHost(resolveDelayMs = { bvid -> if (bvid == "X2") 600L else 0L })
+
+        val (detailA1, sourceA1) = makeMedia("A1")
+        host.updateMetadata(bvid = "A1", title = detailA1.title, creatorName = detailA1.creatorName)
+        host.ensureSourceLoaded("A1", detailA1.cid, 0L, sourceA1, 1, autoPlay = true)
+        waitUntil(description = "A1 playing") {
+            host.engineOrNull()?.state?.value?.isPlaying == true
+        }
+
+        queue.enqueueNext(item("X2"))
+        drainMainLooper(2)
+
+        val engine = host.engineOrNull() as Media3PlaybackEngine
+        val durA1 = engine.state.value.durationMs.coerceAtLeast(1_200L)
+        // 拖动到结尾前 650ms（未触发 500ms 跳过阈值，且小于 1000ms 重缓冲门槛），尾段须直接续播并自然切至 X2，不得卡死缓冲
+        engine.seekTo((durA1 - 650L).coerceAtLeast(0L))
+        waitUntil(timeoutMs = 8_000L, description = "A1 finishes tail and transitions cleanly to X2") {
+            host.snapshot.value.bvid == "X2" && engine.state.value.isPlaying
+        }
+        assertNull(engine.state.value.failure)
+    }
+
+    @Test
     fun `prequeued FILO items wait until playback starts and entering a prequeued item keeps remaining in FILO order`() {
         createHost(simulateRouteSyncOnTransition = false)
         queue.enqueueNext(item("X1"))

@@ -44,6 +44,7 @@ import com.smdaf.app.feature.video.player.engine.STREAM_REFRESH_RETRY_BACKOFFS_M
 import com.smdaf.app.feature.video.player.engine.VideoAspectSessionState
 import com.smdaf.app.feature.video.player.engine.computeProactiveRefreshDelayMs
 import com.smdaf.app.feature.video.player.engine.computeResolvedCacheExpiryMs
+import com.smdaf.app.feature.video.player.engine.inferInitialVideoDimensions
 import com.smdaf.app.feature.video.player.engine.media3.Media3PlaybackEngine
 import com.smdaf.app.feature.video.player.engine.mpv.MpvPlaybackEngine
 import com.smdaf.app.feature.video.player.engine.playOnSourceLoad
@@ -88,16 +89,40 @@ data class ActivePlaybackSnapshot(
     val playWhenReady: Boolean = false,
     val positionMs: Long = 0L,
     val durationMs: Long = 0L,
+    val videoWidth: Int = 0,
+    val videoHeight: Int = 0,
+    val pixelWidthHeightRatio: Float = 1f,
     val error: String? = null,
 ) {
     val active: Boolean
         get() = bvid.isNotBlank()
+
+    val isPortraitVideo: Boolean
+        get() = videoWidth > 0 && videoHeight > 0 && videoHeight > videoWidth * pixelWidthHeightRatio
 
     val hasMultiplePages: Boolean
         get() = pages.size > 1
 
     val progressFraction: Float
         get() = if (durationMs > 0L) (positionMs.toFloat() / durationMs).coerceIn(0f, 1f) else 0f
+}
+
+/**
+ * 推导当前视频是否为竖屏视频（详情页与播放器共用单一真值）：
+ * - 优先读取同 bvid 的活跃快照尺寸（含流元数据预置与解码实时尺寸）；
+ * - 尚未接管但播放源已就绪时直接从 DASH 视频轨推导，首帧解码前即落位正确比例；
+ * - 切集空档沿用上一快照方向，消除竖屏全屏换集时的 1 帧横屏闪跳。
+ */
+fun resolveVideoPortraitState(
+    snapshot: ActivePlaybackSnapshot?,
+    targetBvid: String,
+    source: PlaybackSource?,
+): Boolean {
+    if (snapshot != null && snapshot.bvid == targetBvid && snapshot.videoWidth > 0 && snapshot.videoHeight > 0) {
+        return snapshot.isPortraitVideo
+    }
+    inferInitialVideoDimensions(source)?.let { (w, h) -> return h > w }
+    return snapshot?.isPortraitVideo == true
 }
 
 /**
@@ -888,6 +913,11 @@ class ActivePlaybackHost(
             mutablePinnedMiniBvid.value = nextBvid
         }
         val detail = resolved?.first
+        val initialDims = inferInitialVideoDimensions(resolved?.second)
+        val prevSnap = mutableSnapshot.value
+        val nextW = initialDims?.first ?: prevSnap.videoWidth
+        val nextH = initialDims?.second ?: prevSnap.videoHeight
+        val nextPar = if (initialDims != null) 1f else prevSnap.pixelWidthHeightRatio
         mutableSnapshot.value = ActivePlaybackSnapshot(
             bvid = nextBvid,
             cid = nextCid,
@@ -906,6 +936,9 @@ class ActivePlaybackHost(
             playWhenReady = shouldPlay,
             positionMs = if (nativeTransition) engineState.positionMs else 0L,
             durationMs = if (nativeTransition) engineState.durationMs else 0L,
+            videoWidth = nextW,
+            videoHeight = nextH,
+            pixelWidthHeightRatio = nextPar,
         )
         suppressQueueSync = true
         try {
@@ -1116,7 +1149,15 @@ class ActivePlaybackHost(
         }
         activePages = effectivePages
         mutableSnapshot.update { previous ->
-            val current = if (previous.bvid == cleanBvid) previous else ActivePlaybackSnapshot()
+            val current = if (previous.bvid == cleanBvid) {
+                previous
+            } else {
+                ActivePlaybackSnapshot(
+                    videoWidth = previous.videoWidth,
+                    videoHeight = previous.videoHeight,
+                    pixelWidthHeightRatio = previous.pixelWidthHeightRatio,
+                )
+            }
             val effectiveCid = cid.takeIf { it > 0L }
                 ?: current.cid.takeIf { it > 0L }
                 ?: loadedCid.takeIf { loadedBvid == cleanBvid && it > 0L }
@@ -1274,14 +1315,27 @@ class ActivePlaybackHost(
         loadedSource = source
         loadedRevision = revision
         val (pageIdx, pageTitle) = resolvePageDisplay(activePages, cid)
+        val initialDims = inferInitialVideoDimensions(source)
         mutableSnapshot.update { current ->
-            val base = if (current.bvid == bvid) current else ActivePlaybackSnapshot(bvid = bvid)
+            val base = if (current.bvid == bvid) {
+                current
+            } else {
+                ActivePlaybackSnapshot(
+                    bvid = bvid,
+                    videoWidth = current.videoWidth,
+                    videoHeight = current.videoHeight,
+                    pixelWidthHeightRatio = current.pixelWidthHeightRatio,
+                )
+            }
             base.copy(
                 cid = cid,
                 loadedCid = cid,
                 pages = activePages.ifEmpty { base.pages },
                 pageIndex = pageIdx,
                 pageTitle = pageTitle,
+                videoWidth = initialDims?.first ?: base.videoWidth,
+                videoHeight = initialDims?.second ?: base.videoHeight,
+                pixelWidthHeightRatio = if (initialDims != null) 1f else base.pixelWidthHeightRatio,
                 error = null,
             )
         }
@@ -1942,6 +1996,13 @@ class ActivePlaybackHost(
                     playWhenReady = engineState.playWhenReady && !engineState.isEnded,
                     positionMs = engineState.positionMs.coerceAtLeast(0L),
                     durationMs = engineState.durationMs.coerceAtLeast(0L),
+                    videoWidth = engineState.videoWidth.takeIf { it > 0 && engineState.videoHeight > 0 } ?: current.videoWidth,
+                    videoHeight = engineState.videoHeight.takeIf { it > 0 && engineState.videoWidth > 0 } ?: current.videoHeight,
+                    pixelWidthHeightRatio = if (engineState.videoWidth > 0 && engineState.videoHeight > 0) {
+                        engineState.pixelWidthHeightRatio
+                    } else {
+                        current.pixelWidthHeightRatio
+                    },
                     error = engineState.failure ?: current.error,
                 )
             }

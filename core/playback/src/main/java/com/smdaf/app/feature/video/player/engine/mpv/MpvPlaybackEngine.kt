@@ -35,6 +35,7 @@ import com.smdaf.app.feature.video.player.engine.VideoFrameSource
 import com.smdaf.app.feature.video.player.engine.PlaybackProgress
 import com.smdaf.app.feature.video.player.engine.PlaybackWakeLocks
 import com.smdaf.app.feature.video.player.engine.StreamRecoveryPolicy
+import com.smdaf.app.feature.video.player.engine.inferInitialVideoDimensions
 import com.smdaf.app.feature.video.player.engine.isRecoverableStreamHttpStatus
 import com.smdaf.app.feature.video.player.engine.resolveLongPressPlaybackSpeed
 import com.smdaf.app.feature.video.player.engine.shouldSelfHealRenderedFirstFrame
@@ -268,8 +269,11 @@ internal class MpvPlaybackEngine(
             preferredQuality = null
             hasStartedPlayback = false
             durationMs = 0L
-            videoWidth = 0
-            videoHeight = 0
+            inferInitialVideoDimensions(source)?.let { (w, h) ->
+                videoWidth = w
+                videoHeight = h
+                pixelAspect = 1f
+            }
             detectedFps = 0f
             detectedCodecLabel = null
             loudnessProbeJob?.cancel()
@@ -390,6 +394,17 @@ internal class MpvPlaybackEngine(
         if (durationMs > 0L && (durationMs - clamped) <= 30_000L) {
             callbacks.onNearEndSeek?.invoke()
         }
+        val nearEnd = durationMs > 0L && clamped >= (durationMs - 500L).coerceAtLeast(0L)
+        if (nearEnd && playWhenReady && singleLoop) {
+            this.positionMs = 0L
+            isEnded = false
+            endedNotified = false
+            mpv?.setPropertyBoolean("eof-reached", false)
+            mpv?.command(arrayOf("seek", "0", "absolute+keyframes"))
+            publishState()
+            callbacks.onSavePositionRequested?.invoke()
+            return
+        }
         val effectiveTarget = if (durationMs > 150L && clamped >= durationMs) {
             durationMs - 150L
         } else {
@@ -402,7 +417,7 @@ internal class MpvPlaybackEngine(
             mpv?.setPropertyBoolean("eof-reached", false)
         }
         val seconds = effectiveTarget / 1_000.0
-        mpv?.command(arrayOf("seek", seconds.toString(), "absolute+exact"))
+        mpv?.command(arrayOf("seek", seconds.toString(), "absolute+keyframes"))
         publishState()
         callbacks.onSavePositionRequested?.invoke()
     }

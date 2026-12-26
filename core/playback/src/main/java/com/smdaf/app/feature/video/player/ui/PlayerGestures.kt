@@ -89,6 +89,38 @@ private suspend fun AwaitPointerEventScope.awaitReleaseOrCancelBefore(
     } ?: PressOutcome.TIMEOUT
 }
 
+/** 共用竖屏上滑拉回详情跟踪逻辑，供播控手势层、封面覆盖层与错误覆盖层复用。 */
+internal suspend fun AwaitPointerEventScope.trackVerticalSwipeUpDrag(
+    down: PointerInputChange,
+    start: PointerInputChange,
+    initialDy: Float,
+    shouldAbort: () -> Boolean = { false },
+    onStart: () -> Unit,
+    onDelta: (Float) -> Unit,
+    onEnd: (Float) -> Unit,
+    onCancel: () -> Unit,
+) {
+    val tracker = VelocityTracker()
+    tracker.addPosition(down.uptimeMillis, down.position)
+    tracker.addPosition(start.uptimeMillis, start.position)
+    var settled = false
+    try {
+        onStart()
+        if (initialDy != 0f) onDelta(initialDy)
+        val finished = verticalDrag(start.id) { change ->
+            if (shouldAbort()) return@verticalDrag
+            val dy = change.positionChange().y
+            tracker.addPosition(change.uptimeMillis, change.position)
+            change.consume()
+            if (dy != 0f) onDelta(dy)
+        }
+        settled = true
+        if (finished && !shouldAbort()) onEnd(tracker.calculateVelocity().y) else onCancel()
+    } finally {
+        if (!settled) onCancel()
+    }
+}
+
 @Composable
 internal fun PlayerGestures(
     controlsVisible: Boolean,
@@ -344,30 +376,20 @@ internal fun PlayerGestures(
                         }
                     }
                     DragAxis.Vertical -> {
-                        val velocityTracker = VelocityTracker()
-                        velocityTracker.addPosition(down.uptimeMillis, down.position)
-                        velocityTracker.addPosition(start.uptimeMillis, start.position)
                         verticalSwiping = true
-                        var settled = false
                         try {
-                            latestOnVerticalSwipeUpStart()
-                            if (initialDy != 0f) latestOnVerticalSwipeUpDelta(initialDy)
-                            val finished = verticalDrag(start.id) { change ->
-                                if (zooming) return@verticalDrag
-                                val dy = change.positionChange().y
-                                velocityTracker.addPosition(change.uptimeMillis, change.position)
-                                change.consume()
-                                if (dy != 0f) latestOnVerticalSwipeUpDelta(dy)
-                            }
-                            settled = true
-                            if (finished && !zooming) {
-                                latestOnVerticalSwipeUpEnd(velocityTracker.calculateVelocity().y)
-                            } else {
-                                latestOnVerticalSwipeUpCancel()
-                            }
+                            trackVerticalSwipeUpDrag(
+                                down = down,
+                                start = start,
+                                initialDy = initialDy,
+                                shouldAbort = { zooming },
+                                onStart = { latestOnVerticalSwipeUpStart() },
+                                onDelta = { latestOnVerticalSwipeUpDelta(it) },
+                                onEnd = { latestOnVerticalSwipeUpEnd(it) },
+                                onCancel = { latestOnVerticalSwipeUpCancel() },
+                            )
                         } finally {
                             verticalSwiping = false
-                            if (!settled) latestOnVerticalSwipeUpCancel()
                         }
                     }
                     null -> Unit

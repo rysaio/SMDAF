@@ -7,6 +7,8 @@ import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.AudioProcessor.StreamMetadata
 import com.smdaf.app.data.bilibili.PlaybackLoudness
+import com.smdaf.app.data.bilibili.PlaybackPart
+import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlayerAspectMode
@@ -22,6 +24,7 @@ import com.smdaf.app.feature.video.player.engine.media3.planQueuePlaylistSync
 import com.smdaf.app.feature.video.player.engine.media3.resolvePlayerRepeatMode
 import com.smdaf.app.feature.video.player.engine.VideoAspectSessionState
 import com.smdaf.app.feature.video.player.engine.computeVideoSurfaceSize
+import com.smdaf.app.feature.video.player.engine.inferInitialVideoDimensions
 import com.smdaf.app.feature.video.player.engine.resolveLongPressPlaybackSpeed
 import com.smdaf.app.feature.video.player.engine.shouldSelfHealRenderedFirstFrame
 import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
@@ -54,7 +57,6 @@ import com.smdaf.app.feature.video.player.ui.classifyPhysicalOrientation
 import com.smdaf.app.feature.video.player.ui.classifyPlayerDragGesture
 import com.smdaf.app.feature.video.player.ui.computePointerCluster
 import com.smdaf.app.feature.video.player.ui.computePortraitTheaterVideoTopPx
-import com.smdaf.app.feature.video.player.ui.computePortraitVideoExpandTransform
 import com.smdaf.app.feature.video.player.ui.formatQualityDisplayLabel
 import com.smdaf.app.feature.video.player.ui.portraitFullscreenButtonExits
 import com.smdaf.app.feature.video.player.ui.SeekPillAnchorSpec
@@ -1371,7 +1373,7 @@ class PlayerLogicTest {
     }
 
     @Test
-    fun `portrait theater layout and portrait video expand transform preserve aspect and stay slightly above center`() {
+    fun `portrait theater layout and early portrait dimension inference prevent episode switch glitches`() {
         // 1. 竖屏全屏布局与全屏键行为：横屏视频下拉后全屏键用于进入横向全屏，竖屏视频全屏键用于退出竖屏全屏
         assertFalse(shouldUsePortraitFullscreenLayout(fullscreen = false, fullscreenPortrait = false))
         assertFalse(shouldUsePortraitFullscreenLayout(fullscreen = true, fullscreenPortrait = false))
@@ -1393,49 +1395,35 @@ class PlayerLogicTest {
         assertTrue("Portrait theater video should remain close to center", theaterTop > exactCenterTop - 160f)
         assertTrue("Portrait theater video must never overshoot above status bar", theaterTop >= 96f)
 
-        // 3. 竖屏 9:16 视频等比缩放：p=0 精确对齐详情槽（y=96..703.5），p=1 精确对齐满屏（y=0..2400）
-        val startFit = computePortraitVideoExpandTransform(
-            progress = 0f,
-            screenWidthPx = 1080f,
-            screenHeightPx = 2400f,
-            statusBarPx = 96f,
-            normalPlayerHeightPx = 607.5f,
-            videoAspectRatio = 9f / 16f,
-            fullscreenAspectMode = PlayerAspectMode.FIT,
+        // 3. DASH 首帧前宽高预置与竖屏全屏换集方向保持：不回退为横屏导致首帧闪跳
+        val portraitDash = PlaybackSource.Dash(
+            video = listOf(track(qn = 80, label = "1080P", codec = "avc1", bw = 2_000_000, w = 1080, h = 1920)),
+            audio = emptyList(),
+            durationMs = 30_000L,
         )
-        assertEquals(96f, startFit.clipTopPx, 0.01f)
-        assertEquals(703.5f, startFit.clipBottomPx, 0.01f)
-        val renderedStartHeight = 1920f * startFit.uniformScale
-        assertEquals(607.5f, renderedStartHeight, 0.5f)
-        val renderedStartCenterY = 1200f + startFit.translationYPx
-        assertEquals(96f + 607.5f * 0.5f, renderedStartCenterY, 0.5f)
+        val landscapeDash = PlaybackSource.Dash(
+            video = listOf(track(qn = 80, label = "1080P", codec = "avc1", bw = 2_000_000, w = 1920, h = 1080)),
+            audio = emptyList(),
+            durationMs = 30_000L,
+        )
+        val progressive = PlaybackSource.Progressive(
+            parts = listOf(PlaybackPart(listOf("https://example.com/a.mp4"), 10_000L)),
+            qualityLabel = "720P",
+        )
+        assertEquals(1080 to 1920, inferInitialVideoDimensions(portraitDash))
+        assertEquals(1920 to 1080, inferInitialVideoDimensions(landscapeDash))
+        assertNull(inferInitialVideoDimensions(progressive))
 
-        val endFit = computePortraitVideoExpandTransform(
-            progress = 1f,
-            screenWidthPx = 1080f,
-            screenHeightPx = 2400f,
-            statusBarPx = 96f,
-            normalPlayerHeightPx = 607.5f,
-            videoAspectRatio = 9f / 16f,
-            fullscreenAspectMode = PlayerAspectMode.FIT,
-        )
-        assertEquals(0f, endFit.clipTopPx, 0.01f)
-        assertEquals(2400f, endFit.clipBottomPx, 0.01f)
-        assertEquals(1f, endFit.uniformScale, 0.0001f)
-        assertEquals(0f, endFit.translationYPx, 0.01f)
-
-        // 4. FILL 模式下中段缩放始终严丝合缝贴合 clipBounds，永不溢出压盖下滑详情
-        val midFill = computePortraitVideoExpandTransform(
-            progress = 0.5f,
-            screenWidthPx = 1080f,
-            screenHeightPx = 2400f,
-            statusBarPx = 96f,
-            normalPlayerHeightPx = 607.5f,
-            videoAspectRatio = 9f / 16f,
-            fullscreenAspectMode = PlayerAspectMode.FILL,
-        )
-        val renderedMidHeight = 2400f * midFill.uniformScale
-        assertEquals(midFill.clipBottomPx - midFill.clipTopPx, renderedMidHeight, 0.5f)
+        val portraitSnap = ActivePlaybackSnapshot(bvid = "BV1P1", videoWidth = 1080, videoHeight = 1920)
+        val landscapeSnap = ActivePlaybackSnapshot(bvid = "BV1L1", videoWidth = 1920, videoHeight = 1080)
+        // 同视频直接使用活跃快照尺寸
+        assertTrue(resolveVideoPortraitState(portraitSnap, "BV1P1", null))
+        assertFalse(resolveVideoPortraitState(landscapeSnap, "BV1L1", null))
+        // 换集瞬间新源已就绪：立即按新源轨道尺寸判定（横 -> 竖或竖 -> 横零闪帧）
+        assertTrue(resolveVideoPortraitState(landscapeSnap, "BV1P2", portraitDash))
+        assertFalse(resolveVideoPortraitState(portraitSnap, "BV1L2", landscapeDash))
+        // 换集空档新源尚未返回：沿用上一快照竖屏状态，不误重置为横屏
+        assertTrue(resolveVideoPortraitState(portraitSnap, "BV1P2", null))
     }
 
     private fun track(

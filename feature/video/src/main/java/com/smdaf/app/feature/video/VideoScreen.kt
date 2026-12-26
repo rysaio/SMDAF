@@ -133,6 +133,7 @@ import com.smdaf.app.domain.VideoStaffMember
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.NativeVideoPlayer
 import com.smdaf.app.feature.video.player.PlaybackRuntime
+import com.smdaf.app.feature.video.player.resolveVideoPortraitState
 import com.smdaf.app.feature.video.player.ui.PlayerFullscreen
 import com.smdaf.app.feature.video.player.ui.PlayerFullscreenMode
 import com.smdaf.app.feature.video.player.ui.PlayerPagesSheet
@@ -314,7 +315,6 @@ fun VideoScreen(
     }
     var portraitCollapseAnimJob by remember(viewModel) { mutableStateOf<Job?>(null) }
     var portraitDragging by remember(viewModel) { mutableStateOf(false) }
-    var isPortraitVideo by remember(viewModel) { mutableStateOf(false) }
     var detailTravelPx by remember(viewModel) { mutableFloatStateOf(1f) }
     var hostSettled by remember(viewModel) { mutableStateOf(transitionSeed.skipExpandAnimation || fullscreen) }
     val portraitCollapseActive by remember(viewModel, fullscreenMode, localFullscreenPortrait) {
@@ -440,6 +440,11 @@ fun VideoScreen(
     }
 
     val hostSnapshot = activePlayback?.snapshot?.collectAsStateWithLifecycle()?.value
+    val isPortraitVideo = resolveVideoPortraitState(
+        snapshot = hostSnapshot,
+        targetBvid = viewModel.videoBvid,
+        source = matchedPlaybackSource,
+    )
     val isCurrentVideoPlaying = hostSnapshot != null &&
         hostSnapshot.bvid == viewModel.videoBvid &&
         hostSnapshot.isPlaying
@@ -751,7 +756,6 @@ fun VideoScreen(
                 fullscreenPortrait = localUiFullscreen && fullscreenPortrait == true,
                 fullscreenExitNonce = fullscreenExitNonce,
                 portraitTransitioning = portraitTransitioning,
-                portraitCollapseProgressReader = { portraitCollapseProgress.value },
                 onVerticalSwipeUpStart = {
                     portraitCollapseAnimJob?.cancel()
                     portraitDragging = true
@@ -802,7 +806,6 @@ fun VideoScreen(
                         else -> enterFullscreenAction(false)
                     }
                 },
-                onVideoPortraitStateChanged = { isPortraitVideo = it },
                 pageButtonLabel = fullscreenPageButtonLabel,
                 onOpenPages = {
                     playerSettingsVisible = false

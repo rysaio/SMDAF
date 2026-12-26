@@ -39,8 +39,13 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.LoadControl
 import androidx.media3.exoplayer.Renderer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.analytics.PlayerId
+import androidx.media3.exoplayer.source.TrackGroupArray
+import androidx.media3.exoplayer.trackselection.ExoTrackSelection
+import androidx.media3.exoplayer.upstream.Allocator
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
@@ -73,6 +78,7 @@ import com.smdaf.app.feature.video.player.engine.VideoFrameSource
 import com.smdaf.app.feature.video.player.engine.PlaybackProgress
 import com.smdaf.app.feature.video.player.engine.StreamRecoveryPolicy
 import com.smdaf.app.feature.video.player.engine.computeVideoSurfaceSize
+import com.smdaf.app.feature.video.player.engine.inferInitialVideoDimensions
 import com.smdaf.app.feature.video.player.engine.resolveLongPressPlaybackSpeed
 import com.smdaf.app.feature.video.player.engine.shouldSelfHealRenderedFirstFrame
 import com.smdaf.app.feature.video.player.host.SurfaceFrameCapture
@@ -224,16 +230,18 @@ internal class Media3PlaybackEngine(
         )
         .apply { runtime?.bandwidthMeter?.let(::setBandwidthMeter) }
         .setLoadControl(
-            DefaultLoadControl.Builder()
-                .setBufferDurationsMsForStreaming(
-                    MIN_BUFFER_MS,
-                    MAX_BUFFER_MS,
-                    BUFFER_FOR_PLAYBACK_MS,
-                    BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
-                )
-                .setBackBuffer(BACK_BUFFER_MS, true)
-                .setPrioritizeTimeOverSizeThresholds(true)
-                .build(),
+            TailAwareLoadControl(
+                DefaultLoadControl.Builder()
+                    .setBufferDurationsMsForStreaming(
+                        MIN_BUFFER_MS,
+                        MAX_BUFFER_MS,
+                        BUFFER_FOR_PLAYBACK_MS,
+                        BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+                    )
+                    .setBackBuffer(BACK_BUFFER_MS, true)
+                    .setPrioritizeTimeOverSizeThresholds(true)
+                    .build(),
+            ),
         )
         .setAudioAttributes(
             AudioAttributes.Builder()
@@ -244,7 +252,7 @@ internal class Media3PlaybackEngine(
         )
         .setVideoChangeFrameRateStrategy(C.VIDEO_CHANGE_FRAME_RATE_STRATEGY_ONLY_IF_SEAMLESS)
         .setVideoScalingMode(C.VIDEO_SCALING_MODE_SCALE_TO_FIT)
-        .setSeekParameters(SEEK_PARAMETERS)
+        .setSeekParameters(SeekParameters.CLOSEST_SYNC)
         .setSeekBackIncrementMs(10_000)
         .setSeekForwardIncrementMs(10_000)
         .setHandleAudioBecomingNoisy(true)
@@ -439,6 +447,8 @@ internal class Media3PlaybackEngine(
     private var attachedSurfaceView: SurfaceView? = null
     private var attachedTexture: TextureView? = null
     private var videoAspectRatio by mutableFloatStateOf(0f)
+    private var fallbackVideoWidth: Int = 0
+    private var fallbackVideoHeight: Int = 0
 
     private val movableSurfaceView: @Composable (Modifier) -> Unit =
         movableContentOf { modifier ->
@@ -678,7 +688,7 @@ internal class Media3PlaybackEngine(
             qualities = emptyList()
             preferredQuality = null
             hasStartedPlayback = false
-            videoAspectRatio = 0f
+            applyInitialVideoDimensions(inferInitialVideoDimensions(source))
             clearVideoTrackOverrides()
         }
         val wasStarted = hasStartedPlayback
@@ -725,6 +735,7 @@ internal class Media3PlaybackEngine(
         activeMediaId = mediaId
         this.source = source
         sourceFactory = deferredSourceFactories[mediaId] ?: Media3SourceFactory(source, runtime)
+        applyInitialVideoDimensions(inferInitialVideoDimensions(source))
         val mediaKey = mediaId.ifBlank { LOCAL_STREAM_KEY }
         streamLoudnessByKey[mediaKey] = (streamLoudnessByKey[mediaKey]?.first ?: Any()) to source.loudness
         excludedVideoCodecs.clear()
@@ -1195,6 +1206,8 @@ internal class Media3PlaybackEngine(
             isTransitioningMediaItem = false
             hasStartedPlayback = false
             videoAspectRatio = 0f
+            fallbackVideoWidth = 0
+            fallbackVideoHeight = 0
             streamLoudnessByKey.clear()
             holderToMediaKey.clear()
             volumeEqualizer.resetForNewVideo()
@@ -1246,7 +1259,10 @@ internal class Media3PlaybackEngine(
         if (uid is android.util.Pair<*, *>) uid.first ?: uid else uid
 
     override fun onVideoSizeChanged(videoSize: VideoSize) = inPlayerListener {
-        videoAspectRatio = computeDisplayAspectRatio(videoSize)
+        val ratio = computeDisplayAspectRatio(videoSize)
+        if (ratio > 0f) {
+            videoAspectRatio = ratio
+        }
         if (frameInterpolationEnabled) {
             reconcileVideoSurfaceBinding()
         }
@@ -1299,7 +1315,7 @@ internal class Media3PlaybackEngine(
         hasRenderedFirstFrame = false
         isTransitioningMediaItem = true
         hasStartedPlayback = player.playWhenReady
-        videoAspectRatio = 0f
+        applyInitialVideoDimensions(deferredSourceFactories[nextId]?.initialVideoDimensions)
         memcRenderer?.resetHistory()
         source = null
         sourceFactory = null
@@ -1633,7 +1649,13 @@ internal class Media3PlaybackEngine(
                 hasValidPair = true,
             )
         val size = player.videoSize
-        val resolvedAspect = computeDisplayAspectRatio(size)
+        val (resolvedWidth, resolvedHeight, resolvedPar) = resolveEffectiveVideoDimensions(size, activeFormat)
+        val resolvedAspect = computeDisplayAspectRatio(size).takeIf { it > 0f }
+            ?: if (resolvedWidth > 0 && resolvedHeight > 0) {
+                (resolvedWidth.toFloat() * resolvedPar) / resolvedHeight.toFloat()
+            } else {
+                0f
+            }
         if (resolvedAspect > 0f && videoAspectRatio != resolvedAspect) {
             videoAspectRatio = resolvedAspect
         }
@@ -1660,14 +1682,47 @@ internal class Media3PlaybackEngine(
             activeVideoDynamicRange = dynamicRange,
             activeVideoFrameRate = fps,
             outputFrameRate = if (memcActive) MEMC_TARGET_OUTPUT_FPS else fps,
-            videoWidth = size.width,
-            videoHeight = size.height,
-            pixelWidthHeightRatio = size.pixelWidthHeightRatio.takeIf { it.isFinite() && it > 0f } ?: 1f,
+            videoWidth = resolvedWidth,
+            videoHeight = resolvedHeight,
+            pixelWidthHeightRatio = resolvedPar,
             failure = failure,
         )
         mutableState.value = next
         callbacks.onStateChanged?.invoke(next)
         return next
+    }
+
+    private fun applyInitialVideoDimensions(dimensions: Pair<Int, Int>?) {
+        if (dimensions == null) return
+        val (w, h) = dimensions
+        if (w <= 0 || h <= 0) return
+        fallbackVideoWidth = w
+        fallbackVideoHeight = h
+        videoAspectRatio = w.toFloat() / h.toFloat()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun resolveEffectiveVideoDimensions(
+        size: VideoSize,
+        format: Format?,
+    ): Triple<Int, Int, Float> {
+        if (size.width > 0 && size.height > 0) {
+            val par = size.pixelWidthHeightRatio.takeIf { it.isFinite() && it > 0f } ?: 1f
+            return if (size.unappliedRotationDegrees % 180 != 0) {
+                Triple(size.height, size.width, 1f / par)
+            } else {
+                Triple(size.width, size.height, par)
+            }
+        }
+        if (format != null && format.width > 0 && format.height > 0) {
+            val par = format.pixelWidthHeightRatio.takeIf { it.isFinite() && it > 0f } ?: 1f
+            return if (format.rotationDegrees % 180 != 0) {
+                Triple(format.height, format.width, 1f / par)
+            } else {
+                Triple(format.width, format.height, par)
+            }
+        }
+        return Triple(fallbackVideoWidth, fallbackVideoHeight, 1f)
     }
 
     @Suppress("DEPRECATION")
@@ -1679,6 +1734,60 @@ internal class Media3PlaybackEngine(
         return if (size.unappliedRotationDegrees % 180 != 0) height / width else width / height
     }
 
+    /** 尾段缓冲放行代理：当队列后继项仍处于懒解析未缓冲状态，而当前视频尾段已基本缓冲完毕时，直接允许起播避免卡在 STATE_BUFFERING。 */
+    private class TailAwareLoadControl(
+        private val delegate: DefaultLoadControl,
+    ) : LoadControl {
+        private val period = Timeline.Period()
+
+        override fun onPrepared(playerId: PlayerId) = delegate.onPrepared(playerId)
+
+        override fun onTracksSelected(
+            parameters: LoadControl.Parameters,
+            trackGroups: TrackGroupArray,
+            trackSelections: Array<out ExoTrackSelection?>,
+        ) = delegate.onTracksSelected(parameters, trackGroups, trackSelections)
+
+        override fun onStopped(playerId: PlayerId) = delegate.onStopped(playerId)
+
+        override fun onReleased(playerId: PlayerId) = delegate.onReleased(playerId)
+
+        override fun getAllocator(playerId: PlayerId): Allocator = delegate.getAllocator(playerId)
+
+        override fun getBackBufferDurationUs(playerId: PlayerId): Long = delegate.getBackBufferDurationUs(playerId)
+
+        override fun retainBackBufferFromKeyframe(playerId: PlayerId): Boolean =
+            delegate.retainBackBufferFromKeyframe(playerId)
+
+        override fun shouldContinueLoading(parameters: LoadControl.Parameters): Boolean =
+            delegate.shouldContinueLoading(parameters)
+
+        override fun shouldContinuePreloading(
+            playerId: PlayerId,
+            timeline: Timeline,
+            mediaPeriodId: MediaSource.MediaPeriodId,
+            bufferedDurationUs: Long,
+        ): Boolean = delegate.shouldContinuePreloading(playerId, timeline, mediaPeriodId, bufferedDurationUs)
+
+        override fun shouldStartPlayback(parameters: LoadControl.Parameters): Boolean {
+            if (delegate.shouldStartPlayback(parameters)) return true
+            if (parameters.timeline.isEmpty) return false
+            val periodIndex = parameters.timeline.getIndexOfPeriod(parameters.mediaPeriodId.periodUid)
+            if (periodIndex == C.INDEX_UNSET) return false
+            val periodDurationUs = parameters.timeline.getPeriod(periodIndex, period).durationUs
+            if (periodDurationUs == C.TIME_UNSET || periodDurationUs <= 0L) return false
+            val remainingUs = (periodDurationUs - parameters.playbackPositionUs).coerceAtLeast(0L)
+            val baseMinUs = if (parameters.rebuffering) {
+                BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS * 1_000L
+            } else {
+                BUFFER_FOR_PLAYBACK_MS * 1_000L
+            }
+            val minRequiredUs = (baseMinUs * parameters.playbackSpeed.coerceAtLeast(1f)).toLong()
+            return remainingUs < minRequiredUs &&
+                (parameters.bufferedDurationUs > 0L || remainingUs <= TAIL_BUFFER_TOLERANCE_US)
+        }
+    }
+
     companion object {
         private const val MIN_BUFFER_MS = 25_000
         private const val MAX_BUFFER_MS = 60_000
@@ -1688,10 +1797,7 @@ internal class Media3PlaybackEngine(
         private const val END_SEEK_SKIP_THRESHOLD_MS = 500L
         private const val END_SEEK_CLAMP_MARGIN_MS = 150L
         private const val NEAR_END_PREFETCH_WINDOW_MS = 30_000L
-        private val SEEK_PARAMETERS = SeekParameters(
-            /* toleranceBeforeUs= */ 1_500_000L,
-            /* toleranceAfterUs= */ 500_000L,
-        )
+        private const val TAIL_BUFFER_TOLERANCE_US = 150_000L
         private const val ADAPTIVE_MIN_DURATION_FOR_QUALITY_INCREASE_MS = 3_000
         private const val ADAPTIVE_MAX_DURATION_FOR_QUALITY_DECREASE_MS = 25_000
         private const val ADAPTIVE_MIN_DURATION_TO_RETAIN_AFTER_DISCARD_MS = 25_000

@@ -33,6 +33,7 @@ import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.feature.video.player.PlaybackRuntime
+import com.smdaf.app.feature.video.player.engine.inferInitialVideoDimensions
 import com.smdaf.app.feature.video.player.stream.CdnRoutes
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import com.smdaf.app.feature.video.player.stream.audioMimeType
@@ -74,6 +75,9 @@ internal class Media3SourceFactory(
     private val source: PlaybackSource,
     private val runtime: PlaybackRuntime? = null,
 ) {
+    val initialVideoDimensions: Pair<Int, Int>?
+        get() = inferInitialVideoDimensions(source)
+
     private val urlGroups = extractUrlGroups(source)
     private val routes = CdnRoutes(
         groups = urlGroups,

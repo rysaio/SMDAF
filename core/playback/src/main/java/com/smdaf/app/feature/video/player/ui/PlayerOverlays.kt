@@ -9,7 +9,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
-import androidx.compose.foundation.gestures.verticalDrag
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -37,8 +36,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -74,24 +71,15 @@ private fun Modifier.portraitSwipeUpGesture(
                 }
             } ?: return@awaitEachGesture
             if (axis != DragAxis.Vertical) return@awaitEachGesture
-            val tracker = VelocityTracker()
-            tracker.addPosition(down.uptimeMillis, down.position)
-            tracker.addPosition(start.uptimeMillis, start.position)
-            var settled = false
-            try {
-                onStart()
-                if (initialDy != 0f) onDelta(initialDy)
-                val finished = verticalDrag(start.id) { change ->
-                    val dy = change.positionChange().y
-                    tracker.addPosition(change.uptimeMillis, change.position)
-                    change.consume()
-                    if (dy != 0f) onDelta(dy)
-                }
-                settled = true
-                if (finished) onEnd(tracker.calculateVelocity().y) else onCancel()
-            } finally {
-                if (!settled) onCancel()
-            }
+            trackVerticalSwipeUpDrag(
+                down = down,
+                start = start,
+                initialDy = initialDy,
+                onStart = onStart,
+                onDelta = onDelta,
+                onEnd = onEnd,
+                onCancel = onCancel,
+            )
         }
     }
 }

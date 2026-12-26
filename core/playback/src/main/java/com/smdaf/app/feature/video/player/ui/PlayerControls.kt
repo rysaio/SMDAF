@@ -480,97 +480,18 @@ private fun PlayerControlsContent(
                     val topActionButtonSize = if (fullscreen) 46.dp else 44.dp
                     val topActionIconSize = if (fullscreen) 24.dp else 22.dp
                     val topActionGap = if (fullscreen) 8.dp else 6.dp
-                    if (portraitFullscreenLayout) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 4.dp, end = 10.dp, top = 2.dp, bottom = 10.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                PlayerBackButton(
-                                    onBack = {
-                                        speedMenuExpanded = false
-                                        hideControlsInstantly = true
-                                        controls = controls.copy(visible = false)
-                                        onBack()
-                                    },
-                                    minimize = false,
-                                    fullscreen = true,
-                                )
-                                Spacer(Modifier.weight(1f))
-                                if (!failed) {
-                                    IconButton(
-                                        onClick = {
-                                            speedMenuExpanded = false
-                                            controls = controls.copy(visible = false)
-                                            screenLocked = true
-                                            lockHintVisible = true
-                                            lockHintInteractionId += 1
-                                        },
-                                        modifier = Modifier.size(topActionButtonSize),
-                                    ) {
-                                        Icon(
-                                            imageVector = SmdafIcons.Lock,
-                                            contentDescription = "锁定屏幕",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(topActionIconSize - 2.dp),
-                                        )
-                                    }
-                                    Spacer(Modifier.width(topActionGap))
-                                    IconButton(
-                                        onClick = {
-                                            controls = controls.copy(visible = false)
-                                            onOpenPlaybackQueue()
-                                        },
-                                        modifier = Modifier.size(topActionButtonSize),
-                                    ) {
-                                        Icon(
-                                            imageVector = SmdafIcons.ListVideo,
-                                            contentDescription = "播放队列",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(topActionIconSize),
-                                        )
-                                    }
-                                    Spacer(Modifier.width(topActionGap))
-                                    IconButton(
-                                        onClick = {
-                                            controls = controls.copy(visible = false)
-                                            onOpenPlayerSettings()
-                                        },
-                                        modifier = Modifier.size(topActionButtonSize),
-                                    ) {
-                                        Icon(
-                                            imageVector = SmdafIcons.Settings,
-                                            contentDescription = "播放器设置",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(topActionIconSize),
-                                        )
-                                    }
-                                }
-                            }
-                            if (shouldShowFullscreenTitle(fullscreen, videoTitle)) {
-                                Text(
-                                    text = videoTitle,
-                                    color = Color.White,
-                                    fontSize = 15.sp,
-                                    lineHeight = 20.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 10.dp, end = 8.dp, top = 2.dp),
-                                )
-                            }
-                        }
-                    } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(
+                                start = 4.dp,
+                                end = if (fullscreen) 10.dp else 8.dp,
+                                top = if (portraitFullscreenLayout) 2.dp else 0.dp,
+                                bottom = if (portraitFullscreenLayout) 10.dp else 2.dp,
+                            ),
+                    ) {
                         Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = 4.dp, end = if (fullscreen) 10.dp else 8.dp, top = 0.dp, bottom = 2.dp),
+                            modifier = Modifier.fillMaxWidth(),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             PlayerBackButton(
@@ -585,7 +506,7 @@ private fun PlayerControlsContent(
                                 minimize = !fullscreen && minimizeOnBack,
                                 fullscreen = fullscreen,
                             )
-                            if (shouldShowFullscreenTitle(fullscreen, videoTitle)) {
+                            if (!portraitFullscreenLayout && shouldShowFullscreenTitle(fullscreen, videoTitle)) {
                                 Text(
                                     text = videoTitle,
                                     color = Color.White,
@@ -651,6 +572,20 @@ private fun PlayerControlsContent(
                                     )
                                 }
                             }
+                        }
+                        if (portraitFullscreenLayout && shouldShowFullscreenTitle(fullscreen, videoTitle)) {
+                            Text(
+                                text = videoTitle,
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                lineHeight = 20.sp,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 10.dp, end = 8.dp, top = 2.dp),
+                            )
                         }
                     }
                 }
@@ -794,14 +729,10 @@ private fun PlayerControlsContent(
                             }
                         }
                     }
-                } else if (portraitFullscreenLayout) {
-                    // 竖屏全屏 / 竖屏下拉影院态：进度条贴近底部，播放暂停/时间/选集/倍速/全屏键位于进度条上方
+                } else {
+                    // 全屏底栏共用单一按钮行与进度条：竖屏全屏进度条置底，横向全屏进度条置顶
                     val buttonRowHeight = 44.dp
-                    Column(
-                        Modifier
-                            .fillMaxWidth()
-                            .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 10.dp),
-                    ) {
+                    val fullscreenActionRow: @Composable () -> Unit = {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -855,11 +786,12 @@ private fun PlayerControlsContent(
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier
                                         .weight(1f)
-                                        .padding(start = 6.dp, end = 4.dp),
+                                        .padding(start = 6.dp, end = if (portraitFullscreenLayout) 4.dp else 8.dp),
                                 )
                             } else {
                                 Spacer(Modifier.weight(1f))
                             }
+                            val textButtonHPad = if (portraitFullscreenLayout) 6.dp else 8.dp
                             if (!pageButtonLabel.isNullOrBlank()) {
                                 TextButton(
                                     onClick = {
@@ -867,13 +799,13 @@ private fun PlayerControlsContent(
                                         controls = controls.copy(visible = false)
                                         onOpenPages()
                                     },
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = textButtonHPad, vertical = 0.dp),
                                     modifier = Modifier.height(buttonRowHeight),
                                 ) {
                                     Text(
                                         text = pageButtonLabel,
                                         color = Color.White,
-                                        fontSize = 13.5.sp,
+                                        fontSize = if (portraitFullscreenLayout) 13.5.sp else 14.sp,
                                         maxLines = 1,
                                     )
                                 }
@@ -885,7 +817,7 @@ private fun PlayerControlsContent(
                                         speedMenuExpanded = true
                                         controls = controls.show()
                                     },
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = textButtonHPad, vertical = 0.dp),
                                     modifier = Modifier.height(buttonRowHeight),
                                 ) {
                                     Text(
@@ -933,7 +865,8 @@ private fun PlayerControlsContent(
                                 )
                             }
                         }
-                        Spacer(Modifier.height(2.dp))
+                    }
+                    val fullscreenSeekBar: @Composable () -> Unit = {
                         PlayerSeekBar(
                             progress = progress,
                             buffered = buffered,
@@ -965,178 +898,26 @@ private fun PlayerControlsContent(
                             sponsorSegments = sponsorBlockState.segments,
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(28.dp),
+                                .height(if (portraitFullscreenLayout) 28.dp else 24.dp),
                         )
                     }
-                } else {
-                    // 横向全屏态保留既有两段式结构，按键与图标尺寸同缩小态等比仿射放大
-                    val buttonRowHeight = 44.dp
                     Column(
                         Modifier
                             .fillMaxWidth()
-                            .padding(start = 8.dp, end = 8.dp, top = 0.dp, bottom = 2.dp),
+                            .padding(
+                                start = 8.dp,
+                                end = 8.dp,
+                                top = if (portraitFullscreenLayout) 4.dp else 0.dp,
+                                bottom = if (portraitFullscreenLayout) 10.dp else 2.dp,
+                            ),
                     ) {
-                        PlayerSeekBar(
-                            progress = progress,
-                            buffered = buffered,
-                            positionMs = positionMs,
-                            durationMs = playback.durationMs,
-                            enabled = playback.seekable && playback.durationMs > 0,
-                            accent = accent,
-                            idleStrokeDp = 2.5.dp,
-                            activeStrokeDp = 4.dp,
-                            idleThumbDp = 4.5.dp,
-                            activeThumbDp = 6.5.dp,
-                            horizontalInsetDp = 8.dp,
-                            onTouchDown = { controls = controls.show() },
-                            onScrub = { targetMs ->
-                                controls = controls.scrub(targetMs, playback.durationMs)
-                            },
-                            onScrubFinish = { targetMs ->
-                                onSeek(targetMs)
-                                controls = controls.finishScrubbing()
-                            },
-                            onScrubCancel = {
-                                controls = controls.finishScrubbing()
-                            },
-                            onTapSeek = { targetMs ->
-                                onSeek(targetMs)
-                                controls = controls.show()
-                            },
-                            chapters = chapters,
-                            sponsorSegments = sponsorBlockState.segments,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(24.dp),
-                        )
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(buttonRowHeight),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    onTogglePlayback()
-                                    controls = controls.show()
-                                },
-                                modifier = Modifier.size(buttonRowHeight),
-                            ) {
-                                Icon(
-                                    imageVector = if (playback.playWhenReady && !playback.ended) SmdafIcons.Pause else SmdafIcons.Play,
-                                    contentDescription = when {
-                                        playback.ended -> "重新播放"
-                                        playback.playWhenReady -> "暂停"
-                                        else -> "播放"
-                                    },
-                                    tint = Color.White,
-                                    modifier = Modifier.size(25.dp),
-                                )
-                            }
-                            Text(
-                                text = formatPlayerTimeLabel(positionMs, playback.durationMs, showRemainingTime),
-                                color = Color.White,
-                                fontSize = 12.5.sp,
-                                fontFamily = FontFamily.Monospace,
-                                maxLines = 1,
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .clickable(
-                                        onClickLabel = if (showRemainingTime) "切换为已播时间" else "切换为剩余时间",
-                                    ) {
-                                        showRemainingTime = !showRemainingTime
-                                        controls = controls.show()
-                                    }
-                                    .padding(horizontal = 4.dp, vertical = 6.dp),
-                            )
-                            val activeChapter = remember(chapters, positionMs) {
-                                findChapterAtPosition(chapters, positionMs)
-                            }
-                            if (activeChapter != null) {
-                                Text(
-                                    text = "· ${activeChapter.title}",
-                                    color = Color.White.copy(alpha = 0.84f),
-                                    fontSize = 12.5.sp,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .padding(start = 6.dp, end = 8.dp),
-                                )
-                            } else {
-                                Spacer(Modifier.weight(1f))
-                            }
-                            if (!pageButtonLabel.isNullOrBlank()) {
-                                TextButton(
-                                    onClick = {
-                                        speedMenuExpanded = false
-                                        controls = controls.copy(visible = false)
-                                        onOpenPages()
-                                    },
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(buttonRowHeight),
-                                ) {
-                                    Text(
-                                        text = pageButtonLabel,
-                                        color = Color.White,
-                                        fontSize = 14.sp,
-                                        maxLines = 1,
-                                    )
-                                }
-                            }
-                            Box {
-                                val speedButtonLabel = formatPlaybackSpeedLabel(playback.speed, normalLabel = null)
-                                TextButton(
-                                    onClick = {
-                                        speedMenuExpanded = true
-                                        controls = controls.show()
-                                    },
-                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(buttonRowHeight),
-                                ) {
-                                    Text(
-                                        text = speedButtonLabel,
-                                        color = Color.White,
-                                        fontSize = 14.sp,
-                                        modifier = Modifier.semantics { contentDescription = "播放速度 $speedButtonLabel" },
-                                    )
-                                }
-                                DropdownMenu(
-                                    expanded = speedMenuExpanded,
-                                    onDismissRequest = {
-                                        speedMenuExpanded = false
-                                        controls = controls.show()
-                                    },
-                                ) {
-                                    PLAYBACK_SPEED_OPTIONS.forEach { speed ->
-                                        DropdownMenuItem(
-                                            text = { Text(formatPlaybackSpeedLabel(speed)) },
-                                            onClick = {
-                                                onSetSpeed(speed)
-                                                speedMenuExpanded = false
-                                                controls = controls.show()
-                                            },
-                                        )
-                                    }
-                                }
-                            }
-                            IconButton(
-                                onClick = {
-                                    speedMenuExpanded = false
-                                    hideControlsInstantly = true
-                                    controls = controls.copy(visible = false)
-                                    onToggleFullscreen()
-                                },
-                                modifier = Modifier.size(46.dp),
-                            ) {
-                                Icon(
-                                    painterResource(R.drawable.ic_fullscreen_exit),
-                                    contentDescription = "退出全屏",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(25.dp),
-                                )
-                            }
+                        if (portraitFullscreenLayout) {
+                            fullscreenActionRow()
+                            Spacer(Modifier.height(2.dp))
+                            fullscreenSeekBar()
+                        } else {
+                            fullscreenSeekBar()
+                            fullscreenActionRow()
                         }
                     }
                 }

@@ -160,6 +160,7 @@ internal class OkHttpMediaStream(
     }
 
     fun close() {
+        runCatching { activeCall?.cancel() }
         runCatching { responseByteStream?.close() }
         runCatching { response?.close() }
         responseByteStream = null

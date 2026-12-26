@@ -48,6 +48,13 @@ internal fun shouldSelfHealRenderedFirstFrame(
 internal fun playOnSourceLoad(sameVideo: Boolean, playWhenReady: Boolean, autoPlay: Boolean): Boolean =
     if (sameVideo) playWhenReady else autoPlay
 
+/** 从已解析的 DASH 轨道元数据提前推断视频宽高，使 Surface 尺寸与竖屏全屏布局在首帧解码前即可精准就位。 */
+internal fun inferInitialVideoDimensions(source: PlaybackSource?): Pair<Int, Int>? {
+    val dash = source as? PlaybackSource.Dash ?: return null
+    val track = dash.video.firstOrNull { it.width > 0 && it.height > 0 } ?: return null
+    return track.width to track.height
+}
+
 /**
  * 判断同一 `(bvid, cid)` 是否可直接复用当前健康播放流：
  * - MiniPlayer 展开或后台切集回前台新建 ViewModel（`revision <= 1`）时，只要当前流无错误，一律零中断复用；
