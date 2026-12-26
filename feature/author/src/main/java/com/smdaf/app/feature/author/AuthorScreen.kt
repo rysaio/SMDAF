@@ -1,109 +1,62 @@
 package com.smdaf.app.feature.author
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.VisibilityThreshold
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.material3.pulltorefresh.PullToRefreshDefaults
+import androidx.compose.material3.pulltorefresh.rememberPullToRefreshState
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
 import androidx.compose.ui.input.nestedscroll.NestedScrollSource
 import androidx.compose.ui.input.nestedscroll.nestedScroll
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.*
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import coil.size.Scale
 import com.smdaf.app.domain.AuthorCollectionSummary
-import com.smdaf.app.domain.AuthorDynamicItem
-import com.smdaf.app.domain.AuthorDynamicType
-import com.smdaf.app.domain.AuthorProfile
 import com.smdaf.app.domain.PlaybackPlaylist
-import com.smdaf.app.domain.PlaylistItem
-import com.smdaf.app.ui.components.FadingTitle
-import com.smdaf.app.ui.components.AuthorAvatar
-import com.smdaf.app.ui.components.CompactTabRow
-import com.smdaf.app.ui.components.EmptyCanvas
-import com.smdaf.app.ui.components.ExpandableText
-import com.smdaf.app.ui.components.FEED_CARD_SPACING
-import com.smdaf.app.ui.components.MessagePanel
-import com.smdaf.app.ui.components.SharedVideoCover
-import com.smdaf.app.ui.components.SizedAsyncImage
-import com.smdaf.app.ui.components.SlideTabPager
-import com.smdaf.app.ui.components.SmdafVerticalFeedList
-import com.smdaf.app.ui.components.VideoDurationBadge
-import com.smdaf.app.ui.components.YouTubeVideoCard
-import com.smdaf.app.ui.components.computeHeaderScrollDelta
-import com.smdaf.app.ui.components.rememberFeedListState
-import com.smdaf.app.ui.components.rememberVideoCoverClick
-import com.smdaf.app.ui.components.videoCoverTransitionKey
+import com.smdaf.app.ui.components.*
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
-import com.smdaf.app.ui.designsystem.SmdafFlatCard
 import com.smdaf.app.ui.designsystem.SmdafIcons
-import com.smdaf.app.ui.theme.clampedControlSp
-import com.smdaf.app.ui.theme.fixedControlSp
+import com.smdaf.app.ui.designsystem.SmdafShimmerBox
 import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
+import com.smdaf.app.ui.theme.clampedControlSp
 import kotlin.math.roundToInt
+
+private val VIDEO_ROW_COVER_W = 148.dp
+private val VIDEO_ROW_COVER_H = 83.dp
+private val VIDEO_ROW_COVER_SHAPE = RoundedCornerShape(8.dp)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -115,1132 +68,388 @@ fun AuthorScreen(
     onLogin: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    val selectedIndex = when (state.selectedTab) {
-        AuthorTab.VIDEOS -> 0
-        AuthorTab.COLLECTIONS -> 1
-        AuthorTab.DYNAMICS -> 2
-    }
-    val pagerState = rememberPagerState(initialPage = selectedIndex, pageCount = { 3 })
+    val pagerState = rememberPagerState(initialPage = state.selectedTab.ordinal, pageCount = { 3 })
     val videosListState = rememberFeedListState()
     val dynamicsListState = rememberLazyListState()
+    val pullState = rememberPullToRefreshState()
+    val statusBarTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val pinnedTopBarPx = with(LocalDensity.current) { (statusBarTop + AUTHOR_TOP_BAR_HEIGHT).toPx() }
+    val navSpring = LocalSmdafDesignTokens.current.motion.navSpring(IntOffset.VisibilityThreshold)
+
     var headerHeightPx by remember(state.mid) { mutableIntStateOf(0) }
     var headerOffsetPx by remember(state.mid) { mutableFloatStateOf(0f) }
+    var viewerState by remember { mutableStateOf<Pair<List<SmdafImageViewerItem>, Int>?>(null) }
+    var lastCollection by remember(state.mid) { mutableStateOf<AuthorCollectionSummary?>(null) }
+    val detectedRatios = remember(state.mid) { mutableStateMapOf<String, Float>() }
+    if (state.activeCollection != null) lastCollection = state.activeCollection
 
-    LaunchedEffect(headerHeightPx) {
-        if (headerHeightPx > 0) {
-            headerOffsetPx = headerOffsetPx.coerceIn(-headerHeightPx.toFloat(), 0f)
-        }
-    }
+    val maxCollapsePx = (headerHeightPx - pinnedTopBarPx).coerceAtLeast(0f)
+    LaunchedEffect(maxCollapsePx) { headerOffsetPx = headerOffsetPx.coerceIn(-maxCollapsePx, 0f) }
 
-    val nestedScrollConnection = remember {
+    val nestedScroll = remember(maxCollapsePx) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
-                if (available.y >= 0f || headerHeightPx <= 0) return Offset.Zero
-                val (next, consumedY) = computeHeaderScrollDelta(
-                    currentOffsetPx = headerOffsetPx,
-                    deltaY = available.y,
-                    minOffsetPx = -headerHeightPx.toFloat(),
-                )
+                if (available.y >= 0f || maxCollapsePx <= 0f) return Offset.Zero
+                val (next, used) = computeHeaderScrollDelta(headerOffsetPx, available.y, -maxCollapsePx)
                 headerOffsetPx = next
-                return Offset(0f, consumedY)
+                return Offset(0f, used)
             }
-
             override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
-                if (available.y <= 0f || headerHeightPx <= 0) return Offset.Zero
-                val (next, consumedY) = computeHeaderScrollDelta(
-                    currentOffsetPx = headerOffsetPx,
-                    deltaY = available.y,
-                    minOffsetPx = -headerHeightPx.toFloat(),
-                )
+                if (available.y <= 0f || maxCollapsePx <= 0f) return Offset.Zero
+                val (next, used) = computeHeaderScrollDelta(headerOffsetPx, available.y, -maxCollapsePx)
                 headerOffsetPx = next
-                return Offset(0f, consumedY)
+                return Offset(0f, used)
             }
         }
     }
 
-    val headerCollapsed = headerHeightPx > 0 && headerOffsetPx < -headerHeightPx * 0.45f
+    val topBarAlpha = if (maxCollapsePx > 0f) (((-headerOffsetPx / maxCollapsePx) - 0.55f) / 0.45f).coerceIn(0f, 1f) else 0f
     val showVideosTab = !(state.isSelf && !state.videosLoading && state.videos.isEmpty() && (state.profile.videoCount ?: 0) <= 0)
+    val refreshing = (state.profileLoading || state.videosLoading) && (state.videos.isNotEmpty() || state.dynamics.isNotEmpty())
+    val openViewer: (List<SmdafImageViewerItem>, Int) -> Unit = { items, i ->
+        if (items.isNotEmpty()) viewerState = items to i.coerceIn(0, items.lastIndex)
+    }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    AnimatedVisibility(
-                        visible = headerCollapsed,
-                        enter = fadeIn(tween(140)),
-                        exit = fadeOut(tween(120)),
-                    ) {
-                        Text(
-                            text = state.profile.name.ifBlank { "个人主页" },
-                            fontSize = 16.sp,
-                            lineHeight = 20.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(
-                            imageVector = SmdafIcons.Back,
-                            contentDescription = "返回",
-                        )
-                    }
-                },
-            )
-        },
-    ) { padding ->
+    BackHandler(enabled = state.activeCollection != null && LocalIsTopRoute.current) { viewModel.closeCollection() }
+
+    Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
         PullToRefreshBox(
-            isRefreshing = (state.profileLoading || state.videosLoading) &&
-                (state.videos.isNotEmpty() || state.dynamics.isNotEmpty()),
+            isRefreshing = refreshing,
             onRefresh = { viewModel.refresh(force = true) },
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
+            state = pullState,
+            modifier = Modifier.fillMaxSize(),
+            indicator = {
+                PullToRefreshDefaults.Indicator(
+                    state = pullState,
+                    isRefreshing = refreshing,
+                    modifier = Modifier.align(Alignment.TopCenter).padding(top = statusBarTop + 8.dp),
+                )
+            },
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .nestedScroll(nestedScrollConnection),
-            ) {
+            Column(Modifier.fillMaxSize().nestedScroll(nestedScroll)) {
                 Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clipToBounds()
-                        .layout { measurable, constraints ->
-                            val placeable = measurable.measure(constraints)
-                            val collapsedHeight = (placeable.height + headerOffsetPx)
-                                .roundToInt()
-                                .coerceIn(0, placeable.height)
-                            layout(placeable.width, collapsedHeight) {
-                                placeable.placeRelative(0, headerOffsetPx.roundToInt())
-                            }
-                        },
+                    Modifier.fillMaxWidth().clipToBounds().layout { measurable, constraints ->
+                        val p = measurable.measure(constraints)
+                        val h = (p.height + headerOffsetPx).roundToInt()
+                            .coerceIn(pinnedTopBarPx.roundToInt().coerceAtMost(p.height), p.height)
+                        layout(p.width, h) { p.placeRelative(0, headerOffsetPx.roundToInt()) }
+                    },
                 ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .onSizeChanged { headerHeightPx = it.height },
-                    ) {
+                    Column(Modifier.fillMaxWidth().onSizeChanged { headerHeightPx = it.height }) {
                         AuthorProfileHeader(
-                            profile = state.profile,
-                            isSelf = state.isSelf,
-                            loading = state.profileLoading,
-                            isFollowed = state.isFollowed,
-                            followLoading = state.followLoading,
-                            onToggleFollow = viewModel::toggleFollow,
+                            profile = state.profile, statusBarTop = statusBarTop, isSelf = state.isSelf,
+                            loading = state.profileLoading, isFollowed = state.isFollowed,
+                            followLoading = state.followLoading, onToggleFollow = viewModel::toggleFollow,
+                            onPreviewImage = { if (it.isNotBlank()) openViewer(listOf(SmdafImageViewerItem(it)), 0) },
                         )
-
                         if (state.followError != null && !state.isSelf) {
                             MessagePanel(
-                                title = "关注操作未完成",
-                                detail = state.followError.orEmpty(),
-                                actionLabel = if (state.followRequiresLogin) "去登录" else "关闭",
-                                onAction = {
-                                    if (state.followRequiresLogin) {
-                                        viewModel.clearFollowError()
-                                        onLogin()
-                                    } else {
-                                        viewModel.clearFollowError()
-                                    }
-                                },
+                                title = "关注操作未完成", detail = state.followError.orEmpty(),
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                            )
+                                actionLabel = if (state.followRequiresLogin) "去登录" else "关闭",
+                            ) {
+                                val goLogin = state.followRequiresLogin
+                                viewModel.clearFollowError()
+                                if (goLogin) onLogin()
+                            }
                         }
-
                         if (state.profileError != null) {
                             MessagePanel(
-                                title = "部分资料加载失败",
-                                detail = state.profileError.orEmpty(),
-                                actionLabel = "重试",
-                                onAction = { viewModel.refresh(force = true) },
+                                title = "部分资料加载失败", detail = state.profileError.orEmpty(),
                                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                            )
+                                actionLabel = "重试",
+                            ) { viewModel.refresh(force = true) }
                         }
                     }
                 }
 
                 if (!showVideosTab) {
-                    CompactTabRow(
-                        titles = listOf("动态"),
-                        selectedIndex = 0,
-                        fillWidth = false,
-                        onSelect = { viewModel.selectTab(AuthorTab.DYNAMICS) },
-                    )
+                    CompactTabRow(listOf("动态"), 0, { viewModel.selectTab(AuthorTab.DYNAMICS) }, fillWidth = false)
                     AuthorDynamicsList(
-                        state = state,
-                        dynamicsListState = dynamicsListState,
-                        onRetryDynamics = viewModel::retryDynamics,
-                        onLoadMoreDynamics = viewModel::loadMoreDynamics,
-                        onOpenVideo = onOpenVideo,
-                        modifier = Modifier.weight(1f),
+                        state, dynamicsListState, detectedRatios, viewModel::retryDynamics,
+                        viewModel::loadMoreDynamics, onOpenVideo, openViewer, Modifier.weight(1f),
                     )
                 } else {
                     CompactTabRow(
                         titles = listOf("视频", "合集", "动态"),
-                        selectedIndex = selectedIndex,
+                        selectedIndex = state.selectedTab.ordinal,
+                        onSelect = { viewModel.selectTab(AuthorTab.entries[it]) },
                         pagerState = pagerState,
                         fillWidth = true,
-                        onSelect = { idx ->
-                            val tab = when (idx) {
-                                0 -> AuthorTab.VIDEOS
-                                1 -> AuthorTab.COLLECTIONS
-                                else -> AuthorTab.DYNAMICS
-                            }
-                            viewModel.selectTab(tab)
-                        },
                     )
-
                     SlideTabPager(
                         pagerState = pagerState,
-                        onPageSettled = { page ->
-                            val tab = when (page) {
-                                0 -> AuthorTab.VIDEOS
-                                1 -> AuthorTab.COLLECTIONS
-                                else -> AuthorTab.DYNAMICS
-                            }
-                            if (state.selectedTab != tab) {
-                                viewModel.selectTab(tab)
-                            }
-                        },
+                        onPageSettled = { p -> AuthorTab.entries[p].let { if (state.selectedTab != it) viewModel.selectTab(it) } },
                         modifier = Modifier.weight(1f),
                     ) { page ->
                         when (page) {
-                            0 -> SmdafVerticalFeedList(
-                                state = videosListState,
-                                modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
-                                verticalArrangement = Arrangement.spacedBy(FEED_CARD_SPACING),
-                            ) {
-                                when {
-                                    state.videosLoading && state.videos.isEmpty() -> item(key = "videos-loading") {
-                                        LoadingRow()
-                                    }
-                                    state.videosError != null && state.videos.isEmpty() -> item(key = "videos-error") {
-                                        MessagePanel(
-                                            title = "投稿视频没有加载出来",
-                                            detail = state.videosError.orEmpty(),
-                                            actionLabel = "重试",
-                                            onAction = viewModel::retryVideos,
-                                            modifier = Modifier.padding(16.dp),
-                                        )
-                                    }
-                                    state.videos.isEmpty() -> item(key = "videos-empty") {
-                                        EmptyCanvas(title = "暂无视频投稿")
-                                    }
-                                    else -> {
-                                        item(key = "videos-play-all") {
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .padding(horizontal = 14.dp, vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                            ) {
-                                                Text(
-                                                    text = "投稿视频 (${state.videos.size}${if (state.videosHasMore) "+" else ""})",
-                                                    fontSize = 12.5.sp,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                                )
-                                                Surface(
-                                                    shape = CircleShape,
-                                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
-                                                    modifier = Modifier
-                                                        .clip(CircleShape)
-                                                        .clickable {
-                                                            val playlist = viewModel.buildUploadsPlaylist()
-                                                            if (playlist != null && onOpenPlaylist != null) {
-                                                                onOpenPlaylist(playlist, 0)
-                                                            } else {
-                                                                state.videos.firstOrNull()?.let { first ->
-                                                                    onOpenVideo(first.bvid, first.coverUrl)
-                                                                }
-                                                            }
-                                                        },
-                                                ) {
-                                                    Row(
-                                                        modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = SmdafIcons.ListVideo,
-                                                            contentDescription = null,
-                                                            tint = MaterialTheme.colorScheme.primary,
-                                                            modifier = Modifier.size(14.dp),
-                                                        )
-                                                        Text(
-                                                            text = "顺序播放全部",
-                                                            fontSize = clampedControlSp(12f),
-                                                            fontWeight = FontWeight.Medium,
-                                                            color = MaterialTheme.colorScheme.primary,
-                                                            maxLines = 1,
-                                                            softWrap = false,
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                        items(
-                                            items = state.videos,
-                                            key = { "author-video-${it.bvid}" },
-                                            contentType = { "youtube-video-card" },
-                                        ) { video ->
-                                            YouTubeVideoCard(
-                                                bvid = video.bvid,
-                                                title = video.title,
-                                                creatorName = video.creatorName.ifBlank { state.profile.name },
-                                                creatorId = video.creatorId.takeIf { it > 0L } ?: state.mid,
-                                                creatorAvatar = video.creatorAvatar.ifBlank { state.profile.avatarUrl },
-                                                coverUrl = video.coverUrl,
-                                                durationText = video.durationText,
-                                                publishedAtEpochSeconds = video.publishedAtEpochSeconds,
-                                                viewCount = video.viewCount,
-                                                transitionScene = "author-videos:${state.mid}",
-                                                onClick = { onOpenVideo(video.bvid, video.coverUrl) },
-                                            )
-                                        }
-                                        item(key = "videos-footer") {
-                                            PaginationFooter(
-                                                loadingMore = state.videosLoadingMore,
-                                                hasMore = state.videosHasMore,
-                                                error = state.videosError,
-                                                endLabel = "已展示全部视频",
-                                                itemCount = state.videos.size,
-                                                onLoadMore = viewModel::loadMoreVideos,
-                                                onRetry = viewModel::retryVideos,
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                            1 -> AuthorCollectionsTab(
-                                state = state,
-                                onRetry = viewModel::retryCollections,
-                                onToggleCollection = viewModel::toggleCollection,
-                                onToggleCollectionReverse = viewModel::toggleCollectionReverse,
-                                onPlayCollection = { summary, startBvid ->
-                                    val playlist = viewModel.buildCollectionPlaylist(summary, startBvid)
-                                    if (playlist != null && onOpenPlaylist != null) {
-                                        onOpenPlaylist(playlist, playlist.currentIndex)
-                                    } else {
-                                        val fallback = startBvid ?: summary.previewVideos.firstOrNull()?.bvid
-                                        if (fallback != null) {
-                                            onOpenVideo(fallback, summary.coverUrl)
-                                        }
-                                    }
-                                },
-                                modifier = Modifier.fillMaxSize(),
-                            )
+                            0 -> AuthorVideosTab(state, videosListState, viewModel, onOpenVideo, onOpenPlaylist)
+                            1 -> AuthorCollectionsTab(state, viewModel::retryCollections, viewModel::openCollection)
                             else -> AuthorDynamicsList(
-                                state = state,
-                                dynamicsListState = dynamicsListState,
-                                onRetryDynamics = viewModel::retryDynamics,
-                                onLoadMoreDynamics = viewModel::loadMoreDynamics,
-                                onOpenVideo = onOpenVideo,
-                                modifier = Modifier.fillMaxSize(),
+                                state, dynamicsListState, detectedRatios, viewModel::retryDynamics,
+                                viewModel::loadMoreDynamics, onOpenVideo, openViewer, Modifier.fillMaxSize(),
                             )
                         }
                     }
                 }
             }
         }
+
+        AuthorFloatingTopBar(state.profile, topBarAlpha, onBack, Modifier.align(Alignment.TopCenter))
+
+        AnimatedVisibility(
+            visible = state.activeCollection != null,
+            enter = slideInHorizontally(navSpring) { it },
+            exit = slideOutHorizontally(navSpring) { it },
+            modifier = Modifier.fillMaxSize(),
+        ) {
+            lastCollection?.let { summary ->
+                AuthorCollectionDetailView(summary, state, viewModel, viewModel::closeCollection, onOpenVideo, onOpenPlaylist)
+            }
+        }
     }
+
+    viewerState?.let { (images, index) -> SmdafImageViewerDialog(images, index) { viewerState = null } }
 }
 
 @Composable
-private fun AuthorCollectionsTab(
+private fun AuthorVideosTab(
     state: AuthorUiState,
-    onRetry: () -> Unit,
-    onToggleCollection: (AuthorCollectionSummary) -> Unit,
-    onToggleCollectionReverse: (AuthorCollectionSummary) -> Unit,
-    onPlayCollection: (AuthorCollectionSummary, String?) -> Unit,
-    modifier: Modifier = Modifier,
+    listState: LazyListState,
+    viewModel: AuthorViewModel,
+    onOpenVideo: (String, String) -> Unit,
+    onOpenPlaylist: ((PlaybackPlaylist, Int) -> Unit)?,
+) = SmdafVerticalFeedList(
+    modifier = Modifier.fillMaxSize(),
+    state = listState,
+    contentPadding = PaddingValues(top = 4.dp, bottom = 28.dp),
+    verticalArrangement = Arrangement.spacedBy(2.dp),
 ) {
-    LazyColumn(
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        when {
-            state.collectionsLoading && state.collections.isEmpty() -> item(key = "collections-loading") {
-                LoadingRow()
+    when {
+        state.videosLoading && state.videos.isEmpty() -> items(7, key = { "v-sk-$it" }) { AuthorVideoRowSkeleton() }
+        state.videosError != null && state.videos.isEmpty() -> item(key = "v-err") {
+            MessagePanel("投稿视频没有加载出来", state.videosError.orEmpty(), Modifier.padding(16.dp), "重试", viewModel::retryVideos)
+        }
+        state.videos.isEmpty() -> Unit
+        else -> {
+            item(key = "v-play-all") {
+                val count = state.profile.videoCount ?: state.videos.size
+                val plus = if (state.profile.videoCount == null && state.videosHasMore) "+" else ""
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                    Arrangement.SpaceBetween, Alignment.CenterVertically,
+                ) {
+                    Text("投稿视频 ($count$plus)", fontSize = 12.5.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    AuthorActionPill(
+                        label = "顺序播放全部", icon = SmdafIcons.ListVideo,
+                        containerColor = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                        contentColor = MaterialTheme.colorScheme.primary,
+                    ) {
+                        val pl = viewModel.buildUploadsPlaylist()
+                        if (pl != null && onOpenPlaylist != null) onOpenPlaylist(pl, 0)
+                        else state.videos.firstOrNull()?.let { onOpenVideo(it.bvid, it.coverUrl) }
+                    }
+                }
             }
-            state.collectionsError != null && state.collections.isEmpty() -> item(key = "collections-error") {
-                MessagePanel(
-                    title = "合集列表没有加载出来",
-                    detail = state.collectionsError.orEmpty(),
-                    actionLabel = "重试",
-                    onAction = onRetry,
+            items(state.videos, key = { "av-${it.bvid}" }, contentType = { "author-video-row" }) { v ->
+                AuthorVideoRow(
+                    bvid = v.bvid, title = v.title,
+                    creatorName = v.creatorName.ifBlank { state.profile.name },
+                    creatorId = v.creatorId.takeIf { it > 0L } ?: state.mid,
+                    creatorAvatar = v.creatorAvatar.ifBlank { state.profile.avatarUrl },
+                    coverUrl = v.coverUrl, durationText = v.durationText,
+                    publishedAtEpochSeconds = v.publishedAtEpochSeconds, viewCount = v.viewCount,
+                    danmakuCount = v.danmakuCount, transitionScene = "author-videos:${state.mid}",
+                    onClick = { onOpenVideo(v.bvid, v.coverUrl) },
                 )
             }
-            state.collectionsLoaded && state.collections.isEmpty() -> item(key = "collections-empty") {
-                EmptyCanvas(title = "暂无合集")
-            }
-            else -> items(
-                items = state.collections,
-                key = { AuthorViewModel.collectionKey(it) },
-            ) { summary ->
-                val key = AuthorViewModel.collectionKey(summary)
-                val expanded = state.expandedCollectionKey == key
-                val rawEpisodes = state.collectionVideosByKey[key] ?: summary.previewVideos
-                val reverseOrder = state.collectionReverseOrderByKey[key] ?: true
-                val episodes = remember(rawEpisodes, reverseOrder) {
-                    if (reverseOrder) rawEpisodes.asReversed() else rawEpisodes
-                }
-                val isLoadingEpisodes = state.loadingCollectionKey == key
-
-                SmdafFlatCard(
-                    shape = RoundedCornerShape(16.dp),
-                    cornerRadius = 16.dp,
-                    modifier = Modifier.animateContentSize(
-                        animationSpec = LocalSmdafDesignTokens.current.motion.quickSpatialSpring(),
-                    ),
-                ) {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { onToggleCollection(summary) }
-                            .padding(12.dp),
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp),
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .width(96.dp)
-                                    .aspectRatio(16f / 9f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(MaterialTheme.colorScheme.surfaceVariant),
-                            ) {
-                                if (summary.coverUrl.isNotBlank()) {
-                                    SizedAsyncImage(
-                                        url = summary.coverUrl,
-                                        widthDp = 96.dp,
-                                        heightDp = 54.dp,
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
-                                Surface(
-                                    color = Color.Black.copy(alpha = 0.62f),
-                                    shape = RoundedCornerShape(5.dp),
-                                    modifier = Modifier
-                                        .align(Alignment.BottomEnd)
-                                        .padding(4.dp),
-                                ) {
-                                    Text(
-                                        text = if (summary.isSeries) "系列" else "合集",
-                                        fontSize = 9.5.sp,
-                                        color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.5.dp),
-                                    )
-                                }
-                            }
-                            Column(modifier = Modifier.weight(1f)) {
-                                FadingTitle(
-                                    text = summary.title,
-                                    fontSize = 14.5.sp,
-                                    lineHeight = 19.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    maxLines = 2,
-                                )
-                                Spacer(Modifier.height(3.dp))
-                                Text(
-                                    text = "共 ${summary.totalCount} 个视频",
-                                    fontSize = 11.5.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                            Icon(
-                                imageVector = if (expanded) SmdafIcons.ChevronUp else SmdafIcons.ChevronDown,
-                                contentDescription = if (expanded) "收起合集" else "展开合集",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp),
-                            )
-                        }
-
-                        if (expanded) {
-                            Spacer(Modifier.height(10.dp))
-                            HorizontalDivider(
-                                thickness = 0.5.dp,
-                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                            )
-                            Spacer(Modifier.height(8.dp))
-
-                            if (episodes.isNotEmpty()) {
-                                Row(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically,
-                                ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
-                                    ) {
-                                        Text(
-                                            text = "剧集目录 (${episodes.size})",
-                                            fontSize = 12.sp,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        )
-                                        Row(
-                                            modifier = Modifier
-                                                .clip(RoundedCornerShape(6.dp))
-                                                .clickable { onToggleCollectionReverse(summary) }
-                                                .padding(horizontal = 5.dp, vertical = 3.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                                        ) {
-                                            Icon(
-                                                imageVector = SmdafIcons.ArrowUpDown,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurface,
-                                                modifier = Modifier.size(13.dp),
-                                            )
-                                            Text(
-                                                text = if (reverseOrder) "倒序" else "正序",
-                                                fontSize = 12.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = MaterialTheme.colorScheme.onSurface,
-                                            )
-                                        }
-                                    }
-                                    TextButton(
-                                        onClick = { onPlayCollection(summary, episodes.first().bvid) },
-                                        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                        modifier = Modifier.height(28.dp),
-                                    ) {
-                                        Icon(
-                                            imageVector = SmdafIcons.Play,
-                                            contentDescription = null,
-                                            modifier = Modifier.size(13.dp),
-                                        )
-                                        Spacer(Modifier.width(4.dp))
-                                        Text("按当前顺序播放", fontSize = 12.sp)
-                                    }
-                                }
-                                episodes.forEachIndexed { idx, ep ->
-                                    CollectionEpisodeRow(
-                                        index = idx + 1,
-                                        item = ep,
-                                        onClick = { onPlayCollection(summary, ep.bvid) },
-                                    )
-                                }
-                            } else if (isLoadingEpisodes) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(vertical = 12.dp),
-                                    horizontalArrangement = Arrangement.Center,
-                                ) {
-                                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                                }
-                            } else {
-                                Text(
-                                    text = "暂未获取到合集视频",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    modifier = Modifier.padding(vertical = 6.dp),
-                                )
-                            }
-                        }
-                    }
-                }
+            item(key = "v-footer") {
+                AuthorPaginationFooter(
+                    state.videosLoadingMore, state.videosHasMore, state.videosError,
+                    state.videos.size, viewModel::loadMoreVideos, viewModel::retryVideos,
+                )
             }
         }
     }
 }
 
 @Composable
-private fun CollectionEpisodeRow(
-    index: Int,
-    item: PlaylistItem,
+internal fun AuthorActionPill(
+    label: String,
+    icon: ImageVector,
+    containerColor: Color,
+    contentColor: Color,
     onClick: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = onClick)
-            .padding(vertical = 7.dp, horizontal = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text(
-            text = index.toString().padStart(2, '0'),
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        FadingTitle(
-            text = item.title,
-            fontSize = 13.sp,
-            lineHeight = 17.sp,
-            maxLines = 1,
-            modifier = Modifier.weight(1f),
-        )
-        if (item.durationText.isNotBlank()) {
-            Text(
-                text = item.durationText,
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun AuthorDynamicsList(
-    state: AuthorUiState,
-    dynamicsListState: androidx.compose.foundation.lazy.LazyListState,
-    onRetryDynamics: () -> Unit,
-    onLoadMoreDynamics: () -> Unit,
-    onOpenVideo: (String, String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    LazyColumn(
-        state = dynamicsListState,
-        modifier = modifier.fillMaxSize(),
-        contentPadding = PaddingValues(top = 2.dp, bottom = 28.dp),
-    ) {
-        when {
-            state.dynamicsLoading && state.dynamics.isEmpty() -> item(key = "dynamics-loading") {
-                LoadingRow()
-            }
-            state.dynamicsError != null && state.dynamics.isEmpty() -> item(key = "dynamics-error") {
-                MessagePanel(
-                    title = "动态没有加载出来",
-                    detail = state.dynamicsError.orEmpty(),
-                    actionLabel = "重试",
-                    onAction = onRetryDynamics,
-                    modifier = Modifier.padding(16.dp),
-                )
-            }
-            state.dynamicsLoaded && state.dynamics.isEmpty() -> item(key = "dynamics-empty") {
-                EmptyCanvas(title = "暂无动态内容")
-            }
-            else -> {
-                items(
-                    items = state.dynamics,
-                    key = { "author-dyn-${it.id}" },
-                    contentType = { "author-dynamic" },
-                ) { item ->
-                    AuthorDynamicCard(
-                        item = item,
-                        onOpenVideo = onOpenVideo,
-                    )
-                }
-                item(key = "dynamics-footer") {
-                    PaginationFooter(
-                        loadingMore = state.dynamicsLoadingMore,
-                        hasMore = state.dynamicsHasMore,
-                        error = state.dynamicsError,
-                        endLabel = "没有更多动态了",
-                        itemCount = state.dynamics.size,
-                        onLoadMore = onLoadMoreDynamics,
-                        onRetry = onRetryDynamics,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun AuthorProfileHeader(
-    profile: AuthorProfile,
-    isSelf: Boolean,
-    loading: Boolean,
-    isFollowed: Boolean,
-    followLoading: Boolean,
-    onToggleFollow: () -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
-    ) {
+    Surface(shape = CircleShape, color = containerColor, modifier = Modifier.clip(CircleShape).clickable(onClick = onClick)) {
         Row(
-            verticalAlignment = Alignment.Top,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            Modifier.padding(horizontal = 11.dp, vertical = 5.dp),
+            Arrangement.spacedBy(4.dp), Alignment.CenterVertically,
         ) {
-            AuthorAvatar(avatarUrl = profile.avatarUrl, size = 72.dp)
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = profile.name,
-                    fontSize = 20.sp,
-                    lineHeight = 25.sp,
-                    fontWeight = FontWeight.Bold,
-                    maxLines = 2,
-                    overflow = TextOverflow.Ellipsis,
-                )
-
-                val metaParts = buildList {
-                    if (profile.mid > 0L) add("UID ${profile.mid}")
-                    profile.followerCount?.let { add("${formatViewCount(it)} 粉丝") }
-                    profile.videoCount?.let { add("$it 个视频") }
-                }
-                if (metaParts.isNotEmpty()) {
-                    FlowRow(
-                        modifier = Modifier.padding(top = 4.dp),
-                        horizontalArrangement = Arrangement.spacedBy(5.dp),
-                        verticalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        metaParts.forEachIndexed { idx, part ->
-                            Text(
-                                text = if (idx == 0) part else "· $part",
-                                fontSize = 12.5.sp,
-                                lineHeight = 16.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
-                } else if (loading) {
-                    Text(
-                        text = "正在加载主页资料…",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 4.dp),
-                    )
-                }
-
-                if (profile.sign.isNotBlank()) {
-                    ExpandableText(
-                        text = profile.sign,
-                        collapseCharLimit = 54,
-                        collapsedMaxLines = 2,
-                        style = MaterialTheme.typography.bodySmall.copy(
-                            fontSize = 12.5.sp,
-                            lineHeight = 17.5.sp,
-                        ),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        expandLabel = "...更多",
-                        collapseLabel = "收起",
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
-
-                if (!isSelf) {
-                    Spacer(Modifier.height(10.dp))
-                    YouTubeSubscribeButton(
-                        isFollowed = isFollowed,
-                        followLoading = followLoading,
-                        onClick = onToggleFollow,
-                    )
-                }
-            }
+            Icon(icon, null, Modifier.size(13.5.dp), contentColor)
+            Text(label, fontSize = clampedControlSp(12f), fontWeight = FontWeight.Medium, color = contentColor, maxLines = 1, softWrap = false)
         }
     }
 }
 
+/** UP 主投稿与合集详情通用的单列紧凑横向视频行。 */
 @Composable
-private fun YouTubeSubscribeButton(
-    isFollowed: Boolean,
-    followLoading: Boolean,
-    onClick: () -> Unit,
-) {
-    val scale = remember { Animatable(1f) }
-    var initialized by remember { mutableStateOf(false) }
-    LaunchedEffect(isFollowed) {
-        if (!initialized) {
-            initialized = true
-            return@LaunchedEffect
-        }
-        scale.animateTo(0.92f, tween(70))
-        scale.animateTo(
-            1f,
-            spring(
-                dampingRatio = Spring.DampingRatioMediumBouncy,
-                stiffness = Spring.StiffnessMedium,
-            ),
-        )
-    }
-
-    val containerColor by animateColorAsState(
-        targetValue = if (isFollowed) {
-            MaterialTheme.colorScheme.surfaceVariant
-        } else {
-            MaterialTheme.colorScheme.onSurface
-        },
-        animationSpec = tween(180),
-        label = "subscribe-bg",
-    )
-    val contentColor by animateColorAsState(
-        targetValue = if (isFollowed) {
-            MaterialTheme.colorScheme.onSurface
-        } else {
-            MaterialTheme.colorScheme.surface
-        },
-        animationSpec = tween(180),
-        label = "subscribe-fg",
-    )
-
-    Surface(
-        color = containerColor,
-        contentColor = contentColor,
-        shape = CircleShape,
-        modifier = Modifier
-            .height(34.dp)
-            .graphicsLayer {
-                scaleX = scale.value
-                scaleY = scale.value
-            }
-            .animateContentSize(
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioNoBouncy,
-                    stiffness = 500f,
-                    visibilityThreshold = IntSize.VisibilityThreshold,
-                ),
-            )
-            .clip(CircleShape)
-            .clickable(enabled = !followLoading, onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp),
-        ) {
-            if (followLoading) {
-                CircularProgressIndicator(
-                    modifier = Modifier.size(14.dp),
-                    strokeWidth = 2.dp,
-                    color = contentColor,
-                )
-            } else {
-                AnimatedVisibility(
-                    visible = isFollowed,
-                    enter = fadeIn(tween(150)) + scaleIn(tween(160), initialScale = 0.6f),
-                    exit = fadeOut(tween(100)),
-                ) {
-                    Icon(
-                        imageVector = SmdafIcons.Check,
-                        contentDescription = null,
-                        tint = contentColor,
-                        modifier = Modifier.size(15.dp),
-                    )
-                }
-                Text(
-                    text = if (isFollowed) "已关注" else "关注",
-                    fontSize = fixedControlSp(13f),
-                    lineHeight = fixedControlSp(16.25f),
-                    fontWeight = FontWeight.SemiBold,
-                    color = contentColor,
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun AuthorDynamicCard(
-    item: AuthorDynamicItem,
-    onOpenVideo: (String, String) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            AuthorAvatar(avatarUrl = item.authorAvatar, size = 34.dp)
-            Column(Modifier.weight(1f)) {
-                Text(
-                    text = item.authorName.ifBlank { "UP 主" },
-                    fontSize = 13.5.sp,
-                    lineHeight = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                val timeText = item.publishedText.ifBlank {
-                    relativePublishedTime(item.publishedAtEpochSeconds)
-                }
-                Text(
-                    text = timeText,
-                    fontSize = 11.sp,
-                    lineHeight = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                shape = RoundedCornerShape(5.dp),
-            ) {
-                Text(
-                    text = item.typeLabel,
-                    fontSize = 10.5.sp,
-                    lineHeight = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
-                )
-            }
-        }
-
-        if (item.text.isNotBlank()) {
-            ExpandableText(
-                text = item.text,
-                collapseCharLimit = 120,
-                collapsedMaxLines = 4,
-                style = MaterialTheme.typography.bodyMedium.copy(
-                    fontSize = 14.sp,
-                    lineHeight = 20.5.sp,
-                ),
-                color = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.padding(top = 8.dp),
-            )
-        }
-
-        if (item.videoBvid.isNotBlank()) {
-            Spacer(Modifier.height(8.dp))
-            DynamicVideoAttachment(
-                bvid = item.videoBvid,
-                transitionScene = "author-dyn:${item.id}",
-                title = item.videoTitle.ifBlank { "查看视频" },
-                coverUrl = item.videoCoverUrl,
-                durationText = item.videoDurationText,
-                onClick = { onOpenVideo(item.videoBvid, item.videoCoverUrl) },
-            )
-        }
-
-        if (item.imageUrls.isNotEmpty()) {
-            Spacer(Modifier.height(8.dp))
-            DynamicImageGallery(urls = item.imageUrls)
-        }
-
-        if (item.type == AuthorDynamicType.FORWARD &&
-            (item.forwardText.isNotBlank() || item.forwardVideoBvid.isNotBlank() || item.forwardAuthorName.isNotBlank())
-        ) {
-            Spacer(Modifier.height(8.dp))
-            Surface(
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(10.dp),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Column(Modifier.padding(10.dp)) {
-                    if (item.forwardAuthorName.isNotBlank()) {
-                        Text(
-                            text = "@${item.forwardAuthorName}",
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    if (item.forwardText.isNotBlank()) {
-                        ExpandableText(
-                            text = item.forwardText,
-                            collapseCharLimit = 80,
-                            collapsedMaxLines = 3,
-                            style = MaterialTheme.typography.bodySmall.copy(
-                                fontSize = 13.sp,
-                                lineHeight = 18.5.sp,
-                            ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(top = 4.dp),
-                        )
-                    }
-                    if (item.forwardVideoBvid.isNotBlank()) {
-                        Spacer(Modifier.height(6.dp))
-                        DynamicVideoAttachment(
-                            bvid = item.forwardVideoBvid,
-                            transitionScene = "author-dyn-fwd:${item.id}",
-                            title = item.forwardVideoTitle.ifBlank { "查看原视频" },
-                            coverUrl = item.forwardCoverUrl,
-                            durationText = "",
-                            onClick = { onOpenVideo(item.forwardVideoBvid, item.forwardCoverUrl) },
-                        )
-                    }
-                }
-            }
-        }
-
-        HorizontalDivider(
-            thickness = 0.5.dp,
-            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
-            modifier = Modifier.padding(top = 12.dp),
-        )
-    }
-}
-
-@Composable
-private fun DynamicVideoAttachment(
+internal fun AuthorVideoRow(
     bvid: String,
-    transitionScene: String,
     title: String,
+    creatorName: String,
+    creatorId: Long,
+    creatorAvatar: String,
     coverUrl: String,
     durationText: String,
+    publishedAtEpochSeconds: Long,
+    viewCount: Long,
+    transitionScene: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    danmakuCount: Long = 0L,
 ) {
-    val transitionKey = videoCoverTransitionKey(transitionScene, bvid)
-    val handleClick = rememberVideoCoverClick(
-        bvid = bvid,
-        transitionKey = transitionKey,
-        coverUrl = coverUrl,
-        widthDp = 320.dp,
-        heightDp = 180.dp,
-        onClick = onClick,
+    val colors = MaterialTheme.colorScheme
+    val boundsRef = remember(bvid) { VideoLaunchRectHolder() }
+    val handleClick = rememberVideoCardClick(
+        bvid = bvid, transitionScene = transitionScene, title = title, creatorName = creatorName,
+        creatorId = creatorId, creatorAvatar = creatorAvatar, coverUrl = coverUrl,
+        publishedAtEpochSeconds = publishedAtEpochSeconds, viewCount = viewCount,
+        widthDp = VIDEO_ROW_COVER_W, heightDp = VIDEO_ROW_COVER_H,
+        resolutionMultiplier = 1.25f, minEdgePx = 360, preserveAspectRatio = false,
+        launchRectProvider = boundsRef::launchRect, preferBottomReveal = true, onClick = onClick,
     )
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .clickable(onClick = handleClick),
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            SharedVideoCover(
-                coverUrl = coverUrl,
-                widthDp = 320.dp,
-                heightDp = 180.dp,
-                shape = RoundedCornerShape(topStart = 8.dp, topEnd = 8.dp),
-                transitionKey = transitionKey,
-                durationText = durationText,
-                compactBadge = true,
-                badgePadding = 6.dp,
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Icon(
-                    imageVector = SmdafIcons.Play,
-                    contentDescription = null,
-                    tint = Color.White,
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(19.dp))
-                        .background(Color.Black.copy(alpha = 0.52f))
-                        .padding(7.dp),
-                )
-            }
-            FadingTitle(
-                text = title,
-                fontSize = 13.5.sp,
-                lineHeight = 18.5.sp,
-                fontWeight = FontWeight.Medium,
-                maxLines = 2,
-                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-            )
-        }
+    val published = remember(publishedAtEpochSeconds) {
+        if (publishedAtEpochSeconds > 0L) relativePublishedTime(publishedAtEpochSeconds) else ""
     }
-}
+    var showOptions by remember(bvid) { mutableStateOf(false) }
 
-@Composable
-private fun DynamicImageGallery(urls: List<String>) {
-    val shown = urls.take(9)
-    if (shown.size == 1) {
-        SizedAsyncImage(
-            url = shown.first(),
-            widthDp = 360.dp,
-            heightDp = 202.dp,
-            resolutionMultiplier = 1.25f,
-            minEdgePx = 720,
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(12.dp))
-                .background(MaterialTheme.colorScheme.surfaceVariant),
-            contentScale = ContentScale.Crop,
-        )
-        return
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        shown.chunked(3).forEach { rowUrls ->
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                rowUrls.forEach { url ->
-                    SizedAsyncImage(
-                        url = url,
-                        widthDp = 120.dp,
-                        heightDp = 120.dp,
-                        resolutionMultiplier = 1.5f,
-                        minEdgePx = 360,
-                        modifier = Modifier
-                            .weight(1f)
-                            .aspectRatio(1f)
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(MaterialTheme.colorScheme.surfaceVariant),
-                        contentScale = ContentScale.Crop,
-                    )
-                }
-                repeat(3 - rowUrls.size) {
-                    Spacer(Modifier.weight(1f))
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun LoadingRow() {
     Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(vertical = 36.dp),
-        horizontalArrangement = Arrangement.Center,
+        modifier = modifier.fillMaxWidth().clickable(onClick = handleClick)
+            .padding(start = 14.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
+        verticalAlignment = Alignment.Top,
     ) {
-        CircularProgressIndicator()
+        SharedVideoCover(
+            coverUrl = coverUrl, widthDp = VIDEO_ROW_COVER_W, heightDp = VIDEO_ROW_COVER_H,
+            shape = VIDEO_ROW_COVER_SHAPE, resolutionMultiplier = 1.25f, minEdgePx = 360,
+            durationText = durationText, compactBadge = true,
+            modifier = Modifier.width(VIDEO_ROW_COVER_W)
+                .border(0.5.dp, colors.outline.copy(alpha = 0.25f), VIDEO_ROW_COVER_SHAPE)
+                .onPlaced { boundsRef.coordinates = it },
+        )
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f).heightIn(min = VIDEO_ROW_COVER_H), Arrangement.SpaceBetween) {
+            FadingTitle(
+                text = title, maxLines = 2, fontSize = 14.sp, lineHeight = 19.sp,
+                fontWeight = FontWeight.Medium, color = colors.onSurface, modifier = Modifier.padding(end = 8.dp),
+            )
+            Column(Modifier.padding(top = 4.dp)) {
+                if (published.isNotEmpty()) {
+                    Text(published, fontSize = 11.5.sp, lineHeight = 15.sp, color = colors.onSurfaceVariant, maxLines = 1)
+                }
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.weight(1f), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+                        if (viewCount > 0L) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
+                                AuthorPlayOutlineIcon(colors.onSurfaceVariant.copy(alpha = 0.85f), Modifier.size(9.5.dp))
+                                Text(formatViewCount(viewCount), fontSize = 11.5.sp, lineHeight = 15.sp, color = colors.onSurfaceVariant, maxLines = 1, softWrap = false)
+                            }
+                        }
+                        if (danmakuCount > 0L) {
+                            Text("${formatViewCount(danmakuCount)} 弹幕", fontSize = 11.5.sp, lineHeight = 15.sp, color = colors.onSurfaceVariant, maxLines = 1, softWrap = false)
+                        }
+                    }
+                    IconButton(onClick = { showOptions = true }, modifier = Modifier.size(28.dp)) {
+                        Icon(SmdafIcons.MoreVertical, "视频选项", Modifier.size(17.dp), colors.onSurfaceVariant.copy(alpha = 0.78f))
+                    }
+                }
+            }
+        }
+    }
+
+    if (showOptions) {
+        VideoCardOptionsSheet(
+            bvid = bvid, title = title, creatorName = creatorName, creatorId = creatorId,
+            coverUrl = coverUrl, durationText = durationText, publishedAtEpochSeconds = publishedAtEpochSeconds,
+            onCreatorClick = null, onDismiss = { showOptions = false },
+        )
     }
 }
 
 @Composable
-private fun PaginationFooter(
+internal fun AuthorVideoRowSkeleton(modifier: Modifier = Modifier) {
+    Row(modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.Top) {
+        SmdafShimmerBox(Modifier.size(VIDEO_ROW_COVER_W, VIDEO_ROW_COVER_H), VIDEO_ROW_COVER_SHAPE)
+        Spacer(Modifier.width(11.dp))
+        Column(Modifier.weight(1f).height(VIDEO_ROW_COVER_H).padding(vertical = 2.dp), Arrangement.SpaceBetween) {
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                SmdafShimmerBox(Modifier.fillMaxWidth(0.92f).height(13.dp), RoundedCornerShape(4.dp))
+                SmdafShimmerBox(Modifier.fillMaxWidth(0.64f).height(13.dp), RoundedCornerShape(4.dp))
+            }
+            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                SmdafShimmerBox(Modifier.fillMaxWidth(0.36f).height(10.dp), RoundedCornerShape(4.dp))
+                SmdafShimmerBox(Modifier.fillMaxWidth(0.52f).height(10.dp), RoundedCornerShape(4.dp))
+            }
+        }
+    }
+}
+
+@Composable
+internal fun AuthorPlayOutlineIcon(color: Color, modifier: Modifier = Modifier) {
+    Spacer(
+        modifier = modifier.drawWithCache {
+            val path = Path().apply {
+                moveTo(size.width * 0.22f, size.height * 0.14f)
+                lineTo(size.width * 0.86f, size.height * 0.50f)
+                lineTo(size.width * 0.22f, size.height * 0.86f)
+                close()
+            }
+            val stroke = Stroke((size.width * 0.13f).coerceAtLeast(1.1f), join = StrokeJoin.Round, cap = StrokeCap.Round)
+            onDrawBehind { drawPath(path = path, color = color, style = stroke) }
+        },
+    )
+}
+
+@Composable
+internal fun AuthorFitAsyncImage(
+    url: String,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    alignment: Alignment = Alignment.Center,
+    crossfade: Boolean = false,
+    onRatioDetected: ((Float) -> Unit)? = null,
+) {
+    val context = LocalContext.current
+    AsyncImage(
+        model = remember(context, url, crossfade) {
+            ImageRequest.Builder(context).data(url).scale(Scale.FIT).allowHardware(true).crossfade(crossfade).build()
+        },
+        contentDescription = contentDescription,
+        contentScale = ContentScale.Crop,
+        alignment = alignment,
+        filterQuality = FilterQuality.High,
+        onSuccess = onRatioDetected?.let { cb ->
+            { r -> r.result.drawable.let { if (it.intrinsicWidth > 0 && it.intrinsicHeight > 0) cb(it.intrinsicWidth.toFloat() / it.intrinsicHeight) } }
+        },
+        modifier = modifier,
+    )
+}
+
+@Composable
+internal fun AuthorPaginationFooter(
     loadingMore: Boolean,
     hasMore: Boolean,
     error: String?,
-    endLabel: String,
     itemCount: Int,
     onLoadMore: () -> Unit,
     onRetry: () -> Unit,
 ) {
-    LaunchedEffect(itemCount, hasMore, loadingMore, error) {
-        if (hasMore && !loadingMore && error == null) {
-            onLoadMore()
-        }
-    }
+    LaunchedEffect(itemCount, hasMore, loadingMore, error) { if (hasMore && !loadingMore && error == null) onLoadMore() }
     when {
-        error != null -> MessagePanel(
-            title = "加载更多未完成",
-            detail = error,
-            actionLabel = "重试",
-            onAction = onRetry,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 12.dp),
-        )
-        loadingMore -> Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 18.dp),
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            CircularProgressIndicator(modifier = Modifier.size(24.dp), strokeWidth = 2.dp)
+        error != null -> MessagePanel("加载更多未完成", error, Modifier.padding(horizontal = 20.dp, vertical = 12.dp), "重试", onRetry)
+        loadingMore -> Row(Modifier.fillMaxWidth().padding(vertical = 18.dp), Arrangement.Center) {
+            CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp)
         }
-        hasMore -> Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(vertical = 10.dp),
-            horizontalArrangement = Arrangement.Center,
-        ) {
-            TextButton(onClick = onLoadMore) {
-                Text("加载更多")
-            }
-        }
-        else -> Text(
-            text = endLabel,
-            style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-        )
+        else -> Spacer(Modifier.height(12.dp))
     }
 }

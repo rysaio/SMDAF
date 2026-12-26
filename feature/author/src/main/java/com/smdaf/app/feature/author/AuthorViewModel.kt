@@ -50,6 +50,7 @@ data class AuthorUiState(
     val collectionsLoading: Boolean = false,
     val collectionsError: String? = null,
     val expandedCollectionKey: String? = null,
+    val activeCollection: AuthorCollectionSummary? = null,
     val collectionVideosByKey: Map<String, List<PlaylistItem>> = emptyMap(),
     val collectionReverseOrderByKey: Map<String, Boolean> = emptyMap(),
     val loadingCollectionKey: String? = null,
@@ -275,6 +276,15 @@ class AuthorViewModel(
         loadFirstCollections(force = true)
     }
 
+    fun openCollection(summary: AuthorCollectionSummary) {
+        mutableState.update { it.copy(activeCollection = summary) }
+        ensureCollectionVideosLoaded(summary)
+    }
+
+    fun closeCollection() {
+        mutableState.update { it.copy(activeCollection = null) }
+    }
+
     fun toggleCollection(summary: AuthorCollectionSummary) {
         val key = collectionKey(summary)
         val currentExpanded = mutableState.value.expandedCollectionKey
@@ -283,8 +293,19 @@ class AuthorViewModel(
             return
         }
         mutableState.update { it.copy(expandedCollectionKey = key) }
-        val existing = mutableState.value.collectionVideosByKey[key]
-        if (existing != null && (existing.size >= summary.totalCount || existing.isNotEmpty() && summary.totalCount <= 0)) return
+        ensureCollectionVideosLoaded(summary)
+    }
+
+    private fun ensureCollectionVideosLoaded(summary: AuthorCollectionSummary) {
+        val key = collectionKey(summary)
+        val current = mutableState.value
+        if (current.loadingCollectionKey == key) return
+        val existing = current.collectionVideosByKey[key]
+        if (existing != null &&
+            (existing.size >= summary.totalCount || (existing.isNotEmpty() && summary.totalCount <= 0))
+        ) {
+            return
+        }
         if (summary.previewVideos.isNotEmpty() && summary.totalCount in 1..summary.previewVideos.size) {
             mutableState.update {
                 it.copy(
@@ -294,17 +315,29 @@ class AuthorViewModel(
             }
             return
         }
+        mutableState.update { it.copy(loadingCollectionKey = key) }
         viewModelScope.launch {
-            mutableState.update { it.copy(loadingCollectionKey = key) }
-            val loaded = runCatching {
-                loadCollectionVideos(mid, summary.id, summary.isSeries, mutableState.value.profile.name)
-            }.getOrElse { summary.previewVideos }
-            val resolved = loaded.ifEmpty { summary.previewVideos }.normalizeChronologicalOrder()
-            mutableState.update {
-                it.copy(
-                    loadingCollectionKey = if (it.loadingCollectionKey == key) null else it.loadingCollectionKey,
-                    collectionVideosByKey = it.collectionVideosByKey + (key to resolved),
-                )
+            try {
+                val loaded = runCatching {
+                    loadCollectionVideos(mid, summary.id, summary.isSeries, mutableState.value.profile.name)
+                }.getOrElse { error ->
+                    if (error is CancellationException) throw error
+                    summary.previewVideos
+                }
+                val resolved = loaded.ifEmpty { summary.previewVideos }.normalizeChronologicalOrder()
+                mutableState.update {
+                    it.copy(
+                        loadingCollectionKey = if (it.loadingCollectionKey == key) null else it.loadingCollectionKey,
+                        collectionVideosByKey = it.collectionVideosByKey + (key to resolved),
+                    )
+                }
+            } catch (error: CancellationException) {
+                mutableState.update {
+                    it.copy(
+                        loadingCollectionKey = if (it.loadingCollectionKey == key) null else it.loadingCollectionKey,
+                    )
+                }
+                throw error
             }
         }
     }

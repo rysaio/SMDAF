@@ -655,6 +655,87 @@ class BilibiliMapperTest {
         assertEquals("新番合集", created.title)
     }
 
+    @Test
+    fun `maps author app space banners dynamic image dimensions vertical videos and collection metadata`() {
+        val baseInfo = json.parseToJsonElement(
+            """{"mid":2,"name":"bilibili","face":"//example.invalid/f.jpg","top_photo":"bfs/space/old.png","top_photo_v2":{"l_img":"bfs/space/new.png"}}""",
+        ).jsonObject
+        val stat = json.parseToJsonElement("""{"follower":500,"following":123}""").jsonObject
+
+        val colBanner = mapAuthorProfile(
+            info = baseInfo,
+            stat = stat,
+            appSpace = json.parseToJsonElement(
+                """{"images":{"imgUrl":"http://i0.hdslb.com/bfs/space/day.png","collection_top_simple":{"top":{"result":[{"image":"http://i0.hdslb.com/bfs/garb/col.png"}]}}}}""",
+            ).jsonObject,
+        )
+        assertTrue(colBanner.isCollectionBanner)
+        assertEquals("https://i0.hdslb.com/bfs/garb/col.png", colBanner.topBannerUrl)
+        assertEquals("https://i0.hdslb.com/bfs/garb/col.png", colBanner.topBannerDarkUrl)
+
+        val directBanner = mapAuthorProfile(
+            info = baseInfo,
+            appSpace = json.parseToJsonElement("""{"images":{"collection_top_simple":{"cover":"/bfs/garb/direct.png"}}}""").jsonObject,
+        )
+        assertTrue(directBanner.isCollectionBanner)
+        assertEquals("https://i0.hdslb.com/bfs/garb/direct.png", directBanner.topBannerUrl)
+
+        val dayNight = mapAuthorProfile(
+            info = baseInfo,
+            appSpace = json.parseToJsonElement("""{"images":{"imgUrl":"//i0.hdslb.com/bfs/space/day.png","night_imgurl":"bfs/space/night.png"}}""").jsonObject,
+        )
+        assertFalse(dayNight.isCollectionBanner)
+        assertEquals("https://i0.hdslb.com/bfs/space/day.png" to "https://i0.hdslb.com/bfs/space/night.png", dayNight.topBannerUrl to dayNight.topBannerDarkUrl)
+
+        val webV2 = mapAuthorProfile(info = baseInfo, stat = stat)
+        assertEquals("https://i0.hdslb.com/bfs/space/new.png", webV2.topBannerUrl)
+        assertEquals(123L, webV2.followingCount)
+        assertEquals(
+            "https://i0.hdslb.com/bfs/space/default.png",
+            mapAuthorProfile(json.parseToJsonElement("""{"mid":3,"name":"UP","top_photo":"bfs/space/default.png"}""").jsonObject).topBannerUrl,
+        )
+
+        val dynamics = mapAuthorDynamics(
+            json.parseToJsonElement(
+                """{"has_more":false,"offset":"","items":[""" +
+                    """{"id_str":"v1","type":"DYNAMIC_TYPE_AV","modules":{"module_author":{"name":"竖屏UP","pub_ts":1700000600},"module_dynamic":{"major":{"archive":{"bvid":"BV1VERT00001","title":"竖屏演示","cover":"//example.invalid/v.jpg","duration_text":"00:45","type":2,"stat":{"play":"2.4万","danmaku":"66"},"dimension":{"width":1080,"height":1920,"rotate":0}}}}}},""" +
+                    """{"id_str":"v2","type":"DYNAMIC_TYPE_AV","modules":{"module_author":{"name":"旋转UP","pub_ts":1700000650},"module_dynamic":{"major":{"archive":{"bvid":"BV1VERT00002","title":"旋转竖屏","cover":"//example.invalid/v2.jpg","dimension":{"width":1920,"height":1080,"rotate":1}}}}}},""" +
+                    """{"id_str":"d1","type":"DYNAMIC_TYPE_DRAW","modules":{"module_author":{"name":"图文UP","pub_ts":1700000700},"module_dynamic":{"major":{"opus":{"title":"图集标题","summary":{"text":"图文正文"},"pics":[{"url":"//example.invalid/long.jpg","width":800,"height":2400},{"url":"//example.invalid/anim.gif","width":600,"height":600}]}},"additional":{"ugc":{"bvid":"BV1LINK00001","title":"关联视频","cover":"//example.invalid/link.jpg","duration":"03:20","desc_second":"1.5万观看"}}}}}]}""",
+            ).jsonObject,
+        )
+        val vert = dynamics.items[0]
+        assertTrue(vert.isVerticalVideo && vert.typeLabel == "竖屏视频")
+        assertEquals(1080 to 1920, vert.videoWidth to vert.videoHeight)
+        assertEquals("2.4万" to "66", vert.videoPlayCountText to vert.videoDanmakuCountText)
+        assertTrue(dynamics.items[1].isVerticalVideo && dynamics.items[1].videoWidth == 1080 && dynamics.items[1].videoHeight == 1920)
+
+        val draw = dynamics.items[2]
+        assertEquals(AuthorDynamicType.DRAW, draw.type)
+        assertEquals("图集标题" to "图文正文", draw.title to draw.text)
+        assertTrue(draw.images.size == 2 && draw.images[0].isLongImage && draw.images[1].isGif)
+        assertEquals("BV1LINK00001" to "03:20", draw.videoBvid to draw.videoDurationText)
+        assertEquals("1.5万观看", draw.videoPlayCountText)
+
+        val colPage = mapAuthorCollections(
+            data = json.parseToJsonElement(
+                """{"items_lists":{"seasons_list":[{"meta":{"season_id":11,"mid":1001,"name":"合集一","cover":"//example.invalid/c.jpg","total":10,"ptime":1700000800},"archives":[{"bvid":"BV1A","title":"视频A","pic":"","duration":90,"pubdate":1700000500,"stat":{"view":54321}}]}]}}""",
+            ).jsonObject,
+            fallbackMid = 1001L,
+            creatorName = "UP",
+        )
+        assertEquals(1700000800L, colPage.collections.single().updatedAtEpochSeconds)
+        assertEquals(54321L, colPage.collections.single().previewVideos.single().viewCount)
+
+        val archives = mapCollectionArchives(
+            data = json.parseToJsonElement(
+                """{"archives":[{"bvid":"BV1A","title":"A","pic":"","duration":100,"pubdate":1700000100,"stat":{"view":999}},{"bvid":"BV1B","title":"B","pic":"","duration":120,"pubdate":1700000200,"play":777}]}""",
+            ).jsonObject,
+            creatorName = "UP",
+            creatorMid = 1001L,
+        )
+        assertEquals(listOf(999L, 777L), archives.map { it.viewCount })
+    }
+
     private fun fixture(name: String): JsonObject {
         val content = checkNotNull(javaClass.getResource("/fixtures/bilibili/$name")).readText()
         return json.parseToJsonElement(content).jsonObject

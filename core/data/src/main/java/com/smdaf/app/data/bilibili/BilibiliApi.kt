@@ -29,6 +29,7 @@ import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -220,7 +221,16 @@ class BilibiliApi(
                     )
                 }.getOrNull()
             }
-            mapAuthorProfile(infoDeferred.await(), statDeferred.await())
+            val appSpaceDeferred = async {
+                withTimeoutOrNull(APP_SPACE_TIMEOUT_MS) {
+                    fetchAppSpaceBannerData(mid)
+                }
+            }
+            mapAuthorProfile(
+                info = infoDeferred.await(),
+                stat = statDeferred.await(),
+                appSpace = appSpaceDeferred.await(),
+            )
         }
     }
 
@@ -264,7 +274,7 @@ class BilibiliApi(
     ): AuthorDynamicsPage = withContext(Dispatchers.IO) {
         val query = buildMap {
             put("host_mid", mid.toString())
-            put("features", "itemOpusStyle,listOnlyfans,opusBigPic,onlyfansVote")
+            put("features", "itemOpusStyle,listOnlyfans,opusBigPic,opusBigCover,onlyfansVote")
             if (offset.isNotBlank()) put("offset", offset)
         }
         val data = getSignedDataObject(
@@ -297,7 +307,7 @@ class BilibiliApi(
         mid: Long,
         seasonId: Long,
         page: Int = 1,
-        pageSize: Int = 30,
+        pageSize: Int = 100,
         creatorName: String = "",
     ): List<PlaylistItem> = withContext(Dispatchers.IO) {
         val data = getSignedDataObject(
@@ -318,7 +328,7 @@ class BilibiliApi(
         mid: Long,
         seriesId: Long,
         page: Int = 1,
-        pageSize: Int = 30,
+        pageSize: Int = 100,
         creatorName: String = "",
     ): List<PlaylistItem> = withContext(Dispatchers.IO) {
         val data = getDataObject(
@@ -1074,10 +1084,50 @@ class BilibiliApi(
         return root
     }
 
+    private suspend fun fetchAppSpaceBannerData(mid: Long): JsonObject? = runCatching {
+        val signed = BilibiliAppSigner.sign(
+            params = mapOf(
+                "vmid" to mid.toString(),
+                "build" to APP_BUILD,
+                "mobi_app" to "android",
+                "platform" to "android",
+                "device" to "android",
+            ),
+            appKey = ANDROID_APP_KEY,
+            appSec = ANDROID_APP_SEC,
+        )
+        val url = HttpUrl.Builder()
+            .scheme("https")
+            .host("app.bilibili.com")
+            .addPathSegments("x/v2/space")
+            .apply { signed.forEach { (key, value) -> addQueryParameter(key, value) } }
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .header("User-Agent", APP_USER_AGENT)
+            .header("Accept", "application/json")
+            .build()
+        val body = awaitCall(client.newCall(request)) { response ->
+            if (!response.isSuccessful) return@awaitCall null
+            response.body?.string()
+        } ?: return@runCatching null
+        val root = json.parseToJsonElement(body).jsonObject
+        if (root["code"]?.jsonPrimitive?.intOrNull != 0) return@runCatching null
+        root["data"] as? JsonObject
+    }.onFailure { error ->
+        if (error is CancellationException) throw error
+    }.getOrNull()
+
     companion object {
         const val USER_AGENT =
             "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
                 "(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+        private const val APP_USER_AGENT =
+            "Mozilla/5.0 BiliDroid/7.74.0 (bbcallen@gmail.com) os/android model/Pixel mobi_app/android build/7740200 channel/master innerVer/7740200 osVer/14 network/2"
+        private const val ANDROID_APP_KEY = "1d8b6e7d45233436"
+        private const val ANDROID_APP_SEC = "560c52ccd288fed045859ed18bffd973"
+        private const val APP_BUILD = "7740200"
+        private const val APP_SPACE_TIMEOUT_MS = 2_500L
         private const val DEFAULT_REFERER = "https://www.bilibili.com/"
         private const val VIDEO_DETAIL_CACHE_MAX_ENTRIES = 48
         private const val VIDEO_DETAIL_CACHE_TTL_MS = 5 * 60_000L

@@ -294,6 +294,53 @@ class AuthorViewModelTest {
         assertEquals("BV1EP1", ascPlaylist.currentItem()?.bvid)
     }
 
+    @Test
+    fun `openCollection sets activeCollection loads episodes once and closeCollection clears it`() = runTest {
+        var episodesCalls = 0
+        val summary = AuthorCollectionSummary(
+            id = 77L,
+            mid = 10001L,
+            title = "独立合集详情",
+            totalCount = 2,
+            isSeries = false,
+            previewVideos = listOf(PlaylistItem("BV1C1", "第一集", "作者甲", 10001L, "")),
+        )
+        val viewModel = AuthorViewModel(
+            mid = 10001L,
+            loadProfile = { mid, _ -> profile(mid) },
+            loadVideos = { mid, _, _, _, _ -> AuthorVideosPage(profile(mid), emptyList()) },
+            loadDynamics = { _, _ -> AuthorDynamicsPage(emptyList(), false, "") },
+            loadCollections = { _, _, _ -> AuthorCollectionsPage(listOf(summary), hasMore = false) },
+            loadCollectionVideos = { _, _, _, _ ->
+                episodesCalls += 1
+                listOf(
+                    PlaylistItem("BV1C1", "第一集", "作者甲", 10001L, "", publishedAtEpochSeconds = 100L),
+                    PlaylistItem("BV1C2", "第二集", "作者甲", 10001L, "", publishedAtEpochSeconds = 200L),
+                )
+            },
+        )
+        advanceUntilIdle()
+
+        assertNull(viewModel.state.value.activeCollection)
+
+        viewModel.openCollection(summary)
+        advanceUntilIdle()
+        assertEquals(summary, viewModel.state.value.activeCollection)
+        assertEquals(1, episodesCalls)
+        assertEquals(
+            listOf("BV1C1", "BV1C2"),
+            viewModel.state.value.collectionVideosByKey[AuthorViewModel.collectionKey(summary)]?.map { it.bvid },
+        )
+
+        viewModel.closeCollection()
+        assertNull(viewModel.state.value.activeCollection)
+
+        viewModel.openCollection(summary)
+        advanceUntilIdle()
+        assertEquals(summary, viewModel.state.value.activeCollection)
+        assertEquals(1, episodesCalls)
+    }
+
     private fun profile(mid: Long) = AuthorProfile(
         mid = mid,
         name = "作者甲",

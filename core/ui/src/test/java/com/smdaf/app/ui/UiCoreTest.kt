@@ -22,7 +22,9 @@ import com.smdaf.app.ui.components.PagerSwitchAction
 import com.smdaf.app.ui.components.ROUTE_METADATA
 import com.smdaf.app.ui.components.VideoOverlayStrategy
 import com.smdaf.app.ui.components.buildIndexedNavStack
+import com.smdaf.app.ui.components.computeDoubleTapTargetScale
 import com.smdaf.app.ui.components.computeHeaderScrollDelta
+import com.smdaf.app.ui.components.computeZoomPanBounds
 import com.smdaf.app.ui.components.formatYouTubeVideoMeta
 import com.smdaf.app.ui.components.isHorizontalSlopExceeded
 import com.smdaf.app.ui.components.normalizeBilibiliImageUrl
@@ -573,5 +575,14 @@ class UiCoreTest {
         assertTrue(resolveYouTubeCardSkeletonTitleTopPadding(showCreatorAvatar = false) >= 0.dp)
         assertEquals(0.dp, resolveYouTubeCardSkeletonTitleTopPadding(showCreatorAvatar = true, titleTopOffset = 0.dp))
         assertEquals(2.dp, resolveYouTubeCardSkeletonTitleTopPadding(showCreatorAvatar = true, titleTopOffset = 4.dp))
+    }
+
+    @Test
+    fun `image viewer zoom pan bounds and long image double tap scale adapt cleanly`() {
+        assertEquals(0f to 0f, computeZoomPanBounds(1080f, 2400f, 1080f, 1920f, 1f).let { it.x to it.y })
+        val zoomed = computeZoomPanBounds(1080f, 2400f, 1920f, 1080f, 2.5f)
+        assertTrue(zoomed.x > 0f && zoomed.y == 0f)
+        assertEquals(2.5f, computeDoubleTapTargetScale(1080f, 2400f, 1600f, 1200f), 0.01f)
+        assertTrue(computeDoubleTapTargetScale(1080f, 2400f, 800f, 4000f) in 2.2f..4.5f)
     }
 }

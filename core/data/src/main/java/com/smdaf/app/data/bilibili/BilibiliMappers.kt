@@ -2,6 +2,7 @@ package com.smdaf.app.data.bilibili
 
 import com.smdaf.app.domain.AuthorCollectionSummary
 import com.smdaf.app.domain.AuthorCollectionsPage
+import com.smdaf.app.domain.AuthorDynamicImage
 import com.smdaf.app.domain.AuthorDynamicItem
 import com.smdaf.app.domain.AuthorDynamicType
 import com.smdaf.app.domain.AuthorDynamicsPage
@@ -226,12 +227,10 @@ internal fun mapCollectionArchives(
     creatorName: String = "",
     creatorMid: Long = 0L,
 ): List<PlaylistItem> =
-    (data["archives"] as? JsonArray).orEmpty().mapNotNull { element ->
-        val item = element as? JsonObject ?: return@mapNotNull null
-        val bvid = item.string("bvid")
-        if (bvid.isBlank()) return@mapNotNull null
+    (data["archives"] as? JsonArray).orEmpty().mapNotNull { el ->
+        val item = el as? JsonObject ?: return@mapNotNull null
+        val bvid = item.string("bvid").ifBlank { return@mapNotNull null }
         val durationSec = item.long("duration")
-        val publishedAt = item.long("pubdate").takeIf { it > 0L } ?: item.long("ctime")
         PlaylistItem(
             bvid = bvid,
             title = cleanHtml(item.string("title")),
@@ -239,7 +238,8 @@ internal fun mapCollectionArchives(
             creatorId = creatorMid,
             coverUrl = normalizeUrl(item.string("pic")),
             durationText = if (durationSec > 0L) formatDurationText(durationSec) else item.string("duration_text"),
-            publishedAtEpochSeconds = publishedAt,
+            publishedAtEpochSeconds = item.long("pubdate").takeIf { it > 0L } ?: item.long("ctime"),
+            viewCount = item.obj("stat")?.long("view")?.takeIf { it > 0L } ?: item.long("play").coerceAtLeast(0L),
         )
     }.distinctBy { it.bvid }.normalizeChronologicalOrder()
 
@@ -415,33 +415,81 @@ private fun mapCollectionEntry(
     val title = meta.string("name").trim()
     if (id <= 0L || title.isBlank()) return null
     val mid = meta.long("mid").takeIf { it > 0L } ?: fallbackMid
-    val previewVideos = mapCollectionArchives(entry, creatorName = creatorName, creatorMid = mid)
-    val cover = normalizeUrl(meta.string("cover"))
-        .ifBlank { previewVideos.firstOrNull()?.coverUrl.orEmpty() }
-    val totalCount = meta.int("total").takeIf { it > 0 } ?: previewVideos.size
+    val previewVideos = mapCollectionArchives(entry, creatorName, mid)
     return AuthorCollectionSummary(
         id = id,
         mid = mid,
         title = title,
         intro = meta.string("description").trim(),
-        coverUrl = cover,
-        totalCount = totalCount,
+        coverUrl = normalizeUrl(meta.string("cover")).ifBlank { previewVideos.firstOrNull()?.coverUrl.orEmpty() },
+        totalCount = meta.int("total").takeIf { it > 0 } ?: previewVideos.size,
+        updatedAtEpochSeconds = meta.long("mtime").takeIf { it > 0L }
+            ?: meta.long("ptime").takeIf { it > 0L }
+            ?: previewVideos.maxOfOrNull { it.publishedAtEpochSeconds }
+            ?: 0L,
         isSeries = isSeries,
         previewVideos = previewVideos,
     )
 }
 
-internal fun mapAuthorProfile(info: JsonObject, stat: JsonObject? = null): AuthorProfile {
+private data class SpaceBannerInfo(
+    val lightUrl: String = "",
+    val darkUrl: String = "",
+    val isCollection: Boolean = false,
+)
+
+private fun resolveSpaceBanner(info: JsonObject, appSpace: JsonObject?): SpaceBannerInfo {
+    val appImages = appSpace?.obj("images")
+    val collectionTop = appImages?.obj("collection_top_simple")
+    if (collectionTop != null) {
+        val firstResult = (collectionTop.obj("top")?.get("result") as? JsonArray)
+            ?.firstOrNull() as? JsonObject
+        val rawCollectionUrl = firstResult?.firstNonBlank("image", "cover", "img_url", "imgUrl").orEmpty()
+            .ifBlank { collectionTop.firstNonBlank("cover", "imgUrl", "img_url", "image") }
+        val collectionUrl = normalizeSpacePhotoUrl(rawCollectionUrl)
+        if (collectionUrl.isNotBlank()) {
+            return SpaceBannerInfo(
+                lightUrl = collectionUrl,
+                darkUrl = collectionUrl,
+                isCollection = true,
+            )
+        }
+    }
+
+    val appLight = normalizeSpacePhotoUrl(appImages?.firstNonBlank("imgUrl", "img_url").orEmpty())
+    val appDark = normalizeSpacePhotoUrl(
+        appImages?.firstNonBlank("night_imgurl", "night_img_url", "nightImgUrl").orEmpty(),
+    )
+    val topPhotoV2 = info.obj("top_photo_v2")
+    val webBanner = normalizeSpacePhotoUrl(
+        topPhotoV2?.firstNonBlank("l_img", "l_200h_img").orEmpty()
+            .ifBlank { info.string("top_photo") },
+    )
+    val resolvedLight = appLight.ifBlank { webBanner }.ifBlank { appDark }
+    return SpaceBannerInfo(
+        lightUrl = resolvedLight,
+        darkUrl = appDark,
+        isCollection = false,
+    )
+}
+
+internal fun mapAuthorProfile(
+    info: JsonObject,
+    stat: JsonObject? = null,
+    appSpace: JsonObject? = null,
+): AuthorProfile {
     val official = info.obj("official")
-    val officialTitle = official?.string("title").orEmpty()
-        .ifBlank { official?.string("desc").orEmpty() }
+    val banner = resolveSpaceBanner(info = info, appSpace = appSpace)
     return AuthorProfile(
         mid = info.long("mid"),
         name = info.string("name").ifBlank { "UP 主" },
         avatarUrl = normalizeUrl(info.string("face")),
         sign = info.string("sign"),
         level = info.int("level"),
-        officialTitle = officialTitle,
+        officialTitle = official?.firstNonBlank("title", "desc").orEmpty(),
+        topBannerUrl = banner.lightUrl,
+        topBannerDarkUrl = banner.darkUrl,
+        isCollectionBanner = banner.isCollection,
         followerCount = stat?.nullableLong("follower"),
         followingCount = stat?.nullableLong("following"),
         isFollowed = info["is_followed"]?.jsonPrimitive?.booleanOrNull ?: false,
@@ -500,6 +548,7 @@ internal fun mapAuthorVideos(data: JsonObject, profile: AuthorProfile): AuthorVi
             publishedAtEpochSeconds = item.long("created"),
             viewCount = item.long("play"),
             creatorAvatar = profile.avatarUrl,
+            danmakuCount = item.long("video_review"),
             seasonId = meta?.long("id")?.takeIf { it > 0L } ?: 0L,
             seasonTitle = meta?.string("title").orEmpty().trim(),
             seasonCoverUrl = meta?.string("cover").orEmpty().let(::normalizeUrl),
@@ -721,11 +770,151 @@ internal fun parsePlayCount(raw: String): Long {
     return (num * multiplier).toLong().coerceAtLeast(0L)
 }
 
+private data class DynamicVideoMeta(
+    val bvid: String = "",
+    val title: String = "",
+    val coverUrl: String = "",
+    val durationText: String = "",
+    val playCountText: String = "",
+    val danmakuCountText: String = "",
+    val badgeText: String = "",
+    val width: Int = 0,
+    val height: Int = 0,
+    val isVertical: Boolean = false,
+    val isPrimary: Boolean = false,
+)
+
+private fun extractVideoDimensions(vararg nodes: JsonObject?): Pair<Int, Int> {
+    for (node in nodes) {
+        if (node == null) continue
+        val dimension = node.obj("dimension")
+        val rawWidth = dimension?.int("width")?.takeIf { it > 0 }
+            ?: node.int("width").takeIf { it > 0 }
+            ?: node.int("cover_width")
+        val rawHeight = dimension?.int("height")?.takeIf { it > 0 }
+            ?: node.int("height").takeIf { it > 0 }
+            ?: node.int("cover_height")
+        if (rawWidth > 0 && rawHeight > 0) {
+            return if (dimension?.int("rotate") == 1) {
+                rawHeight to rawWidth
+            } else {
+                rawWidth to rawHeight
+            }
+        }
+    }
+    return 0 to 0
+}
+
+private fun extractDynamicVideoMeta(
+    dynamic: JsonObject?,
+    basic: JsonObject?,
+    rawType: String,
+): DynamicVideoMeta {
+    val major = dynamic?.obj("major")
+    val ugcSeason = major?.obj("ugc_season")
+    val archive = major?.obj("archive") ?: ugcSeason?.obj("archive")
+    if (archive != null || ugcSeason != null) {
+        val (width, height) = extractVideoDimensions(archive, ugcSeason)
+        val badge = archive?.obj("badge")?.string("text").orEmpty()
+            .ifBlank { ugcSeason?.obj("badge")?.string("text").orEmpty() }
+            .trim()
+        val jumpUrl = archive?.string("jump_url").orEmpty()
+            .ifBlank { ugcSeason?.string("jump_url").orEmpty() }
+            .ifBlank { basic?.string("jump_url").orEmpty() }
+        val stat = archive?.obj("stat") ?: ugcSeason?.obj("stat")
+        val isVertical = if (width > 0 && height > 0) {
+            height > width
+        } else {
+            rawType == "DYNAMIC_TYPE_COMMON_VERTICAL" ||
+                archive?.int("type") == 2 ||
+                badge.contains("竖屏") ||
+                badge.contains("动态视频") ||
+                jumpUrl.contains("story", ignoreCase = true) ||
+                jumpUrl.contains("vertical", ignoreCase = true)
+        }
+        return DynamicVideoMeta(
+            bvid = extractBvidFromDynamicNodes(archive, ugcSeason, basic),
+            title = archive?.string("title").orEmpty().ifBlank { ugcSeason?.string("title").orEmpty() },
+            coverUrl = normalizeUrl(
+                archive?.string("cover").orEmpty().ifBlank { ugcSeason?.string("cover").orEmpty() },
+            ),
+            durationText = archive?.string("duration_text").orEmpty()
+                .ifBlank { ugcSeason?.string("duration_text").orEmpty() },
+            playCountText = stat?.string("play").orEmpty().trim(),
+            danmakuCountText = stat?.string("danmaku").orEmpty().trim(),
+            badgeText = badge,
+            width = width,
+            height = height,
+            isVertical = isVertical,
+            isPrimary = true,
+        )
+    }
+
+    val common = major?.obj("common")
+    if (common != null) {
+        val jumpUrl = common.string("jump_url").ifBlank { basic?.string("jump_url").orEmpty() }
+        val bvid = dynamicBvidPattern.find(jumpUrl)?.value.orEmpty()
+        if (bvid.isNotBlank()) {
+            val (width, height) = extractVideoDimensions(common)
+            val badge = common.obj("badge")?.string("text").orEmpty().trim()
+            val isVertical = if (width > 0 && height > 0) {
+                height > width
+            } else {
+                rawType == "DYNAMIC_TYPE_COMMON_VERTICAL" ||
+                    common.int("style") == 2 ||
+                    badge.contains("竖屏") ||
+                    badge.contains("动态视频") ||
+                    jumpUrl.contains("story", ignoreCase = true) ||
+                    jumpUrl.contains("vertical", ignoreCase = true)
+            }
+            return DynamicVideoMeta(
+                bvid = bvid,
+                title = common.string("title").trim(),
+                coverUrl = normalizeUrl(common.string("cover")),
+                badgeText = badge,
+                width = width,
+                height = height,
+                isVertical = isVertical,
+                isPrimary = true,
+            )
+        }
+    }
+
+    val linkedUgc = dynamic?.obj("additional")?.obj("ugc")
+    if (linkedUgc != null) {
+        val jumpUrl = linkedUgc.string("jump_url")
+        val bvid = linkedUgc.string("bvid")
+            .ifBlank { dynamicBvidPattern.find(jumpUrl)?.value.orEmpty() }
+        if (bvid.isNotBlank()) {
+            return DynamicVideoMeta(
+                bvid = bvid,
+                title = linkedUgc.string("title").trim(),
+                coverUrl = normalizeUrl(linkedUgc.string("cover")),
+                durationText = linkedUgc.string("duration").ifBlank { linkedUgc.string("duration_text") },
+                playCountText = linkedUgc.string("desc_second").trim(),
+                isVertical = jumpUrl.contains("story", ignoreCase = true) ||
+                    jumpUrl.contains("vertical", ignoreCase = true),
+            )
+        }
+    }
+
+    val basicJumpUrl = basic?.string("jump_url").orEmpty()
+    val basicBvid = dynamicBvidPattern.find(basicJumpUrl)?.value.orEmpty()
+    if (basicBvid.isNotBlank()) {
+        val isVertical = rawType == "DYNAMIC_TYPE_COMMON_VERTICAL" ||
+            basicJumpUrl.contains("story", ignoreCase = true) ||
+            basicJumpUrl.contains("vertical", ignoreCase = true)
+        return DynamicVideoMeta(
+            bvid = basicBvid,
+            isVertical = isVertical,
+        )
+    }
+    return DynamicVideoMeta()
+}
+
 private fun mapAuthorDynamicItem(element: JsonElement): AuthorDynamicItem? {
     val item = element as? JsonObject ?: return null
-    val id = item.string("id_str").ifBlank { item.string("id") }
-    if (id.isBlank()) return null
-
+    val id = item.firstNonBlank("id_str", "id").ifBlank { return null }
     val rawType = item.string("type")
     val modules = item.obj("modules") ?: JsonObject(emptyMap())
     val author = modules.obj("module_author") ?: JsonObject(emptyMap())
@@ -734,43 +923,52 @@ private fun mapAuthorDynamicItem(element: JsonElement): AuthorDynamicItem? {
     val opus = major?.obj("opus")
     val ugcSeason = major?.obj("ugc_season")
     val archive = major?.obj("archive") ?: ugcSeason?.obj("archive")
-    val draw = major?.obj("draw")
     val article = major?.obj("article")
     val stat = modules.obj("module_stat")
 
-    val images = extractDynamicImages(opus, draw, article)
-    val type = resolveDynamicType(rawType, archive != null || ugcSeason != null, images.isNotEmpty(), article != null)
-    val text = extractDynamicText(dynamic, opus, archive ?: ugcSeason, article, rawType)
-    val videoBvid = extractBvidFromDynamicNodes(archive, ugcSeason, item.obj("basic"))
-    val videoTitle = archive?.string("title").orEmpty()
-        .ifBlank { ugcSeason?.string("title").orEmpty() }
-    val videoCover = normalizeUrl(
-        archive?.string("cover").orEmpty()
-            .ifBlank { ugcSeason?.string("cover").orEmpty() },
+    val images = extractDynamicImageItems(opus = opus, draw = major?.obj("draw"), article = article)
+    val video = extractDynamicVideoMeta(dynamic = dynamic, basic = item.obj("basic"), rawType = rawType)
+    val type = when {
+        rawType == "DYNAMIC_TYPE_AV" || video.isPrimary -> AuthorDynamicType.VIDEO
+        rawType == "DYNAMIC_TYPE_FORWARD" -> AuthorDynamicType.FORWARD
+        rawType == "DYNAMIC_TYPE_ARTICLE" || article != null -> AuthorDynamicType.ARTICLE
+        rawType == "DYNAMIC_TYPE_DRAW" || images.isNotEmpty() -> AuthorDynamicType.DRAW
+        rawType == "DYNAMIC_TYPE_WORD" -> AuthorDynamicType.WORD
+        else -> AuthorDynamicType.OTHER
+    }
+
+    val opusTitle = opus?.string("title").orEmpty().trim()
+    val text = extractDynamicText(
+        dynamic = dynamic,
+        opus = opus,
+        archive = archive ?: ugcSeason,
+        article = article,
+        rawType = rawType,
+        excludeOpusTitle = opusTitle.isNotBlank(),
     )
-    val videoDuration = archive?.string("duration_text").orEmpty()
-        .ifBlank { ugcSeason?.string("duration_text").orEmpty() }
 
     val orig = item.obj("orig")
     val origModules = orig?.obj("modules")
-    val origAuthor = origModules?.obj("module_author")
     val origDynamic = origModules?.obj("module_dynamic")
     val origMajor = origDynamic?.obj("major")
-    val origArchive = origMajor?.obj("archive")
     val origOpus = origMajor?.obj("opus")
-    val forwardAuthorName = origAuthor?.string("name").orEmpty()
+    val origImages = extractDynamicImageItems(
+        opus = origOpus,
+        draw = origMajor?.obj("draw"),
+        article = origMajor?.obj("article"),
+    )
+    val origVideo = extractDynamicVideoMeta(
+        dynamic = origDynamic,
+        basic = orig?.obj("basic"),
+        rawType = orig?.string("type").orEmpty(),
+    )
     val forwardText = origDynamic?.obj("desc")?.string("text").orEmpty()
         .ifBlank { origOpus?.obj("summary")?.string("text").orEmpty() }
+        .ifBlank { origOpus?.string("title").orEmpty() }
         .ifBlank { origMajor?.obj("article")?.string("title").orEmpty() }
-    val forwardVideoBvid = origArchive?.string("bvid").orEmpty()
-    val forwardVideoTitle = origArchive?.string("title").orEmpty()
-    val forwardCover = normalizeUrl(
-        origArchive?.string("cover").orEmpty()
-            .ifBlank { extractDynamicImages(origOpus, origMajor?.obj("draw"), origMajor?.obj("article")).firstOrNull().orEmpty() },
-    )
 
     val typeLabel = when (type) {
-        AuthorDynamicType.VIDEO -> "视频投稿"
+        AuthorDynamicType.VIDEO -> if (video.isVertical) "竖屏视频" else "视频投稿"
         AuthorDynamicType.DRAW -> "图文动态"
         AuthorDynamicType.WORD -> "文字动态"
         AuthorDynamicType.FORWARD -> "转发动态"
@@ -787,34 +985,33 @@ private fun mapAuthorDynamicItem(element: JsonElement): AuthorDynamicItem? {
         publishedAtEpochSeconds = author.long("pub_ts"),
         publishedText = author.string("pub_time"),
         text = text,
-        imageUrls = images,
-        videoBvid = videoBvid,
-        videoTitle = videoTitle,
-        videoCoverUrl = videoCover,
-        videoDurationText = videoDuration,
-        forwardAuthorName = forwardAuthorName,
+        title = opusTitle,
+        imageUrls = images.map { it.url },
+        images = images,
+        videoBvid = video.bvid,
+        videoTitle = video.title,
+        videoCoverUrl = video.coverUrl,
+        videoDurationText = video.durationText,
+        videoPlayCountText = video.playCountText,
+        videoDanmakuCountText = video.danmakuCountText,
+        videoBadgeText = video.badgeText,
+        videoWidth = video.width,
+        videoHeight = video.height,
+        isVerticalVideo = video.isVertical,
+        forwardAuthorName = origModules?.obj("module_author")?.string("name").orEmpty(),
         forwardText = forwardText,
-        forwardVideoBvid = forwardVideoBvid,
-        forwardVideoTitle = forwardVideoTitle,
-        forwardCoverUrl = forwardCover,
+        forwardImages = origImages,
+        forwardVideoBvid = origVideo.bvid,
+        forwardVideoTitle = origVideo.title,
+        forwardCoverUrl = origVideo.coverUrl.ifBlank { origImages.firstOrNull()?.url.orEmpty() },
+        forwardVideoDurationText = origVideo.durationText,
+        forwardVideoWidth = origVideo.width,
+        forwardVideoHeight = origVideo.height,
+        forwardIsVerticalVideo = origVideo.isVertical,
         likeCount = stat?.obj("like")?.long("count") ?: 0L,
         commentCount = stat?.obj("comment")?.long("count") ?: 0L,
         forwardCount = stat?.obj("forward")?.long("count") ?: 0L,
     )
-}
-
-private fun resolveDynamicType(
-    rawType: String,
-    hasArchive: Boolean,
-    hasImages: Boolean,
-    hasArticle: Boolean,
-): AuthorDynamicType = when {
-    rawType == "DYNAMIC_TYPE_AV" || hasArchive -> AuthorDynamicType.VIDEO
-    rawType == "DYNAMIC_TYPE_FORWARD" -> AuthorDynamicType.FORWARD
-    rawType == "DYNAMIC_TYPE_ARTICLE" || hasArticle -> AuthorDynamicType.ARTICLE
-    rawType == "DYNAMIC_TYPE_DRAW" || hasImages -> AuthorDynamicType.DRAW
-    rawType == "DYNAMIC_TYPE_WORD" -> AuthorDynamicType.WORD
-    else -> AuthorDynamicType.OTHER
 }
 
 private fun extractDynamicText(
@@ -823,19 +1020,24 @@ private fun extractDynamicText(
     archive: JsonObject?,
     article: JsonObject?,
     rawType: String,
+    excludeOpusTitle: Boolean = false,
 ): String {
-    val opusTitle = opus?.string("title").orEmpty().trim()
-    val opusSummary = opus?.obj("summary")?.string("text").orEmpty().trim()
-    val opusText = listOf(opusTitle, opusSummary).filter { it.isNotBlank() }.joinToString("\n")
-    if (opusText.isNotBlank()) return opusText
+    val opusParts = buildList {
+        if (!excludeOpusTitle) {
+            opus?.string("title").orEmpty().trim().takeIf { it.isNotBlank() }?.let(::add)
+        }
+        opus?.obj("summary")?.string("text").orEmpty().trim().takeIf { it.isNotBlank() }?.let(::add)
+    }
+    if (opusParts.isNotEmpty()) return opusParts.joinToString("\n")
 
     val descText = dynamic.obj("desc")?.string("text").orEmpty().trim()
     if (descText.isNotBlank()) return descText
 
-    val articleTitle = article?.string("title").orEmpty().trim()
-    val articleSummary = article?.string("summary").orEmpty().trim()
-    val articleText = listOf(articleTitle, articleSummary).filter { it.isNotBlank() }.joinToString("\n")
-    if (articleText.isNotBlank()) return articleText
+    val articleParts = listOf(
+        article?.string("title").orEmpty().trim(),
+        article?.string("summary").orEmpty().trim(),
+    ).filter { it.isNotBlank() }
+    if (articleParts.isNotEmpty()) return articleParts.joinToString("\n")
 
     val archiveDesc = archive?.string("desc").orEmpty().trim()
     if (archiveDesc.isNotBlank()) return archiveDesc
@@ -843,24 +1045,42 @@ private fun extractDynamicText(
     return if (rawType == "DYNAMIC_TYPE_FORWARD") "转发动态" else ""
 }
 
-private fun extractDynamicImages(
+private fun extractDynamicImageItems(
     opus: JsonObject?,
     draw: JsonObject?,
     article: JsonObject?,
-): List<String> {
-    val opusPics = (opus?.get("pics") as? JsonArray).orEmpty().mapNotNull { pic ->
-        (pic as? JsonObject)?.string("url")?.let(::normalizeUrl)?.takeIf { it.isNotBlank() }
-    }
+): List<AuthorDynamicImage> {
+    fun parsePicArray(array: JsonArray?, urlKey: String): List<AuthorDynamicImage> =
+        array.orEmpty().mapNotNull { element ->
+            val obj = element as? JsonObject ?: return@mapNotNull null
+            val url = normalizeUrl(obj.string(urlKey))
+            if (url.isBlank()) return@mapNotNull null
+            AuthorDynamicImage(
+                url = url,
+                width = obj.int("width").coerceAtLeast(0),
+                height = obj.int("height").coerceAtLeast(0),
+                liveUrl = normalizeUrl(obj.string("live_url")),
+            )
+        }
+
+    val opusPics = parsePicArray(opus?.get("pics") as? JsonArray, urlKey = "url")
     if (opusPics.isNotEmpty()) return opusPics
 
-    val drawPics = (draw?.get("items") as? JsonArray).orEmpty().mapNotNull { item ->
-        (item as? JsonObject)?.string("src")?.let(::normalizeUrl)?.takeIf { it.isNotBlank() }
-    }
-    if (drawPics.isNotEmpty()) return drawPics
+    val drawItems = parsePicArray(draw?.get("items") as? JsonArray, urlKey = "src")
+    if (drawItems.isNotEmpty()) return drawItems
 
-    return (article?.get("covers") as? JsonArray).orEmpty().mapNotNull { cover ->
-        cover.jsonPrimitive.contentOrNull?.let(::normalizeUrl)?.takeIf { it.isNotBlank() }
+    return (article?.get("covers") as? JsonArray).orEmpty().mapNotNull { element ->
+        val url = element.jsonPrimitive.contentOrNull?.let(::normalizeUrl).orEmpty()
+        if (url.isBlank()) null else AuthorDynamicImage(url = url)
     }
+}
+
+private fun JsonObject.firstNonBlank(vararg keys: String): String {
+    for (key in keys) {
+        val value = string(key).trim()
+        if (value.isNotBlank()) return value
+    }
+    return ""
 }
 
 private fun JsonObject.string(key: String): String =
@@ -928,6 +1148,16 @@ internal fun normalizeUrl(value: String): String = when {
     value.startsWith("//") -> "https:$value"
     value.startsWith("http://") -> value.replaceFirst("http://", "https://")
     else -> value
+}
+
+internal fun normalizeSpacePhotoUrl(value: String): String {
+    val trimmed = value.trim()
+    return when {
+        trimmed.isBlank() -> ""
+        trimmed.startsWith("bfs/", ignoreCase = true) -> "https://i0.hdslb.com/$trimmed"
+        trimmed.startsWith("/bfs/", ignoreCase = true) -> "https://i0.hdslb.com$trimmed"
+        else -> normalizeUrl(trimmed)
+    }
 }
 
 internal fun mapVideoInteractionState(data: JsonObject): VideoInteractionState {

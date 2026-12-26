@@ -13,7 +13,9 @@ dependencies {
 
     implementation(project(":core:model"))
     implementation(project(":core:data"))
+    implementation(project(":core:navigation"))
     implementation(project(":core:ui"))
+    implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.asProvider())
     implementation(libs.coil.compose)

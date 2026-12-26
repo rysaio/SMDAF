@@ -22,6 +22,7 @@ data class PlaylistItem(
     val coverUrl: String,
     val durationText: String = "",
     val publishedAtEpochSeconds: Long = 0L,
+    val viewCount: Long = 0L,
 )
 
 /**
@@ -53,6 +54,7 @@ fun mergePlaylistItem(existing: PlaylistItem, incoming: PlaylistItem): PlaylistI
         durationText = incoming.durationText.ifBlank { existing.durationText },
         publishedAtEpochSeconds = incoming.publishedAtEpochSeconds.takeIf { it > 0L }
             ?: existing.publishedAtEpochSeconds,
+        viewCount = incoming.viewCount.takeIf { it > 0L } ?: existing.viewCount,
     )
 
 /** YouTube 风格的顺序/合集播放队列（默认倒序，即最新发布在前）。 */
@@ -198,6 +200,7 @@ data class AuthorCollectionSummary(
     val intro: String = "",
     val coverUrl: String = "",
     val totalCount: Int = 0,
+    val updatedAtEpochSeconds: Long = 0L,
     val isSeries: Boolean = false,
     val previewVideos: List<PlaylistItem> = emptyList(),
 )
