@@ -54,6 +54,7 @@ internal interface SettingsGateway {
     suspend fun setVideoCodecPreference(preference: VideoCodecPreference)
     suspend fun setPlayerEngine(engine: PlayerEngineType)
     suspend fun setFrameInterpolationEnabled(enabled: Boolean)
+    suspend fun setShowVideoFps(enabled: Boolean)
     suspend fun setPreferOfficialUposCdn(enabled: Boolean)
     suspend fun setEnableWebPlayinfoFallback(enabled: Boolean)
     suspend fun setDiscoverDualColumn(enabled: Boolean)
@@ -153,6 +154,10 @@ private class StoreSettingsGateway(
 
     override suspend fun setFrameInterpolationEnabled(enabled: Boolean) {
         store.setFrameInterpolationEnabled(enabled)
+    }
+
+    override suspend fun setShowVideoFps(enabled: Boolean) {
+        store.setShowVideoFps(enabled)
     }
 
     override suspend fun setPreferOfficialUposCdn(enabled: Boolean) {
@@ -432,6 +437,15 @@ class SettingsViewModel internal constructor(
             optimistic = { it.copy(playerEngine = engine) },
         ) {
             gateway.setPlayerEngine(engine)
+        }
+    }
+
+    fun setShowVideoFps(enabled: Boolean) {
+        updateSetting(
+            fallbackError = "帧率显示设置保存失败",
+            optimistic = { it.copy(showVideoFps = enabled) },
+        ) {
+            gateway.setShowVideoFps(enabled)
         }
     }
 

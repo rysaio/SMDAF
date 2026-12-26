@@ -69,6 +69,7 @@ import com.smdaf.app.feature.video.VideoExit
 import com.smdaf.app.feature.video.player.ui.FloatingMiniPlayerOverlay
 import com.smdaf.app.feature.video.player.ui.FullscreenPlayerSession
 import com.smdaf.app.feature.video.player.ui.LocalPlayerSurfaceStage
+import com.smdaf.app.feature.video.player.ui.LocalShowVideoFps
 import com.smdaf.app.feature.video.player.ui.PlayerFullscreenHost
 import com.smdaf.app.feature.video.player.ui.PlayerFullscreenMode
 import com.smdaf.app.feature.video.player.ui.PlayerSettingsCallbacks
@@ -524,6 +525,7 @@ fun SmdafApp(
         LocalFeedHazeState provides rootHazeState,
         LocalSmdafSheetHost provides sheetHostState,
         LocalPlayerSurfaceStage provides playerStage,
+        LocalShowVideoFps provides settingsState.settings.showVideoFps,
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
             SmdafNavHost(

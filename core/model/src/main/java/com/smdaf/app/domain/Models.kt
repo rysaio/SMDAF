@@ -345,6 +345,7 @@ data class SmdafSettings(
     val videoCodecPreference: VideoCodecPreference = VideoCodecPreference.AUTO,
     val playerEngine: PlayerEngineType = PlayerEngineType.MEDIA3,
     val frameInterpolationEnabled: Boolean = false,
+    val showVideoFps: Boolean = false,
     val preferOfficialUposCdn: Boolean = false,
     val enableWebPlayinfoFallback: Boolean = false,
     val enableAppDiscoverPush: Boolean = false,

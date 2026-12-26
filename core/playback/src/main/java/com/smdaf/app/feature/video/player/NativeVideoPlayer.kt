@@ -596,7 +596,7 @@ fun NativeVideoPlayer(
                     controlsInsetsModifier = safeControls,
                 )
                 showVideoControls -> PlayerControls(
-                    sessionKey = engine,
+                    engine = engine,
                     engineState = engineState,
                     fullscreen = fullscreen,
                     fullscreenPortrait = fullscreenPortrait,

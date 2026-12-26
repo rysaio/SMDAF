@@ -79,6 +79,8 @@ import com.smdaf.app.domain.SponsorSegment
 import com.smdaf.app.domain.VideoChapter
 import com.smdaf.app.feature.video.player.SponsorBlockUiState
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
+import com.smdaf.app.feature.video.player.engine.PlaybackEngine
+import com.smdaf.app.feature.video.player.engine.VideoFrameSource
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.theme.SmdafTheme
 import kotlinx.coroutines.delay
@@ -88,7 +90,7 @@ import kotlin.math.roundToLong
 
 @Composable
 internal fun PlayerControls(
-    sessionKey: Any,
+    engine: PlaybackEngine,
     engineState: EnginePlaybackState,
     fullscreen: Boolean,
     onToggleFullscreen: () -> Unit,
@@ -137,7 +139,7 @@ internal fun PlayerControls(
         onDispose { view.keepScreenOn = previous }
     }
 
-    LaunchedEffect(sessionKey, lifecycleOwner, playback.isPlaying, playback.buffering) {
+    LaunchedEffect(engine, lifecycleOwner, playback.isPlaying, playback.buffering) {
         if (!playback.isPlaying && !playback.buffering) return@LaunchedEffect
         lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (isActive) {
@@ -146,9 +148,16 @@ internal fun PlayerControls(
             }
         }
     }
-    key(sessionKey) {
+    key(engine) {
         PlayerControlsContent(
             playback = playback,
+            frameRateOverlay = { position ->
+                if (LocalShowVideoFps.current && engine is VideoFrameSource &&
+                    engineState.isPlaying && engineState.hasRenderedFirstFrame && !engineState.isTransitioningMediaItem
+                ) {
+                    VideoFpsOverlay(engine, engineState.activeVideoFrameRate, engine.currentMediaId, position)
+                }
+            },
             fullscreen = fullscreen,
             fullscreenPortrait = fullscreenPortrait,
             fullscreenButtonExits = fullscreenButtonExits,
@@ -193,6 +202,7 @@ internal fun PlayerControls(
 @Composable
 private fun PlayerControlsContent(
     playback: PlaybackSnapshot,
+    frameRateOverlay: @Composable (Modifier) -> Unit = {},
     failed: Boolean,
     onBack: () -> Unit,
     onTogglePlayback: () -> Unit,
@@ -438,6 +448,14 @@ private fun PlayerControlsContent(
         )
         BoxWithConstraints(Modifier.fillMaxSize().then(controlsInsetsModifier)) {
             val containerHeightPx = constraints.maxHeight
+            if (!failed && !hideOverlays) {
+                val fpsTop = when {
+                    !controls.visible || lockActive -> 10.dp
+                    portraitFullscreenLayout && videoTitle.isNotBlank() -> 100.dp
+                    else -> 56.dp
+                }
+                frameRateOverlay(Modifier.align(Alignment.TopStart).padding(start = 12.dp, top = fpsTop))
+            }
         if (!hideControlsInstantly || failed) {
             AnimatedVisibility(
                 visible = (controls.visible || failed) && !hideOverlays && !lockActive,

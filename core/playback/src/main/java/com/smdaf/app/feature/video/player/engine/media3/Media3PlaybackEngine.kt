@@ -68,6 +68,8 @@ import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.feature.video.player.engine.EngineTransitionReason
 import com.smdaf.app.feature.video.player.engine.FrameInterpolationCapable
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
+import com.smdaf.app.feature.video.player.engine.VideoFrameReading
+import com.smdaf.app.feature.video.player.engine.VideoFrameSource
 import com.smdaf.app.feature.video.player.engine.PlaybackProgress
 import com.smdaf.app.feature.video.player.engine.StreamRecoveryPolicy
 import com.smdaf.app.feature.video.player.engine.computeVideoSurfaceSize
@@ -103,7 +105,7 @@ internal class Media3PlaybackEngine(
     private val runtime: PlaybackRuntime? = null,
     private val resolveScope: CoroutineScope? = null,
     exoPlayerBuilderCustomizer: ((ExoPlayer.Builder) -> Unit)? = null,
-) : PlaybackEngine, Player.Listener, FrameInterpolationCapable {
+) : PlaybackEngine, Player.Listener, FrameInterpolationCapable, VideoFrameSource {
 
     override val engineType: PlayerEngineType = PlayerEngineType.MEDIA3
     override val callbacks = EngineCallbacks()
@@ -261,6 +263,7 @@ internal class Media3PlaybackEngine(
 
     private var frameInterpolationEnabled = false
     private var memcFallbackDisabled: Boolean = false
+    private var memcFailedForCurrentVideo = false
     private var memcDecoderFallback = false
     private var memcRenderer: MemcEglRenderer? = null
     private var surfaceHolderCallbackView: SurfaceView? = null
@@ -573,6 +576,7 @@ internal class Media3PlaybackEngine(
             appHandler.post {
                 if (memcRenderer !== renderer) return@post
                 memcFallbackDisabled = true
+                memcFailedForCurrentVideo = true
                 reconcileVideoSurfaceBinding()
                 publishState()
                 runtime?.disableFrameInterpolation(renderer.unsupportedReason)
@@ -581,6 +585,7 @@ internal class Media3PlaybackEngine(
         if (!created.initializeSync()) {
             created.release()
             memcFallbackDisabled = true
+            memcFailedForCurrentVideo = true
             runtime?.disableFrameInterpolation(created.unsupportedReason)
             return null
         }
@@ -599,6 +604,24 @@ internal class Media3PlaybackEngine(
 
     private fun currentSourceFrameRate(): Float =
         player.videoFormat?.frameRate?.takeIf { it.isFinite() && it > 0f } ?: 0f
+
+    override fun readVideoFrames(): VideoFrameReading? {
+        if (videoOutputRouter.isMemcActive) {
+            val renderer = memcRenderer ?: return null
+            return VideoFrameReading(
+                counter = renderer,
+                submitted = renderer.submittedFrames,
+                interpolationPasses = renderer.interpolationPasses,
+            )
+        }
+        val counters = player.videoDecoderCounters ?: return null
+        counters.ensureUpdated()
+        return VideoFrameReading(
+            counter = counters,
+            submitted = counters.renderedOutputBufferCount.toLong(),
+            fallback = memcDecoderFallback || memcFailedForCurrentVideo,
+        )
+    }
 
     private fun reconcileVideoSurfaceBinding() {
         val surfaceView = attachedSurfaceView
@@ -647,6 +670,7 @@ internal class Media3PlaybackEngine(
     ) {
         if (resetForNewVideo) {
             memcDecoderFallback = false
+            memcFailedForCurrentVideo = false
             setLongPressBoost(false)
             selectPlaybackSpeed(defaultPlaybackSpeed)
             resumeOnStart = false
@@ -997,6 +1021,7 @@ internal class Media3PlaybackEngine(
         val available = enabled && runtime?.frameInterpolationUnsupported?.value == null
         if (frameInterpolationEnabled == available) return
         frameInterpolationEnabled = available
+        if (available) memcFailedForCurrentVideo = false
         memcDecoderFallback = false
         memcFallbackDisabled = false
         reconcileVideoSurfaceBinding()
@@ -1257,6 +1282,7 @@ internal class Media3PlaybackEngine(
             return@inPlayerListener
         }
         memcDecoderFallback = false
+        memcFailedForCurrentVideo = false
         appHandler.removeCallbacks(checkProgress)
         progress.reset()
         isLongPressBoosting = false

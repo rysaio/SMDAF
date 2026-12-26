@@ -49,6 +49,7 @@ class SettingsStore(private val context: Context) {
             videoCodecPreference = parseVideoCodecPreference(values[VIDEO_CODEC_PREFERENCE]),
             playerEngine = parsePlayerEngine(values[PLAYER_ENGINE]),
             frameInterpolationEnabled = values[FRAME_INTERPOLATION_ENABLED] ?: false,
+            showVideoFps = values[SHOW_VIDEO_FPS] ?: false,
             preferOfficialUposCdn = values[PREFER_OFFICIAL_UPOS_CDN] ?: false,
             enableWebPlayinfoFallback = values[ENABLE_WEB_PLAYINFO_FALLBACK] ?: false,
             discoverDualColumn = values[DISCOVER_DUAL_COLUMN] ?: false,
@@ -183,6 +184,10 @@ class SettingsStore(private val context: Context) {
         context.settingsDataStore.edit { it[FRAME_INTERPOLATION_ENABLED] = enabled }
     }
 
+    suspend fun setShowVideoFps(enabled: Boolean) {
+        context.settingsDataStore.edit { it[SHOW_VIDEO_FPS] = enabled }
+    }
+
     suspend fun setPreferOfficialUposCdn(enabled: Boolean) {
         context.settingsDataStore.edit {
             it[PREFER_OFFICIAL_UPOS_CDN] = enabled
@@ -289,6 +294,7 @@ class SettingsStore(private val context: Context) {
         private val VIDEO_CODEC_PREFERENCE = stringPreferencesKey("video_codec_preference")
         private val PLAYER_ENGINE = stringPreferencesKey("player_engine")
         private val FRAME_INTERPOLATION_ENABLED = booleanPreferencesKey("frame_interpolation_enabled")
+        private val SHOW_VIDEO_FPS = booleanPreferencesKey("show_video_fps")
         private val PREFER_OFFICIAL_UPOS_CDN = booleanPreferencesKey("prefer_official_upos_cdn")
         private val ENABLE_WEB_PLAYINFO_FALLBACK = booleanPreferencesKey("enable_web_playinfo_fallback")
         private val DISCOVER_DUAL_COLUMN = booleanPreferencesKey("discover_dual_column")

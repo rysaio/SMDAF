@@ -1000,6 +1000,16 @@ private fun PlaybackSettingsSection(
             checked = settings.frameInterpolationEnabled && memcDisabledReason == null,
             onCheckedChange = viewModel::setFrameInterpolationEnabled,
         )
+        YouTubeSettingsSwitchRow(
+            title = "显示视频帧率",
+            subtitle = if (settings.playerEngine == PlayerEngineType.LIBMPV) {
+                "视频左上角显示片源帧率和 libmpv 估算帧率"
+            } else {
+                "视频左上角显示片源帧率、实时输出帧率和补帧状态"
+            },
+            checked = settings.showVideoFps,
+            onCheckedChange = viewModel::setShowVideoFps,
+        )
 
         SettingsSectionDivider()
         SettingsSectionLabel("空降助手（SponsorBlock）")

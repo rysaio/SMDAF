@@ -113,6 +113,14 @@ class MemcEglRenderer(
     private var hintSourceFps = 0f
     private val performance = MemcPerformanceMonitor()
 
+    @Volatile
+    var submittedFrames = 0L
+        private set
+
+    @Volatile
+    var interpolationPasses = 0L
+        private set
+
     private var choreographer: Choreographer? = null
     private var vsyncScheduled = false
     private val vsyncCallback = Choreographer.FrameCallback { frameTimeNanos ->
@@ -604,7 +612,11 @@ class MemcEglRenderer(
         EGLExt.eglPresentationTimeANDROID(eglDisplay, windowSurface, presentTimeNs)
         if (!EGL14.eglSwapBuffers(eglDisplay, windowSurface)) {
             fail("EGL 视频帧提交失败")
-        } else if (!passthrough && performance.check(System.nanoTime(), presented = true)) {
+            return
+        }
+        if (flowReady && alpha > 0.03f && alpha < 0.97f) interpolationPasses++
+        submittedFrames++
+        if (!passthrough && performance.check(System.nanoTime(), presented = true)) {
             fail("补帧持续低于 48fps，恢复原生播放")
         }
     }

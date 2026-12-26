@@ -192,7 +192,7 @@ internal data class EnginePlaybackState(
     val pixelWidthHeightRatio: Float = 1f,
     val failure: String? = null,
 ) {
-    /** 实际输出帧率（优先采用管线实际输出帧率，未提供时回退源视频帧率）。 */
+    /** 用于协商屏幕刷新率的目标帧率。 */
     val effectiveOutputFrameRate: Float
         get() = outputFrameRate.takeIf { it.isFinite() && it > 0f } ?: activeVideoFrameRate
 

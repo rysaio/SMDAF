@@ -370,6 +370,24 @@ class SettingsViewModelTest {
         assertFalse(gateway.settings.value.frameInterpolationEnabled)
     }
 
+    @Test
+    fun videoFpsDisplayIsIndependentOfInterpolation() = runTest {
+        val gateway = FakeSettingsGateway()
+        val viewModel = viewModel(gateway)
+        advanceUntilIdle()
+        assertFalse(viewModel.state.value.settings.showVideoFps)
+        viewModel.setShowVideoFps(true)
+        advanceUntilIdle()
+        assertTrue(gateway.settings.value.showVideoFps)
+        assertFalse(gateway.settings.value.frameInterpolationEnabled)
+        viewModel.setFrameInterpolationEnabled(true)
+        advanceUntilIdle()
+        viewModel.setShowVideoFps(false)
+        advanceUntilIdle()
+        assertFalse(gateway.settings.value.showVideoFps)
+        assertTrue(gateway.settings.value.frameInterpolationEnabled)
+    }
+
     private fun viewModel(
         gateway: FakeSettingsGateway,
         account: NavData = NavData(),
@@ -481,6 +499,10 @@ class SettingsViewModelTest {
 
         override suspend fun setFrameInterpolationEnabled(enabled: Boolean) {
             settings.value = settings.value.copy(frameInterpolationEnabled = enabled)
+        }
+
+        override suspend fun setShowVideoFps(enabled: Boolean) {
+            settings.value = settings.value.copy(showVideoFps = enabled)
         }
 
         override suspend fun setPreferOfficialUposCdn(enabled: Boolean) {

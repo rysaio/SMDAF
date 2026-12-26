@@ -30,6 +30,8 @@ import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.feature.video.player.engine.EngineTransitionReason
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
+import com.smdaf.app.feature.video.player.engine.VideoFrameReading
+import com.smdaf.app.feature.video.player.engine.VideoFrameSource
 import com.smdaf.app.feature.video.player.engine.PlaybackProgress
 import com.smdaf.app.feature.video.player.engine.PlaybackWakeLocks
 import com.smdaf.app.feature.video.player.engine.StreamRecoveryPolicy
@@ -64,7 +66,7 @@ import kotlin.math.roundToLong
 internal class MpvPlaybackEngine(
     context: Context,
     private val runtime: PlaybackRuntime? = null,
-) : PlaybackEngine, MPVLib.EventObserver, MPVLib.LogObserver {
+) : PlaybackEngine, MPVLib.EventObserver, MPVLib.LogObserver, VideoFrameSource {
 
     override val engineType: PlayerEngineType = PlayerEngineType.LIBMPV
     override val callbacks = EngineCallbacks()
@@ -87,6 +89,13 @@ internal class MpvPlaybackEngine(
     override val state: StateFlow<EnginePlaybackState> = mutableState.asStateFlow()
 
     private var mpv: MPVLib? = null
+
+    override fun readVideoFrames(): VideoFrameReading? {
+        val engine = mpv ?: return null
+        val fps = engine.getPropertyDouble("estimated-vf-fps")?.takeIf { it.isFinite() && it > 0 } ?: return null
+        return VideoFrameReading(counter = engine, estimatedFps = fps * state.value.playbackSpeed)
+    }
+
     private var released = false
     private var activeVo: String = MpvConfig.PRIMARY_VO
     private var videoOutputDisabledForBackground = false

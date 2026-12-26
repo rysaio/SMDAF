@@ -220,7 +220,7 @@ fun FullscreenPlayerSession(
                 modifier = Modifier.fillMaxSize().then(safeControls),
             )
             showVideoControls -> PlayerControls(
-                sessionKey = engine,
+                engine = engine,
                 engineState = engineState,
                 fullscreen = true,
                 fullscreenPortrait = fullscreenPortrait,
