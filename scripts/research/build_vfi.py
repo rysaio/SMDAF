@@ -1,4 +1,5 @@
 """Build native RIFE JNI libraries and pack the model assets for Gradle."""
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import shutil
@@ -13,7 +14,6 @@ from prepare_rife import K4Y, NCNN, NIHUI, ROOT, WORK, fetch, prepare, upstream
 FFMPEG_LIBS = ("avformat", "avcodec", "avutil", "swresample", "swscale")
 TARGETS = {
     "arm64-v8a": "aarch64-linux-android26",
-    "armeabi-v7a": "armv7a-linux-androideabi26",
     "x86_64": "x86_64-linux-android26",
 }
 
@@ -53,17 +53,30 @@ def build(abi, ndk, aar, headers, jni, assets):
     flags = [str(compiler), "--target=" + TARGETS[abi], "-O2", "-fPIC",
              "-I" + str(source), "-I" + str(generated), "-I" + str(headers),
              "-I" + str(ncnn / "include/ncnn")]
+    obj_dir = generated / "obj"
+    if obj_dir.exists():
+        shutil.rmtree(obj_dir)
+    obj_dir.mkdir(parents=True, exist_ok=True)
+    jobs = []
     objects = []
     for path in sorted(source.glob("*.c")):
-        obj = generated / (path.name + ".o")
-        subprocess.run([*flags, "-std=c11", "-c", path, "-o", obj], check=True)
+        obj = obj_dir / (path.name + ".o")
+        jobs.append([*flags, "-std=c11", "-c", str(path), "-o", str(obj)])
         objects.append(obj)
-    subprocess.run([*flags, "-std=c++17", "-fno-exceptions", "-fno-rtti", "-shared",
+    for path in [*sorted(source.glob("*.cpp")), generated / "rife.cpp", generated / "warp.cpp"]:
+        obj = obj_dir / (path.name + ".o")
+        jobs.append([*flags, "-std=c++17", "-fno-exceptions", "-fno-rtti", "-c", str(path), "-o", str(obj)])
+        objects.append(obj)
+    workers = max(1, min(os.cpu_count() or 4, len(jobs)))
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        futures = [pool.submit(subprocess.run, cmd, check=True) for cmd in jobs]
+        for future in futures:
+            future.result()
+    subprocess.run([str(compiler), "--target=" + TARGETS[abi], "-shared",
                     "-Wl,-soname,libsmdaf_vfi.so,-z,defs,-z,max-page-size=16384",
-                    *sorted(source.glob("*.cpp")), generated / "rife.cpp", generated / "warp.cpp",
-                    *objects, "-L" + str(libs), "-L" + str(ncnn / "lib"),
+                    *[str(obj) for obj in objects], "-L" + str(libs), "-L" + str(ncnn / "lib"),
                     "-lncnn", "-lc++_shared", *("-l" + name for name in FFMPEG_LIBS),
-                    "-lmediandk", "-landroid", "-llog", "-ldl", "-lm", "-o", output / "libsmdaf_vfi.so"], check=True)
+                    "-lmediandk", "-landroid", "-llog", "-ldl", "-lm", "-o", str(output / "libsmdaf_vfi.so")], check=True)
     shutil.copyfile(ncnn / "lib/libncnn.so", output / "libncnn.so")
     for model in models:
         packaged_model = assets / model.name
@@ -84,7 +97,9 @@ def main(ndk, aar, jni, assets, *abis):
     licenses.mkdir(parents=True, exist_ok=True)
     for name, repo in (("nihui-rife", NIHUI), ("video2x-rife", K4Y)):
         shutil.copyfile(upstream(repo, "LICENSE"), licenses / (name + ".txt"))
-    fetch("https://raw.githubusercontent.com/Tencent/ncnn/20261020/LICENSE.txt", licenses / "ncnn.txt")
+    ncnn_license = fetch("https://raw.githubusercontent.com/Tencent/ncnn/20261020/LICENSE.txt",
+                         WORK / "sources/ncnn-20261020/LICENSE.txt")
+    shutil.copyfile(ncnn_license, licenses / "ncnn.txt")
 
 
 if __name__ == "__main__":

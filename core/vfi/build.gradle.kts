@@ -54,6 +54,7 @@ val scripts = rootProject.layout.projectDirectory.dir("scripts/research")
 val localNdk = rootProject.layout.projectDirectory.dir("tmp/vfi/android-ndk-r28c")
 val sdkNdk = androidComponents.sdkComponents.sdkDirectory.map { it.dir("ndk/28.2.13676358") }
 val windows = System.getProperty("os.name").startsWith("Windows")
+val skipVfiNative = providers.gradleProperty("skipVfiNative").orNull.equals("true", ignoreCase = true)
 val buildVfi by tasks.registering(BuildVfi::class) {
     sources.set(layout.projectDirectory.dir("src/main/cpp"))
     tools.from(scripts.file("build_vfi.py"), scripts.file("prepare_rife.py"), "nihui-android.patch")
@@ -64,13 +65,15 @@ val buildVfi by tasks.registering(BuildVfi::class) {
         if (localNdk.file("source.properties").asFile.isFile) localNdk.asFile.absolutePath
         else sdkNdk.get().asFile.absolutePath
     }))
-    abis.set(listOf("arm64-v8a", "armeabi-v7a"))
+    abis.set(listOf("arm64-v8a"))
     if (providers.gradleProperty("vfiX86").orNull == "true") abis.add("x86_64")
     assets.set(layout.buildDirectory.dir("generated/vfi/assets"))
     jniLibs.set(layout.buildDirectory.dir("generated/vfi/jniLibs"))
 }
 
-androidComponents.onVariants { variant ->
-    variant.sources.assets?.addGeneratedSourceDirectory(buildVfi, BuildVfi::assets)
-    variant.sources.jniLibs?.addGeneratedSourceDirectory(buildVfi, BuildVfi::jniLibs)
+if (!skipVfiNative) {
+    androidComponents.onVariants { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(buildVfi, BuildVfi::assets)
+        variant.sources.jniLibs?.addGeneratedSourceDirectory(buildVfi, BuildVfi::jniLibs)
+    }
 }

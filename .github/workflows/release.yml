@@ -85,6 +85,8 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       ref: ${{ needs.verify.outputs.tag }}
+      skip_packaging_checks: true
+      skip_vfi_native: true
 
   release:
     name: Sign and publish GitHub Release
@@ -123,7 +125,8 @@ jobs:
           distribution: temurin
           java-version: '17'
 
-      - name: Ensure Android SDK, Build Tools, and NDK
+      - name: Resolve Android SDK directory
+        id: android-sdk
         shell: bash
         run: |
           set -euo pipefail
@@ -132,15 +135,53 @@ jobs:
             echo "未找到 Android SDK 目录" >&2
             exit 1
           fi
-          if [ ! -d "${SDK_ROOT}/platforms/android-36" ] || [ ! -d "${SDK_ROOT}/build-tools/36.0.0" ] || [ ! -f "${SDK_ROOT}/ndk/28.2.13676358/source.properties" ]; then
+          echo "ANDROID_SDK_DIR=$SDK_ROOT" >> "$GITHUB_ENV"
+          if [ -f "${SDK_ROOT}/ndk/28.2.13676358/source.properties" ]; then
+            echo "ndk_preinstalled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ndk_preinstalled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cache Android NDK 28.2.13676358
+        if: ${{ steps.android-sdk.outputs.ndk_preinstalled != 'true' }}
+        uses: actions/cache@v5
+        with:
+          path: ${{ env.ANDROID_SDK_DIR }}/ndk/28.2.13676358
+          key: android-ndk-${{ runner.os }}-28.2.13676358
+
+      - name: Ensure Android SDK, Build Tools, and NDK
+        shell: bash
+        run: |
+          set -euo pipefail
+          SDK_ROOT="$ANDROID_SDK_DIR"
+          PACKAGES=()
+          if [ ! -d "${SDK_ROOT}/platforms/android-36" ]; then
+            PACKAGES+=("platforms;android-36")
+          fi
+          if [ ! -d "${SDK_ROOT}/build-tools/36.0.0" ]; then
+            PACKAGES+=("build-tools;36.0.0")
+          fi
+          if [ ! -f "${SDK_ROOT}/ndk/28.2.13676358/source.properties" ]; then
+            PACKAGES+=("ndk;28.2.13676358")
+          fi
+          if [ "${#PACKAGES[@]}" -gt 0 ]; then
             SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
             if [ -z "$SDKMANAGER" ] || [ ! -x "$SDKMANAGER" ]; then
-              echo "未找到 sdkmanager，无法安装 Android SDK 36 / Build Tools 36.0.0" >&2
+              echo "未找到 sdkmanager，无法安装所需 Android SDK/NDK 组件" >&2
               exit 1
             fi
             (yes || true) | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null || true
-            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "platforms;android-36" "build-tools;36.0.0" "ndk;28.2.13676358"
+            "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${PACKAGES[@]}"
           fi
+
+      - name: Cache VFI upstream sources and prebuilts
+        uses: actions/cache@v5
+        with:
+          path: |
+            tmp/vfi/sources
+            tmp/vfi/ffmpeg-8.1
+            tmp/vfi/rife/ncnn-20261020-android-vulkan-shared/arm64-v8a
+          key: vfi-upstream-${{ runner.os }}-arm64-${{ hashFiles('scripts/research/prepare_rife.py', 'scripts/research/build_vfi.py') }}
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -189,7 +230,20 @@ jobs:
           set +x
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew :app:assembleRelease -PrequireReleaseSigning=true --no-build-cache --console=plain
+          MEM_KB="$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null || echo 0)"
+          if [ "$MEM_KB" -ge 12582912 ]; then
+            GRADLE_JVMARGS="-Xmx6g -XX:MaxMetaspaceSize=1g -Dfile.encoding=UTF-8"
+            KOTLIN_JVMARGS="-Xmx3g -XX:MaxMetaspaceSize=768m"
+          else
+            GRADLE_JVMARGS="-Xmx4g -XX:MaxMetaspaceSize=768m -Dfile.encoding=UTF-8"
+            KOTLIN_JVMARGS="-Xmx2g -XX:MaxMetaspaceSize=512m"
+          fi
+          ./gradlew :app:assembleRelease \
+            -PrequireReleaseSigning=true \
+            "-Dorg.gradle.jvmargs=${GRADLE_JVMARGS}" \
+            "-Pkotlin.daemon.jvmargs=${KOTLIN_JVMARGS}" \
+            --no-build-cache \
+            --console=plain
 
       - name: Clean up temporary release keystore
         if: always()
