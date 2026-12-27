@@ -1,6 +1,10 @@
 package com.smdaf.app.feature.video.player.ui
 
 import android.os.SystemClock
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.ui.platform.LocalContext
+import com.smdaf.app.feature.video.player.engine.media3.RifeAction
+import com.smdaf.app.feature.video.player.engine.media3.RifeTasks
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -131,7 +135,7 @@ fun PlayerSettingsSheet(
     onDismiss: () -> Unit,
     anchorTopPx: Int? = null,
     heightFraction: Float? = null,
-    rifeAction: String? = null,
+    rifeAction: RifeAction? = null,
     onToggleRife: (() -> Unit)? = null,
     onCompareRife: (() -> Unit)? = null,
 ) {
@@ -255,7 +259,7 @@ internal fun PlayerSettingsSidebar(
     activeVideoFrameRate: Float = 0f,
     sleepTimerState: SleepTimerState = SleepTimerState.Off,
     showSleepTimer: Boolean = false,
-    rifeAction: String? = null,
+    rifeAction: RifeAction? = null,
     onToggleRife: (() -> Unit)? = null,
     onCompareRife: (() -> Unit)? = null,
 ) {
@@ -314,14 +318,14 @@ private fun PlayerSettingsMenuContent(
     onSelectSpeed: (Float) -> Unit,
     callbacks: PlayerSettingsCallbacks,
     onDismiss: () -> Unit,
-    rifeAction: String?,
+    rifeAction: RifeAction?,
     onToggleRife: (() -> Unit)?,
     onCompareRife: (() -> Unit)?,
     modifier: Modifier = Modifier,
     activeVideoFrameRate: Float = 0f,
 ) {
     var subPage by remember { mutableStateOf<PlayerSettingsSubPage?>(null) }
-    var confirmRife by remember(rifeAction, onToggleRife) { mutableStateOf(false) }
+    var showRifeProgress by remember(rifeAction?.key, onToggleRife) { mutableStateOf(false) }
     var nowElapsedMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(showAspectMode, showSleepTimer) {
         if (!showAspectMode && subPage == PlayerSettingsSubPage.ASPECT) {
@@ -361,22 +365,46 @@ private fun PlayerSettingsMenuContent(
     }
     val speedValue = formatSpeedDisplay(playbackSpeed)
 
-    if (confirmRife && onToggleRife != null) {
+    val entry = rifeAction?.entry
+    val running = entry != null && !entry.ready && entry.error == null
+    if (showRifeProgress && entry != null && running) {
+        val tasks = RifeTasks.get(LocalContext.current)
         AlertDialog(
-            onDismissRequest = { confirmRife = false },
-            title = { Text("准备 AI 补帧") },
-            text = { Text("将缓存当前视频并在后台生成补帧版。处理可能耗时较长并使设备发热，可在此取消。切换视频后清除缓存。") },
+            onDismissRequest = { showRifeProgress = false },
+            title = { Text("AI 补帧") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text("${entry.quality} · RIFE ${entry.model.label}")
+                    val downloaded = android.text.format.Formatter.formatFileSize(LocalContext.current, entry.bytes)
+                    Text(entry.status + (entry.progress?.let { " $it%" } ?: " · $downloaded"))
+                    val percent = entry.progress
+                    if (percent != null) {
+                        LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
+                    } else if (!entry.paused) {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
-                    confirmRife = false
-                    onToggleRife()
-                }) { Text("开始准备") }
+                    tasks.pause(entry.key, false)
+                    showRifeProgress = false
+                }) { Text("继续") }
             },
             dismissButton = {
-                TextButton(onClick = { confirmRife = false }) { Text("暂不准备") }
+                Row {
+                    TextButton(onClick = {
+                        showRifeProgress = false
+                        tasks.remove(entry.key)
+                    }) { Text("放弃", color = MaterialTheme.colorScheme.error) }
+                    TextButton(enabled = !entry.paused, onClick = { tasks.pause(entry.key, true) }) {
+                        Text("暂停")
+                    }
+                }
             },
         )
     }
+    LaunchedEffect(running) { if (!running) showRifeProgress = false }
 
     AnimatedContent(
         targetState = subPage,
@@ -420,17 +448,26 @@ private fun PlayerSettingsMenuContent(
                 if (rifeAction != null && onToggleRife != null) {
                     YouTubeActionRow(
                         icon = SmdafIcons.Sparkles,
-                        title = "AI 补帧",
-                        trailingValue = rifeAction,
+                        title = when {
+                            rifeAction.playing -> "恢复原片"
+                            entry?.ready == true -> "播放 AI 补帧版"
+                            running -> "AI 补帧进度"
+                            else -> "运行本视频 AI 补帧"
+                        },
+                        trailingValue = when {
+                            running -> entry.status + (entry.progress?.let { " $it%" } ?: "")
+                            entry?.error != null -> "${entry.error} · 重试"
+                            else -> "${rifeAction.quality} · ${rifeAction.model.label}"
+                        },
                         showChevron = false,
                         primaryText = primaryText,
                         mutedText = mutedText,
                         onClick = {
-                            if (rifeAction.startsWith("准备")) confirmRife = true else onToggleRife()
+                            if (running) showRifeProgress = true else onToggleRife()
                         },
                     )
                 }
-                if (onCompareRife != null && (rifeAction == "播放" || rifeAction == "恢复原片")) {
+                if (onCompareRife != null && entry?.ready == true) {
                     YouTubeActionRow(
                         icon = SmdafIcons.Sparkles,
                         title = "双窗对比",

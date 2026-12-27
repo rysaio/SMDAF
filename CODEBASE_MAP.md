@@ -6,7 +6,7 @@ core/model/ | ui | 领域模型、`SmdafSettings`、搜索分页排序契约、�
 core/navigation/ | ui | `AppRoute`、返回栈、播放转场状态
 core/data/ | bilibili,home,library,discussion,settings | Web/App 协议、业务仓库、Room、DataStore、Keystore [map]
 core/memc/ | memc,video | 独立 GPU 实时 60fps 补帧（MEMC）、GLES 3.1 双向光流和性能回退 [map]
-core/vfi/ | video | RIFE 4.25 Lite 预处理，RifePreparation → JNI → H.264 软解、Vulkan 插帧、MediaCodec 编码。实验入口 scripts/research/{h264,rife}.ps1
+core/vfi/ | video | RIFE 4.6 / 4.25 Lite 预处理，RifePreparation → JNI → H.264 软解、Vulkan 插帧、MediaCodec 编码。实验入口 scripts/research/{h264,rife}.ps1
 core/playback/ | video | 硬解选流、双内核播放、响度均衡、播控/小窗 UI、媒体服务 [map]
 core/ui/ | ui | `com.smdaf.app.ui.*` 共享组件、主题、导航容器、高刷、`ShaderPrewarmer`
 feature/ | - | 业务页面层 [map]

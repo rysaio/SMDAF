@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
+import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.VideoCodecPreference
@@ -49,6 +50,8 @@ class SettingsStore(private val context: Context) {
             videoCodecPreference = parseVideoCodecPreference(values[VIDEO_CODEC_PREFERENCE]),
             playerEngine = parsePlayerEngine(values[PLAYER_ENGINE]),
             frameInterpolationEnabled = values[FRAME_INTERPOLATION_ENABLED] ?: false,
+            rifeEnabled = values[RIFE_ENABLED] ?: false,
+            rifeModel = RifeModel.entries.firstOrNull { it.version == values[RIFE_MODEL] } ?: RifeModel.V4_25_LITE,
             showVideoFps = values[SHOW_VIDEO_FPS] ?: false,
             preferOfficialUposCdn = values[PREFER_OFFICIAL_UPOS_CDN] ?: false,
             enableWebPlayinfoFallback = values[ENABLE_WEB_PLAYINFO_FALLBACK] ?: false,
@@ -184,6 +187,14 @@ class SettingsStore(private val context: Context) {
         context.settingsDataStore.edit { it[FRAME_INTERPOLATION_ENABLED] = enabled }
     }
 
+    suspend fun setRifeEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit { it[RIFE_ENABLED] = enabled }
+    }
+
+    suspend fun setRifeModel(model: RifeModel) {
+        context.settingsDataStore.edit { it[RIFE_MODEL] = model.version }
+    }
+
     suspend fun setShowVideoFps(enabled: Boolean) {
         context.settingsDataStore.edit { it[SHOW_VIDEO_FPS] = enabled }
     }
@@ -294,6 +305,8 @@ class SettingsStore(private val context: Context) {
         private val VIDEO_CODEC_PREFERENCE = stringPreferencesKey("video_codec_preference")
         private val PLAYER_ENGINE = stringPreferencesKey("player_engine")
         private val FRAME_INTERPOLATION_ENABLED = booleanPreferencesKey("frame_interpolation_enabled")
+        private val RIFE_ENABLED = booleanPreferencesKey("rife_enabled")
+        private val RIFE_MODEL = stringPreferencesKey("rife_model")
         private val SHOW_VIDEO_FPS = booleanPreferencesKey("show_video_fps")
         private val PREFER_OFFICIAL_UPOS_CDN = booleanPreferencesKey("prefer_official_upos_cdn")
         private val ENABLE_WEB_PLAYINFO_FALLBACK = booleanPreferencesKey("enable_web_playinfo_fallback")

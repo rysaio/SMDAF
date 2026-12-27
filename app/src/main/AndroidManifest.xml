@@ -7,6 +7,8 @@
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROCESSING" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
 
     <application
         android:name=".SmdafApplication"
@@ -20,6 +22,10 @@
         android:supportsRtl="true"
         android:theme="@style/Theme.SMDAF"
         android:usesCleartextTraffic="false">
+        <service
+            android:name=".feature.video.player.engine.media3.RifeService"
+            android:exported="false"
+            android:foregroundServiceType="mediaProcessing|dataSync" />
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"

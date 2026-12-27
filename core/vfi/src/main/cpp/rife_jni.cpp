@@ -3,7 +3,7 @@
 #include <string>
 
 extern "C" JNIEXPORT jint JNICALL Java_com_smdaf_app_vfi_NativeRife_prepare(
-    JNIEnv *env, jobject, jstring input, jstring output, jstring model, jobject callback)
+    JNIEnv *env, jobject, jstring input, jstring output, jstring dir, jstring model, jint divisor, jobject callback)
 {
     auto path = [env](jstring value) {
         const char *chars = env->GetStringUTFChars(value, nullptr);
@@ -13,7 +13,7 @@ extern "C" JNIEXPORT jint JNICALL Java_com_smdaf_app_vfi_NativeRife_prepare(
     };
     auto update = env->GetMethodID(env->GetObjectClass(callback), "update", "(I)Z");
     if (!update) return -1;
-    return prepare_video(path(input).c_str(), path(output).c_str(), path(model).c_str(), [&](int p) {
+    return prepare_video(path(input).c_str(), path(output).c_str(), path(dir).c_str(), path(model).c_str(), divisor, [&](int p) {
         return env->CallBooleanMethod(callback, update, p) && !env->ExceptionCheck();
     });
 }

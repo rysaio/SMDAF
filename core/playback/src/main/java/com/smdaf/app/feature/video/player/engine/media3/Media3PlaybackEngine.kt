@@ -339,27 +339,27 @@ internal class Media3PlaybackEngine(
 
     private val appHandler = Handler(player.applicationLooper)
     private val rife = RifeSession(appContext)
-    override val rifeAction get() = rife.label
+    override val rifeAction get() = rife.action
     private var comparison: ComparisonSession? = null
     private var resumeAfterComparison: String? = null
 
     override fun beginRifeComparison(): ComparisonSession? {
         if (comparison != null) return null
         val factory = sourceFactory ?: return null
-        val original = rife.original ?: return null
-        val prepared = rife.prepared ?: return null
+        val entry = rife.beginComparison() ?: return null
         resumeAfterComparison = activeMediaId.takeIf { player.playWhenReady }
         player.pause()
         return Media3Comparison(
             appContext,
-            factory.localVideo(original, currentMetadata, activeMediaId),
-            factory.localVideo(prepared, currentMetadata, activeMediaId, audio = false),
+            factory.localVideo(entry.original, currentMetadata, activeMediaId),
+            factory.localVideo(entry.prepared, currentMetadata, activeMediaId, audio = false),
             player.currentPosition.coerceAtLeast(0L),
         ).also { comparison = it }
     }
 
     override fun endRifeComparison() {
         comparison?.release()
+        rife.endComparison()
         comparison = null
         if (resumeAfterComparison == activeMediaId) player.play()
         resumeAfterComparison = null
@@ -367,7 +367,7 @@ internal class Media3PlaybackEngine(
 
     override fun toggleRife() {
         val factory = sourceFactory ?: return
-        rife.toggle(factory) {
+        rife.toggle(factory, currentMetadata.title?.toString().orEmpty()) {
             reconcileVideoSurfaceBinding()
             reloadCurrentSource(factory)
             publishState()
@@ -729,7 +729,8 @@ internal class Media3PlaybackEngine(
             clearVideoTrackOverrides()
         }
         val wasStarted = hasStartedPlayback
-        rife.bind(source)
+        rife.clear()
+        rife.bind(source, mediaId, preferredQuality)
         this.source = source
         activeMediaId = mediaId
         currentMetadata = metadata.toMedia3Metadata()
@@ -770,7 +771,7 @@ internal class Media3PlaybackEngine(
 
     override fun attachResolvedSource(mediaId: String, source: PlaybackSource) {
         if (activeMediaId.isNotEmpty() && activeMediaId != mediaId) return
-        if (this.source == null) rife.bind(source)
+        if (this.source == null) rife.bind(source, mediaId, preferredQuality)
         activeMediaId = mediaId
         this.source = source
         sourceFactory = deferredSourceFactories[mediaId] ?: Media3SourceFactory(source, runtime)
@@ -1036,6 +1037,7 @@ internal class Media3PlaybackEngine(
 
     override fun selectQuality(label: String?) {
         preferredQuality = label
+        rife.bind(source, activeMediaId, label)
         if (rife.active) {
             toggleRife()
             return
@@ -1271,7 +1273,7 @@ internal class Media3PlaybackEngine(
     override fun release() {
         resumeAfterComparison = null
         endRifeComparison()
-        rife.clear()
+        rife.release()
         pendingTransitionToken += 1
         clearPendingMutations()
         appHandler.removeCallbacksAndMessages(null)

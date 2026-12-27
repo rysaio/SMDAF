@@ -5,6 +5,7 @@ import com.smdaf.app.domain.CodecDecodeSupport
 import com.smdaf.app.domain.DeviceCodecReport
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
+import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.VideoCodecPreference
@@ -388,6 +389,21 @@ class SettingsViewModelTest {
         assertTrue(gateway.settings.value.frameInterpolationEnabled)
     }
 
+    @Test
+    fun rifeSelectionSurvivesSwitchingOffWithoutChangingMemc() = runTest {
+        val gateway = FakeSettingsGateway()
+        val viewModel = viewModel(gateway)
+        advanceUntilIdle()
+        viewModel.setRifeEnabled(true)
+        viewModel.setRifeModel(RifeModel.V4_6)
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.settings.rifeEnabled)
+        viewModel.setRifeEnabled(false)
+        advanceUntilIdle()
+        assertEquals(RifeModel.V4_6, gateway.settings.value.rifeModel)
+        assertFalse(gateway.settings.value.frameInterpolationEnabled)
+    }
+
     private fun viewModel(
         gateway: FakeSettingsGateway,
         account: NavData = NavData(),
@@ -499,6 +515,14 @@ class SettingsViewModelTest {
 
         override suspend fun setFrameInterpolationEnabled(enabled: Boolean) {
             settings.value = settings.value.copy(frameInterpolationEnabled = enabled)
+        }
+
+        override suspend fun setRifeEnabled(enabled: Boolean) {
+            settings.value = settings.value.copy(rifeEnabled = enabled)
+        }
+
+        override suspend fun setRifeModel(model: RifeModel) {
+            settings.value = settings.value.copy(rifeModel = model)
         }
 
         override suspend fun setShowVideoFps(enabled: Boolean) {

@@ -1,162 +1,102 @@
 package com.smdaf.app.feature.video.player.engine.media3
 
 import android.content.Context
-import android.util.Log
 import androidx.media3.common.util.UnstableApi
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
+import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.feature.video.player.stream.StreamMimeTypes
 import com.smdaf.app.feature.video.player.stream.videoMimeType
-import com.smdaf.app.vfi.RifePreparation
-import java.io.File
-import java.io.IOException
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.sync.Mutex
-import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 
-internal fun PlaybackSource.Dash.rifeTrack(): PlaybackTrack? = video
-    .filter {
+internal fun PlaybackSource.Dash.rifeTrack(quality: String? = null): PlaybackTrack? {
+    val hd = quality?.startsWith("720", ignoreCase = true) == true
+    return video.filter {
         it.videoMimeType == StreamMimeTypes.VIDEO_H264 && it.dynamicRange == VideoDynamicRange.SDR &&
             it.frameRate in 1f..30.1f && it.urls.isNotEmpty() &&
-            minOf(it.width, it.height) in 1..1080 && maxOf(it.width, it.height) <= 1920
-    }
-    .maxWithOrNull(compareBy<PlaybackTrack> { it.width * it.height }.thenBy { it.bandwidth })
-
-@androidx.annotation.OptIn(UnstableApi::class)
-private suspend fun Media3SourceFactory.downloadTrack(video: PlaybackTrack, input: File) {
-    val context = currentCoroutineContext()
-    for (url in video.urls) {
-        context.ensureActive()
-        try {
-            openTrack(url).use { stream ->
-                input.outputStream().use { out ->
-                    val buffer = ByteArray(128 * 1024)
-                    while (true) {
-                        context.ensureActive()
-                        val n = stream.read(buffer)
-                        if (n < 0) break
-                        out.write(buffer, 0, n)
-                    }
-                }
-            }
-            return
-        } catch (e: IOException) {
-            if (url == video.urls.last()) throw e
-        }
-    }
+            minOf(it.width, it.height) in 1..1080 && maxOf(it.width, it.height) <= 1920 &&
+            (!hd || (minOf(it.width, it.height) <= 720 && maxOf(it.width, it.height) <= 1280))
+    }.maxWithOrNull(compareBy<PlaybackTrack> { it.qualityLabel == quality }
+        .thenBy { it.width * it.height }.thenBy { it.bandwidth })
 }
 
-/** 仅管理当前视频。工作线程完成、失败或取消后再释放其文件。 */
+data class RifeAction(
+    val key: String,
+    val model: RifeModel,
+    val quality: String,
+    val entry: RifeEntry?,
+    val playing: Boolean,
+)
+
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class RifeSession(context: Context) {
-    private val preparation = RifePreparation(context)
-    private val cache = File(context.cacheDir, "rife")
-    private val action = MutableStateFlow<String?>(null)
-    val label = action.asStateFlow()
-    private var task: Job? = null
-    private var track: PlaybackTrack? = null
-    private var durationMs = 0L
-    private var session: File? = null
-    val original get() = session?.resolve("source.mp4")
-    val prepared get() = session?.resolve("prepared.mp4")
-    val quality get() = track?.qualityLabel
-    var active = false
-        private set
+    private val tasks = RifeTasks.get(context)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+    private data class Selection(val id: String, val track: PlaybackTrack, val durationMs: Long)
+    private val selection = MutableStateFlow<Selection?>(null)
+    private val playing = MutableStateFlow<RifeEntry?>(null)
+    private var comparing: RifeEntry? = null
+    val action = combine(selection, tasks.model, tasks.entries, playing) { current, model, entries, active ->
+        if (active != null) return@combine RifeAction(active.key, active.model, active.quality, active, true)
+        if (model == null || current == null) return@combine null
+        val video = current.track
+        val key = "${current.id}:${video.width}x${video.height}:${model.version}"
+        RifeAction(key, model, video.qualityLabel, entries[key], false)
+    }.stateIn(scope, SharingStarted.Eagerly, null)
 
-    fun bind(source: PlaybackSource?) {
-        clear()
-        val dash = source as? PlaybackSource.Dash ?: return
-        if (!preparation.isSupported) return
-        track = dash.rifeTrack()
-        durationMs = dash.durationMs
-        idle()
+    val active get() = playing.value != null
+    val prepared get() = playing.value?.prepared
+    val quality get() = playing.value?.quality
+
+    fun bind(source: PlaybackSource?, id: String, quality: String?) {
+        val dash = source as? PlaybackSource.Dash
+        selection.value = dash?.rifeTrack(quality)?.let {
+            Selection("$id:${dash.partId}", it, dash.durationMs)
+        }
     }
 
-    private fun idle() {
-        action.value = track?.let { "准备 ${it.qualityLabel}" }
+    fun beginComparison(): RifeEntry? {
+        val entry = action.value?.entry?.takeIf { it.ready } ?: return null
+        comparing = entry
+        tasks.markInUse(entry.key, true)
+        return entry
     }
 
-    fun toggle(factory: Media3SourceFactory, reload: () -> Unit) {
-        val video = track ?: return
-        if (task != null) {
-            task?.cancel()
-            task = null
-            idle()
-        } else if (session != null) {
-            active = !active
-            action.value = if (active) "恢复原片" else "播放"
+    fun endComparison() {
+        comparing?.let { if (!active) tasks.markInUse(it.key, false) }
+        comparing = null
+    }
+
+    fun toggle(factory: Media3SourceFactory, title: String, reload: () -> Unit) {
+        val current = selection.value ?: return
+        val state = action.value ?: return
+        val entry = playing.value ?: state.entry
+        if (entry == null || entry.error != null && !entry.ready) {
+            tasks.start(state.key, title.ifBlank { current.id }, current.track, current.durationMs, state.model, factory)
+        } else if (entry.ready) {
+            playing.value = if (active) null else entry
+            tasks.markInUse(entry.key, active)
             reload()
-        } else {
-            action.value = "取消 · 缓存中"
-            val duration = durationMs
-            task = CoroutineScope(Dispatchers.Main).launch {
-                val job = currentCoroutineContext()[Job]
-                val dir = cache.resolve(java.util.UUID.randomUUID().toString())
-                try {
-                    withContext(Dispatchers.IO) {
-                        cleanPreviousRun(cache)
-                        if (!dir.mkdirs()) throw IOException("创建缓存失败")
-                        val estimate = (video.width.toLong() * video.height + video.bandwidth / 8) * duration / 1000
-                        if (dir.usableSpace < estimate + RESERVE) throw IOException("空间不足")
-                        val input = dir.resolve("source.mp4")
-                        factory.downloadTrack(video, input)
-                        var last = -1
-                        encoder.withLock {
-                            preparation.prepare(input, dir.resolve("prepared.mp4")) { percent ->
-                                if (percent != last) {
-                                    last = percent
-                                    if (dir.usableSpace < RESERVE) throw IOException("空间不足")
-                                    if (job?.isActive == true) action.value = "取消 · $percent%"
-                                }
-                            }
-                        }
-                    }
-                    session = dir
-                    action.value = "播放"
-                } catch (cancel: CancellationException) {
-                    throw cancel
-                } catch (failure: Throwable) {
-                    if (failure !is Exception && failure !is LinkageError) throw failure
-                    Log.w("RifeSession", "补帧失败", failure)
-                    if (task === job) action.value = if (failure.message == "空间不足") "空间不足 · 重试" else "失败 · 重试"
-                } finally {
-                    if (session != dir) dir.deleteRecursively()
-                    if (task === job) task = null
-                }
-            }
         }
     }
 
     fun clear() {
-        task?.cancel()
-        task = null
-        active = false
-        track = null
-        action.value = null
-        session?.deleteRecursively()
-        session = null
+        selection.value = null
+        playing.value?.let { tasks.markInUse(it.key, false) }
+        playing.value = null
+        endComparison()
     }
 
-    private companion object {
-        const val RESERVE = 256L * 1024 * 1024
-        val encoder = Mutex()
-        var cleaned = false
-
-        @Synchronized
-        fun cleanPreviousRun(directory: File) {
-            if (cleaned) return
-            directory.listFiles()?.forEach { it.deleteRecursively() }
-            cleaned = true
-        }
+    fun release() {
+        clear()
+        scope.cancel()
     }
 }

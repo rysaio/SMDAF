@@ -42,7 +42,7 @@ def build(abi, ndk, aar, headers, jni, assets):
     source = ROOT / "core/vfi/src/main/cpp"
     generated = WORK / "rife" / abi
     ncnn = WORK / "rife" / NCNN / abi
-    model, = prepare(abi, "4.25-lite")
+    models = prepare(abi, "4.6", "4.25-lite")
     with zipfile.ZipFile(aar) as package:
         libs = WORK / "jni" / abi
         libs.mkdir(parents=True, exist_ok=True)
@@ -65,10 +65,11 @@ def build(abi, ndk, aar, headers, jni, assets):
                     "-lncnn", "-lc++_shared", *("-l" + name for name in FFMPEG_LIBS),
                     "-lmediandk", "-landroid", "-llog", "-ldl", "-lm", "-o", output / "libsmdaf_vfi.so"], check=True)
     shutil.copyfile(ncnn / "lib/libncnn.so", output / "libncnn.so")
-    packaged_model = assets / model.name
-    packaged_model.mkdir(parents=True, exist_ok=True)
-    for name in ("flownet.param", "flownet.bin"):
-        shutil.copyfile(model / name, packaged_model / name)
+    for model in models:
+        packaged_model = assets / model.name
+        packaged_model.mkdir(parents=True, exist_ok=True)
+        for name in ("flownet.param", "flownet.bin"):
+            shutil.copyfile(model / name, packaged_model / name)
 
 
 def main(ndk, aar, jni, assets, *abis):

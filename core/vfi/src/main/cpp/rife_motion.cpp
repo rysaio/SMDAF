@@ -1,5 +1,8 @@
 #include "rife_motion.h"
 #include <command.h>
+#ifdef __ARM_NEON
+#include <arm_neon.h>
+#endif
 #include "motion_input.comp.h"
 #include "motion_compose.comp.h"
 
@@ -35,7 +38,15 @@ static ncnn::Mat rgba(const unsigned char *rgb, int w, int h)
 {
     ncnn::Mat packed(w, h, (size_t)4);
     auto *dst = static_cast<unsigned char *>(packed.data);
-    for (int i = 0; i < w * h; i++) {
+    int i = 0;
+#ifdef __ARM_NEON
+    for (; i + 16 <= w * h; i += 16) {
+        auto pixels = vld3q_u8(rgb + 3*i);
+        uint8x16x4_t block = {{pixels.val[0], pixels.val[1], pixels.val[2], vdupq_n_u8(255)}};
+        vst4q_u8(dst + 4*i, block);
+    }
+#endif
+    for (; i < w * h; i++) {
         dst[4*i] = rgb[3*i];
         dst[4*i+1] = rgb[3*i+1];
         dst[4*i+2] = rgb[3*i+2];
@@ -91,7 +102,15 @@ int RifeMotion::interpolate(const unsigned char *a, const unsigned char *b, int 
     if (cmd.submit_and_wait()) return -1;
     last = fullB;
     const auto *src = static_cast<const unsigned char *>(rgbx.data);
-    for (int i = 0; i < w * h; i++) {
+    int i = 0;
+#ifdef __ARM_NEON
+    for (; i + 16 <= w * h; i += 16) {
+        auto pixels = vld4q_u8(src + 4*i);
+        uint8x16x3_t block = {{pixels.val[0], pixels.val[1], pixels.val[2]}};
+        vst3q_u8(output + 3*i, block);
+    }
+#endif
+    for (; i < w * h; i++) {
         output[3*i] = src[4*i];
         output[3*i+1] = src[4*i+1];
         output[3*i+2] = src[4*i+2];

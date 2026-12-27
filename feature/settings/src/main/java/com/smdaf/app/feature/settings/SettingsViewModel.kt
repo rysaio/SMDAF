@@ -8,6 +8,7 @@ import com.smdaf.app.data.bilibili.NavData
 import com.smdaf.app.domain.DeviceCodecReport
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
+import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.VideoCodecPreference
@@ -54,6 +55,8 @@ internal interface SettingsGateway {
     suspend fun setVideoCodecPreference(preference: VideoCodecPreference)
     suspend fun setPlayerEngine(engine: PlayerEngineType)
     suspend fun setFrameInterpolationEnabled(enabled: Boolean)
+    suspend fun setRifeEnabled(enabled: Boolean)
+    suspend fun setRifeModel(model: RifeModel)
     suspend fun setShowVideoFps(enabled: Boolean)
     suspend fun setPreferOfficialUposCdn(enabled: Boolean)
     suspend fun setEnableWebPlayinfoFallback(enabled: Boolean)
@@ -155,6 +158,9 @@ private class StoreSettingsGateway(
     override suspend fun setFrameInterpolationEnabled(enabled: Boolean) {
         store.setFrameInterpolationEnabled(enabled)
     }
+
+    override suspend fun setRifeEnabled(enabled: Boolean) = store.setRifeEnabled(enabled)
+    override suspend fun setRifeModel(model: RifeModel) = store.setRifeModel(model)
 
     override suspend fun setShowVideoFps(enabled: Boolean) {
         store.setShowVideoFps(enabled)
@@ -438,6 +444,20 @@ class SettingsViewModel internal constructor(
         ) {
             gateway.setPlayerEngine(engine)
         }
+    }
+
+    fun setRifeEnabled(enabled: Boolean) {
+        updateSetting(
+            fallbackError = "补帧设置保存失败",
+            optimistic = { it.copy(rifeEnabled = enabled) },
+        ) { gateway.setRifeEnabled(enabled) }
+    }
+
+    fun setRifeModel(model: RifeModel) {
+        updateSetting(
+            fallbackError = "模型设置保存失败",
+            optimistic = { it.copy(rifeModel = model) },
+        ) { gateway.setRifeModel(model) }
     }
 
     fun setShowVideoFps(enabled: Boolean) {

@@ -11,6 +11,8 @@ struct OutputCadence {
         if (requested) return {requested, 1000000};
         if (den > 0 && num == 24LL * den) return {48, 1000000};
         if (den > 0 && num * 1001LL == 24000LL * den) return {48, 1001000};
+        if (den > 0 && num == 25LL * den) return {50, 1000000};
+        if (den > 0 && num * 1001LL == 30000LL * den) return {60, 1001000};
         return {};
     }
 

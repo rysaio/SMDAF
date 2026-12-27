@@ -23,16 +23,18 @@ class RifePreparation(context: Context) {
             app.packageManager.hasSystemFeature(PackageManager.FEATURE_VULKAN_HARDWARE_LEVEL)
 
     /** 生成静音 MP4，进度回调在 IO 线程执行。 */
-    suspend fun prepare(input: File, output: File, onProgress: (Int) -> Unit) =
+    suspend fun prepare(input: File, output: File, model: String, divisor: Int, onProgress: (Int) -> Unit) =
         withContext(Dispatchers.IO) {
             check(isSupported)
             val context = currentCoroutineContext()
-            val directory = installModel()
+            val directory = installModel("rife-v$model")
             context.ensureActive()
             val result = NativeRife.prepare(
                 input.absolutePath,
                 output.absolutePath,
                 directory.absolutePath,
+                model,
+                divisor,
                 Progress { percent ->
                     if (!context.isActive) return@Progress false
                     onProgress(percent)
@@ -43,7 +45,7 @@ class RifePreparation(context: Context) {
             if (result != 0) throw IOException("RIFE 预处理失败 ($result)")
         }
 
-    private suspend fun installModel(): File = modelLock.withLock {
+    private suspend fun installModel(modelAsset: String): File = modelLock.withLock {
         val directory = File(app.noBackupFilesDir, "$modelAsset-f1de3a9")
         if (!directory.isDirectory && !directory.mkdirs()) {
             throw IOException("无法创建 RIFE 模型目录")
@@ -65,7 +67,6 @@ class RifePreparation(context: Context) {
     }
 
     private companion object {
-        const val modelAsset = "rife-v4.25-lite"
         val modelFiles = listOf("flownet.param", "flownet.bin")
         val supportedAbis = setOf("arm64-v8a", "x86_64")
         val modelLock = Mutex()
@@ -77,7 +78,7 @@ internal object NativeRife {
         System.loadLibrary("smdaf_vfi")
     }
 
-    external fun prepare(input: String, output: String, modelDir: String, callback: Progress): Int
+    external fun prepare(input: String, output: String, modelDir: String, model: String, divisor: Int, callback: Progress): Int
 }
 
 internal class Progress(private val publish: (Int) -> Boolean) {

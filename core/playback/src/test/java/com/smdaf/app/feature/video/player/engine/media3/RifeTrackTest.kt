@@ -21,6 +21,15 @@ class RifeTrackTest {
     }
 
     @Test
+    fun followsSelected720pWithoutFallingBackToFullHd() {
+        val fullHd = avc.copy(width = 1920, height = 1080, qualityLabel = "1080P")
+        val source = PlaybackSource.Dash(listOf(avc, fullHd), emptyList(), 5000)
+        assertEquals(avc, source.rifeTrack("720P"))
+        assertEquals(fullHd, source.rifeTrack("1080P"))
+        assertNull(source.copy(video = listOf(fullHd)).rifeTrack("720P"))
+    }
+
+    @Test
     fun hidesActionForUnsupportedStreams() {
         val tracks = listOf(
             avc.copy(frameRate = 60f),

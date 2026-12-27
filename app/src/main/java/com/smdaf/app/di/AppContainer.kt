@@ -48,6 +48,7 @@ import com.smdaf.app.feature.video.shouldReplaceVideoRouteOnQueueTransition
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.ActivePlaybackSnapshot
 import com.smdaf.app.feature.video.player.PlaybackRuntime
+import com.smdaf.app.feature.video.player.engine.media3.RifeTasks
 import com.smdaf.app.feature.video.player.ui.playerTime
 import com.smdaf.app.feature.video.toLibraryVideo
 import com.smdaf.app.navigation.AppRoute
@@ -281,6 +282,7 @@ class AppContainer(context: Context) {
                 activePlayback.setVideoCodecPreference(next.videoCodecPreference)
                 activePlayback.setPlayerEngine(next.playerEngine)
                 activePlayback.setFrameInterpolationEnabled(next.frameInterpolationEnabled)
+                RifeTasks.get(context).configure(next.rifeEnabled, next.rifeModel)
                 activePlayback.setSponsorBlockConfig(next.sponsorBlockEnabled, next.sponsorBlockSkipMode)
                 if (routeConfigChanged) {
                     playbackResolver.clearCache()

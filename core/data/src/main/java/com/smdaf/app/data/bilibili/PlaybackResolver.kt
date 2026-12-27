@@ -29,6 +29,7 @@ sealed interface PlaybackSource {
         val durationMs: Long,
         override val headers: Map<String, String> = mediaHeaders,
         override val loudness: PlaybackLoudness? = null,
+        val partId: Long = 0L,
     ) : PlaybackSource
 
     data class Progressive(
@@ -208,7 +209,8 @@ class PlaybackResolver(
             }
 
             try {
-                val selected = resolveSelectedSource(bvid, cid)
+                val resolved = resolveSelectedSource(bvid, cid)
+                val selected = if (resolved is PlaybackSource.Dash) resolved.copy(partId = cid) else resolved
                 val optimized = cdnOptimizer?.optimize(selected) ?: selected
                 cache.putUntil(key, optimized, computeExpiryMs(optimized, nowMs()))
                 owned?.complete(optimized)

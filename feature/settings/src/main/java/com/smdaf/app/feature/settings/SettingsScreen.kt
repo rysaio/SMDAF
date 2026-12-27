@@ -26,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -69,6 +70,8 @@ import com.smdaf.app.domain.CodecDecodeSupport
 import com.smdaf.app.domain.DeviceCodecReport
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
+import com.smdaf.app.domain.RifeModel
+import com.smdaf.app.feature.video.player.engine.media3.RifeTasks
 import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoTransitionStyle
@@ -193,6 +196,7 @@ fun SettingsScreen(
                             state = state,
                             viewModel = viewModel,
                         )
+                        SettingsCategory.STORAGE -> Column { RifeStorageSection() }
                         SettingsCategory.NETWORK -> NetworkSettingsSection(
                             preferOfficialUposCdn = state.settings.preferOfficialUposCdn,
                             enableWebPlayinfoFallback = state.settings.enableWebPlayinfoFallback,
@@ -225,6 +229,7 @@ fun SettingsScreen(
 private fun SettingsCategory.label(): String = when (this) {
     SettingsCategory.ACCOUNT -> "账号"
     SettingsCategory.PLAYBACK -> "播放"
+    SettingsCategory.STORAGE -> "存储"
     SettingsCategory.NETWORK -> "网络"
     SettingsCategory.APPEARANCE -> "外观"
     SettingsCategory.DISCOVER -> "发现"
@@ -264,6 +269,12 @@ private fun SettingsCategoryIndex(
                 }
             },
             onClick = { onOpenCategory(SettingsCategory.PLAYBACK) },
+        )
+        YouTubeCategoryRow(
+            icon = SmdafIcons.Layers,
+            title = SettingsCategory.STORAGE.label(),
+            summary = "AI 补帧数据",
+            onClick = { onOpenCategory(SettingsCategory.STORAGE) },
         )
         YouTubeCategoryRow(
             icon = SmdafIcons.Network,
@@ -1000,6 +1011,32 @@ private fun PlaybackSettingsSection(
             checked = settings.frameInterpolationEnabled && memcDisabledReason == null,
             onCheckedChange = viewModel::setFrameInterpolationEnabled,
         )
+        val rifeReason = when {
+            settings.playerEngine != PlayerEngineType.MEDIA3 -> "仅支持 Media3 内核"
+            !RifeTasks.get(LocalContext.current).supported -> "此设备不支持 Vulkan 补帧"
+            else -> null
+        }
+        YouTubeSettingsSwitchRow(
+            title = "RIFE 补帧（实验性）",
+            subtitle = rifeReason ?: "在播放器中为单个视频生成补帧版",
+            enabled = rifeReason == null,
+            checked = settings.rifeEnabled && rifeReason == null,
+            onCheckedChange = viewModel::setRifeEnabled,
+        )
+        if (settings.rifeEnabled && rifeReason == null) {
+            Row(
+                modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                RifeModel.entries.forEach { model ->
+                    SmdafChoiceChip(
+                        label = "RIFE ${model.label}",
+                        selected = settings.rifeModel == model,
+                        onClick = { viewModel.setRifeModel(model) },
+                    )
+                }
+            }
+        }
         YouTubeSettingsSwitchRow(
             title = "显示视频帧率",
             subtitle = if (settings.playerEngine == PlayerEngineType.LIBMPV) {
@@ -1261,6 +1298,64 @@ private fun NotificationSettingsSection(
                     onNotificationsEnabledChange(true)
                 }
             },
+        )
+    }
+}
+
+@Composable
+private fun RifeStorageSection() {
+    val context = LocalContext.current
+    val tasks = RifeTasks.get(context)
+    val entries by tasks.entries.collectAsStateWithLifecycle()
+    var deleteKey by remember { mutableStateOf<String?>(null) }
+    val colors = MaterialTheme.colorScheme
+    fun size(bytes: Long) = android.text.format.Formatter.formatFileSize(context, bytes)
+    SettingsSectionLabel("AI 补帧")
+    Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
+        Text("已用 ${size(entries.values.sumOf { it.bytes })}", color = colors.onSurface)
+        Text(tasks.directory.path, color = colors.onSurfaceVariant, fontSize = 13.sp)
+    }
+    entries.values.forEach { entry ->
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text(entry.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "${entry.quality} · RIFE ${entry.model.label} · ${size(entry.bytes)}",
+                    fontSize = 13.sp, color = colors.onSurfaceVariant,
+                )
+                if (!entry.ready || entry.inUse || entry.error != null) {
+                    Text(
+                        entry.status + (entry.progress?.let { " $it%" } ?: ""),
+                        fontSize = 13.sp, color = colors.onSurfaceVariant,
+                    )
+                }
+            }
+            if (entry.ready || entry.error != null) {
+                IconButton(enabled = !entry.inUse, onClick = { deleteKey = entry.key }) {
+                    Icon(SmdafIcons.Trash, contentDescription = "删除补帧数据")
+                }
+            } else {
+                TextButton(onClick = { tasks.pause(entry.key, !entry.paused) }) {
+                    Text(if (entry.paused) "继续" else "暂停")
+                }
+                TextButton(onClick = { deleteKey = entry.key }) { Text("放弃") }
+            }
+        }
+    }
+    entries[deleteKey]?.let { entry ->
+        val dismiss = { deleteKey = null }
+        val action = if (entry.ready || entry.error != null) "删除" else "放弃"
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text(if (action == "删除") "删除补帧数据？" else "放弃补帧？") },
+            text = { Text("${entry.title}\n${entry.quality} · RIFE ${entry.model.label}") },
+            confirmButton = {
+                TextButton(onClick = { tasks.remove(entry.key); dismiss() }) { Text(action, color = colors.error) }
+            },
+            dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
         )
     }
 }

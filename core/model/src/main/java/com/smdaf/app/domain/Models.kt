@@ -245,6 +245,11 @@ enum class VideoCodecPreference(
     AVC("AVC / H.264", "AVC"),
 }
 
+enum class RifeModel(val version: String, val label: String) {
+    V4_6("4.6", "4.6"),
+    V4_25_LITE("4.25-lite", "4.25 Lite"),
+}
+
 enum class PlayerEngineType(
     val label: String,
     val shortLabel: String,
@@ -345,6 +350,8 @@ data class SmdafSettings(
     val videoCodecPreference: VideoCodecPreference = VideoCodecPreference.AUTO,
     val playerEngine: PlayerEngineType = PlayerEngineType.MEDIA3,
     val frameInterpolationEnabled: Boolean = false,
+    val rifeEnabled: Boolean = false,
+    val rifeModel: RifeModel = RifeModel.V4_25_LITE,
     val showVideoFps: Boolean = false,
     val preferOfficialUposCdn: Boolean = false,
     val enableWebPlayinfoFallback: Boolean = false,

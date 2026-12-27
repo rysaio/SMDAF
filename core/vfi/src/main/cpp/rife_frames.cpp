@@ -135,11 +135,11 @@ static int process_video(Sequence& s, const char *input, int fps, bool parallel,
     return s.cache->finish();
 }
 
-int prepare_video(const char *input, const char *output, const char *dir, const RifeProgress& progress)
+int prepare_video(const char *input, const char *output, const char *dir, const char *model, int divisor, const RifeProgress& progress)
 {
     auto epoch = av_gettime_relative();
-    std::unique_ptr<RifeV4, decltype(&rife_close)> engine(rife_open(dir, "4.25-lite", 0), rife_close);
-    if (!engine || rife_enable_guided(engine.get(), 2)) return AVERROR_EXTERNAL;
+    std::unique_ptr<RifeV4, decltype(&rife_close)> engine(rife_open(dir, model, 0), rife_close);
+    if (!engine || rife_enable_guided(engine.get(), divisor)) return AVERROR_EXTERNAL;
     Sequence sequence{engine.get(), nullptr, epoch, output};
     return process_video(sequence, input, 0, true, progress);
 }
