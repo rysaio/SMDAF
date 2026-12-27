@@ -17,7 +17,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.smdaf.app.domain.VideoTransitionStyle
 import com.smdaf.app.feature.video.player.ui.LocalVideoViewportFrameReader
 import com.smdaf.app.feature.video.player.ui.PlayerSurfaceViewportFrame
@@ -344,10 +346,10 @@ internal fun VideoTransitionHost(
             if (isLandscapeFullscreen) PlayerSurfaceViewportFrame(0f, 0f, screenW, screenH)
             else resolveFrame().let { PlayerSurfaceViewportFrame(it.videoLeftPx, it.videoTopPx, it.videoWidthPx, it.videoHeightPx, it.videoCornerRadiusDp, it.videoAlpha) }
         }
-        val canvasMod = if (isLandscapeFullscreen) {
-            Modifier.fillMaxSize()
-        } else {
-            Modifier.viewportGraphicsLayer(maxWidth, normalPlayerH, screenW, playerHPx, forceClip = phase != VideoOverlayPhase.SETTLED, cornerShapeCache = cornerCache, readFrame = readViewportFrame)
+        val canvasMod = when {
+            isLandscapeFullscreen -> Modifier.fillMaxSize()
+            phase == VideoOverlayPhase.SETTLED -> Modifier.offset { IntOffset(0, statusBarPx.roundToInt()) }.width(maxWidth).height(normalPlayerH)
+            else -> Modifier.viewportGraphicsLayer(maxWidth, normalPlayerH, screenW, playerHPx, forceClip = true, cornerShapeCache = cornerCache, readFrame = readViewportFrame)
         }
         CompositionLocalProvider(LocalVideoViewportFrameReader provides readViewportFrame) {
             Box(if (effectivePortraitCollapse) canvasMod else canvasMod.background(Color.Black).brightnessDimOverlay(appDimAlpha)) {
