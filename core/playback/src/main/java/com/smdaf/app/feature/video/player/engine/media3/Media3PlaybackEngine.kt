@@ -74,6 +74,7 @@ import com.smdaf.app.feature.video.player.engine.EngineTransitionReason
 import com.smdaf.app.feature.video.player.engine.FrameInterpolationCapable
 import com.smdaf.app.feature.video.player.engine.ComparisonSession
 import com.smdaf.app.feature.video.player.engine.RifeCapable
+import com.smdaf.app.feature.video.player.engine.RifeTaskControls
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
 import com.smdaf.app.feature.video.player.engine.VideoFrameReading
 import com.smdaf.app.feature.video.player.engine.VideoFrameSource
@@ -339,6 +340,7 @@ internal class Media3PlaybackEngine(
 
     private val appHandler = Handler(player.applicationLooper)
     private val rife = RifeSession(appContext)
+    override val rifeControls: RifeTaskControls get() = rife.tasks
     override val rifeAction get() = rife.action
     private var comparison: ComparisonSession? = null
     private var resumeAfterComparison: String? = null

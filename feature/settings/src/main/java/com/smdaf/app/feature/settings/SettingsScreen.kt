@@ -71,7 +71,7 @@ import com.smdaf.app.domain.DeviceCodecReport
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.RifeModel
-import com.smdaf.app.feature.video.player.engine.media3.RifeTasks
+import com.smdaf.app.feature.video.player.engine.RifeStorage
 import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoTransitionStyle
@@ -196,7 +196,9 @@ fun SettingsScreen(
                             state = state,
                             viewModel = viewModel,
                         )
-                        SettingsCategory.STORAGE -> Column { RifeStorageSection() }
+                        SettingsCategory.STORAGE -> Column {
+                            viewModel.rifeStorage?.let { RifeStorageSection(it) }
+                        }
                         SettingsCategory.NETWORK -> NetworkSettingsSection(
                             preferOfficialUposCdn = state.settings.preferOfficialUposCdn,
                             enableWebPlayinfoFallback = state.settings.enableWebPlayinfoFallback,
@@ -1013,7 +1015,7 @@ private fun PlaybackSettingsSection(
         )
         val rifeReason = when {
             settings.playerEngine != PlayerEngineType.MEDIA3 -> "仅支持 Media3 内核"
-            !RifeTasks.get(LocalContext.current).supported -> "此设备不支持 Vulkan 补帧"
+            viewModel.rifeStorage?.supported != true -> "此设备不支持 Vulkan 补帧"
             else -> null
         }
         YouTubeSettingsSwitchRow(
@@ -1303,9 +1305,8 @@ private fun NotificationSettingsSection(
 }
 
 @Composable
-private fun RifeStorageSection() {
+private fun RifeStorageSection(tasks: RifeStorage) {
     val context = LocalContext.current
-    val tasks = RifeTasks.get(context)
     val entries by tasks.entries.collectAsStateWithLifecycle()
     var deleteKey by remember { mutableStateOf<String?>(null) }
     val colors = MaterialTheme.colorScheme
@@ -1313,7 +1314,7 @@ private fun RifeStorageSection() {
     SettingsSectionLabel("AI 补帧")
     Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
         Text("已用 ${size(entries.values.sumOf { it.bytes })}", color = colors.onSurface)
-        Text(tasks.directory.path, color = colors.onSurfaceVariant, fontSize = 13.sp)
+        Text(tasks.path, color = colors.onSurfaceVariant, fontSize = 13.sp)
     }
     entries.values.forEach { entry ->
         Row(
@@ -1353,7 +1354,10 @@ private fun RifeStorageSection() {
             title = { Text(if (action == "删除") "删除补帧数据？" else "放弃补帧？") },
             text = { Text("${entry.title}\n${entry.quality} · RIFE ${entry.model.label}") },
             confirmButton = {
-                TextButton(onClick = { tasks.remove(entry.key); dismiss() }) { Text(action, color = colors.error) }
+                TextButton(onClick = {
+                    if (entry.ready || entry.error != null) tasks.remove(entry.key) else tasks.cancel(entry.key)
+                    dismiss()
+                }) { Text(action, color = colors.error) }
             },
             dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
         )

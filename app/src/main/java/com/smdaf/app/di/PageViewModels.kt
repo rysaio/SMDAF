@@ -246,6 +246,7 @@ internal class PageViewModels(private val container: AppContainer) {
         clearSession = container::clearBilibiliSession,
         deviceCodecReport = container.playbackRuntime.deviceCodecReport,
         frameInterpolationUnsupported = container.playbackRuntime.frameInterpolationUnsupported,
+        rifeStorage = container.playbackRuntime.rifeStorage,
         readHasAppSession = container.bilibiliAppAuth::hasAppSession,
         onPreviewPlayerVolume = container.activePlayback::setPlayerVolume,
         onPreviewVolumeEqualizer = container.activePlayback::setVolumeEqualizerEnabled,

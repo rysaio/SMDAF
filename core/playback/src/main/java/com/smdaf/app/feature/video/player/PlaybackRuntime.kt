@@ -10,6 +10,9 @@ import com.smdaf.app.data.bilibili.CdnRouteOptimizer
 import com.smdaf.app.data.bilibili.OkHttpCdnUrlProbe
 import com.smdaf.app.data.bilibili.buildBilibiliDns
 import com.smdaf.app.domain.DeviceCodecReport
+import com.smdaf.app.domain.RifeModel
+import com.smdaf.app.feature.video.player.engine.RifeStorage
+import com.smdaf.app.feature.video.player.engine.media3.RifeTasks
 import com.smdaf.app.feature.video.player.engine.media3.VideoMediaCache
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import kotlinx.coroutines.CoroutineScope
@@ -58,6 +61,10 @@ class PlaybackRuntime(context: Context, private val onFrameInterpolationDisabled
     )
 
     val mediaCache = VideoMediaCache(appContext)
+    private val rifeTasks = RifeTasks.get(appContext)
+    val rifeStorage: RifeStorage get() = rifeTasks
+
+    fun configureRife(enabled: Boolean, model: RifeModel) = rifeTasks.configure(enabled, model)
 
     val deviceCapabilities: VideoDeviceCapabilities by lazy {
         VideoDeviceCapabilities.detect(appContext)

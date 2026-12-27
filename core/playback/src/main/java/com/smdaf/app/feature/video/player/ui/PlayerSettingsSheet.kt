@@ -3,8 +3,8 @@ package com.smdaf.app.feature.video.player.ui
 import android.os.SystemClock
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.platform.LocalContext
-import com.smdaf.app.feature.video.player.engine.media3.RifeAction
-import com.smdaf.app.feature.video.player.engine.media3.RifeTasks
+import com.smdaf.app.feature.video.player.engine.RifeAction
+import com.smdaf.app.feature.video.player.engine.RifeTaskControls
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -136,6 +136,7 @@ fun PlayerSettingsSheet(
     anchorTopPx: Int? = null,
     heightFraction: Float? = null,
     rifeAction: RifeAction? = null,
+    rifeControls: RifeTaskControls? = null,
     onToggleRife: (() -> Unit)? = null,
     onCompareRife: (() -> Unit)? = null,
 ) {
@@ -167,6 +168,7 @@ fun PlayerSettingsSheet(
             callbacks = callbacks,
             onDismiss = onDismiss,
             rifeAction = rifeAction,
+            rifeControls = rifeControls,
             onToggleRife = onToggleRife,
             onCompareRife = onCompareRife,
             modifier = Modifier
@@ -260,6 +262,7 @@ internal fun PlayerSettingsSidebar(
     sleepTimerState: SleepTimerState = SleepTimerState.Off,
     showSleepTimer: Boolean = false,
     rifeAction: RifeAction? = null,
+    rifeControls: RifeTaskControls? = null,
     onToggleRife: (() -> Unit)? = null,
     onCompareRife: (() -> Unit)? = null,
 ) {
@@ -291,6 +294,7 @@ internal fun PlayerSettingsSidebar(
             callbacks = callbacks,
             onDismiss = onDismiss,
             rifeAction = rifeAction,
+            rifeControls = rifeControls,
             onToggleRife = onToggleRife,
             onCompareRife = onCompareRife,
             modifier = Modifier.fillMaxWidth(),
@@ -319,6 +323,7 @@ private fun PlayerSettingsMenuContent(
     callbacks: PlayerSettingsCallbacks,
     onDismiss: () -> Unit,
     rifeAction: RifeAction?,
+    rifeControls: RifeTaskControls?,
     onToggleRife: (() -> Unit)?,
     onCompareRife: (() -> Unit)?,
     modifier: Modifier = Modifier,
@@ -367,8 +372,7 @@ private fun PlayerSettingsMenuContent(
 
     val entry = rifeAction?.entry
     val running = entry != null && !entry.ready && entry.error == null
-    if (showRifeProgress && entry != null && running) {
-        val tasks = RifeTasks.get(LocalContext.current)
+    if (showRifeProgress && running && rifeControls != null) {
         AlertDialog(
             onDismissRequest = { showRifeProgress = false },
             title = { Text("AI 补帧") },
@@ -387,7 +391,7 @@ private fun PlayerSettingsMenuContent(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    tasks.pause(entry.key, false)
+                    rifeControls.pause(entry.key, false)
                     showRifeProgress = false
                 }) { Text("继续") }
             },
@@ -395,9 +399,9 @@ private fun PlayerSettingsMenuContent(
                 Row {
                     TextButton(onClick = {
                         showRifeProgress = false
-                        tasks.remove(entry.key)
+                        rifeControls.cancel(entry.key)
                     }) { Text("放弃", color = MaterialTheme.colorScheme.error) }
-                    TextButton(enabled = !entry.paused, onClick = { tasks.pause(entry.key, true) }) {
+                    TextButton(enabled = !entry.paused, onClick = { rifeControls.pause(entry.key, true) }) {
                         Text("暂停")
                     }
                 }

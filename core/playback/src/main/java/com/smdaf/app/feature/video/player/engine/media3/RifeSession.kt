@@ -5,7 +5,7 @@ import androidx.media3.common.util.UnstableApi
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
-import com.smdaf.app.domain.RifeModel
+import com.smdaf.app.feature.video.player.engine.RifeAction
 import com.smdaf.app.feature.video.player.stream.StreamMimeTypes
 import com.smdaf.app.feature.video.player.stream.videoMimeType
 import kotlinx.coroutines.CoroutineScope
@@ -28,17 +28,9 @@ internal fun PlaybackSource.Dash.rifeTrack(quality: String? = null): PlaybackTra
         .thenBy { it.width * it.height }.thenBy { it.bandwidth })
 }
 
-data class RifeAction(
-    val key: String,
-    val model: RifeModel,
-    val quality: String,
-    val entry: RifeEntry?,
-    val playing: Boolean,
-)
-
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class RifeSession(context: Context) {
-    private val tasks = RifeTasks.get(context)
+    val tasks = RifeTasks.get(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private data class Selection(val id: String, val track: PlaybackTrack, val durationMs: Long)
     private val selection = MutableStateFlow<Selection?>(null)
@@ -64,7 +56,8 @@ internal class RifeSession(context: Context) {
     }
 
     fun beginComparison(): RifeEntry? {
-        val entry = action.value?.entry?.takeIf { it.ready } ?: return null
+        val key = action.value?.key ?: return null
+        val entry = tasks.entries.value[key]?.takeIf { it.ready } ?: return null
         comparing = entry
         tasks.markInUse(entry.key, true)
         return entry
@@ -78,7 +71,7 @@ internal class RifeSession(context: Context) {
     fun toggle(factory: Media3SourceFactory, title: String, reload: () -> Unit) {
         val current = selection.value ?: return
         val state = action.value ?: return
-        val entry = playing.value ?: state.entry
+        val entry = playing.value ?: tasks.entries.value[state.key]
         if (entry == null || entry.error != null && !entry.ready) {
             tasks.start(state.key, title.ifBlank { current.id }, current.track, current.durationMs, state.model, factory)
         } else if (entry.ready) {

@@ -1,10 +1,19 @@
 package com.smdaf.app.feature.video.player.engine
 
 import android.view.SurfaceView
-import com.smdaf.app.feature.video.player.engine.media3.RifeAction
+import com.smdaf.app.domain.RifeModel
 import kotlinx.coroutines.flow.StateFlow
 
+data class RifeAction(
+    val key: String,
+    val model: RifeModel,
+    val quality: String,
+    val entry: RifeTaskState?,
+    val playing: Boolean,
+)
+
 internal interface RifeCapable {
+    val rifeControls: RifeTaskControls
     val rifeAction: StateFlow<RifeAction?>
     fun toggleRife()
     fun beginRifeComparison(): ComparisonSession?

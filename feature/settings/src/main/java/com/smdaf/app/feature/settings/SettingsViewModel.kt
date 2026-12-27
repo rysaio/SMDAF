@@ -13,6 +13,7 @@ import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoTransitionStyle
+import com.smdaf.app.feature.video.player.engine.RifeStorage
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -218,6 +219,7 @@ class SettingsViewModel internal constructor(
     private val onPreviewPlayerVolume: (Float) -> Unit = {},
     private val onPreviewVolumeEqualizer: (Boolean) -> Unit = {},
     val frameInterpolationUnsupported: StateFlow<String?> = MutableStateFlow(null),
+    val rifeStorage: RifeStorage? = null,
 ) : ViewModel() {
     constructor(
         settings: SettingsStore,
@@ -230,6 +232,7 @@ class SettingsViewModel internal constructor(
         onPreviewPlayerVolume: (Float) -> Unit = {},
         onPreviewVolumeEqualizer: (Boolean) -> Unit = {},
         frameInterpolationUnsupported: StateFlow<String?> = MutableStateFlow(null),
+        rifeStorage: RifeStorage,
     ) : this(
         StoreSettingsGateway(settings, secrets),
         readAccount,
@@ -240,6 +243,7 @@ class SettingsViewModel internal constructor(
         onPreviewPlayerVolume,
         onPreviewVolumeEqualizer,
         frameInterpolationUnsupported,
+        rifeStorage,
     )
 
     private val mutableState = MutableStateFlow(

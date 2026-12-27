@@ -6,6 +6,8 @@ import android.util.Log
 import androidx.media3.common.util.UnstableApi
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.domain.RifeModel
+import com.smdaf.app.feature.video.player.engine.RifeStorage
+import com.smdaf.app.feature.video.player.engine.RifeTaskState
 import com.smdaf.app.vfi.RifePreparation
 import java.io.File
 import java.io.IOException
@@ -29,22 +31,21 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
-@ConsistentCopyVisibility
-data class RifeEntry internal constructor(
-    val key: String,
-    val title: String,
-    val quality: String,
-    val model: RifeModel,
+internal data class RifeEntry(
+    override val key: String,
+    override val title: String,
+    override val quality: String,
+    override val model: RifeModel,
     internal val folder: File,
-    val progress: Int? = null,
-    val paused: Boolean = false,
+    override val progress: Int? = null,
+    override val paused: Boolean = false,
     val queued: Boolean = false,
-    val ready: Boolean = false,
-    val error: String? = null,
-    val bytes: Long = 0,
-    val inUse: Boolean = false,
-) {
-    val status get() = when {
+    override val ready: Boolean = false,
+    override val error: String? = null,
+    override val bytes: Long = 0,
+    override val inUse: Boolean = false,
+) : RifeTaskState {
+    override val status get() = when {
         error != null -> error
         ready -> if (inUse) "播放中" else "已完成"
         paused -> "已暂停"
@@ -57,13 +58,14 @@ data class RifeEntry internal constructor(
     internal fun size() = original.length() + prepared.length() + folder.resolve("info").length()
 }
 
-class RifeTasks private constructor(private val app: Context) {
+internal class RifeTasks private constructor(private val app: Context) : RifeStorage {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val preparation = RifePreparation(app)
-    val supported = preparation.isSupported
-    val directory = File(app.cacheDir, "rife")
+    override val supported = preparation.isSupported
+    private val directory = File(app.cacheDir, "rife")
+    override val path get() = directory.path
     private val items = MutableStateFlow<Map<String, RifeEntry>>(emptyMap())
-    val entries = items.asStateFlow()
+    override val entries = items.asStateFlow()
     internal val model = MutableStateFlow<RifeModel?>(null)
     private val jobs = mutableMapOf<String, Job>()
     private val encoder = Mutex()
@@ -96,18 +98,19 @@ class RifeTasks private constructor(private val app: Context) {
 
     internal fun markInUse(key: String, used: Boolean) = change(key) { it.copy(inUse = used) }
 
-    fun pause(key: String, paused: Boolean) {
+    override fun pause(key: String, paused: Boolean) {
         if (jobs[key]?.isActive == true) change(key) { it.copy(paused = paused) }
     }
 
-    fun remove(key: String) {
+    override fun cancel(key: String) {
+        val job = jobs[key] ?: return
+        job.cancel()
+        change(key) { it.copy(paused = false) }
+    }
+
+    override fun remove(key: String) {
         val entry = items.value[key] ?: return
-        if (entry.inUse) return
-        jobs[key]?.let {
-            it.cancel()
-            change(key) { current -> current.copy(paused = false) }
-            return
-        }
+        if (entry.inUse || key in jobs) return
         scope.launch {
             if (withContext(Dispatchers.IO) { entry.folder.deleteRecursively() }) {
                 items.update { it - key }
@@ -117,7 +120,7 @@ class RifeTasks private constructor(private val app: Context) {
         }
     }
 
-    internal fun stopAll() = jobs.keys.toList().forEach(::remove)
+    internal fun stopAll() = jobs.keys.toList().forEach(::cancel)
 
     @androidx.annotation.OptIn(UnstableApi::class)
     internal fun start(
