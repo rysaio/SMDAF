@@ -179,7 +179,7 @@ class VideoTransitionGeometryTest {
     }
 
     @Test
-    fun `cupertino transition computes valid expand and close frames`() {
+    fun `cupertino transition and preserved legacy transition compute valid frames`() {
         val launch = VideoLaunchRect(leftPx = 24f, topPx = 640f, widthPx = 1032f, heightPx = 580.5f)
         val miniRect = computeDefaultMiniPlayerRect(
             screenWidthPx = 1080f,
@@ -203,6 +203,15 @@ class VideoTransitionGeometryTest {
         assertEquals(12f, cupCloseMini.videoCornerRadiusDp, 0.01f)
         val cupCloseDismiss = computeCupertinoVideoCloseFrame(1f, 1080f, 2400f, 96f, 607.5f, miniRect, false)
         assertEquals(0f, cupCloseDismiss.videoAlpha, 0.01f)
+
+        // 校验保留的旧版动效代码仍保持原几何契约
+        assertEquals(400, LEGACY_VIDEO_EXPAND_DURATION_MS)
+        assertEquals(420, LEGACY_VIDEO_CLOSE_DURATION_MS)
+        val legacyNoCard = computeLegacyVideoExpandFrame(0f, VideoLaunchRect(), false, 1080f, 2400f, 96f, 607.5f)
+        assertEquals(0f, legacyNoCard.videoAlpha, 0.001f)
+        assertTrue(legacyNoCard.videoTopPx > 96f)
+        val legacyMini = computeLegacyVideoExpandFrame(0f, miniRect, true, 1080f, 2400f, 96f, 607.5f)
+        assertEquals(legacyMini.videoTopPx + legacyMini.videoHeightPx, legacyMini.detailTopPx, 0.1f)
     }
 
     @Test
