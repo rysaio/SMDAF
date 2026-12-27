@@ -1,0 +1,41 @@
+#version 450
+#if NCNN_fp16_storage
+#extension GL_EXT_shader_16bit_storage: require
+#endif
+layout(binding=0) readonly buffer First { uint first[]; };
+layout(binding=1) readonly buffer Second { uint second[]; };
+layout(binding=2) writeonly buffer SmallA { sfp a[]; };
+layout(binding=3) writeonly buffer SmallB { sfp b[]; };
+layout(binding=4) writeonly buffer Time { sfp times[]; };
+layout(push_constant) uniform parameter {
+    int w;
+    int h;
+    int lowW;
+    int lowH;
+    int pitch;
+    int plane;
+    int divisor;
+    float t;
+} p;
+
+void main() {
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    int i = pos.y * p.pitch + pos.x;
+    vec3 left = vec3(0), right = vec3(0);
+    if (pos.x < p.lowW && pos.y < p.lowH) {
+        for (int y = 0; y < p.divisor; y++) {
+            for (int x = 0; x < p.divisor; x++) {
+                ivec2 src = min(pos * p.divisor + ivec2(x,y), ivec2(p.w, p.h) - 1);
+                int j = src.y * p.w + src.x;
+                left += unpackUnorm4x8(first[j]).rgb;
+                right += unpackUnorm4x8(second[j]).rgb;
+            }
+        }
+    }
+    float n = float(p.divisor * p.divisor);
+    for (int c = 0; c < 3; c++) {
+        a[i + c * p.plane] = sfp(left[c] / n);
+        b[i + c * p.plane] = sfp(right[c] / n);
+    }
+    times[i] = sfp(p.t);
+}

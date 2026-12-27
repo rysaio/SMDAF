@@ -1,0 +1,60 @@
+#version 450
+#if NCNN_fp16_storage
+#extension GL_EXT_shader_16bit_storage: require
+#endif
+layout(binding=0) readonly buffer First { uint first[]; };
+layout(binding=1) readonly buffer Second { uint second[]; };
+layout(binding=2) readonly buffer Flow { sfp flow[]; };
+layout(binding=3) readonly buffer Mask { sfp mask[]; };
+layout(binding=4) writeonly buffer OutputImage { uint result[]; };
+layout(push_constant) uniform parameter {
+    int w;
+    int h;
+    int lowW;
+    int lowH;
+    int pitch;
+    int plane;
+    int divisor;
+    float t;
+} p;
+
+ivec4 taps(vec2 xy, ivec2 size, int pitch) {
+    ivec2 a = ivec2(floor(xy));
+    ivec2 b = clamp(a + 1, ivec2(0), size - 1);
+    a = clamp(a, ivec2(0), size - 1);
+    return ivec4(a.x, b.x, a.x, b.x) + pitch * ivec4(a.y, a.y, b.y, b.y);
+}
+
+vec4 weights(vec2 xy) {
+    vec2 f = fract(xy);
+    vec2 r = 1.0 - f;
+    return vec4(r.x, f.x, r.x, f.x) * vec4(r.y, r.y, f.y, f.y);
+}
+
+vec3 warp(vec2 xy, bool left) {
+    ivec4 idx = taps(xy, ivec2(p.w, p.h), p.w);
+    vec4 k = weights(xy);
+    vec3 rgb = vec3(0);
+    for (int j = 0; j < 4; j++)
+        rgb += k[j] * unpackUnorm4x8(left ? first[idx[j]] : second[idx[j]]).rgb;
+    return rgb;
+}
+
+void main() {
+    ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
+    if (pos.x >= p.w || pos.y >= p.h) return;
+    vec2 xy = (vec2(pos) + 0.5) / float(p.divisor) - 0.5;
+    ivec4 idx = taps(xy, ivec2(p.lowW, p.lowH), p.pitch);
+    vec4 k = weights(xy);
+    vec4 delta = vec4(0);
+    float m = 0;
+    for (int j = 0; j < 4; j++) {
+        m += k[j] * float(mask[idx[j]]);
+        for (int c = 0; c < 4; c++)
+            delta[c] += k[j] * float(flow[idx[j] + c * p.plane]);
+    }
+    delta *= float(p.divisor);
+    vec3 a = warp(vec2(pos) + delta.xy, true);
+    vec3 b = warp(vec2(pos) + delta.zw, false);
+    result[pos.y * p.w + pos.x] = packUnorm4x8(vec4(mix(b, a, m), 1));
+}

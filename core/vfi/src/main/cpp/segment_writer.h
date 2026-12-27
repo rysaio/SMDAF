@@ -1,0 +1,56 @@
+#pragma once
+#include "preparation_clock.h"
+#include "output_cadence.h"
+
+#include <condition_variable>
+#include <cstdint>
+#include <media/NdkMediaCodec.h>
+#include <media/NdkMediaMuxer.h>
+#include <mutex>
+#include <thread>
+#include <vector>
+
+struct SwsContext;
+struct AVFrame;
+
+// 每段从关键帧开始，完成封装后才对读取端可见。
+class SegmentWriter {
+public:
+    SegmentWriter(int64_t epoch, int width, int height, OutputCadence cadence, int64_t duration,
+                  bool parallel, const char *output);
+    ~SegmentWriter();
+    int append(std::vector<uint8_t>& rgb, int64_t pts, bool generated);
+    int finish();
+
+private:
+    void encode();
+    int write(const uint8_t *rgb, int64_t pts);
+    int open();
+    int seal();
+    int send(const uint8_t *rgb, int64_t pts);
+    int drain(int64_t timeout);
+    void close();
+
+    int64_t epoch, start = 0;
+    const char *output;
+    int width, height, count = 0, number = 0;
+    OutputCadence cadence;
+    PreparationClock clock;
+    int track = -1, written = 0;
+    int stride = 0, sliceHeight = 0;
+    AMediaCodec *encoder = nullptr;
+    AMediaMuxer *muxer = nullptr;
+    SwsContext *converter = nullptr;
+    AVFrame *input = nullptr;
+
+    // 单生产者、单编码线程。编码完成前该槽位仍占用，最多持有两张待编码的画面。
+    struct Slot {
+        std::vector<uint8_t> pixels;
+        int64_t pts;
+    } queue[2];
+    std::mutex mutex;
+    std::condition_variable changed;
+    int head = 0, used = 0, error = 0;
+    bool done = false;
+    std::thread worker;
+};

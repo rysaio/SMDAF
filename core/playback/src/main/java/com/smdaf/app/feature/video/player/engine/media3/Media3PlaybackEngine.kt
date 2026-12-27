@@ -336,6 +336,36 @@ internal class Media3PlaybackEngine(
     )
 
     private val appHandler = Handler(player.applicationLooper)
+    private val rife = RifeSession(appContext)
+    val rifeAction get() = rife.label
+    private var resumeAfterComparison: String? = null
+
+    fun beginRifeComparison(): RifeComparisonSources? {
+        val factory = sourceFactory ?: return null
+        val original = rife.original ?: return null
+        val prepared = rife.prepared ?: return null
+        resumeAfterComparison = activeMediaId.takeIf { player.playWhenReady }
+        player.pause()
+        return RifeComparisonSources(
+            factory.localVideo(original, currentMetadata, activeMediaId),
+            factory.localVideo(prepared, currentMetadata, activeMediaId, audio = false),
+            player.currentPosition.coerceAtLeast(0L),
+        )
+    }
+
+    fun endRifeComparison() {
+        if (resumeAfterComparison == activeMediaId) player.play()
+        resumeAfterComparison = null
+    }
+
+    fun toggleRife() {
+        val factory = sourceFactory ?: return
+        rife.toggle(factory) {
+            reconcileVideoSurfaceBinding()
+            reloadCurrentSource(factory)
+            publishState()
+        }
+    }
     private var pendingTransitionToken: Long = 0L
     private val progress = PlaybackProgress()
     private val checkProgress = object : Runnable {
@@ -644,7 +674,7 @@ internal class Media3PlaybackEngine(
                 surfaceHolderValid = holderSurface?.isValid == true,
                 surfaceWidth = surfaceView?.width ?: 0,
                 surfaceHeight = surfaceView?.height ?: 0,
-                enabled = frameInterpolationEnabled,
+                enabled = frameInterpolationEnabled && !rife.active,
                 isSdr = currentVideoDynamicRange() == VideoDynamicRange.SDR,
                 sourceFps = currentSourceFrameRate(),
                 memcFallbackDisabled = memcFallbackDisabled || memcDecoderFallback,
@@ -692,6 +722,7 @@ internal class Media3PlaybackEngine(
             clearVideoTrackOverrides()
         }
         val wasStarted = hasStartedPlayback
+        rife.bind(source)
         this.source = source
         activeMediaId = mediaId
         currentMetadata = metadata.toMedia3Metadata()
@@ -732,6 +763,7 @@ internal class Media3PlaybackEngine(
 
     override fun attachResolvedSource(mediaId: String, source: PlaybackSource) {
         if (activeMediaId.isNotEmpty() && activeMediaId != mediaId) return
+        if (this.source == null) rife.bind(source)
         activeMediaId = mediaId
         this.source = source
         sourceFactory = deferredSourceFactories[mediaId] ?: Media3SourceFactory(source, runtime)
@@ -997,6 +1029,10 @@ internal class Media3PlaybackEngine(
 
     override fun selectQuality(label: String?) {
         preferredQuality = label
+        if (rife.active) {
+            toggleRife()
+            return
+        }
         if (isDirectDashMergeSource()) {
             sourceFactory?.let(::reloadCurrentSource)
             publishState()
@@ -1178,6 +1214,8 @@ internal class Media3PlaybackEngine(
     }
 
     override fun stopAndReset() {
+        resumeAfterComparison = null
+        rife.clear()
         deferredRequests.clear()
         clearPendingMutations()
         appHandler.removeCallbacks(checkProgress)
@@ -1223,6 +1261,8 @@ internal class Media3PlaybackEngine(
     }
 
     override fun release() {
+        resumeAfterComparison = null
+        rife.clear()
         pendingTransitionToken += 1
         clearPendingMutations()
         appHandler.removeCallbacksAndMessages(null)
@@ -1297,6 +1337,20 @@ internal class Media3PlaybackEngine(
             endedNotified = false
             return@inPlayerListener
         }
+        if (rife.active) {
+            val oldId = activeMediaId
+            val original = sourceFactory?.let(::buildCurrentMediaSource)
+            appHandler.post {
+                val idx = (0 until player.mediaItemCount).firstOrNull {
+                    player.getMediaItemAt(it).mediaId == oldId
+                }
+                if (original != null && idx != null && idx != player.currentMediaItemIndex) {
+                    player.addMediaSource(idx + 1, original)
+                    player.removeMediaItem(idx)
+                }
+            }
+        }
+        rife.clear()
         memcDecoderFallback = false
         memcFailedForCurrentVideo = false
         appHandler.removeCallbacks(checkProgress)
@@ -1435,6 +1489,12 @@ internal class Media3PlaybackEngine(
     }
 
     override fun onPlayerError(error: PlaybackException) = inPlayerListener {
+        if (rife.active) {
+            appHandler.post {
+                if (rife.active && player.playerError === error) toggleRife()
+            }
+            return@inPlayerListener
+        }
         if (videoOutputRouter.isMemcActive && error is ExoPlaybackException && error.isVideoDecoderError()) {
             val token = pendingTransitionToken
             appHandler.post {
@@ -1504,6 +1564,10 @@ internal class Media3PlaybackEngine(
     }
 
     override fun onTracksChanged(tracks: Tracks) = inPlayerListener {
+        if (rife.active) {
+            publishState()
+            return@inPlayerListener
+        }
         val video = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
         if (!videoTrackDisabledForBackground && video.isNotEmpty() && video.none { it.isSupported(true) }) {
             failure = "当前设备无法解码此播放流"
@@ -1564,7 +1628,9 @@ internal class Media3PlaybackEngine(
         isInternalPlaylistMutation = true
         try {
             clearVideoTrackOverrides()
-            val replacement = buildCurrentMediaSource(builtMedia)
+            val replacement = if (rife.active) {
+                builtMedia.localVideo(checkNotNull(rife.prepared), currentMetadata, activeMediaId)
+            } else buildCurrentMediaSource(builtMedia)
             if (idx in 0 until player.mediaItemCount && player.mediaItemCount > 1) {
                 player.removeMediaItem(idx)
                 player.addMediaSource(idx, replacement)
@@ -1676,8 +1742,8 @@ internal class Media3PlaybackEngine(
             isTransitioningMediaItem = isTransitioningMediaItem,
             hasStartedPlayback = hasStartedPlayback,
             qualities = qualities,
-            preferredQuality = preferredQuality,
-            currentQualityLabel = formatLabel,
+            preferredQuality = if (rife.active) rife.quality else preferredQuality,
+            currentQualityLabel = if (rife.active) rife.quality else formatLabel,
             activeVideoCodecLabel = codecLabel,
             activeVideoDynamicRange = dynamicRange,
             activeVideoFrameRate = fps,

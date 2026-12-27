@@ -1,0 +1,2 @@
+-keep class com.smdaf.app.vfi.NativeRife { *; }
+-keep class com.smdaf.app.vfi.Progress { public boolean update(int); }

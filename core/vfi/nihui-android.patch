@@ -1,0 +1,153 @@
+--- a/rife.h
++++ b/rife.h
+@@ -12,5 +12,6 @@
+ {
+ public:
+-    RIFE(int gpuid, bool tta_mode = false, bool tta_temporal_mode = false, bool uhd_mode = false, int num_threads = 1, bool rife_v2 = false, bool rife_v4 = false);
++    RIFE(int gpuid, bool tta_mode = false, bool tta_temporal_mode = false, bool uhd_mode = false, int num_threads = 1, bool rife_v2 = false, bool rife_v4 = false, int padding = 32);
+     ~RIFE();
++    ncnn::Net& motion_network() { return flownet; }
+
+@@ -50,4 +50,5 @@
+     bool rife_v2;
+     bool rife_v4;
++    int padding;
+ };
+
+--- a/rife.cpp
++++ b/rife.cpp
+@@ -25,6 +25,7 @@
+ DEFINE_LAYER_CREATOR(Warp)
+
+-RIFE::RIFE(int gpuid, bool _tta_mode, bool _tta_temporal_mode, bool _uhd_mode, int _num_threads, bool _rife_v2, bool _rife_v4)
++RIFE::RIFE(int gpuid, bool _tta_mode, bool _tta_temporal_mode, bool _uhd_mode, int _num_threads, bool _rife_v2, bool _rife_v4, int _padding)
+ {
++    padding = _padding;
+     vkdev = gpuid == -1 ? 0 : ncnn::get_gpu_device(gpuid);
+
+@@ -110,13 +111,9 @@
+ }
+ #else
+-static void load_param_model(ncnn::Net& net, const std::string& modeldir, const char* name)
++static int load_param_model(ncnn::Net& net, const std::string& modeldir, const char* name)
+ {
+-    char parampath[256];
+-    char modelpath[256];
+-    sprintf(parampath, "%s/%s.param", modeldir.c_str(), name);
+-    sprintf(modelpath, "%s/%s.bin", modeldir.c_str(), name);
+-
+-    net.load_param(parampath);
+-    net.load_model(modelpath);
++    const std::string prefix = modeldir + "/" + name;
++    if (net.load_param((prefix + ".param").c_str())) return -1;
++    return net.load_model((prefix + ".bin").c_str());
+ }
+ #endif
+@@ -131,8 +128,8 @@
+     opt.num_threads = num_threads;
+     opt.use_vulkan_compute = vkdev ? true : false;
+-    opt.use_fp16_packed = vkdev ? true : false;
+-    opt.use_fp16_storage = vkdev ? true : false;
++    opt.use_fp16_packed = vkdev && vkdev->info.support_fp16_storage();
++    opt.use_fp16_storage = opt.use_fp16_packed;
+     opt.use_fp16_arithmetic = false;
+-    opt.use_int8_storage = true;
++    opt.use_int8_storage = opt.use_fp16_storage && vkdev->info.support_int8_storage();
+
+     flownet.opt = opt;
+@@ -140,7 +137,10 @@
+     fusionnet.opt = opt;
+
+-    flownet.set_vulkan_device(vkdev);
+-    contextnet.set_vulkan_device(vkdev);
+-    fusionnet.set_vulkan_device(vkdev);
++    if (vkdev)
++    {
++        flownet.set_vulkan_device(vkdev);
++        contextnet.set_vulkan_device(vkdev);
++        fusionnet.set_vulkan_device(vkdev);
++    }
+
+     flownet.register_custom_layer("rife.Warp", Warp_layer_creator);
+@@ -156,5 +156,5 @@
+     }
+ #else
+-    load_param_model(flownet, modeldir, "flownet");
++    if (load_param_model(flownet, modeldir, "flownet")) return -1;
+     if (!rife_v4)
+     {
+@@ -2490,4 +2487,13 @@
+     ncnn::VkAllocator* blob_vkallocator = vkdev->acquire_blob_allocator();
+     ncnn::VkAllocator* staging_vkallocator = vkdev->acquire_staging_allocator();
++    struct Allocators {
++        ncnn::VulkanDevice* device;
++        ncnn::VkAllocator* blob;
++        ncnn::VkAllocator* staging;
++        ~Allocators() {
++            device->reclaim_blob_allocator(blob);
++            device->reclaim_staging_allocator(staging);
++        }
++    } allocators{vkdev, blob_vkallocator, staging_vkallocator};
+
+     ncnn::Option opt = flownet.opt;
+@@ -2496,7 +2502,7 @@
+     opt.staging_vkallocator = staging_vkallocator;
+
+-    // pad to 32n
+-    int w_padded = (w + 31) / 32 * 32;
+-    int h_padded = (h + 31) / 32 * 32;
++    // pad
++    int w_padded = (w + padding - 1) / padding * padding;
++    int h_padded = (h + padding - 1) / padding * padding;
+
+     const size_t in_out_tile_elemsize = opt.use_fp16_storage ? 2u : 4u;
+@@ -3143,5 +3140,5 @@
+             ex.input("in1", in1_gpu_padded);
+             ex.input("in2", timestep_gpu_padded);
+-            ex.extract("out0", out_gpu_padded, cmd);
++            if (ex.extract("out0", out_gpu_padded, cmd)) return -1;
+         }
+
+@@ -3184,5 +3181,5 @@
+         cmd.record_clone(out_gpu, out, opt);
+
+-        cmd.submit_and_wait();
++        if (cmd.submit_and_wait()) return -1;
+
+         if (!(opt.use_fp16_storage && opt.use_int8_storage))
+@@ -3196,7 +3202,4 @@
+     }
+
+-    vkdev->reclaim_blob_allocator(blob_vkallocator);
+-    vkdev->reclaim_staging_allocator(staging_vkallocator);
+-
+     return 0;
+ }
+@@ -3226,7 +3229,7 @@
+     ncnn::Option opt = flownet.opt;
+
+-    // pad to 32n
+-    int w_padded = (w + 31) / 32 * 32;
+-    int h_padded = (h + 31) / 32 * 32;
++    // pad
++    int w_padded = (w + padding - 1) / padding * padding;
++    int h_padded = (h + padding - 1) / padding * padding;
+
+     ncnn::Mat in0;
+@@ -4349,5 +4346,5 @@
+             ex.input("in1", in1_padded);
+             ex.input("in2", timestep_padded);
+-            ex.extract("out0", out_padded);
++            if (ex.extract("out0", out_padded)) return -1;
+         }
+
+@@ -4376,8 +4373,8 @@
+             {
+                 float* outptr = out.channel(q);
+-                const float* ptr = out_padded.channel(q);
+
+                 for (int i = 0; i < h; i++)
+                 {
++                    const float* ptr = out_padded.channel(q).row(i);
+                     for (int j = 0; j < w; j++)
+                     {

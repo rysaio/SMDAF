@@ -37,10 +37,12 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.LaunchedEffect
@@ -129,6 +131,9 @@ fun PlayerSettingsSheet(
     onDismiss: () -> Unit,
     anchorTopPx: Int? = null,
     heightFraction: Float? = null,
+    rifeAction: String? = null,
+    onToggleRife: (() -> Unit)? = null,
+    onCompareRife: (() -> Unit)? = null,
 ) {
     SmdafBottomSheet(
         onDismissRequest = onDismiss,
@@ -157,6 +162,9 @@ fun PlayerSettingsSheet(
             onSelectSpeed = onSelectSpeed,
             callbacks = callbacks,
             onDismiss = onDismiss,
+            rifeAction = rifeAction,
+            onToggleRife = onToggleRife,
+            onCompareRife = onCompareRife,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 10.dp),
@@ -247,6 +255,9 @@ internal fun PlayerSettingsSidebar(
     activeVideoFrameRate: Float = 0f,
     sleepTimerState: SleepTimerState = SleepTimerState.Off,
     showSleepTimer: Boolean = false,
+    rifeAction: String? = null,
+    onToggleRife: (() -> Unit)? = null,
+    onCompareRife: (() -> Unit)? = null,
 ) {
     PlayerOverlaySidebar(
         visible = visible,
@@ -275,6 +286,9 @@ internal fun PlayerSettingsSidebar(
             onSelectSpeed = {},
             callbacks = callbacks,
             onDismiss = onDismiss,
+            rifeAction = rifeAction,
+            onToggleRife = onToggleRife,
+            onCompareRife = onCompareRife,
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -300,10 +314,14 @@ private fun PlayerSettingsMenuContent(
     onSelectSpeed: (Float) -> Unit,
     callbacks: PlayerSettingsCallbacks,
     onDismiss: () -> Unit,
+    rifeAction: String?,
+    onToggleRife: (() -> Unit)?,
+    onCompareRife: (() -> Unit)?,
     modifier: Modifier = Modifier,
     activeVideoFrameRate: Float = 0f,
 ) {
     var subPage by remember { mutableStateOf<PlayerSettingsSubPage?>(null) }
+    var confirmRife by remember(rifeAction, onToggleRife) { mutableStateOf(false) }
     var nowElapsedMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
     LaunchedEffect(showAspectMode, showSleepTimer) {
         if (!showAspectMode && subPage == PlayerSettingsSubPage.ASPECT) {
@@ -342,6 +360,23 @@ private fun PlayerSettingsMenuContent(
         else -> "自动"
     }
     val speedValue = formatSpeedDisplay(playbackSpeed)
+
+    if (confirmRife && onToggleRife != null) {
+        AlertDialog(
+            onDismissRequest = { confirmRife = false },
+            title = { Text("准备 AI 补帧") },
+            text = { Text("将缓存当前视频并在后台生成补帧版。处理可能耗时较长并使设备发热，可在此取消。切换视频后清除缓存。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmRife = false
+                    onToggleRife()
+                }) { Text("开始准备") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRife = false }) { Text("暂不准备") }
+            },
+        )
+    }
 
     AnimatedContent(
         targetState = subPage,
@@ -382,6 +417,30 @@ private fun PlayerSettingsMenuContent(
                     mutedText = mutedText,
                     onClick = { if (canSelectQuality) subPage = PlayerSettingsSubPage.QUALITY },
                 )
+                if (rifeAction != null && onToggleRife != null) {
+                    YouTubeActionRow(
+                        icon = SmdafIcons.Sparkles,
+                        title = "AI 补帧",
+                        trailingValue = rifeAction,
+                        showChevron = false,
+                        primaryText = primaryText,
+                        mutedText = mutedText,
+                        onClick = {
+                            if (rifeAction.startsWith("准备")) confirmRife = true else onToggleRife()
+                        },
+                    )
+                }
+                if (onCompareRife != null && (rifeAction == "播放" || rifeAction == "恢复原片")) {
+                    YouTubeActionRow(
+                        icon = SmdafIcons.Sparkles,
+                        title = "双窗对比",
+                        trailingValue = null,
+                        showChevron = true,
+                        primaryText = primaryText,
+                        mutedText = mutedText,
+                        onClick = onCompareRife,
+                    )
+                }
                 // 3. 播放速度（仅非全屏展示）
                 if (showSpeed) {
                     YouTubeActionRow(

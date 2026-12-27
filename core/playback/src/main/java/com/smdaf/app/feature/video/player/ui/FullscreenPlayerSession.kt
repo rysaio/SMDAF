@@ -36,6 +36,7 @@ import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
+import com.smdaf.app.feature.video.player.engine.media3.Media3PlaybackEngine
 import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
 import com.smdaf.app.ui.applyPlaybackRefreshRate
 import com.smdaf.app.ui.applyPreferredHighRefreshRate
@@ -76,6 +77,16 @@ fun FullscreenPlayerSession(
     val engineState by engine.state.collectAsStateWithLifecycle()
 
     var playerSettingsVisible by remember { mutableStateOf(false) }
+    val rifeEngine = engine as? Media3PlaybackEngine
+    val rifeAction = if (rifeEngine != null && playerSettingsVisible) {
+        rifeEngine.rifeAction.collectAsStateWithLifecycle().value
+    } else {
+        null
+    }
+    val onToggleRife = remember(rifeEngine, snapshot.bvid, snapshot.cid) { rifeEngine?.let { it::toggleRife } }
+    val rifeComparison = rememberRifeComparison(rifeEngine, snapshot.bvid, snapshot.cid)
+    val onCompareRife = { rifeComparison.open { playerSettingsVisible = false } }
+    RifeComparison(rifeComparison)
     var playbackQueueVisible by remember { mutableStateOf(false) }
     var pagesVisible by remember { mutableStateOf(false) }
     val activeBvid = snapshot.bvid.ifBlank { fallbackItem?.bvid.orEmpty() }
@@ -317,6 +328,9 @@ fun FullscreenPlayerSession(
                 showSleepTimer = true,
                 onSelectQuality = engine::selectQuality,
                 callbacks = effectiveSettingsCallbacks,
+                rifeAction = rifeAction,
+                onToggleRife = onToggleRife,
+                onCompareRife = onCompareRife,
                 onDismiss = { playerSettingsVisible = false },
             )
             queueSidebarOverlay(playbackQueueVisible) { playbackQueueVisible = false }
@@ -390,6 +404,9 @@ fun FullscreenPlayerSession(
             onSelectQuality = engine::selectQuality,
             onSelectSpeed = engine::selectPlaybackSpeed,
             callbacks = effectiveSettingsCallbacks,
+            rifeAction = rifeAction,
+            onToggleRife = onToggleRife,
+            onCompareRife = onCompareRife,
             onDismiss = { playerSettingsVisible = false },
             anchorTopPx = null,
             heightFraction = 0.5f,

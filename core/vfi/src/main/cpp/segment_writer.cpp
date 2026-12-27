@@ -1,0 +1,254 @@
+#include "segment_writer.h"
+extern "C" {
+#include <libavutil/frame.h>
+#include <libavutil/imgutils.h>
+#include <libavutil/time.h>
+#include <libswscale/swscale.h>
+}
+#include <cstdio>
+#include <cstring>
+#include <dlfcn.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+void SegmentWriter::close()
+{
+    if (encoder) {
+        AMediaCodec_stop(encoder);
+        AMediaCodec_delete(encoder);
+        encoder = nullptr;
+    }
+    if (muxer) {
+        AMediaMuxer_delete(muxer);
+        muxer = nullptr;
+    }
+    sws_free_context(&converter);
+    av_frame_free(&input);
+}
+
+SegmentWriter::SegmentWriter(int64_t epoch, int w, int h, OutputCadence rate, int64_t duration,
+                             bool parallel, const char *output)
+    : epoch(epoch), output(output), width(w), height(h), cadence(rate), clock(duration, rate.period_us)
+{
+    if (parallel) {
+        for (auto& slot : queue) slot.pixels.resize((size_t)w * h * 3);
+        worker = std::thread(&SegmentWriter::encode, this);
+    }
+}
+
+SegmentWriter::~SegmentWriter()
+{
+    if (worker.joinable()) finish();
+    close();
+}
+
+int SegmentWriter::open()
+{
+    count = written = 0;
+    track = -1;
+    AMediaFormat *format = AMediaFormat_new();
+    AMediaFormat_setString(format, AMEDIAFORMAT_KEY_MIME, "video/avc");
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_WIDTH, width);
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_HEIGHT, height);
+    AMediaFormat_setFloat(format, AMEDIAFORMAT_KEY_FRAME_RATE,
+                          cadence.frames * 1000000.f / cadence.period_us);
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_BIT_RATE, width * height * 8);
+    AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_I_FRAME_INTERVAL, 1);
+    constexpr int planar = 19, semiPlanar = 21;
+    int color = planar;
+    for (int candidate : {planar, semiPlanar}) {
+        encoder = AMediaCodec_createEncoderByType("video/avc");
+        if (!encoder) break;
+        AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_COLOR_FORMAT, candidate);
+        if (!AMediaCodec_configure(encoder, format, nullptr, nullptr, AMEDIACODEC_CONFIGURE_FLAG_ENCODE)
+            && !AMediaCodec_start(encoder)) {
+            color = candidate;
+            break;
+        }
+        AMediaCodec_delete(encoder);
+        encoder = nullptr;
+    }
+    AMediaFormat_delete(format);
+    if (!encoder) return AVERROR_ENCODER_NOT_FOUND;
+
+    stride = width;
+    sliceHeight = height;
+    // AMediaCodec_getInputFormat is available beginning with Android API 28.
+    static auto getInputFormat = reinterpret_cast<AMediaFormat *(*)(AMediaCodec *)>(
+        dlsym(RTLD_DEFAULT, "AMediaCodec_getInputFormat"));
+    if (getInputFormat) {
+        if (auto *actual = getInputFormat(encoder)) {
+            int32_t value;
+            if (AMediaFormat_getInt32(actual, "stride", &value) && value > 0) stride = value;
+            if (AMediaFormat_getInt32(actual, "slice-height", &value) && value > 0) sliceHeight = value;
+            if (AMediaFormat_getInt32(actual, AMEDIAFORMAT_KEY_COLOR_FORMAT, &value)
+                && (value == planar || value == semiPlanar)) color = value;
+            AMediaFormat_delete(actual);
+        }
+    }
+    if (stride < width || sliceHeight < height || (color == semiPlanar && stride % 2))
+        return AVERROR(EINVAL);
+    input = av_frame_alloc();
+    if (!input) return AVERROR(ENOMEM);
+    input->format = color == planar ? AV_PIX_FMT_YUV420P : AV_PIX_FMT_NV12;
+    input->width = width;
+    input->height = height;
+    int ret = av_frame_get_buffer(input, 32);
+    if (ret < 0) return ret;
+    converter = sws_getContext(width, height, AV_PIX_FMT_RGB24, width, height,
+                               (AVPixelFormat)input->format, SWS_BILINEAR, nullptr, nullptr, nullptr);
+    if (!converter) return AVERROR_EXTERNAL;
+
+    int fd = ::open(output ? output : "cache/pending", O_CREAT | O_TRUNC | O_RDWR, 0600);
+    if (fd < 0) return AVERROR(errno);
+    muxer = AMediaMuxer_new(fd, AMEDIAMUXER_OUTPUT_FORMAT_MPEG_4);
+    ::close(fd);
+    return muxer ? 0 : AVERROR_EXTERNAL;
+}
+
+int SegmentWriter::drain(int64_t timeout)
+{
+    AMediaCodecBufferInfo info{};
+    ssize_t i = AMediaCodec_dequeueOutputBuffer(encoder, &info, timeout);
+    if (i == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+        AMediaFormat *format = AMediaCodec_getOutputFormat(encoder);
+        track = AMediaMuxer_addTrack(muxer, format);
+        AMediaFormat_delete(format);
+        return track < 0 || AMediaMuxer_start(muxer) ? AVERROR_EXTERNAL : 0;
+    }
+    if (i == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) return 0;
+    if (i == AMEDIACODEC_INFO_TRY_AGAIN_LATER) return AVERROR(EAGAIN);
+    if (i < 0) return AVERROR_EXTERNAL;
+    int status = 0;
+    if (info.size && !(info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG)) {
+        size_t size;
+        auto *data = AMediaCodec_getOutputBuffer(encoder, i, &size);
+        if (track < 0 || !data || AMediaMuxer_writeSampleData(muxer, track, data, &info))
+            status = AVERROR_EXTERNAL;
+        else
+            ++written;
+    }
+    AMediaCodec_releaseOutputBuffer(encoder, i, false);
+    if (status) return status;
+    return (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) ? AVERROR_EOF : 0;
+}
+
+int SegmentWriter::send(const uint8_t *rgb, int64_t pts)
+{
+    int ret;
+    while ((ret = drain(0)) == 0) {}
+    if (ret != AVERROR(EAGAIN)) return ret;
+    ssize_t i = AMediaCodec_dequeueInputBuffer(encoder, 1000000);
+    if (i < 0) return AVERROR(ETIMEDOUT);
+    size_t bytes = 0;
+    if (rgb) {
+        size_t capacity;
+        auto *data = AMediaCodec_getInputBuffer(encoder, i, &capacity);
+        const bool planar = input->format == AV_PIX_FMT_YUV420P;
+        const int chromaStride = planar ? stride / 2 + stride % 2 : stride;
+        const int chromaHeight = height / 2 + height % 2;
+        const int chromaSlice = sliceHeight / 2 + sliceHeight % 2;
+        const int chromaWidth = width / 2 + width % 2;
+        const uint64_t lumaBytes = (uint64_t)stride * sliceHeight;
+        const uint64_t chromaBytes = (uint64_t)chromaStride * chromaSlice;
+        if (!data || lumaBytes > capacity || chromaBytes > (capacity - lumaBytes) / (planar ? 2 : 1))
+            return AVERROR(EINVAL);
+        bytes = lumaBytes + chromaBytes * (planar ? 2 : 1);
+        int pitch = width * 3;
+        if (sws_scale(converter, &rgb, &pitch, 0, height, input->data, input->linesize) != height)
+            return AVERROR_EXTERNAL;
+        memset(data, 16, lumaBytes);
+        memset(data + lumaBytes, 128, bytes - lumaBytes);
+        av_image_copy_plane(data, stride, input->data[0], input->linesize[0], width, height);
+        av_image_copy_plane(data + lumaBytes, chromaStride, input->data[1], input->linesize[1],
+                            chromaWidth * (planar ? 1 : 2), chromaHeight);
+        if (planar)
+            av_image_copy_plane(data + lumaBytes + chromaBytes, chromaStride, input->data[2],
+                                input->linesize[2], chromaWidth, chromaHeight);
+    }
+    int flags = rgb ? 0 : AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM;
+    return AMediaCodec_queueInputBuffer(encoder, i, 0, bytes, pts, flags) ? AVERROR_EXTERNAL : 0;
+}
+
+int SegmentWriter::write(const uint8_t *rgb, int64_t pts)
+{
+    if (!encoder) {
+        int ret = open();
+        if (ret) return ret;
+        start = pts;
+    }
+    int ret = send(rgb, pts - start);
+    if (ret) return ret;
+    ++count;
+    return !output && count == cadence.frames ? seal() : 0;
+}
+
+int SegmentWriter::append(std::vector<uint8_t>& rgb, int64_t pts, bool generated)
+{
+    if (!worker.joinable()) return write(rgb.data(), pts);
+    std::unique_lock<std::mutex> lock(mutex);
+    changed.wait(lock, [&]{ return used < 2 || error; });
+    if (error) return error;
+    auto& slot = queue[(head + used) % 2];
+    if (generated) slot.pixels.swap(rgb);
+    else memcpy(slot.pixels.data(), rgb.data(), slot.pixels.size());
+    slot.pts = pts;
+    ++used;
+    changed.notify_one();
+    return 0;
+}
+
+void SegmentWriter::encode()
+{
+    std::unique_lock<std::mutex> lock(mutex);
+    for (;;) {
+        changed.wait(lock, [&]{ return used || done; });
+        if (!used) break;
+        const auto& slot = queue[head];
+        lock.unlock();
+        int ret = write(slot.pixels.data(), slot.pts);
+        lock.lock();
+        head = (head + 1) % 2;
+        --used;
+        error = ret;
+        changed.notify_one();
+        if (error) return;
+    }
+    lock.unlock();
+    error = seal();
+}
+
+int SegmentWriter::finish()
+{
+    if (!worker.joinable()) return seal();
+    {
+        std::lock_guard<std::mutex> lock(mutex);
+        done = true;
+    }
+    changed.notify_one();
+    worker.join();
+    return error;
+}
+
+int SegmentWriter::seal()
+{
+    if (!encoder) return 0;
+    const int64_t duration = cadence.timestamp(count);
+    int ret = send(nullptr, duration);
+    if (ret < 0) return ret;
+    while ((ret = drain(2000000)) == 0) {}
+    if (ret != AVERROR_EOF || written != count || AMediaMuxer_stop(muxer)) return AVERROR_EXTERNAL;
+    close();
+    if (output) return 0;
+    char name[64];
+    snprintf(name, sizeof(name), "cache/%05d.mp4", number++);
+    if (rename("cache/pending", name)) return AVERROR(errno);
+    FILE *index = fopen("cache/segments.csv", "a");
+    if (!index) return AVERROR(errno);
+    const int64_t ready = av_gettime_relative() - epoch;
+    const int64_t launch = clock.on_ready(start + duration, ready);
+    if (number == 1) fputs("segment,start_us,duration_us,ready_us,frames,launch_us\n", index);
+    fprintf(index, "%s,%lld,%lld,%lld,%d,%lld\n", name + 6, (long long)start,
+            (long long)duration, (long long)ready, count, (long long)launch);
+    return fclose(index) ? AVERROR(EIO) : 0;
+}

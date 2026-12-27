@@ -1,0 +1,19 @@
+#include "rife_frames.h"
+#include <jni.h>
+#include <string>
+
+extern "C" JNIEXPORT jint JNICALL Java_com_smdaf_app_vfi_NativeRife_prepare(
+    JNIEnv *env, jobject, jstring input, jstring output, jstring model, jobject callback)
+{
+    auto path = [env](jstring value) {
+        const char *chars = env->GetStringUTFChars(value, nullptr);
+        std::string result(chars);
+        env->ReleaseStringUTFChars(value, chars);
+        return result;
+    };
+    auto update = env->GetMethodID(env->GetObjectClass(callback), "update", "(I)Z");
+    if (!update) return -1;
+    return prepare_video(path(input).c_str(), path(output).c_str(), path(model).c_str(), [&](int p) {
+        return env->CallBooleanMethod(callback, update, p) && !env->ExceptionCheck();
+    });
+}

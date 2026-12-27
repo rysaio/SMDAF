@@ -9,6 +9,9 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
+import androidx.media3.datasource.DataSourceInputStream
+import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
@@ -45,6 +48,7 @@ import com.smdaf.app.feature.video.player.stream.rankVideoCandidates
 import com.smdaf.app.feature.video.player.stream.selectAutoVideoCandidate
 import com.smdaf.app.feature.video.player.stream.toVideoCandidate
 import com.smdaf.app.feature.video.player.stream.videoMimeType
+import java.io.File
 
 internal fun PlaybackSource.Dash.rankedVideoTracks(
     deviceCapabilities: VideoDeviceCapabilities,
@@ -146,6 +150,16 @@ internal class Media3SourceFactory(
         }
     }
     private val progressive = ProgressiveMediaSource.Factory(data).setLoadErrorHandlingPolicy(policy)
+
+    fun openTrack(url: String) = DataSourceInputStream(data.createDataSource(), DataSpec(url.toUri()))
+
+    fun localVideo(video: File, metadata: MediaMetadata, id: String, audio: Boolean = true): MediaSource {
+        val item = MediaItem.Builder().setUri(video.toUri()).setMediaId(id).setMediaMetadata(metadata).build()
+        val picture = ProgressiveMediaSource.Factory(FileDataSource.Factory()).createMediaSource(item)
+        val dash = source as? PlaybackSource.Dash ?: return picture
+        val sound = if (audio) rankAudioTracks(dash.audio).firstOrNull() else null
+        return if (sound == null) picture else MergingMediaSource(true, picture, file(sound.urls.first()))
+    }
 
     fun create(
         excludedVideoMimeTypes: Set<String> = emptySet(),
