@@ -25,6 +25,10 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.semantics.isTraversalGroup
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.IntOffset
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
 import androidx.navigation3.runtime.NavEntry
@@ -65,6 +69,10 @@ internal fun <T> buildIndexedNavStack(
 
 internal fun parseIndexedNavDepth(contentKey: Any?): Int? =
     contentKey?.toString()?.substringBefore(':')?.toIntOrNull()
+
+/** 解析活跃路由对应的栈深度（1-based）；同路由重入时精确命中栈顶实例，视频退出期间指向下层已激活父页。 */
+internal fun resolveActiveNavDepth(backStack: List<AppRoute>, active: AppRoute): Int =
+    backStack.indexOfLast { it == active } + 1
 
 internal const val ROUTE_METADATA = "com.smdaf.app.route"
 
@@ -145,8 +153,9 @@ fun SmdafNavHost(
     val backgroundColor = MaterialTheme.colorScheme.background
 
     val keyedStack = remember(backStack) { buildIndexedNavStack(backStack, entryKey) }
+    val activeDepth = remember(backStack, active) { resolveActiveNavDepth(backStack, active) }
     val renderEntry by rememberUpdatedState(content)
-    val latestActive by rememberUpdatedState(active)
+    val latestActiveDepth by rememberUpdatedState(activeDepth)
     val latestPop by rememberUpdatedState(onPop)
     val latestIsParentTop by rememberUpdatedState(isParentTop)
     val entries = rememberDecoratedNavEntries(
@@ -162,14 +171,31 @@ fun SmdafNavHost(
                 contentKey = navKey.contentKey,
                 metadata = mapOf(ROUTE_METADATA to entry),
             ) {
-                val isTopLayer = entry == latestActive
+                val isTopLayer = navKey.depth == latestActiveDepth
+                val latestIsTopLayer by rememberUpdatedState(isTopLayer)
                 val isTransparent = entry is AppRoute.Video
                 val dimAlpha = if (isTransparent) 0f else computeAppDimOverlayAlpha(LocalAppBrightness.current)
+                // 非透明页面固定承接命中边界（杜绝点击穿透到 overlaidEntries / 上级页面），且在退居非栈顶时于 Initial 阶段拦截残留触控。
+                val opaqueTouchBarrier = if (isTransparent) {
+                    Modifier
+                } else {
+                    Modifier
+                        .background(backgroundColor)
+                        .semantics(mergeDescendants = false) { isTraversalGroup = true }
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Initial)
+                                    if (!latestIsTopLayer) event.changes.forEach { it.consume() }
+                                }
+                            }
+                        }
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .brightnessDimOverlay(dimAlpha)
-                        .then(if (isTransparent) Modifier else Modifier.background(backgroundColor)),
+                        .then(opaqueTouchBarrier),
                 ) {
                     CompositionLocalProvider(
                         LocalIsTopRoute provides (latestIsParentTop && isTopLayer),

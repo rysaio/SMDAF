@@ -30,6 +30,7 @@ import com.smdaf.app.ui.components.isHorizontalSlopExceeded
 import com.smdaf.app.ui.components.normalizeBilibiliImageUrl
 import com.smdaf.app.ui.components.pageMotion
 import com.smdaf.app.ui.components.parseIndexedNavDepth
+import com.smdaf.app.ui.components.resolveActiveNavDepth
 import com.smdaf.app.ui.components.resolveBottomBarVisibility
 import com.smdaf.app.ui.components.resolvePagerSwitchAction
 import com.smdaf.app.ui.components.resolveSmdafImageSpec
@@ -535,6 +536,22 @@ class UiCoreTest {
         assertNull(parseIndexedNavDepth("malformed"))
 
         assertEquals(stack, keyed.map { it.entry })
+    }
+
+    @Test
+    fun `active nav depth tracks top route through overlays, video exits, and repeated routes`() {
+        val library = AppRoute.Library
+        val video = AppRoute.Video("BV1MINI", visit = 1L)
+        val author = AppRoute.Author(42L)
+        val stack = listOf(AppRoute.Following, library, video, author)
+
+        // 从「我的」-> 小窗视频 -> UP 主页：仅栈顶 UP 主页为活跃层，下层「我的」页保持非活跃屏蔽点击
+        assertEquals(4, resolveActiveNavDepth(stack, author))
+        // 视频退出动画期：displayStack 含退出中的 Video，但 active 已回退到「我的」页，立即恢复交互
+        assertEquals(2, resolveActiveNavDepth(listOf(AppRoute.Following, library, video), library))
+        // 同 UP 主页在栈中重复出现时仅命中栈顶实例
+        val repeated = listOf(AppRoute.Following, author, video, author)
+        assertEquals(4, resolveActiveNavDepth(repeated, author))
     }
 
     @Test

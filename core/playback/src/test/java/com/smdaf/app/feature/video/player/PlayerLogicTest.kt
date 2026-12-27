@@ -1000,6 +1000,31 @@ class PlayerLogicTest {
         assertFalse(resolveStageUseTextureView(hasVisibleSurface = true, detailUseTextureView = false))
         assertTrue(resolveStageUseTextureView(hasVisibleSurface = true, detailUseTextureView = true))
         assertTrue(resolveStageUseTextureView(hasVisibleSurface = true, detailUseTextureView = null))
+        // 暂停时从小窗展开回详情页：保持 TextureView 不切换 SurfaceView，避免暂停多推 1 帧；恢复播放后再切回 SurfaceView
+        assertTrue(
+            resolveStageUseTextureView(
+                hasVisibleSurface = true,
+                detailUseTextureView = false,
+                previousUseTextureView = true,
+                keepTextureWhilePaused = true,
+            ),
+        )
+        assertFalse(
+            resolveStageUseTextureView(
+                hasVisibleSurface = true,
+                detailUseTextureView = false,
+                previousUseTextureView = true,
+                keepTextureWhilePaused = false,
+            ),
+        )
+        assertFalse(
+            resolveStageUseTextureView(
+                hasVisibleSurface = true,
+                detailUseTextureView = false,
+                previousUseTextureView = false,
+                keepTextureWhilePaused = true,
+            ),
+        )
 
         // 表面挂载守卫：未起播封面与 libmpv 展开期零挂载，队列切集保活不销毁常驻 TextureView
         assertFalse(

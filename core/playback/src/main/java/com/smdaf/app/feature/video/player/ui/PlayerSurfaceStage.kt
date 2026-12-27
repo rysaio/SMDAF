@@ -2,37 +2,14 @@ package com.smdaf.app.feature.video.player.ui
 
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.Immutable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.Stable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
-import androidx.compose.runtime.withFrameNanos
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.*
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -49,10 +26,7 @@ import kotlinx.coroutines.delay
 import kotlin.math.abs
 import kotlin.math.roundToInt
 
-/**
- * 统一视频画布几何帧（根舞台 `SharedPlayerSurfaceHost` 直接在 Draw/Layer 阶段读取，零重组动画）：
- * 详情页（展开 / 稳态 / 收起 / 全屏）与悬浮小窗共用同一底层 Surface/TextureView，彻底消除切换时的视图重建、卡顿与 libmpv 回跳。
- */
+/** 统一视频画布几何帧：根舞台与转场容器在 Draw/Layer 阶段零重组读取。 */
 @Immutable
 data class PlayerSurfaceViewportFrame(
     val leftPx: Float = 0f,
@@ -61,12 +35,12 @@ data class PlayerSurfaceViewportFrame(
     val heightPx: Float = 0f,
     val cornerRadiusDp: Float = 0f,
     val alpha: Float = 1f,
-)
+) {
+    val isVisible: Boolean get() = widthPx > 0.5f && heightPx > 0.5f && alpha > 0.002f
+}
 
 @Stable
-internal class DetailPlayerStageSlot(
-    val token: Any,
-) {
+internal class DetailPlayerStageSlot(val token: Any) {
     var isFullscreen by mutableStateOf(false)
     var dimVideoOnly by mutableStateOf(false)
     var aspectMode by mutableStateOf(PlayerAspectMode.FIT)
@@ -81,144 +55,94 @@ internal class DetailPlayerStageSlot(
 
     fun resolveFrame(maxWidthPx: Float, maxHeightPx: Float): PlayerSurfaceViewportFrame {
         val raw = readFrame()
-        return if (raw.widthPx > 0.5f && raw.heightPx > 0.5f) {
-            raw
-        } else if (isFullscreen) {
-            PlayerSurfaceViewportFrame(
-                leftPx = 0f,
-                topPx = 0f,
-                widthPx = maxWidthPx,
-                heightPx = maxHeightPx,
-                alpha = raw.alpha,
-            )
-        } else {
-            raw
-        }
+        return if (raw.widthPx > 0.5f && raw.heightPx > 0.5f) raw
+        else if (isFullscreen) PlayerSurfaceViewportFrame(0f, 0f, maxWidthPx, maxHeightPx, alpha = raw.alpha)
+        else raw
     }
 }
 
 @Stable
-internal class MiniPlayerStageSlot(
-    val token: Any,
-) {
+internal class MiniPlayerStageSlot(val token: Any) {
     var dimOverlayAlpha by mutableFloatStateOf(0f)
     var readFrame: () -> PlayerSurfaceViewportFrame by mutableStateOf({ PlayerSurfaceViewportFrame() })
 }
 
-/** 应用级单一视频渲染舞台协调器：由 `SmdafApp` 创建并通过 [LocalPlayerSurfaceStage] 下发。 */
 @Stable
 class PlayerSurfaceStageState {
-    /** 独立全屏播放层槽位（优先级高于详情槽位，全屏切集期间常驻不销毁，与详情 UI 解耦）。 */
     internal var fullscreenSlot: DetailPlayerStageSlot? by mutableStateOf(null)
     internal var detailSlot: DetailPlayerStageSlot? by mutableStateOf(null)
     internal var miniSlot: MiniPlayerStageSlot? by mutableStateOf(null)
 }
 
 internal const val SURFACE_BRIDGE_MAX_HOLD_MS = 260L
+val LocalPlayerSurfaceStage = staticCompositionLocalOf<PlayerSurfaceStageState?> { null }
+val LocalVideoViewportFrameReader = staticCompositionLocalOf<(() -> PlayerSurfaceViewportFrame)?> { null }
 
-/** 判定同视频可见态下发生 TextureView <-> SurfaceView 切换时，是否应抓取冻结桥接帧消除黑闪。 */
 internal fun shouldCaptureSurfaceSwitchBridge(
     visible: Boolean,
     previousUseTextureView: Boolean?,
     nextUseTextureView: Boolean,
     previousBvid: String,
     currentBvid: String,
-): Boolean = visible &&
-    previousUseTextureView != null &&
-    previousUseTextureView != nextUseTextureView &&
-    previousBvid.isNotBlank() &&
-    previousBvid == currentBvid
+): Boolean = visible && previousUseTextureView != null && previousUseTextureView != nextUseTextureView &&
+    previousBvid.isNotBlank() && previousBvid == currentBvid
 
-val LocalPlayerSurfaceStage = staticCompositionLocalOf<PlayerSurfaceStageState?> { null }
-
-/** 由 `VideoTransitionHost` 提供给内层 `NativeVideoPlayer` 的逐帧几何读取器。 */
-val LocalVideoViewportFrameReader = staticCompositionLocalOf<(() -> PlayerSurfaceViewportFrame)?> { null }
-
-/**
- * 决策根舞台是否应挂载底层视频表面：
- * - 已开播、小窗可见、当前详情槽位显式允许挂载，或已在活跃详情切集续播中保活时挂载；
- * - 未起播且不允许预挂载时（如非自动播放或 libmpv 展开动画期）零挂载，避免动画期阻塞主线程。
- */
 internal fun shouldMountSharedPlayerSurface(
     snapshotActive: Boolean,
     hasStartedVideo: Boolean,
     detailAllowsMount: Boolean,
     hasMiniSlot: Boolean,
     keepMountedForDetailTransition: Boolean,
-): Boolean = snapshotActive && (
-    hasStartedVideo ||
-        detailAllowsMount ||
-        hasMiniSlot ||
-        keepMountedForDetailTransition
-    )
+): Boolean = snapshotActive && (hasStartedVideo || detailAllowsMount || hasMiniSlot || keepMountedForDetailTransition)
 
 /**
- * 决策根舞台底层渲染表面类型：
- * - 当表面处于隐藏态（设置/登录/UP主页覆盖、展开动画前未显现、或视频跳视频 handoff 期间）强制走 `TextureView`，
- *   杜绝 `SurfaceView` 在独立 SurfaceFlinger 图层上无视 `graphicsLayer { alpha = 0f }` 而打洞穿帮；
- * - 详情可见态遵循详情槽位设置（稳态详情页与全屏直出 `SurfaceView`，过渡动画走 `TextureView`）；
- * - 悬浮小窗态固定使用 `TextureView`。
+ * 决策根舞台渲染表面类型：隐藏/三指缩放走 TextureView；
+ * 同视频暂停态已在 TextureView（如暂停时从小窗展开回详情页）时延迟回切 SurfaceView 直至恢复播放，避免暂停多推 1 帧。
  */
 internal fun resolveStageUseTextureView(
     hasVisibleSurface: Boolean,
     detailUseTextureView: Boolean?,
     handoverUseTextureView: Boolean? = null,
     zoomActive: Boolean = false,
+    previousUseTextureView: Boolean? = null,
+    keepTextureWhilePaused: Boolean = false,
 ): Boolean = when {
-    !hasVisibleSurface -> true
-    zoomActive -> true
+    !hasVisibleSurface || zoomActive -> true
+    keepTextureWhilePaused && previousUseTextureView == true -> true
     detailUseTextureView != null -> detailUseTextureView
     handoverUseTextureView != null -> handoverUseTextureView
     else -> true
 }
 
-/**
- * 在详情槽位与悬浮小窗槽位交接的 1 帧空档（新槽位 `DisposableEffect` 尚未提交）期间保留上一可见几何帧与表面类型，
- * 消除「点击小窗展开」「收起到小窗落位」以及「全屏退回详情」瞬间的 1 帧闪黑或表面反转；真隐藏或切换视频时立即作废。
- */
 internal class StageHandoverFrameLatch {
-    private var latchedBvid: String = ""
-    private var latchedFrame: PlayerSurfaceViewportFrame? = null
-    private var latchedUseTextureView: Boolean = true
+    private var bvid = ""
+    private var frame: PlayerSurfaceViewportFrame? = null
+    private var useTextureView = true
 
     fun record(bvid: String, frame: PlayerSurfaceViewportFrame, useTextureView: Boolean = true) {
-        if (bvid.isNotBlank() && frame.widthPx > 0.5f && frame.heightPx > 0.5f && frame.alpha > 0.002f) {
-            latchedBvid = bvid
-            latchedFrame = frame
-            latchedUseTextureView = useTextureView
+        if (bvid.isNotBlank() && frame.isVisible) {
+            this.bvid = bvid
+            this.frame = frame
+            this.useTextureView = useTextureView
         }
     }
 
-    fun fallbackFor(bvid: String, handoverEligible: Boolean): PlayerSurfaceViewportFrame? {
-        if (!handoverEligible || bvid.isBlank() || latchedBvid != bvid) return null
-        return latchedFrame
-    }
+    fun fallbackFor(bvid: String, handoverEligible: Boolean): PlayerSurfaceViewportFrame? =
+        if (handoverEligible && bvid.isNotBlank() && this.bvid == bvid) frame else null
 
-    fun fallbackUseTextureViewFor(bvid: String, handoverEligible: Boolean): Boolean? {
-        if (!handoverEligible || bvid.isBlank() || latchedBvid != bvid || latchedFrame == null) return null
-        return latchedUseTextureView
-    }
+    fun fallbackUseTextureViewFor(bvid: String, handoverEligible: Boolean): Boolean? =
+        if (fallbackFor(bvid, handoverEligible) != null) useTextureView else null
 
     fun clear() {
-        latchedBvid = ""
-        latchedFrame = null
-        latchedUseTextureView = true
+        bvid = ""
+        frame = null
+        useTextureView = true
     }
 }
 
-private class SurfaceBridgeTracker(
-    var lastUseTextureView: Boolean? = null,
-    var lastBvid: String = "",
-)
+private class SurfaceBridgeTracker(var lastUseTextureView: Boolean? = null, var lastBvid: String = "")
 
-/**
- * 应用唯一常驻视频渲染舞台（Media3 与 libmpv 共用）：
- * - 在整个活跃播放会话期间只挂载一次 `activePlayback.RenderPlayerSurface(...)`，
- *   无论是详情页展开/收起、悬浮小窗拖动、还是小窗展开回详情页，底层 Surface/TextureView 始终停留在同一窗口节点内，
- *   从根源杜绝 AndroidView 跨容器迁移导致的 `surfaceDestroyed` / `vo=null` / 重新解码回跳与掉帧；
- * - 详情槽位在未起播封面、加载流、起播切播控全周期内稳定驻留于同舞台第二层（独立重组域，零跨树迁移与零 Layer 1 重组），
- *   并在被 UP 主页或新视频展开覆层遮挡时自动隐藏不穿帮、同时保活底层表面。
- */
+/** 应用唯一常驻视频渲染舞台：Media3 与 libmpv 在详情、小窗、全屏间共用同一底层表面。 */
 @Composable
 fun SharedPlayerSurfaceHost(
     activePlayback: ActivePlaybackHost,
@@ -238,31 +162,17 @@ fun SharedPlayerSurfaceHost(
 
     var mountedOnce by remember { mutableStateOf(false) }
     val shouldMountSurface = shouldMountSharedPlayerSurface(
-        snapshotActive = snapshot.active,
-        hasStartedVideo = hasStartedCurrent,
-        detailAllowsMount = activeDetailSlot?.allowSurfaceMount == true,
-        hasMiniSlot = stage.miniSlot != null,
-        keepMountedForDetailTransition = mountedOnce && activeDetailSlot != null && snapshot.playWhenReady,
+        snapshot.active, hasStartedCurrent, activeDetailSlot?.allowSurfaceMount == true,
+        stage.miniSlot != null, mountedOnce && activeDetailSlot != null && snapshot.playWhenReady,
     )
-    if (shouldMountSurface) {
-        mountedOnce = true
-    } else if (!snapshot.active) {
-        mountedOnce = false
-    }
+    mountedOnce = shouldMountSurface || (mountedOnce && snapshot.active)
 
     val handoverLatch = remember { StageHandoverFrameLatch() }
     val surfaceVisibleForDetail = detail != null && detail.showVideoSurface
-    val shouldClearHandover = !hasStartedCurrent ||
-        (!effectiveDetailVisible && !effectiveMiniVisible) ||
-        (detail != null && !detail.showVideoSurface)
-    if (shouldClearHandover) {
+    if (!hasStartedCurrent || (!effectiveDetailVisible && !effectiveMiniVisible) || (detail != null && !detail.showVideoSurface)) {
         handoverLatch.clear()
     }
-    val handoverEligible = hasStartedCurrent &&
-        detail == null &&
-        mini == null &&
-        (effectiveDetailVisible || effectiveMiniVisible)
-
+    val handoverEligible = hasStartedCurrent && detail == null && mini == null && (effectiveDetailVisible || effectiveMiniVisible)
     val bridgeTracker = remember { SurfaceBridgeTracker() }
     var bridgeFrame by remember { mutableStateOf<ImageBitmap?>(null) }
     var bridgeStartEpoch by remember { mutableIntStateOf(0) }
@@ -276,326 +186,160 @@ fun SharedPlayerSurfaceHost(
     }
 
     val handoverFallbackFrame = handoverLatch.fallbackFor(snapshot.bvid, handoverEligible)
-    val handoverFallbackUseTexture = handoverLatch.fallbackUseTextureViewFor(snapshot.bvid, handoverEligible)
-    val hasVisibleSurface = surfaceVisibleForDetail ||
-        mini != null ||
-        handoverFallbackFrame != null
+    val hasVisibleSurface = surfaceVisibleForDetail || mini != null || handoverFallbackFrame != null
     val zoomState = if (surfaceVisibleForDetail) detail.zoomState else PlayerZoomState.Identity
+    val keepTextureWhilePaused = !snapshot.playWhenReady && snapshot.bvid.isNotBlank() && bridgeTracker.lastBvid == snapshot.bvid
     val resolvedUseTextureView = resolveStageUseTextureView(
         hasVisibleSurface = hasVisibleSurface,
         detailUseTextureView = if (surfaceVisibleForDetail) detail.useTextureView else null,
-        handoverUseTextureView = if (mini == null) handoverFallbackUseTexture else null,
+        handoverUseTextureView = if (mini == null) handoverLatch.fallbackUseTextureViewFor(snapshot.bvid, handoverEligible) else null,
         zoomActive = zoomState.isZoomed,
+        previousUseTextureView = bridgeTracker.lastUseTextureView,
+        keepTextureWhilePaused = keepTextureWhilePaused,
     )
-    if (shouldCaptureSurfaceSwitchBridge(
-            visible = shouldMountSurface && hasVisibleSurface,
-            previousUseTextureView = bridgeTracker.lastUseTextureView,
-            nextUseTextureView = resolvedUseTextureView,
-            previousBvid = bridgeTracker.lastBvid,
-            currentBvid = snapshot.bvid,
-        )
-    ) {
-        val captured = activePlayback.captureCurrentFrame(snapshot.bvid)
-        if (captured != null) {
-            bridgeFrame = captured
+
+    if (shouldCaptureSurfaceSwitchBridge(shouldMountSurface && hasVisibleSurface, bridgeTracker.lastUseTextureView, resolvedUseTextureView, bridgeTracker.lastBvid, snapshot.bvid)) {
+        activePlayback.captureCurrentFrame(snapshot.bvid)?.let {
+            bridgeFrame = it
             bridgeStartEpoch = currentSurfaceEpoch
         }
     } else if (!shouldMountSurface || !hasVisibleSurface || (bridgeTracker.lastBvid.isNotEmpty() && bridgeTracker.lastBvid != snapshot.bvid)) {
         if (bridgeFrame != null) bridgeFrame = null
     }
-    if (shouldMountSurface && hasVisibleSurface) {
-        bridgeTracker.lastUseTextureView = resolvedUseTextureView
-        bridgeTracker.lastBvid = snapshot.bvid
-    } else {
-        bridgeTracker.lastUseTextureView = null
-        bridgeTracker.lastBvid = ""
-    }
+    bridgeTracker.lastUseTextureView = if (shouldMountSurface && hasVisibleSurface) resolvedUseTextureView else null
+    bridgeTracker.lastBvid = if (shouldMountSurface && hasVisibleSurface) snapshot.bvid else ""
 
-    LaunchedEffect(bridgeFrame, bridgeStartEpoch, currentSurfaceEpoch) {
-        if (bridgeFrame != null && currentSurfaceEpoch > bridgeStartEpoch) {
-            // 等待 2 个 vsync 确保新 SurfaceView 帧已由 SurfaceFlinger 合成上屏再撤掉桥接冻结帧
+    LaunchedEffect(bridgeFrame, currentSurfaceEpoch) {
+        if (bridgeFrame == null) return@LaunchedEffect
+        if (currentSurfaceEpoch > bridgeStartEpoch) {
             withFrameNanos { }
             withFrameNanos { }
-            bridgeFrame = null
-        }
-    }
-    LaunchedEffect(bridgeFrame) {
-        if (bridgeFrame != null) {
+        } else {
             delay(SURFACE_BRIDGE_MAX_HOLD_MS)
-            bridgeFrame = null
         }
+        bridgeFrame = null
     }
 
     val isFullscreen = detail?.isFullscreen == true
     val dimVideoOnly = surfaceVisibleForDetail && detail.dimVideoOnly
     val aspectMode = if (isFullscreen) detail.aspectMode else PlayerAspectMode.FIT
     val dimAlpha = detail?.dimOverlayAlpha ?: mini?.dimOverlayAlpha ?: 0f
-    // 稳态详情与全屏由 Layer 2 统一承担单层亮度遮罩；竖屏下拉/上滑期间仅压暗视频矩形避免对滑出详情双重压暗
     val overlayDimAlpha = if (dimVideoOnly) 0f else dimAlpha
     val surfaceDimAlpha = if (detail == null || dimVideoOnly) dimAlpha else 0f
-
     val density = LocalDensity.current
-    val cornerShapeCache = remember { HashMap<Int, RoundedCornerShape>() }
+    val cornerCache = remember { HashMap<Int, RoundedCornerShape>() }
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        // 独立横屏全屏层（stage.fullscreenSlot）的纯黑兜底与触控拦截置于独立兄弟节点，避免影响 Layer 1/2 手势树
         if (stage.fullscreenSlot != null && detail === stage.fullscreenSlot) {
+            Box(Modifier.fillMaxSize().background(Color.Black).pointerInput(Unit) {})
+        }
+        val screenW = constraints.maxWidth.toFloat().coerceAtLeast(1f)
+        val screenH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
+        val normalPlayerH = minOf(maxWidth * 9f / 16f, maxHeight * 0.40f)
+        val normalPlayerHPx = with(density) { normalPlayerH.toPx() }.coerceAtLeast(1f)
+        val useFullStageH = isFullscreen && detail.resolveFrame(screenW, screenH).heightPx >= screenH - 1f
+        val baseHDp = if (useFullStageH) maxHeight else normalPlayerH
+        val baseHPx = if (useFullStageH) screenH else normalPlayerHPx
+
+        mini?.readFrame()?.takeIf { it.widthPx > 0.5f && it.heightPx > 0.5f }?.let { mf ->
             Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black)
-                    .clickable(
-                        interactionSource = remember { MutableInteractionSource() },
-                        indication = null,
-                        onClick = {},
-                    ),
-            )
-        }
-        val screenWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f)
-        val screenHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f)
-        val normalPlayerHeightDp = minOf(maxWidth * 9f / 16f, maxHeight * 0.40f)
-        val normalPlayerHeightPx = with(density) { normalPlayerHeightDp.toPx() }.coerceAtLeast(1f)
-
-        val useFullStageHeight = isFullscreen &&
-            detail.resolveFrame(screenWidthPx, screenHeightPx).heightPx >= screenHeightPx - 1f
-        val baseWidthDp = maxWidth
-        val baseHeightDp = if (useFullStageHeight) maxHeight else normalPlayerHeightDp
-        val baseWidthPx = screenWidthPx
-        val baseHeightPx = if (useFullStageHeight) screenHeightPx else normalPlayerHeightPx
-
-        // 悬浮小窗态底阴影（位于视频层之下，避免覆盖视频画面）
-        if (mini != null) {
-            val miniFrame = mini.readFrame()
-            if (miniFrame.widthPx > 0.5f && miniFrame.heightPx > 0.5f) {
-                val miniW = with(density) { miniFrame.widthPx.toDp() }
-                val miniH = with(density) { miniFrame.heightPx.toDp() }
-                Box(
-                    modifier = Modifier
-                        .graphicsLayer {
-                            val live = mini.readFrame()
-                            translationX = live.leftPx
-                            translationY = live.topPx
-                            alpha = live.alpha
-                        }
-                        .size(width = miniW, height = miniH)
-                        .shadow(elevation = 10.dp, shape = RoundedCornerShape(12.dp), clip = false),
-                )
-            }
-        }
-
-        // Layer 1: 全应用唯一常驻视频画布容器（SurfaceView 直出态完全由 detail.resolveFrame() 驱动，零表面切换）
-        if (shouldMountSurface) {
-            val surfaceContainerModifier = if (!resolvedUseTextureView && surfaceVisibleForDetail) {
                 Modifier
-                    .layout { measurable, constraints ->
-                        val frame = detail.resolveFrame(
-                            maxWidthPx = constraints.maxWidth.toFloat().coerceAtLeast(1f),
-                            maxHeightPx = constraints.maxHeight.toFloat().coerceAtLeast(1f),
-                        )
-                        handoverLatch.record(snapshot.bvid, frame, useTextureView = false)
-                        val targetW = frame.widthPx.roundToInt().coerceIn(1, constraints.maxWidth)
-                        val targetH = frame.heightPx.roundToInt().coerceIn(1, constraints.maxHeight)
-                        val placeable = measurable.measure(Constraints.fixed(targetW, targetH))
-                        layout(constraints.maxWidth, constraints.maxHeight) {
-                            placeable.place(frame.leftPx.roundToInt(), frame.topPx.roundToInt())
-                        }
-                    }
-                    .background(Color.Black)
-                    .brightnessDimOverlay(surfaceDimAlpha)
-            } else {
-                Modifier
-                    .width(baseWidthDp)
-                    .height(baseHeightDp)
                     .graphicsLayer {
-                        val rawFrame = when {
-                            surfaceVisibleForDetail -> detail.resolveFrame(screenWidthPx, screenHeightPx)
-                            mini != null -> mini.readFrame()
-                            else -> null
-                        }
-                        val activeFrame = if (rawFrame != null &&
-                            rawFrame.widthPx > 0.5f &&
-                            rawFrame.heightPx > 0.5f &&
-                            rawFrame.alpha > 0.002f
-                        ) {
-                            handoverLatch.record(snapshot.bvid, rawFrame, useTextureView = true)
-                            rawFrame
-                        } else {
-                            handoverFallbackFrame
-                        }
-                        if (activeFrame == null ||
-                            activeFrame.widthPx <= 0.5f ||
-                            activeFrame.heightPx <= 0.5f ||
-                            activeFrame.alpha <= 0.002f
-                        ) {
-                            alpha = 0f
-                            // 隐藏态以 GPU 矩阵平移至屏外，保留原布局尺寸防 TextureView 销毁重建，同时避免截获点击或焦点
-                            translationX = screenWidthPx * 2f
-                            translationY = 0f
-                            scaleX = 1f
-                            scaleY = 1f
-                            clip = false
-                            shape = RectangleShape
-                        } else {
-                            val sx = (activeFrame.widthPx / baseWidthPx).coerceAtLeast(0.01f)
-                            val sy = (activeFrame.heightPx / baseHeightPx).coerceAtLeast(0.01f)
-                            val compensatedCornerDp = if (activeFrame.cornerRadiusDp > 0f) {
-                                activeFrame.cornerRadiusDp / minOf(sx, sy)
-                            } else {
-                                0f
-                            }
-                            transformOrigin = TransformOrigin(0f, 0f)
-                            translationX = activeFrame.leftPx
-                            translationY = activeFrame.topPx
-                            scaleX = sx
-                            scaleY = sy
-                            alpha = activeFrame.alpha
-                            val needsClip = zoomState.isZoomed ||
-                                compensatedCornerDp > 0.25f ||
-                                abs(sx - 1f) > 0.001f ||
-                                abs(sy - 1f) > 0.001f
-                            shape = if (compensatedCornerDp > 0.25f) {
-                                val halfDpBucket = (compensatedCornerDp * 2f).roundToInt().coerceAtLeast(1)
-                                cornerShapeCache.getOrPut(halfDpBucket) { RoundedCornerShape((halfDpBucket / 2f).dp) }
-                            } else {
-                                RectangleShape
-                            }
-                            clip = needsClip
-                        }
+                        val live = mini.readFrame()
+                        translationX = live.leftPx
+                        translationY = live.topPx
+                        alpha = live.alpha
                     }
-                    .background(Color.Black)
-                    .brightnessDimOverlay(surfaceDimAlpha)
-            }
+                    .size(with(density) { mf.widthPx.toDp() }, with(density) { mf.heightPx.toDp() })
+                    .shadow(10.dp, RoundedCornerShape(12.dp), clip = false),
+            )
+        }
 
-            Box(
-                modifier = surfaceContainerModifier,
-                contentAlignment = Alignment.Center,
-            ) {
-                val contentTransformModifier = if (zoomState.isZoomed) {
-                    Modifier.graphicsLayer {
-                        scaleX = zoomState.scale
-                        scaleY = zoomState.scale
-                        translationX = zoomState.offsetX
-                        translationY = zoomState.offsetY
+        if (shouldMountSurface) {
+            // SurfaceView、全屏与竖屏下拉用 layout 精准定尺寸；小窗与暂停态保活 TextureView 维持 GPU 变换零切换。
+            val useDirectLayout = surfaceVisibleForDetail && (!resolvedUseTextureView || isFullscreen || dimVideoOnly)
+            val surfaceMod = if (useDirectLayout) {
+                Modifier
+                    .layout { measurable, c ->
+                        val f = detail.resolveFrame(c.maxWidth.toFloat().coerceAtLeast(1f), c.maxHeight.toFloat().coerceAtLeast(1f))
+                        handoverLatch.record(snapshot.bvid, f, useTextureView = resolvedUseTextureView)
+                        val p = measurable.measure(Constraints.fixed(f.widthPx.roundToInt().coerceIn(1, c.maxWidth), f.heightPx.roundToInt().coerceIn(1, c.maxHeight)))
+                        layout(c.maxWidth, c.maxHeight) { p.place(f.leftPx.roundToInt(), f.topPx.roundToInt()) }
                     }
-                } else {
-                    Modifier
+                    .then(if (zoomState.isZoomed) Modifier.clipToBounds() else Modifier)
+            } else {
+                Modifier.viewportGraphicsLayer(maxWidth, baseHDp, screenW, baseHPx, screenW * 2f, zoomState.isZoomed, cornerCache) {
+                    val raw = if (surfaceVisibleForDetail) detail.resolveFrame(screenW, screenH) else mini?.readFrame()
+                    if (raw != null && raw.isVisible) raw.also { handoverLatch.record(snapshot.bvid, it, useTextureView = true) }
+                    else handoverFallbackFrame
                 }
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .then(contentTransformModifier),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    activePlayback.RenderPlayerSurface(
-                        modifier = Modifier.fillMaxSize(),
-                        aspectMode = aspectMode,
-                        useTextureView = resolvedUseTextureView,
-                    )
-                    bridgeFrame?.let { frame ->
-                        val bridgeScale = if (aspectMode == PlayerAspectMode.FILL) {
-                            ContentScale.Crop
-                        } else {
-                            ContentScale.Fit
-                        }
-                        Image(
-                            bitmap = frame,
-                            contentDescription = null,
-                            contentScale = bridgeScale,
-                            modifier = Modifier.fillMaxSize(),
-                        )
+            }
+            Box(surfaceMod.background(Color.Black).brightnessDimOverlay(surfaceDimAlpha), Alignment.Center) {
+                val zoomMod = if (!zoomState.isZoomed) Modifier else Modifier.graphicsLayer {
+                    scaleX = zoomState.scale
+                    scaleY = zoomState.scale
+                    translationX = zoomState.offsetX
+                    translationY = zoomState.offsetY
+                }
+                Box(Modifier.fillMaxSize().then(zoomMod), Alignment.Center) {
+                    activePlayback.RenderPlayerSurface(Modifier.fillMaxSize(), aspectMode, resolvedUseTextureView)
+                    bridgeFrame?.let {
+                        Image(it, null, Modifier.fillMaxSize(), contentScale = if (aspectMode == PlayerAspectMode.FILL) ContentScale.Crop else ContentScale.Fit)
                     }
                 }
             }
         }
 
-        // Layer 2: 独立重组域的详情页播控 / 封面 / 错误 / 全屏侧边栏（严格叠在视频画布上方，与视频同步圆角裁切与亮度）
         if (detail != null) {
-            DetailStageOverlayLayer(
-                detail = detail,
-                isFullscreen = isFullscreen,
-                baseWidthDp = maxWidth,
-                baseHeightDp = normalPlayerHeightDp,
-                baseWidthPx = screenWidthPx,
-                baseHeightPx = normalPlayerHeightPx,
-                dimAlpha = overlayDimAlpha,
-                cornerShapeCache = cornerShapeCache,
-            )
+            val touchShield = if (!detail.blockTouches) Modifier else Modifier.pointerInput(detail.token) {
+                awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
+            }
+            val overlayMod = if (isFullscreen) {
+                Modifier.fillMaxSize()
+            } else {
+                Modifier.viewportGraphicsLayer(maxWidth, normalPlayerH, screenW, normalPlayerHPx, 0f, false, cornerCache, detail.readFrame)
+            }
+            Box(overlayMod.then(touchShield).brightnessDimOverlay(overlayDimAlpha)) { detail.overlayContent(this) }
         }
     }
 }
 
-@Composable
-private fun DetailStageOverlayLayer(
-    detail: DetailPlayerStageSlot,
-    isFullscreen: Boolean,
+/** 共享 GPU 视口变换：将 [PlayerSurfaceViewportFrame] 映射到平移、缩放与按缩放补偿的圆角裁切。 */
+fun Modifier.viewportGraphicsLayer(
     baseWidthDp: Dp,
     baseHeightDp: Dp,
     baseWidthPx: Float,
     baseHeightPx: Float,
-    dimAlpha: Float,
+    hideOffscreenX: Float = 0f,
+    forceClip: Boolean = false,
     cornerShapeCache: HashMap<Int, RoundedCornerShape>,
-) {
-    val touchShield = if (detail.blockTouches) {
-        Modifier.pointerInput(detail.token) {
-            awaitPointerEventScope {
-                while (true) {
-                    val event = awaitPointerEvent(PointerEventPass.Initial)
-                    event.changes.forEach { it.consume() }
-                }
-            }
-        }
+    readFrame: () -> PlayerSurfaceViewportFrame?,
+): Modifier = width(baseWidthDp).height(baseHeightDp).graphicsLayer {
+    val frame = readFrame()
+    if (frame == null || !frame.isVisible) {
+        alpha = 0f
+        translationX = hideOffscreenX
+        translationY = 0f
+        scaleX = 1f
+        scaleY = 1f
+        clip = false
+        shape = RectangleShape
+        return@graphicsLayer
+    }
+    val sx = (frame.widthPx / baseWidthPx).coerceAtLeast(0.01f)
+    val sy = (frame.heightPx / baseHeightPx).coerceAtLeast(0.01f)
+    val cornerDp = if (frame.cornerRadiusDp > 0f) frame.cornerRadiusDp / minOf(sx, sy) else 0f
+    transformOrigin = TransformOrigin(0f, 0f)
+    translationX = frame.leftPx
+    translationY = frame.topPx
+    scaleX = sx
+    scaleY = sy
+    alpha = frame.alpha
+    shape = if (cornerDp > 0.25f) {
+        val bucket = (cornerDp * 2f).roundToInt().coerceAtLeast(1)
+        cornerShapeCache.getOrPut(bucket) { RoundedCornerShape((bucket / 2f).dp) }
     } else {
-        Modifier
+        RectangleShape
     }
-    val overlayModifier = if (isFullscreen) {
-        Modifier
-            .fillMaxSize()
-            .then(touchShield)
-            .brightnessDimOverlay(dimAlpha)
-    } else {
-        Modifier
-            .width(baseWidthDp)
-            .height(baseHeightDp)
-            .graphicsLayer {
-                val frame = detail.readFrame()
-                if (frame.widthPx <= 0.5f || frame.heightPx <= 0.5f || frame.alpha <= 0.002f) {
-                    alpha = 0f
-                    translationX = 0f
-                    translationY = 0f
-                    scaleX = 1f
-                    scaleY = 1f
-                    clip = false
-                    shape = RectangleShape
-                } else {
-                    val sx = (frame.widthPx / baseWidthPx).coerceAtLeast(0.01f)
-                    val sy = (frame.heightPx / baseHeightPx).coerceAtLeast(0.01f)
-                    val compensatedCornerDp = if (frame.cornerRadiusDp > 0f) {
-                        frame.cornerRadiusDp / minOf(sx, sy)
-                    } else {
-                        0f
-                    }
-                    transformOrigin = TransformOrigin(0f, 0f)
-                    translationX = frame.leftPx
-                    translationY = frame.topPx
-                    scaleX = sx
-                    scaleY = sy
-                    alpha = frame.alpha
-                    val needsClip = compensatedCornerDp > 0.25f ||
-                        abs(sx - 1f) > 0.001f ||
-                        abs(sy - 1f) > 0.001f
-                    shape = if (compensatedCornerDp > 0.25f) {
-                        val halfDpBucket = (compensatedCornerDp * 2f).roundToInt().coerceAtLeast(1)
-                        cornerShapeCache.getOrPut(halfDpBucket) { RoundedCornerShape((halfDpBucket / 2f).dp) }
-                    } else {
-                        RectangleShape
-                    }
-                    clip = needsClip
-                }
-            }
-            .then(touchShield)
-            .brightnessDimOverlay(dimAlpha)
-    }
-    Box(modifier = overlayModifier) {
-        detail.overlayContent(this)
-    }
+    clip = forceClip || cornerDp > 0.25f || abs(sx - 1f) > 0.001f || abs(sy - 1f) > 0.001f
 }
