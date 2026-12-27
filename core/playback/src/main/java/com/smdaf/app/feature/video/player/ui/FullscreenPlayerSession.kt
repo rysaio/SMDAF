@@ -36,7 +36,7 @@ import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
-import com.smdaf.app.feature.video.player.engine.media3.Media3PlaybackEngine
+import com.smdaf.app.feature.video.player.engine.RifeCapable
 import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
 import com.smdaf.app.ui.applyPlaybackRefreshRate
 import com.smdaf.app.ui.applyPreferredHighRefreshRate
@@ -77,7 +77,7 @@ fun FullscreenPlayerSession(
     val engineState by engine.state.collectAsStateWithLifecycle()
 
     var playerSettingsVisible by remember { mutableStateOf(false) }
-    val rifeEngine = engine as? Media3PlaybackEngine
+    val rifeEngine = engine as? RifeCapable
     val rifeAction = if (rifeEngine != null && playerSettingsVisible) {
         rifeEngine.rifeAction.collectAsStateWithLifecycle().value
     } else {

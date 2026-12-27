@@ -19,14 +19,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
@@ -34,38 +32,32 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import androidx.media3.common.C
-import androidx.media3.common.Player
-import androidx.media3.common.VideoSize
-import androidx.media3.common.util.UnstableApi
-import androidx.media3.exoplayer.ExoPlayer
-import com.smdaf.app.feature.video.player.engine.media3.Media3PlaybackEngine
-import com.smdaf.app.feature.video.player.engine.media3.RifeComparisonSources
+import com.smdaf.app.feature.video.player.engine.ComparisonFrame
+import com.smdaf.app.feature.video.player.engine.ComparisonSession
+import com.smdaf.app.feature.video.player.engine.RifeCapable
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import kotlinx.coroutines.delay
-import kotlin.math.abs
 
-@androidx.annotation.OptIn(UnstableApi::class)
-internal class RifeComparisonState(private val engine: Media3PlaybackEngine?) {
-    var sources by mutableStateOf<RifeComparisonSources?>(null)
+internal class RifeComparisonState(private val engine: RifeCapable?) {
+    var session by mutableStateOf<ComparisonSession?>(null)
         private set
 
     fun open(onDismissSettings: () -> Unit) {
-        if (sources != null) return
-        sources = engine?.beginRifeComparison() ?: return
+        if (session != null) return
+        session = engine?.beginRifeComparison() ?: return
         onDismissSettings()
     }
 
     fun close() {
-        if (sources == null) return
-        sources = null
+        if (session == null) return
+        session = null
         engine?.endRifeComparison()
     }
 }
 
 @Composable
 internal fun rememberRifeComparison(
-    engine: Media3PlaybackEngine?,
+    engine: RifeCapable?,
     bvid: String,
     cid: Long,
 ): RifeComparisonState {
@@ -74,65 +66,32 @@ internal fun rememberRifeComparison(
     return state
 }
 
-@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
 internal fun RifeComparison(state: RifeComparisonState) {
-    val sources = state.sources ?: return
+    val session = state.session ?: return
     Dialog(
         onDismissRequest = state::close,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false),
     ) {
-        RifeComparisonContent(sources, state::close)
+        RifeComparisonContent(session, state::close)
     }
 }
 
-@androidx.annotation.OptIn(UnstableApi::class)
 @Composable
-private fun RifeComparisonContent(sources: RifeComparisonSources, onClose: () -> Unit) {
-    val context = LocalContext.current
+private fun RifeComparisonContent(session: ComparisonSession, onClose: () -> Unit) {
     val lifecycle = LocalLifecycleOwner.current.lifecycle
-    val original = remember(sources) { ExoPlayer.Builder(context).build() }
-    val interpolated = remember(sources) {
-        ExoPlayer.Builder(context).build().apply {
-            volume = 0f
-            trackSelectionParameters = trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true)
-                .build()
-        }
-    }
     var active by remember(lifecycle) { mutableStateOf(lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) }
     var playing by remember { mutableStateOf(true) }
-    var buffering by remember { mutableStateOf(true) }
-    var ended by remember { mutableStateOf(false) }
-    var failed by remember { mutableStateOf(false) }
-    var position by remember { mutableLongStateOf(sources.positionMs) }
-    var duration by remember { mutableLongStateOf(0L) }
+    var frame by remember(session) { mutableStateOf(ComparisonFrame()) }
     var scrubbing by remember { mutableStateOf<Float?>(null) }
 
-    fun pausePlayers() {
-        original.pause()
-        interpolated.pause()
-    }
-
-    fun seek(positionMs: Long) {
-        pausePlayers()
-        original.seekTo(positionMs)
-        interpolated.seekTo(positionMs)
-        position = positionMs
-        ended = false
-    }
-
-    DisposableEffect(original, interpolated, lifecycle) {
-        original.setMediaSource(sources.original, sources.positionMs)
-        interpolated.setMediaSource(sources.interpolated, sources.positionMs)
-        original.prepare()
-        interpolated.prepare()
+    DisposableEffect(session, lifecycle) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> active = true
                 Lifecycle.Event.ON_PAUSE -> {
                     active = false
-                    pausePlayers()
+                    session.pause()
                 }
                 else -> Unit
             }
@@ -140,43 +99,16 @@ private fun RifeComparisonContent(sources: RifeComparisonSources, onClose: () ->
         lifecycle.addObserver(observer)
         onDispose {
             lifecycle.removeObserver(observer)
-            original.release()
-            interpolated.release()
         }
     }
 
-    LaunchedEffect(original, interpolated) {
+    LaunchedEffect(session) {
         while (true) {
-            position = original.currentPosition
-            val originalDuration = original.duration
-            val interpolatedDuration = interpolated.duration
-            duration = if (originalDuration > 0 && interpolatedDuration > 0) {
-                minOf(originalDuration, interpolatedDuration)
-            } else {
-                0L
-            }
-            ended = original.playbackState == Player.STATE_ENDED ||
-                interpolated.playbackState == Player.STATE_ENDED
-            failed = original.playerError != null || interpolated.playerError != null
-            val ready = original.playbackState == Player.STATE_READY &&
-                interpolated.playbackState == Player.STATE_READY
-            buffering = !ready && !ended && !failed
-            when {
-                !active || !playing || !ready || scrubbing != null -> {
-                    if (original.playWhenReady || interpolated.playWhenReady) pausePlayers()
-                }
-                abs(position - interpolated.currentPosition) > 100 -> {
-                    pausePlayers()
-                    interpolated.seekTo(position)
-                }
-                !original.playWhenReady || !interpolated.playWhenReady -> {
-                    original.play()
-                    interpolated.play()
-                }
-            }
+            frame = session.sync(active && playing && scrubbing == null)
             delay(60)
         }
     }
+    val (position, duration, aspect, buffering, ended, failed) = frame
 
     BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black).safeDrawingPadding()) {
         val landscape = maxWidth > maxHeight
@@ -184,13 +116,13 @@ private fun RifeComparisonContent(sources: RifeComparisonSources, onClose: () ->
             Box(Modifier.weight(1f)) {
                 if (landscape) {
                     Row(Modifier.fillMaxSize()) {
-                        ComparisonPane(original, "原片", Modifier.weight(1f))
-                        ComparisonPane(interpolated, "补帧", Modifier.weight(1f))
+                        ComparisonPane("原片", aspect, Modifier.weight(1f)) { session.attach(it, false) }
+                        ComparisonPane("补帧", aspect, Modifier.weight(1f)) { session.attach(it, true) }
                     }
                 } else {
                     Column(Modifier.fillMaxSize()) {
-                        ComparisonPane(original, "原片", Modifier.weight(1f))
-                        ComparisonPane(interpolated, "补帧", Modifier.weight(1f))
+                        ComparisonPane("原片", aspect, Modifier.weight(1f)) { session.attach(it, false) }
+                        ComparisonPane("补帧", aspect, Modifier.weight(1f)) { session.attach(it, true) }
                     }
                 }
                 if (buffering) CircularProgressIndicator(Modifier.align(Alignment.Center))
@@ -201,12 +133,12 @@ private fun RifeComparisonContent(sources: RifeComparisonSources, onClose: () ->
                 IconButton(enabled = !failed, onClick = {
                     when {
                         ended -> {
-                            seek(0)
+                            session.seek(0)
                             playing = true
                         }
                         playing -> {
                             playing = false
-                            pausePlayers()
+                            session.pause()
                         }
                         else -> playing = true
                     }
@@ -221,10 +153,10 @@ private fun RifeComparisonContent(sources: RifeComparisonSources, onClose: () ->
                     value = scrubbing ?: if (duration > 0) (position.toFloat() / duration).coerceIn(0f, 1f) else 0f,
                     onValueChange = {
                         scrubbing = it
-                        pausePlayers()
+                        session.pause()
                     },
                     onValueChangeFinished = {
-                        scrubbing?.let { seek((it * duration).toLong()) }
+                        scrubbing?.let { session.seek((it * duration).toLong()) }
                         scrubbing = null
                     },
                     enabled = duration > 0 && !failed,
@@ -239,23 +171,10 @@ private fun RifeComparisonContent(sources: RifeComparisonSources, onClose: () ->
 }
 
 @Composable
-private fun ComparisonPane(player: ExoPlayer, label: String, modifier: Modifier) {
-    var size by remember(player) { mutableStateOf(player.videoSize) }
-    DisposableEffect(player) {
-        val listener = object : Player.Listener {
-            override fun onVideoSizeChanged(videoSize: VideoSize) { size = videoSize }
-        }
-        player.addListener(listener)
-        onDispose { player.removeListener(listener) }
-    }
-    val aspect = if (size.height > 0 && size.width > 0) {
-        size.width * size.pixelWidthHeightRatio / size.height
-    } else {
-        16f / 9f
-    }
+private fun ComparisonPane(label: String, aspect: Float, modifier: Modifier, attach: (SurfaceView) -> Unit) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         AndroidView(
-            factory = { context -> SurfaceView(context).also { player.setVideoSurfaceView(it) } },
+            factory = { context -> SurfaceView(context).also(attach) },
             modifier = Modifier.aspectRatio(aspect),
         )
         Text(

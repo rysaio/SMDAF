@@ -1,0 +1,28 @@
+package com.smdaf.app.feature.video.player.engine
+
+import android.view.SurfaceView
+import kotlinx.coroutines.flow.StateFlow
+
+internal interface RifeCapable {
+    val rifeAction: StateFlow<String?>
+    fun toggleRife()
+    fun beginRifeComparison(): ComparisonSession?
+    fun endRifeComparison()
+}
+
+internal data class ComparisonFrame(
+    val positionMs: Long = 0,
+    val durationMs: Long = 0,
+    val aspect: Float = 16f / 9f,
+    val buffering: Boolean = true,
+    val ended: Boolean = false,
+    val failed: Boolean = false,
+)
+
+internal interface ComparisonSession {
+    fun attach(surface: SurfaceView, interpolated: Boolean)
+    fun sync(playing: Boolean): ComparisonFrame
+    fun pause()
+    fun seek(positionMs: Long)
+    fun release()
+}

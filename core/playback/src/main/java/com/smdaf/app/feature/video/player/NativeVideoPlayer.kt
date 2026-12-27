@@ -64,6 +64,7 @@ import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.feature.video.player.engine.FrameInterpolationCapable
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
 import com.smdaf.app.feature.video.player.engine.media3.Media3PlaybackEngine
+import com.smdaf.app.feature.video.player.engine.RifeCapable
 import com.smdaf.app.feature.video.player.engine.mpv.MpvPlaybackEngine
 import com.smdaf.app.feature.video.player.engine.playOnSourceLoad
 import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
@@ -197,7 +198,7 @@ fun NativeVideoPlayer(
         activePlayback?.obtainEngine() ?: checkNotNull(ownedEngine)
     }
     val engineState by engine.state.collectAsStateWithLifecycle()
-    val rifeEngine = engine as? Media3PlaybackEngine
+    val rifeEngine = engine as? RifeCapable
     val sleepTimerState = activePlayback?.sleepTimer?.collectAsStateWithLifecycle()?.value ?: SleepTimerState.Off
     val activeChapters = activePlayback?.chapters?.collectAsStateWithLifecycle()?.value.orEmpty()
     val activeSponsorBlock = activePlayback?.sponsorBlockState?.collectAsStateWithLifecycle()?.value ?: SponsorBlockUiState()

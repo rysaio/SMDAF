@@ -72,6 +72,8 @@ import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.feature.video.player.engine.EngineTransitionReason
 import com.smdaf.app.feature.video.player.engine.FrameInterpolationCapable
+import com.smdaf.app.feature.video.player.engine.ComparisonSession
+import com.smdaf.app.feature.video.player.engine.RifeCapable
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
 import com.smdaf.app.feature.video.player.engine.VideoFrameReading
 import com.smdaf.app.feature.video.player.engine.VideoFrameSource
@@ -111,7 +113,7 @@ internal class Media3PlaybackEngine(
     private val runtime: PlaybackRuntime? = null,
     private val resolveScope: CoroutineScope? = null,
     exoPlayerBuilderCustomizer: ((ExoPlayer.Builder) -> Unit)? = null,
-) : PlaybackEngine, Player.Listener, FrameInterpolationCapable, VideoFrameSource {
+) : PlaybackEngine, Player.Listener, FrameInterpolationCapable, RifeCapable, VideoFrameSource {
 
     override val engineType: PlayerEngineType = PlayerEngineType.MEDIA3
     override val callbacks = EngineCallbacks()
@@ -337,28 +339,33 @@ internal class Media3PlaybackEngine(
 
     private val appHandler = Handler(player.applicationLooper)
     private val rife = RifeSession(appContext)
-    val rifeAction get() = rife.label
+    override val rifeAction get() = rife.label
+    private var comparison: ComparisonSession? = null
     private var resumeAfterComparison: String? = null
 
-    fun beginRifeComparison(): RifeComparisonSources? {
+    override fun beginRifeComparison(): ComparisonSession? {
+        if (comparison != null) return null
         val factory = sourceFactory ?: return null
         val original = rife.original ?: return null
         val prepared = rife.prepared ?: return null
         resumeAfterComparison = activeMediaId.takeIf { player.playWhenReady }
         player.pause()
-        return RifeComparisonSources(
+        return Media3Comparison(
+            appContext,
             factory.localVideo(original, currentMetadata, activeMediaId),
             factory.localVideo(prepared, currentMetadata, activeMediaId, audio = false),
             player.currentPosition.coerceAtLeast(0L),
-        )
+        ).also { comparison = it }
     }
 
-    fun endRifeComparison() {
+    override fun endRifeComparison() {
+        comparison?.release()
+        comparison = null
         if (resumeAfterComparison == activeMediaId) player.play()
         resumeAfterComparison = null
     }
 
-    fun toggleRife() {
+    override fun toggleRife() {
         val factory = sourceFactory ?: return
         rife.toggle(factory) {
             reconcileVideoSurfaceBinding()
@@ -1215,6 +1222,7 @@ internal class Media3PlaybackEngine(
 
     override fun stopAndReset() {
         resumeAfterComparison = null
+        endRifeComparison()
         rife.clear()
         deferredRequests.clear()
         clearPendingMutations()
@@ -1262,6 +1270,7 @@ internal class Media3PlaybackEngine(
 
     override fun release() {
         resumeAfterComparison = null
+        endRifeComparison()
         rife.clear()
         pendingTransitionToken += 1
         clearPendingMutations()
