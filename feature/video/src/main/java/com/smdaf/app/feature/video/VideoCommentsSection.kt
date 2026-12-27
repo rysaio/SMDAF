@@ -95,8 +95,6 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.smdaf.app.domain.CommentPicture
@@ -106,6 +104,8 @@ import com.smdaf.app.domain.DiscussionComment
 import com.smdaf.app.ui.biliFitThumbnailUrl
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.MessagePanel
+import com.smdaf.app.ui.components.SmdafImageViewerDialog
+import com.smdaf.app.ui.components.SmdafImageViewerItem
 import com.smdaf.app.ui.components.SmdafVerticalFeedList
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafShimmerBox
@@ -348,7 +348,13 @@ internal fun VideoCommentsPane(
 ) {
     val bgColor = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) VideoDetailBackgroundDark else VideoDetailBackgroundLight
     var draftText by remember(bvid) { mutableStateOf("") }
-    var previewImageUrl by remember { mutableStateOf<String?>(null) }
+    var previewImages by remember { mutableStateOf<Pair<List<SmdafImageViewerItem>, Int>?>(null) }
+    val openCommentImages: (List<CommentPicture>, Int) -> Unit = { pics, idx ->
+        if (pics.isNotEmpty()) {
+            val thumbW = if (pics.size == 1) 480 else 320
+            previewImages = pics.map { SmdafImageViewerItem(it.url, biliFitThumbnailUrl(it.url, thumbW), it.width, it.height) } to idx
+        }
+    }
     val focusRequester = remember { FocusRequester() }
 
     LaunchedEffect(state.replyTarget) {
@@ -400,7 +406,7 @@ internal fun VideoCommentsPane(
                         listState = mainListState,
                         onOpenAuthor = onOpenAuthor,
                         onLogin = onLogin,
-                        onPreviewImage = { previewImageUrl = it },
+                        onPreviewImage = openCommentImages,
                     )
                 } else {
                     CommentThreadView(
@@ -411,7 +417,7 @@ internal fun VideoCommentsPane(
                         blockedAuthorMid = blockedAuthorMid,
                         listState = threadListState,
                         onOpenAuthor = onOpenAuthor,
-                        onPreviewImage = { previewImageUrl = it },
+                        onPreviewImage = openCommentImages,
                     )
                 }
             }
@@ -434,7 +440,7 @@ internal fun VideoCommentsPane(
         )
     }
 
-    previewImageUrl?.let { CommentImageViewerDialog(it) { previewImageUrl = null } }
+    previewImages?.let { (items, idx) -> SmdafImageViewerDialog(items, idx) { previewImages = null } }
 }
 
 @Composable
@@ -446,7 +452,7 @@ private fun MainCommentsList(
     listState: LazyListState,
     onOpenAuthor: (Long, String, String) -> Unit,
     onLogin: () -> Unit,
-    onPreviewImage: (String) -> Unit,
+    onPreviewImage: (List<CommentPicture>, Int) -> Unit,
 ) {
     val secondaryText = videoDetailSecondaryContentColor()
     val dividerColor = videoDetailDividerColor()
@@ -566,7 +572,7 @@ private fun CommentCard(
     onReply: () -> Unit,
     onOpenThread: () -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit,
-    onPreviewImage: (String) -> Unit,
+    onPreviewImage: (List<CommentPicture>, Int) -> Unit,
     modifier: Modifier = Modifier,
     avatarSize: Dp = 34.dp,
     horizontalPadding: Dp = 12.dp,
@@ -660,7 +666,7 @@ private fun CommentThreadView(
     blockedAuthorMid: Long?,
     listState: LazyListState,
     onOpenAuthor: (Long, String, String) -> Unit,
-    onPreviewImage: (String) -> Unit,
+    onPreviewImage: (List<CommentPicture>, Int) -> Unit,
 ) {
     val primaryText = videoDetailPrimaryContentColor()
     val secondaryText = videoDetailSecondaryContentColor()
@@ -743,7 +749,7 @@ private fun OpPinnedHeader(
     onToggleHate: () -> Unit,
     onReply: () -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit,
-    onPreviewImage: (String) -> Unit,
+    onPreviewImage: (List<CommentPicture>, Int) -> Unit,
 ) {
     val primaryText = videoDetailPrimaryContentColor()
     val secondaryText = videoDetailSecondaryContentColor()
@@ -789,7 +795,7 @@ private fun SubReplyThreadItem(
     onToggleHate: () -> Unit,
     onReply: () -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit,
-    onPreviewImage: (String) -> Unit,
+    onPreviewImage: (List<CommentPicture>, Int) -> Unit,
 ) {
     val avatarSize = threadAvatarSize(node.visualDepth)
     val avatarStart = threadAvatarStart(node.visualDepth)
@@ -1005,7 +1011,7 @@ internal fun buildCommentAnnotatedString(text: String, emoteUrls: Map<String, St
     }
 
 @Composable
-private fun CommentPicturesGrid(pictures: List<CommentPicture>, onClickImage: (String) -> Unit) {
+private fun CommentPicturesGrid(pictures: List<CommentPicture>, onClickImage: (List<CommentPicture>, Int) -> Unit) {
     val context = LocalContext.current
     val chipColor = videoDetailChipColor()
     if (pictures.size == 1) {
@@ -1015,18 +1021,19 @@ private fun CommentPicturesGrid(pictures: List<CommentPicture>, onClickImage: (S
             model = ImageRequest.Builder(context).data(biliFitThumbnailUrl(pic.url, 480)).crossfade(true).build(),
             contentDescription = "评论图片",
             contentScale = ContentScale.Crop,
-            modifier = Modifier.widthIn(max = 210.dp).heightIn(max = 210.dp).aspectRatio(ratio).clip(RoundedCornerShape(10.dp)).background(chipColor).clickable { onClickImage(pic.url) },
+            modifier = Modifier.widthIn(max = 210.dp).heightIn(max = 210.dp).aspectRatio(ratio).clip(RoundedCornerShape(10.dp)).background(chipColor).clickable { onClickImage(pictures, 0) },
         )
     } else {
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            pictures.take(9).chunked(3).forEach { rowPics ->
+            pictures.take(9).chunked(3).forEachIndexed { rowIdx, rowPics ->
                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    rowPics.forEach { pic ->
+                    rowPics.forEachIndexed { colIdx, pic ->
+                        val idx = rowIdx * 3 + colIdx
                         AsyncImage(
                             model = ImageRequest.Builder(context).data(biliFitThumbnailUrl(pic.url, 320)).crossfade(true).build(),
                             contentDescription = "评论图片",
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(86.dp).clip(RoundedCornerShape(8.dp)).background(chipColor).clickable { onClickImage(pic.url) },
+                            modifier = Modifier.size(86.dp).clip(RoundedCornerShape(8.dp)).background(chipColor).clickable { onClickImage(pictures, idx) },
                         )
                     }
                 }
@@ -1087,25 +1094,6 @@ private fun CommentRowSkeleton() {
             SmdafShimmerBox(Modifier.width(96.dp).height(12.dp), RoundedCornerShape(4.dp))
             SmdafShimmerBox(Modifier.fillMaxWidth(0.92f).height(13.dp), RoundedCornerShape(4.dp))
             SmdafShimmerBox(Modifier.fillMaxWidth(0.64f).height(13.dp), RoundedCornerShape(4.dp))
-        }
-    }
-}
-
-@Composable
-private fun CommentImageViewerDialog(imageUrl: String, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Box(
-            modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.92f))
-                .clickable(remember { MutableInteractionSource() }, null, onClick = onDismiss),
-            contentAlignment = Alignment.Center,
-        ) {
-            AsyncImage(
-                model = ImageRequest.Builder(context).data(imageUrl).crossfade(true).build(),
-                contentDescription = "查看原图",
-                contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-            )
         }
     }
 }

@@ -20,6 +20,7 @@ dependencies {
     implementation(libs.androidx.lifecycle.viewmodel.navigation3)
     implementation(libs.androidx.navigation3.ui)
     implementation(libs.coil.compose)
+    implementation(libs.telephoto.zoomable.image.coil)
     implementation(libs.compose.shimmer)
     implementation(libs.lucide.icons)
     implementation(libs.haze)
