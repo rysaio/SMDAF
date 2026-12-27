@@ -380,8 +380,8 @@ private fun PlayerSettingsMenuContent(
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("${entry.quality} · RIFE ${entry.model.label}")
                     val downloaded = android.text.format.Formatter.formatFileSize(LocalContext.current, entry.bytes)
-                    Text(entry.status + (entry.progress?.let { " $it%" } ?: " · $downloaded"))
-                    val percent = entry.progress
+                    Text(if (entry.progress == null) "${entry.status} · $downloaded" else entry.progressLabel)
+                    val percent = entry.progress?.takeIf { it > 0 }
                     if (percent != null) {
                         LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
                     } else if (!entry.paused) {
@@ -400,7 +400,7 @@ private fun PlayerSettingsMenuContent(
                     TextButton(onClick = {
                         showRifeProgress = false
                         rifeControls.cancel(entry.key)
-                    }) { Text("放弃", color = MaterialTheme.colorScheme.error) }
+                    }) { Text("放弃") }
                     TextButton(enabled = !entry.paused, onClick = { rifeControls.pause(entry.key, true) }) {
                         Text("暂停")
                     }
@@ -459,7 +459,7 @@ private fun PlayerSettingsMenuContent(
                             else -> "运行本视频 AI 补帧"
                         },
                         trailingValue = when {
-                            running -> entry.status + (entry.progress?.let { " $it%" } ?: "")
+                            running -> entry.progressLabel
                             entry?.error != null -> "${entry.error} · 重试"
                             else -> "${rifeAction.quality} · ${rifeAction.model.label}"
                         },

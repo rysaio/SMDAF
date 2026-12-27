@@ -40,14 +40,15 @@ class RifeService : Service() {
         scope.launch {
             tasks.entries.map { entries ->
                 entries.values.filter { !it.ready && it.error == null }
-                    .maxByOrNull { if (it.paused) 0 else if (it.progress != null) 2 else 1 }?.copy(bytes = 0)
+                    .maxByOrNull { if (it.paused) 0 else if (it.progress != null) 2 else 1 }
+                    ?.let { it.copy(bytes = 0, frames = if (it.progress == 0) it.frames else 0) }
             }.distinctUntilChanged().collect { task ->
                 if (task == null) stopSelf()
                 else notifications.notify(
                     314,
                     builder.setContentTitle(task.title)
-                        .setContentText("AI 补帧 · ${task.status}" + (task.progress?.let { " $it%" } ?: ""))
-                        .setProgress(100, task.progress ?: 0, task.progress == null && !task.paused)
+                        .setContentText("AI 补帧 · ${task.progressLabel}")
+                        .setProgress(100, task.progress ?: 0, (task.progress ?: 0) == 0 && !task.paused)
                         .build(),
                 )
             }

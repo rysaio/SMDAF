@@ -23,10 +23,11 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -40,6 +41,7 @@ internal data class RifeEntry(
     override val progress: Int? = null,
     override val paused: Boolean = false,
     val queued: Boolean = false,
+    val frames: Int = 0,
     override val ready: Boolean = false,
     override val error: String? = null,
     override val bytes: Long = 0,
@@ -51,6 +53,8 @@ internal data class RifeEntry(
         paused -> "已暂停"
         queued -> "等待补帧"
         progress == null -> "缓存中"
+        frames == 0 -> "初始化中"
+        progress == 0 -> "已处理 $frames 帧"
         else -> "补帧中"
     }
     internal val original get() = folder.resolve("source.mp4")
@@ -110,7 +114,8 @@ internal class RifeTasks private constructor(private val app: Context) : RifeSto
 
     override fun remove(key: String) {
         val entry = items.value[key] ?: return
-        if (entry.inUse || key in jobs) return
+        if (entry.inUse) return
+        if (key in jobs) return cancel(key)
         scope.launch {
             if (withContext(Dispatchers.IO) { entry.folder.deleteRecursively() }) {
                 items.update { it - key }
@@ -150,13 +155,14 @@ internal class RifeTasks private constructor(private val app: Context) : RifeSto
                         awaitRunning(key)
                         change(key) { it.copy(queued = false, progress = 0) }
                         val divisor = if (maxOf(video.width, video.height) <= 1280) 3 else 4
-                        var last = -1
-                        preparation.prepare(entry.original, entry.prepared, selected.version, divisor) { percent ->
-                            if (items.value[key]?.paused == true) runBlocking { awaitRunning(key) }
-                            if (last != percent) {
-                                last = percent
-                                if (folder.usableSpace < RESERVE) throw IOException("空间不足")
-                                change(key) { it.copy(progress = percent, bytes = entry.size()) }
+                        val paused = entries.map { it[key]?.paused == true }.distinctUntilChanged()
+                        preparation.prepare(
+                            entry.original, entry.prepared, selected.version, divisor, durationMs, paused,
+                        ) { percent, frames ->
+                            if (folder.usableSpace < RESERVE) throw IOException("空间不足")
+                            val bytes = entry.size()
+                            change(key) {
+                                if (it.paused) it else it.copy(progress = percent, frames = frames, bytes = bytes)
                             }
                         }
                     }
@@ -176,7 +182,10 @@ internal class RifeTasks private constructor(private val app: Context) : RifeSto
             } catch (cause: Throwable) {
                 if (cause !is Exception && cause !is LinkageError) throw cause
                 Log.w("RifeTasks", "补帧失败", cause)
-                failure = if (cause.message == "空间不足") "空间不足" else "补帧失败"
+                failure = when (cause.message) {
+                    "空间不足", "补帧超时", "补帧进程已退出" -> cause.message
+                    else -> "补帧失败"
+                }
             } finally {
                 withContext(NonCancellable) {
                     if (items.value[key]?.ready != true) {

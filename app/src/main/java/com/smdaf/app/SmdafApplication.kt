@@ -1,6 +1,9 @@
 package com.smdaf.app
 
+import android.app.ActivityManager
 import android.app.Application
+import android.os.Build
+import android.os.Process
 import android.util.Log
 import coil.ImageLoader
 import coil.ImageLoaderFactory
@@ -26,6 +29,11 @@ class SmdafApplication : Application(), ImageLoaderFactory, PlaybackService.Host
 
     override fun onCreate() {
         super.onCreate()
+        val process = if (Build.VERSION.SDK_INT >= 28) Application.getProcessName() else {
+            getSystemService(ActivityManager::class.java).runningAppProcesses
+                ?.firstOrNull { it.pid == Process.myPid() }?.processName
+        }
+        if (process == "$packageName:rife") return
         if (BuildConfig.DEBUG) {
             PlaybackDebugTrace.install { tag, message -> Log.d(tag, message) }
         }

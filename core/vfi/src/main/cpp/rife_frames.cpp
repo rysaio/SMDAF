@@ -18,10 +18,12 @@ extern "C" {
 using Pixels = std::vector<unsigned char>;
 
 struct Sequence {
-    RifeV4 *engine;
+    std::unique_ptr<RifeV4, decltype(&rife_close)> engine;
     FILE *out;
     int64_t epoch;
     const char *output = nullptr;
+    const char *directory = nullptr, *model = nullptr;
+    int divisor = 0;
     std::unique_ptr<SegmentWriter> cache;
     OutputCadence cadence;
     int width = 0, height = 0;
@@ -41,7 +43,11 @@ struct Sequence {
     int emit(int64_t pts, float t) {
         int64_t begin = av_gettime_relative();
         if (t > 0 && t < 1) {
-            if (rife_step(engine, previous.data(), current.data(), width, height, t, result.data(),
+            if (!engine) {
+                engine.reset(rife_open_video(directory, model, divisor, previous.data(), current.data(), width, height));
+                if (!engine) return AVERROR_EXTERNAL;
+            }
+            if (rife_step(engine.get(), previous.data(), current.data(), width, height, t, result.data(),
                           pair_id && last_inferred == pair_id - 1))
                 return AVERROR_EXTERNAL;
             last_inferred = pair_id;
@@ -84,6 +90,7 @@ static int accept_frame(AVFrame *frame, void *opaque)
         s.start = frame->pts;
         auto rate = video.timing.frame_rate;
         s.cadence = OutputCadence::select(rate.num, rate.den, video.requested);
+        s.cadence.setSourceTick(video.timing.tick_us);
         if (!s.out)
             s.cache = std::make_unique<SegmentWriter>(s.epoch, s.width, s.height,
                                                       s.cadence, video.timing.duration_us, video.parallel, s.output);
@@ -95,11 +102,8 @@ static int accept_frame(AVFrame *frame, void *opaque)
     } else if (frame->width != s.width || frame->height != s.height || frame->pts <= s.previous_pts) {
         return AVERROR_INVALIDDATA;
     }
-    if (video.progress) {
-        auto duration = video.timing.duration_us;
-        int percent = duration > 0 ? std::min<int64_t>(99, (frame->pts - s.start) * 100 / duration) : 0;
-        if (!video.progress(percent)) return AVERROR_EXIT;
-    }
+    if (video.progress && !video.progress(s.cadence.timestamp(s.index), video.timing.duration_us, s.index))
+        return AVERROR_EXIT;
     int ret = sws_scale_frame(video.converter, video.rgb, frame);
     if (ret < 0) return ret;
     ret = av_image_copy_to_buffer(s.current.data(), s.current.size(), video.rgb->data,
@@ -108,9 +112,8 @@ static int accept_frame(AVFrame *frame, void *opaque)
 
     for (;;) {
         int64_t pts = s.start + s.cadence.timestamp(s.index);
-        if (pts > frame->pts + 1) break;
-        float t = pts >= frame->pts - 1 ? 1.f :
-            float(pts - s.previous_pts) / float(frame->pts - s.previous_pts);
+        float t = s.cadence.blend(pts, s.previous_pts, frame->pts);
+        if (t < 0) break;
         ret = s.emit(pts, t);
         if (ret < 0) return ret;
         ++s.index;
@@ -128,7 +131,7 @@ static int process_video(Sequence& s, const char *input, int fps, bool parallel,
     int ret = read_h264(input, false, false, accept_frame, &video, &video.timing);
     if (ret || s.out) return ret;
     if (!s.index) return AVERROR_INVALIDDATA;
-    while (s.cadence.timestamp(s.index) < video.timing.duration_us - 1) {
+    while (s.cadence.timestamp(s.index) < video.timing.duration_us - s.cadence.tolerance_us) {
         ret = s.emit(s.start + s.cadence.timestamp(s.index++), 0);
         if (ret) return ret;
     }
@@ -137,10 +140,7 @@ static int process_video(Sequence& s, const char *input, int fps, bool parallel,
 
 int prepare_video(const char *input, const char *output, const char *dir, const char *model, int divisor, const RifeProgress& progress)
 {
-    auto epoch = av_gettime_relative();
-    std::unique_ptr<RifeV4, decltype(&rife_close)> engine(rife_open(dir, model, 0), rife_close);
-    if (!engine || rife_enable_guided(engine.get(), divisor)) return AVERROR_EXTERNAL;
-    Sequence sequence{engine.get(), nullptr, epoch, output};
+    Sequence sequence{{nullptr, rife_close}, nullptr, av_gettime_relative(), output, dir, model, divisor};
     return process_video(sequence, input, 0, true, progress);
 }
 
@@ -182,11 +182,8 @@ int main(int argc, char **argv)
         rife_close(engine);
         return 1;
     }
-    Sequence s{engine, prepare ? nullptr : fopen("frames.rgb", "wb"), epoch};
-    if (!prepare && !s.out) {
-        rife_close(engine);
-        return 1;
-    }
+    Sequence s{{engine, rife_close}, prepare ? nullptr : fopen("frames.rgb", "wb"), epoch};
+    if (!prepare && !s.out) return 1;
     puts("pts_us,width,height,t,inference_us,output_us");
     int ret;
     if (prepare || !strcmp(argv[3], "video")) {
@@ -195,7 +192,6 @@ int main(int argc, char **argv)
         ret = pair(s, argc, argv);
     }
     if (s.out && fclose(s.out)) ret = AVERROR(EIO);
-    rife_close(engine);
     if (ret < 0) {
         char error[AV_ERROR_MAX_STRING_SIZE];
         av_strerror(ret, error, sizeof(error));

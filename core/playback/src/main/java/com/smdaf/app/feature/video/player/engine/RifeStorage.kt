@@ -15,6 +15,8 @@ interface RifeTaskState {
     val bytes: Long
     val inUse: Boolean
     val status: String
+    val progressLabel: String
+        get() = progress?.takeIf { it > 0 }?.let { "$status $it%" } ?: status
 }
 
 interface RifeTaskControls {

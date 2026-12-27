@@ -1329,35 +1329,30 @@ private fun RifeStorageSection(tasks: RifeStorage) {
                 )
                 if (!entry.ready || entry.inUse || entry.error != null) {
                     Text(
-                        entry.status + (entry.progress?.let { " $it%" } ?: ""),
+                        entry.progressLabel,
                         fontSize = 13.sp, color = colors.onSurfaceVariant,
                     )
                 }
             }
-            if (entry.ready || entry.error != null) {
-                IconButton(enabled = !entry.inUse, onClick = { deleteKey = entry.key }) {
-                    Icon(SmdafIcons.Trash, contentDescription = "删除补帧数据")
-                }
-            } else {
+            if (!entry.ready && entry.error == null) {
                 TextButton(onClick = { tasks.pause(entry.key, !entry.paused) }) {
                     Text(if (entry.paused) "继续" else "暂停")
                 }
-                TextButton(onClick = { deleteKey = entry.key }) { Text("放弃") }
             }
+            TextButton(enabled = !entry.inUse, onClick = { deleteKey = entry.key }) { Text("删除") }
         }
     }
     entries[deleteKey]?.let { entry ->
         val dismiss = { deleteKey = null }
-        val action = if (entry.ready || entry.error != null) "删除" else "放弃"
         AlertDialog(
             onDismissRequest = dismiss,
-            title = { Text(if (action == "删除") "删除补帧数据？" else "放弃补帧？") },
+            title = { Text("删除补帧数据？") },
             text = { Text("${entry.title}\n${entry.quality} · RIFE ${entry.model.label}") },
             confirmButton = {
                 TextButton(onClick = {
-                    if (entry.ready || entry.error != null) tasks.remove(entry.key) else tasks.cancel(entry.key)
+                    tasks.remove(entry.key)
                     dismiss()
-                }) { Text(action, color = colors.error) }
+                }) { Text("删除") }
             },
             dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
         )

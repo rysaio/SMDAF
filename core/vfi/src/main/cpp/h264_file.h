@@ -7,6 +7,7 @@ typedef int (*FrameSink)(AVFrame *frame, void *opaque);
 typedef struct {
     int64_t duration_us;
     AVRational frame_rate;
+    int64_t tick_us;
 } VideoTiming;
 
 int read_h264(const char *path, bool mvs, bool reset, FrameSink sink, void *opaque,

@@ -60,8 +60,11 @@ int read_h264(const char *path, bool mvs, bool reset, FrameSink sink, void *opaq
     AVStream *video = input->streams[stream];
     if (timing) {
         timing->frame_rate = av_guess_frame_rate(input, video, NULL);
+        timing->tick_us = av_rescale_q_rnd(1, video->time_base, AV_TIME_BASE_Q, AV_ROUND_UP);
         if (video->duration > 0)
             timing->duration_us = av_rescale_q(video->duration, video->time_base, AV_TIME_BASE_Q);
+        else if (input->duration > 0)
+            timing->duration_us = input->duration;
     }
     AVCodecParameters *params = video->codecpar;
     if (params->codec_id != AV_CODEC_ID_H264) {
