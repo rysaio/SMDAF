@@ -4,7 +4,7 @@ param(
     [Parameter(ParameterSetName='Video')][ValidateRange(0,240)][int] $Fps = 0,
     [Parameter(ParameterSetName='Video')][switch] $Prepare,
     [Parameter(ParameterSetName='Video')][switch] $SerialEncode,
-    [Parameter(ParameterSetName='Pair', Mandatory)][string] $Pair,
+    [Parameter(ParameterSetName='Pair', Mandatory)][string[]] $Pair,
     [Parameter(ParameterSetName='Pair', Mandatory)][ValidateRange(1,8192)][int] $Width,
     [Parameter(ParameterSetName='Pair', Mandatory)][ValidateRange(1,8192)][int] $Height,
     [Parameter(ParameterSetName='Pair')][double[]] $Time = @(0.5),
@@ -44,15 +44,13 @@ $paths = ($files + $extra + $decoder + 'libsmdaf_rife.so') | ForEach-Object { "$
 & $adb @device push --sync @paths "$ncnn/lib/libncnn.so" "$build/rife-frames" "$remote/" | Out-Null
 & $adb @device shell chmod +x "$remote/rife-frames"
 if ($Pair) {
-    $inputFile = $Pair
     $times = $Time | ForEach-Object { $_.ToString([Globalization.CultureInfo]::InvariantCulture) }
     $mode = "pair $Width $Height $times"
 } else {
-    $inputFile = $Video
     $mode = if (!$Prepare) { "video $Fps" } elseif ($SerialEncode) { "cache-serial $Fps" } else { "cache $Fps" }
 }
-$stem = [IO.Path]::GetFileNameWithoutExtension($inputFile)
-try {
+function Invoke-RifeProbe([string] $inputFile) {
+    $stem = [IO.Path]::GetFileNameWithoutExtension($inputFile)
     & $adb @device push $inputFile "$remote/input" | Out-Null
     foreach ($folder in $folders) {
         $version = (Split-Path $folder -Leaf).Substring('rife-v'.Length)
@@ -82,6 +80,9 @@ try {
             }
         }
     }
+}
+try {
+    foreach ($inputFile in ($Pair ?? $Video)) { Invoke-RifeProbe $inputFile }
 } finally {
     & $adb @device shell rm -f "$remote/input" "$remote/frames.rgb"
 }

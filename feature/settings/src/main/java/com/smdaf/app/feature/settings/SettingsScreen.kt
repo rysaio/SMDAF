@@ -1004,24 +1004,31 @@ private fun PlaybackSettingsSection(
             checked = settings.frameInterpolationEnabled && memcDisabledReason == null,
             onCheckedChange = viewModel::setFrameInterpolationEnabled,
         )
+        val rifeModels = viewModel.rifeStorage?.supportedModels.orEmpty()
         val rifeReason = when {
             settings.playerEngine != PlayerEngineType.MEDIA3 -> "仅支持 Media3 内核"
-            viewModel.rifeStorage?.supported != true -> "此设备不支持 Vulkan 补帧"
+            rifeModels.isEmpty() -> "此设备不支持 RIFE 补帧"
             else -> null
         }
         YouTubeSettingsSwitchRow(
             title = "RIFE 补帧（实验性）",
-            subtitle = rifeReason ?: "在播放器中为单个视频生成补帧版",
+            subtitle = rifeReason ?: when {
+                settings.rifeEnabled && settings.rifeModel !in rifeModels -> "${settings.rifeModel.label} 不可用，请选择其他模型"
+                settings.rifeEnabled && settings.rifeModel == RifeModel.V4_25_LITE_QNN ->
+                    "优先使用 720P，仅支持 1280×768 以内的横屏或方形 H.264 SDR 片源"
+                else -> "在播放器中为单个视频生成补帧版"
+            },
             enabled = rifeReason == null,
             checked = settings.rifeEnabled && rifeReason == null,
             onCheckedChange = viewModel::setRifeEnabled,
         )
         if (settings.rifeEnabled && rifeReason == null) {
-            Row(
+            FlowRow(
                 modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                RifeModel.entries.forEach { model ->
+                rifeModels.forEach { model ->
                     SmdafChoiceChip(
                         label = "RIFE ${model.label}",
                         selected = settings.rifeModel == model,

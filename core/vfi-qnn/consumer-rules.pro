@@ -1,0 +1,1 @@
+-keep class com.smdaf.app.vfi.qnn.QnnRife { native <methods>; }

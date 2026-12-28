@@ -194,14 +194,21 @@ static bool scene_cut(const unsigned char *a, const unsigned char *b, int w, int
     return changed > pixels * 0.7 && distance > pixels * 1.3;
 }
 
+int rife_hold_frame(const unsigned char *first, const unsigned char *second,
+                    int width, int height, unsigned char *output)
+{
+    const size_t bytes = (size_t)width * height * 3;
+    if (!scene_cut(first, second, width, height) && memcmp(first, second, bytes)) return 0;
+    memcpy(output, first, bytes);
+    return 1;
+}
+
 int rife_step(RifeV4 *engine, const unsigned char *first, const unsigned char *second,
               int width, int height, float t, unsigned char *output, int adjacent)
 {
     if (!(t > 0 && t < 1)) return -1;
-    if (scene_cut(first, second, width, height) ||
-        !memcmp(first, second, (size_t)width * height * 3)) {
+    if (rife_hold_frame(first, second, width, height, output)) {
         if (engine->motion) engine->motion->reset();
-        memcpy(output, first, (size_t)width * height * 3);
         return 0;
     }
     if (engine->motion)

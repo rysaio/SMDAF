@@ -1,6 +1,7 @@
 // Android 离线预处理，按显示顺序解码，逐对送入 RIFE 并在独立线程编码。
 #include "rife_v4.h"
 #include "rife_frames.h"
+#include "rife_predictor.h"
 #include "segment_writer.h"
 extern "C" {
 #include "h264_file.h"
@@ -25,6 +26,7 @@ struct Sequence {
     const char *output = nullptr;
     const char *directory = nullptr, *model = nullptr;
     int divisor = 0;
+    RifePredictor *predictor = nullptr;
     std::unique_ptr<SegmentWriter> cache;
     OutputCadence cadence;
     int width = 0, height = 0;
@@ -44,13 +46,19 @@ struct Sequence {
     int emit(int64_t pts, float t) {
         int64_t begin = av_gettime_relative();
         if (t > 0 && t < 1) {
-            if (!engine) {
-                engine.reset(rife_open_video(directory, model, divisor, previous.data(), current.data(), width, height));
-                if (!engine) return AVERROR_EXTERNAL;
+            if (predictor) {
+                if (!rife_hold_frame(previous.data(), current.data(), width, height, result.data()) &&
+                    !predictor->interpolate(previous.data(), current.data(), width, height, t, result.data(), pair_id))
+                    return AVERROR_EXTERNAL;
+            } else {
+                if (!engine) {
+                    engine.reset(rife_open_video(directory, model, divisor, previous.data(), current.data(), width, height));
+                    if (!engine) return AVERROR_EXTERNAL;
+                }
+                if (rife_step(engine.get(), previous.data(), current.data(), width, height, t, result.data(),
+                              pair_id && last_inferred == pair_id - 1))
+                    return AVERROR_EXTERNAL;
             }
-            if (rife_step(engine.get(), previous.data(), current.data(), width, height, t, result.data(),
-                          pair_id && last_inferred == pair_id - 1))
-                return AVERROR_EXTERNAL;
             last_inferred = pair_id;
         }
         int64_t elapsed = av_gettime_relative() - begin;
@@ -103,7 +111,7 @@ static int accept_frame(AVFrame *frame, void *opaque)
         if (s.output) {
             if (access((std::string(s.output) + ".tail").c_str(), F_OK) == 0) return AVERROR_EOF;
             s.index = s.cache->resume_frame();
-            if (s.index) {
+            if (s.cadence.timestamp(s.index) > AV_TIME_BASE) {
                 video.timing.resume_us = s.start + s.cadence.timestamp(s.index) - AV_TIME_BASE;
                 s.previous_pts = AV_NOPTS_VALUE;
                 return 0;
@@ -141,6 +149,12 @@ static int process_video(Sequence& s, const char *input, int fps, bool parallel,
 {
     Video video{s, fps, parallel, progress};
     int ret = read_h264(input, false, false, accept_frame, &video, &video.timing);
+    auto suspend_work = [&]() {
+        int status = s.cache->finish();
+        if (!status) status = s.cache->checkpoint();
+        return status ? status : AVERROR_EXIT;
+    };
+    if (ret == AVERROR_EXIT && s.output && s.cache) return suspend_work();
     if (ret == AVERROR_EOF && s.output && s.cache) {
         ret = s.cache->finish();
         return ret ? ret : s.cache->assemble(-1, progress);
@@ -149,20 +163,22 @@ static int process_video(Sequence& s, const char *input, int fps, bool parallel,
     if (!s.index) return AVERROR_INVALIDDATA;
     while (s.cadence.timestamp(s.index) < video.timing.duration_us - s.cadence.tolerance_us) {
         if (progress && !progress(s.cadence.timestamp(s.index), video.timing.duration_us, s.index))
-            return AVERROR_EXIT;
+            return suspend_work();
         ret = s.emit(s.start + s.cadence.timestamp(s.index++), 0);
         if (ret) return ret;
     }
-    if (progress && !progress(-1, 0, s.index)) return AVERROR_EXIT;
+    if (progress && !progress(-1, 0, s.index)) return suspend_work();
     ret = s.cache->finish();
     if (ret || !s.output) return ret;
     return s.cache->assemble(s.index, progress);
 }
 
-int prepare_video(const char *input, const char *output, const char *dir, const char *model, int divisor, const RifeProgress& progress)
+int prepare_video(const char *input, const char *output, const char *dir, const char *model,
+                  int divisor, RifePredictor *predictor, const RifeProgress& progress)
 {
-    Sequence sequence{{nullptr, rife_close}, nullptr, av_gettime_relative(), output, dir, model, divisor};
-    return process_video(sequence, input, 0, true, progress);
+    Sequence sequence{{nullptr, rife_close}, nullptr, av_gettime_relative(), output, dir, model, divisor, predictor};
+    const int result = process_video(sequence, input, 0, true, progress);
+    return result == AVERROR_EXIT ? 1 : result;
 }
 
 #ifdef VFI_PROBE

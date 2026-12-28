@@ -35,7 +35,17 @@ SegmentWriter::SegmentWriter(int64_t epoch, int w, int h, OutputCadence rate, in
 {
     pending = output ? std::string(output) + ".pending" : "cache/pending";
     if (output) {
-        while (access((std::string(output) + "." + std::to_string(number)).c_str(), F_OK) == 0) ++number;
+        for (;;) {
+            const auto part = std::string(output) + "." + std::to_string(number);
+            if (access(part.c_str(), F_OK)) break;
+            int length = segment_frames();
+            if (FILE *cut = fopen((part + ".cut").c_str(), "r")) {
+                if (fscanf(cut, "%d", &length) != 1) length = 0;
+                fclose(cut);
+            }
+            ends.push_back(resume_frame() + length);
+            ++number;
+        }
     }
     if (parallel) {
         for (auto& slot : queue) slot.pixels.resize((size_t)w * h * 3);
@@ -260,8 +270,7 @@ int SegmentWriter::seal()
     close();
     if (output) {
         if (count < segment_frames()) return 0;
-        const auto part = std::string(output) + "." + std::to_string(number++);
-        return rename(pending.c_str(), part.c_str()) ? AVERROR(errno) : 0;
+        return checkpoint();
     }
     char name[64];
     snprintf(name, sizeof(name), "cache/%05d.mp4", number++);
@@ -276,6 +285,24 @@ int SegmentWriter::seal()
     return fclose(index) ? AVERROR(EIO) : 0;
 }
 
+int SegmentWriter::checkpoint()
+{
+    if (!count) return 0;
+    const auto part = std::string(output) + "." + std::to_string(number);
+    const auto cut = part + ".cut";
+    if (count < segment_frames()) {
+        FILE *file = fopen(cut.c_str(), "w");
+        if (!file) return AVERROR(errno);
+        const int written = fprintf(file, "%d %lld\n", count, (long long)(cadence.timestamp(count) / 1000));
+        if (fclose(file) || written < 0) return AVERROR(EIO);
+    } else unlink(cut.c_str());
+    if (rename(pending.c_str(), part.c_str())) return AVERROR(errno);
+    ends.push_back(resume_frame() + count);
+    ++number;
+    count = 0;
+    return 0;
+}
+
 int SegmentWriter::assemble(int64_t frames, const RifeProgress& progress)
 {
     const std::string base(output);
@@ -285,7 +312,11 @@ int SegmentWriter::assemble(int64_t frames, const RifeProgress& progress)
     if (frames > resume_frame() && rename(pending.c_str(), tail.c_str())) return AVERROR(errno);
     const int parts = number + hasTail;
     auto path = [&](int part) { return part == number ? tail : base + "." + std::to_string(part); };
-    if (parts == 1) return rename(path(0).c_str(), output) ? AVERROR(errno) : 0;
+    if (parts == 1) {
+        if (rename(path(0).c_str(), output)) return AVERROR(errno);
+        unlink((path(0) + ".cut").c_str());
+        return 0;
+    }
 
     int fd = ::open(merging.c_str(), O_CREAT | O_TRUNC | O_RDWR, 0600);
     if (fd < 0) return AVERROR(errno);
@@ -319,11 +350,14 @@ int SegmentWriter::assemble(int64_t frames, const RifeProgress& progress)
             buffer.flags = AMediaExtractor_getSampleFlags(reader.get()) & AMEDIAEXTRACTOR_SAMPLE_FLAG_SYNC;
             if (AMediaMuxer_writeSampleData(muxer, track, sample.data(), &buffer)) return AVERROR_EXTERNAL;
         } while (AMediaExtractor_advance(reader.get()));
-        if (part < number && index != int64_t(part + 1) * segment_frames()) return AVERROR_INVALIDDATA;
+        if (part < number && index != ends[part]) return AVERROR_INVALIDDATA;
     }
     if ((frames >= 0 && index != frames) || AMediaMuxer_stop(muxer)) return AVERROR_EXTERNAL;
     close();
     if (rename(merging.c_str(), output)) return AVERROR(errno);
-    for (int part = 0; part < parts; ++part) unlink(path(part).c_str());
+    for (int part = 0; part < parts; ++part) {
+        unlink(path(part).c_str());
+        unlink((path(part) + ".cut").c_str());
+    }
     return 0;
 }

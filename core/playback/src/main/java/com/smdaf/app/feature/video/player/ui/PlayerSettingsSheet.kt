@@ -479,15 +479,16 @@ private fun PlayerSettingsMenuContent(
                         icon = SmdafIcons.Sparkles,
                         title = when {
                             rifeAction.playing -> "恢复原片"
-                            entry?.ready == true -> "播放 AI 补帧版"
-                            running -> "AI 补帧进度"
-                            else -> "运行本视频 AI 补帧"
+                            entry?.ready == true -> "播放 ${rifeAction.quality} 补帧版"
+                            running -> "${rifeAction.quality} 补帧进度"
+                            else -> "生成 ${rifeAction.quality} 补帧版"
                         },
                         trailingValue = when {
                             running -> entry.progressLabel
                             entry?.canRetry == true -> "${entry.error} · 续算"
                             entry?.error != null -> "${entry.error} · 重试"
-                            else -> "${rifeAction.quality} · ${rifeAction.model.label}"
+                            rifeAction.playing -> "${rifeAction.quality} · ${rifeAction.model.label}"
+                            else -> rifeAction.model.label
                         },
                         showChevron = false,
                         primaryText = primaryText,

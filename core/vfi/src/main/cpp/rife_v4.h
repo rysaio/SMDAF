@@ -13,6 +13,8 @@ RifeV4 *rife_open_video(const char *directory, const char *model, int divisor,
 // Vulkan 实验模式。只缩小运动预测输入，原图参与最终合成。
 int rife_enable_guided(RifeV4 *engine, int divisor);
 void rife_close(RifeV4 *engine);
+int rife_hold_frame(const unsigned char *first, const unsigned char *second,
+                    int width, int height, unsigned char *output);
 
 // 三个缓冲区都是连续 RGB24，调用方持有。每个实例按顺序处理帧对，0 < t < 1。
 int rife_interpolate(RifeV4 *engine, const unsigned char *first, const unsigned char *second,

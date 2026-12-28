@@ -248,6 +248,7 @@ enum class VideoCodecPreference(
 enum class RifeModel(val version: String, val label: String) {
     V4_6("4.6", "4.6"),
     V4_25_LITE("4.25-lite", "4.25 Lite"),
+    V4_25_LITE_QNN("4.25-lite-qnn", "4.25 Lite QNN"),
 }
 
 enum class PlayerEngineType(

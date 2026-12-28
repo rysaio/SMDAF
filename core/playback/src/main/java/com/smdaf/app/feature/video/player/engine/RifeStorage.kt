@@ -37,7 +37,7 @@ interface RifeTaskControls {
 }
 
 interface RifeStorage : RifeTaskControls {
-    val supported: Boolean
+    val supportedModels: List<RifeModel>
     val path: String
     val entries: StateFlow<Map<String, RifeTaskState>>
     val sources: StateFlow<Map<String, VideoCacheState>>

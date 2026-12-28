@@ -24,7 +24,8 @@ public:
     int append(std::vector<uint8_t>& rgb, int64_t pts, bool generated);
     int finish();
     int assemble(int64_t frames, const RifeProgress& progress);
-    int64_t resume_frame() const { return int64_t(number) * segment_frames(); }
+    int checkpoint();
+    int64_t resume_frame() const { return ends.empty() ? 0 : ends.back(); }
     int segment_frames() const { return cadence.frames * (output ? 60 : 1); }
 
 private:
@@ -39,6 +40,7 @@ private:
     int64_t epoch, start = 0;
     const char *output;
     std::string pending;
+    std::vector<int64_t> ends;
     int width, height, count = 0, number = 0;
     OutputCadence cadence;
     PreparationClock clock;

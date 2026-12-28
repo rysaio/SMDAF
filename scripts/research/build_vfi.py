@@ -12,6 +12,7 @@ from prepare_rife import K4Y, NCNN, NIHUI, ROOT, WORK, fetch, prepare, upstream
 
 
 FFMPEG_LIBS = ("avformat", "avcodec", "avutil", "swresample", "swscale")
+RIFE_VERSIONS = ("4.6", "4.25-lite")
 TARGETS = {
     "arm64-v8a": "aarch64-linux-android26",
     "x86_64": "x86_64-linux-android26",
@@ -36,13 +37,18 @@ def ffmpeg_headers():
     return root
 
 
+def ncnn_license():
+    return fetch("https://raw.githubusercontent.com/Tencent/ncnn/20261020/LICENSE.txt",
+                 WORK / "sources/ncnn-20261020/LICENSE.txt")
+
+
 def build(abi, ndk, aar, headers, jni, assets):
     output = jni / abi
     output.mkdir(parents=True, exist_ok=True)
     source = ROOT / "core/vfi/src/main/cpp"
     generated = WORK / "rife" / abi
     ncnn = WORK / "rife" / NCNN / abi
-    models = prepare(abi, "4.6", "4.25-lite")
+    models = prepare(abi, *RIFE_VERSIONS)
     with zipfile.ZipFile(aar) as package:
         libs = WORK / "jni" / abi
         libs.mkdir(parents=True, exist_ok=True)
@@ -97,10 +103,13 @@ def main(ndk, aar, jni, assets, *abis):
     licenses.mkdir(parents=True, exist_ok=True)
     for name, repo in (("nihui-rife", NIHUI), ("video2x-rife", K4Y)):
         shutil.copyfile(upstream(repo, "LICENSE"), licenses / (name + ".txt"))
-    ncnn_license = fetch("https://raw.githubusercontent.com/Tencent/ncnn/20261020/LICENSE.txt",
-                         WORK / "sources/ncnn-20261020/LICENSE.txt")
-    shutil.copyfile(ncnn_license, licenses / "ncnn.txt")
+    shutil.copyfile(ncnn_license(), licenses / "ncnn.txt")
 
 
 if __name__ == "__main__":
-    main(*sys.argv[1:])
+    if sys.argv[1:] == ["--prepare"]:
+        ffmpeg_headers()
+        prepare("arm64-v8a", *RIFE_VERSIONS)
+        ncnn_license()
+    else:
+        main(*sys.argv[1:])

@@ -45,7 +45,7 @@ class RifeService : Service() {
         val work = combine(tasks.entries, tasks.sources) { entries, sources ->
             val download = sources.values.firstOrNull { !it.ready && it.error == null }
             val task = entries.values.filter { !it.ready && it.error == null }
-                .maxByOrNull { if (it.paused) 0 else if (it.queued) 1 else if (it.progress == null) 2 else 3 }
+                .maxByOrNull { if (it.paused) 0 else if (it.recovering) 1 else if (it.queued) 2 else if (it.progress == null) 3 else 4 }
             when {
                 download != null && (task?.progress == null || task.paused) ->
                     Work(download.title, "视频缓存中", null, true)

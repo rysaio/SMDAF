@@ -21,6 +21,8 @@ check(libs.versions.libmpv.get() == "1.0.0") {
 }
 
 dependencies {
+    implementation(project(":core:model"))
+    implementation(project(":core:vfi-qnn"))
     linkAar(libs.libmpv.android)
     implementation(libs.libmpv.android)
     implementation(libs.kotlinx.coroutines.android)

@@ -77,12 +77,15 @@ internal fun RifeEntry.requiredBytes(pixels: Long): Long {
         if (!file.name.startsWith("prepared.mp4.")) continue
         val suffix = file.extension
         if (suffix == "tail") remainingMs = 0
-        else if (suffix.toIntOrNull() != null) remainingMs -= SEGMENT_MS
+        else if (suffix.toIntOrNull() != null) {
+            val cut = folder.resolve("${file.name}.cut")
+            remainingMs -= if (cut.isFile) cut.readText().trim().substringAfter(' ').toLong() else SEGMENT_MS
+        }
         else continue
         completed += file.length()
         segments++
     }
     val remaining = pixels * remainingMs.coerceAtLeast(0) / 1000
-    val merge = if (durationMs > SEGMENT_MS || segments > 1) completed + remaining else 0L
+    val merge = if (durationMs > SEGMENT_MS || segments > 1 || segments == 1 && remaining > 0) completed + remaining else 0L
     return remaining + merge
 }

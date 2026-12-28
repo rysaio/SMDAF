@@ -9,37 +9,40 @@ import android.os.Messenger
 import android.os.Process
 import android.os.SystemClock
 import android.util.Log
+import com.smdaf.app.vfi.qnn.QnnRife
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 
 /** 单个绑定对应一次原生计算。控制消息始终由独立进程的主线程接收。 */
 class RifeWorker : Service() {
-    private val paused = MutableStateFlow(false)
+    @Volatile private var paused = false
     private var computation: Job? = null
     private val commands = Messenger(Handler(Looper.getMainLooper()) { message ->
         when (message.what) {
             START -> {
                 val args = message.data
                 val client = message.replyTo
-                paused.value = message.arg1 != 0
+                paused = message.arg1 != 0
                 computation = CoroutineScope(Dispatchers.Main).launch {
                     val result = try {
                         withContext(Dispatchers.IO) {
                             val fallbackUs = args.getLong("duration") * 1000L
                             var lastReport = 0L
                             var finishing = false
+                            val directory = args.getString("directory")!!
+                            val predictor = if (args.getBoolean("qnn")) {
+                                QnnRife.open(directory, applicationInfo.nativeLibraryDir).also {
+                                    if (it == 0L) return@withContext -1
+                                }
+                            } else 0L
                             NativeRife.prepare(
                                 args.getString("input")!!, args.getString("output")!!,
-                                args.getString("directory")!!, args.getString("model")!!,
-                                args.getInt("divisor"),
+                                directory, args.getString("model")!!, args.getInt("divisor"), predictor,
                                 Progress { positionUs, durationUs, frames ->
-                                    if (paused.value) runBlocking { paused.first { !it } }
+                                    if (paused) return@Progress false
                                     val now = SystemClock.elapsedRealtime()
                                     if (frames <= 1 || now - lastReport >= 500 || positionUs < 0 && !finishing) {
                                         finishing = positionUs < 0
@@ -64,7 +67,7 @@ class RifeWorker : Service() {
                     client.send(Message.obtain(null, FINISH, result, 0))
                 }
             }
-            PAUSE -> paused.value = message.arg1 != 0
+            PAUSE -> paused = message.arg1 != 0
         }
         true
     })
@@ -82,5 +85,6 @@ class RifeWorker : Service() {
         const val PAUSE = 2
         const val PROGRESS = 3
         const val FINISH = 4
+        const val YIELDED = 1
     }
 }

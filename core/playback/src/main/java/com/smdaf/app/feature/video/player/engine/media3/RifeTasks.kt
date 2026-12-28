@@ -1,8 +1,10 @@
 package com.smdaf.app.feature.video.player.engine.media3
 
+import android.app.ActivityManager
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
+import android.os.PowerManager
 import android.util.Log
 import androidx.media3.common.util.UnstableApi
 import com.smdaf.app.data.bilibili.PlaybackTrack
@@ -10,6 +12,7 @@ import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.feature.video.player.engine.RifeStorage
 import com.smdaf.app.feature.video.player.engine.RifeTaskState
 import com.smdaf.app.vfi.RifePreparation
+import com.smdaf.app.vfi.RifeStalled
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -21,6 +24,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -47,6 +51,7 @@ internal data class RifeEntry(
     override val progress: Int? = null,
     override val paused: Boolean = false,
     val queued: Boolean = false,
+    val recovering: Boolean = false,
     val frames: Int = 0,
     override val ready: Boolean = false,
     override val error: String? = null,
@@ -57,6 +62,7 @@ internal data class RifeEntry(
         error != null -> error
         ready -> if (inUse) "播放中" else "已完成"
         paused -> "已暂停"
+        recovering -> "等待恢复"
         queued -> "等待补帧"
         progress == null -> "缓存中"
         progress == 100 -> "封装中"
@@ -78,7 +84,7 @@ internal class RifeTasks private constructor(private val app: Context) : RifeSto
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val preparation = RifePreparation(app)
-    override val supported = preparation.isSupported
+    override val supportedModels = RifeModel.entries.filter(preparation::supports)
     private val directory = File(app.cacheDir, "rife")
     override val path get() = directory.path
     private val items = MutableStateFlow<Map<String, RifeEntry>>(emptyMap())
@@ -95,7 +101,7 @@ internal class RifeTasks private constructor(private val app: Context) : RifeSto
         }
         videos.restore()
         items.value = saved.mapValues { (_, entry) ->
-            entry.copy(canRetry = !entry.ready && entry.sourceKey in sources.value)
+            entry.copy(canRetry = !entry.ready && entry.model in supportedModels && entry.sourceKey in sources.value)
         }
     }
 
@@ -115,14 +121,15 @@ internal class RifeTasks private constructor(private val app: Context) : RifeSto
     private fun syncSource(key: String) {
         val available = sources.value[key]?.ready == true
         items.update { map -> map.mapValues { (_, entry) ->
-            if (entry.sourceKey == key && entry.error != null && !entry.ready) entry.copy(canRetry = available)
-            else entry
+            if (entry.sourceKey == key && entry.error != null && !entry.ready) {
+                entry.copy(canRetry = available && entry.model in supportedModels)
+            } else entry
         } }
         videos.markInUse(key, items.value.values.any { it.sourceKey == key && (it.inUse || it.key in jobs) })
     }
 
     fun configure(enabled: Boolean, selected: RifeModel) {
-        model.value = selected.takeIf { enabled && supported }
+        model.value = selected.takeIf { enabled && it in supportedModels }
     }
 
     private fun change(key: String, transform: (RifeEntry) -> RifeEntry) {
@@ -205,30 +212,7 @@ internal class RifeTasks private constructor(private val app: Context) : RifeSto
             withContext(Dispatchers.IO) {
                 folder.saveInfo(key, entry.title, entry.quality, entry.model, entry.durationMs)
                 val (width, height) = entry.sourceKey.substringAfterLast(':').split('x').map { it.toInt() }
-                var bytes = folder.cacheBytes()
-                change(key) { it.copy(queued = true, bytes = bytes) }
-                awaitRunning(key)
-                encoder.withLock {
-                    awaitRunning(key)
-                    if (folder.usableSpace < entry.requiredBytes(width.toLong() * height) + RESERVE) throw IOException("空间不足")
-                    change(key) { it.copy(queued = false, progress = 0) }
-                    val divisor = if (maxOf(width, height) <= 1280) 3 else 4
-                    val paused = entries.map { it[key]?.paused == true }.distinctUntilChanged()
-                    var nextScan = SystemClock.elapsedRealtime() + 5_000
-                    preparation.prepare(
-                        entry.original, entry.prepared, entry.model.version, divisor, entry.durationMs, paused,
-                    ) { percent, frames ->
-                        if (folder.usableSpace < RESERVE) throw IOException("空间不足")
-                        val now = SystemClock.elapsedRealtime()
-                        if (now >= nextScan) {
-                            bytes = folder.cacheBytes()
-                            nextScan = now + 5_000
-                        }
-                        change(key) {
-                            it.copy(progress = percent, frames = frames, bytes = bytes)
-                        }
-                    }
-                }
+                compute(entry, width, height)
                 if (entry.prepared.length() == 0L) throw IOException("补帧失败")
             }
         } catch (cancel: CancellationException) {
@@ -237,7 +221,7 @@ internal class RifeTasks private constructor(private val app: Context) : RifeSto
             if (cause !is Exception && cause !is LinkageError) throw cause
             Log.w("RifeTasks", "补帧失败", cause)
             failure = when (val message = cause.message.orEmpty()) {
-                "空间不足", "补帧超时", "封装超时", "补帧进程已退出", "缓存失败", "原片已移除" -> message
+                "空间不足", "补帧超时", "封装超时", "编码超时", "补帧进程已退出", "缓存失败", "原片已移除", "QNN 补帧失败" -> message
                 else -> "补帧失败"
             }
         } finally {
@@ -251,6 +235,65 @@ internal class RifeTasks private constructor(private val app: Context) : RifeSto
                 jobs.remove(key)
                 syncSource(entry.sourceKey)
             }
+        }
+    }
+
+    private suspend fun compute(entry: RifeEntry, width: Int, height: Int) {
+        val key = entry.key
+        val power = app.getSystemService(PowerManager::class.java)
+        var retried = false
+        while (!entry.prepared.isFile) {
+            val bytes = entry.folder.cacheBytes()
+            change(key) { it.copy(queued = true, recovering = false, bytes = bytes) }
+            awaitRunning(key)
+            try {
+                val finished = encoder.withLock {
+                    if (items.value[key]?.paused != false) return@withLock false
+                    prepareSegment(entry, width, height)
+                }
+                if (finished) return
+            } catch (stalled: RifeStalled) {
+                if (entry.prepared.isFile) return
+                if (items.value[key]?.paused == true) continue
+                if (retried && power.isInteractive && inForeground()) throw stalled
+                Log.w("RifeTasks", "${stalled.message}，已处理 ${items.value[key]?.frames} 帧，准备恢复")
+                change(key) { it.copy(queued = true, recovering = true) }
+                delay(1000)
+                if (retried) {
+                    while (!power.isInteractive || !inForeground()) delay(1000)
+                }
+                retried = true
+            }
+        }
+    }
+
+    private fun inForeground(): Boolean {
+        val state = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(state)
+        return state.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    }
+
+    private suspend fun prepareSegment(entry: RifeEntry, width: Int, height: Int): Boolean {
+        val key = entry.key
+        val folder = entry.folder
+        folder.resolve("prepared.mp4.pending").delete()
+        folder.resolve("prepared.mp4.merging").delete()
+        if (folder.usableSpace < entry.requiredBytes(width.toLong() * height) + RESERVE) throw IOException("空间不足")
+        change(key) { it.copy(queued = false, progress = it.progress ?: 0) }
+        val divisor = if (maxOf(width, height) <= 1280) 3 else 4
+        val paused = entries.map { it[key]?.paused == true }.distinctUntilChanged()
+        var nextScan = 0L
+        var bytes = 0L
+        return preparation.prepare(
+            entry.original, entry.prepared, entry.model, divisor, entry.durationMs, paused,
+        ) { percent, frames ->
+            if (folder.usableSpace < RESERVE) throw IOException("空间不足")
+            val now = SystemClock.elapsedRealtime()
+            if (now >= nextScan) {
+                bytes = folder.cacheBytes()
+                nextScan = now + 5_000
+            }
+            change(key) { it.copy(progress = percent, frames = frames, bytes = bytes) }
         }
     }
 

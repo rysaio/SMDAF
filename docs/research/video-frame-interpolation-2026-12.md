@@ -197,6 +197,39 @@ CPU 与 Vulkan 输出的 8 位 RGB 各通道最大差值为 1。每张生成帧�
 下一步在 SM8850 上测量 540p、720p、1080p 的持续吞吐与热机表现。30→60fps 持续播放需要每秒生成约 30 帧。
 若 GPU 吞吐或功耗受限，再评估 Hexagon 上的模型分区与量化。
 
+## InterpAny 与动画拖影
+
+[验证脚本](../../scripts/research/verify_interpany.py)留出原片中间帧，只用前后两帧重建同一时刻。
+以原片中的拉伸、拖影和动作形变为准。[InterpAny](https://github.com/zzh-tech/InterpAny-Clearer) 的
+D-IFRNet 直接估计中点，DR-IFRNet 先生成 1/4 位置的参考帧再估计中点。两者均用官方双帧权重。
+
+[MPI Sintel Final](https://sintel.is.tue.mpg.de/downloads) 1024×436，取 ambush_5 的第 28、30、…、48 帧，
+market_5 的第 2、4、…、22 帧，ambush_7 的第 34、36、…、48 帧。以下为 30 帧等权平均。
+
+| 模型 | 运动区 RGB MAE ↓ | 局部细节减弱 ↓ | 局部细节增强 ↓ |
+| --- | ---: | ---: | ---: |
+| RIFE 4.25 Lite，应用 1/3 预测 | 17.81 | 22.00% | 14.40% |
+| RIFE 4.25 Lite，完整推理 | 16.73 | 24.35% | 9.33% |
+| D-IFRNet | 16.60 | 34.75% | 7.98% |
+| DR-IFRNet | 17.81 | 35.12% | 6.65% |
+
+运动区取三张原帧中任一通道变化至少 24/255 的像素。亮度减去 σ=1.5 的高斯平滑结果，取绝对值后在
+21×21 邻域求均值。相对同位置原帧，减弱和增强分开累加，各除以原帧区域细节总量。错位、重影也会
+改变这两个指标，需配合画面判断。ambush_5 第 40 帧两版 IFRNet 都破坏了手与武器的连接。
+两版各有 6/30 帧的减弱与增强之和低于应用方案，暂保留为实验模型。
+
+使用 Python 3.11、PyTorch 2.11、NumPy 2、OpenCV、Pillow 和 imageio。`--rife` 复用 Android 双帧实验环境，
+`--onnx` 另需 onnx、onnxruntime。首次运行下载源码和权重，原帧、各模型 PNG 与 scores.csv 位于 `tmp/vfi/interpany/`。
+
+```powershell
+python scripts/research/verify_interpany.py tmp/vfi/interpany/training/final/ambush_5 --start 26 --count 11 --rife
+python scripts/research/verify_interpany.py tmp/clip.mp4 --start 0 --count 5 --onnx
+```
+
+`--start` 是第一张输入帧的零基序号，`--step` 是输入到中点的帧距，视频采用固定帧率。
+ONNX 输入为宽高补齐至 16 倍数的 BGR NCHW 浮点数，范围 0 到 1。864×480 单对样本上，
+ONNX Runtime CPU 相对 PyTorch FP32 的最大通道差为 D 0.0083/255、DR 0.0096/255，Hexagon 待验证。
+
 ## RIFE 与 LiteRT
 
 RIFE 的 `warp` 使用双线性 `grid_sample`，根据光流从输入画面取像素。当前 LiteRT QNN 编译器

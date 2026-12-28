@@ -89,6 +89,21 @@ class RifeCheckpointTest {
     }
 
     @Test
+    fun resumesShortPausePointWithoutCountingItAsAnEntireMinute() {
+        val entry = task().copy(durationMs = 20_000)
+        entry.checkpoint()
+        entry.original.parentFile!!.mkdirs()
+        entry.original.writeText("source")
+        entry.folder.resolve("prepared.mp4.0").writeBytes(ByteArray(500))
+        entry.folder.resolve("prepared.mp4.0.cut").writeText("250 5000\n")
+        entry.folder.resolve("prepared.mp4.pending").writeText("unfinished")
+        val restored = restoreRifeEntry(entry.folder)!!
+        assertTrue(restored.canRetry)
+        assertFalse(restored.ready)
+        assertEquals(3_500L, restored.requiredBytes(100))
+    }
+
+    @Test
     fun reservesMergeSpaceOnlyForMultipleSegmentsAndCreditsSavedWork() {
         val entry = task().copy(durationMs = 90_000)
         assertEquals(6_000L, entry.copy(durationMs = 60_000).requiredBytes(100))
