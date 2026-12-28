@@ -120,7 +120,6 @@ internal class PageViewModels(private val container: AppContainer) {
     fun discover() = DiscoverViewModel(
         refreshAction = { force -> container.discover.refresh(force) },
         loadMoreAction = { container.discover.loadMore() },
-        modeFlow = container.discover.useAppPushFlow,
         interestedAction = container.discover::markInterested,
         notInterestedAction = container.discover::markNotInterested,
         blockCreatorAction = container.discover::blockCreator,

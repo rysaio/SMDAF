@@ -221,7 +221,6 @@ fun SettingsScreen(
                             state = state,
                             onToggleDualColumn = viewModel::setDiscoverDualColumn,
                             onAmbientStrengthChange = viewModel::setDiscoverAmbientStrength,
-                            onToggleAppDiscoverPush = viewModel::setEnableAppDiscoverPush,
                         )
                     }
                 }
@@ -347,7 +346,6 @@ private fun DiscoverSettingsSection(
     state: SettingsUiState,
     onToggleDualColumn: (Boolean) -> Unit,
     onAmbientStrengthChange: (Float) -> Unit,
-    onToggleAppDiscoverPush: (Boolean) -> Unit,
 ) {
     val settings = state.settings
     val colors = MaterialTheme.colorScheme
@@ -414,15 +412,6 @@ private fun DiscoverSettingsSection(
                 modifier = Modifier.padding(top = 6.dp),
             )
         }
-
-        SettingsSectionDivider()
-        SettingsSectionLabel("内容来源")
-        YouTubeSettingsSwitchRow(
-            title = "应用推送",
-            subtitle = "开启后切换为应用内置精选推送，关闭则使用 B 站 App 推荐",
-            checked = settings.enableAppDiscoverPush,
-            onCheckedChange = onToggleAppDiscoverPush,
-        )
     }
 }
 

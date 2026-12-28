@@ -184,14 +184,8 @@ fun BiliSearchVideoCard(
                 }
             }
             Column(Modifier.padding(top = 3.dp)) {
-                val creatorModifier = if (onCreatorClick == null) {
-                    Modifier
-                } else {
-                    Modifier.clip(SearchCoverShape).clickable(onClick = onCreatorClick)
-                }
                 Text(
                     text = video.creatorName,
-                    modifier = creatorModifier,
                     style = metaStyle,
                     color = colors.onSurfaceVariant,
                     maxLines = 1,

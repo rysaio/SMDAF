@@ -395,35 +395,6 @@ class BilibiliApi(
         mapSearchRecommendationCandidates(data, recallSource = recallSource)
     }
 
-    /** Web WBI 首页推荐流（支持返回竖屏 `vertical_av`、`rcmd_reason`、`is_followed` 与更大分页）。 */
-    suspend fun webRecommendFeed(
-        freshIdx: Int = 1,
-        pageSize: Int = 24,
-        freshType: Int = 3,
-        brush: Int = freshIdx,
-        fetchRow: Int = 1,
-    ): List<RecommendationCandidate> = withContext(Dispatchers.IO) {
-        val idx = freshIdx.coerceAtLeast(1).toString()
-        val data = getSignedDataObject(
-            path = "x/web-interface/wbi/index/top/feed/rcmd",
-            query = mapOf(
-                "web_location" to "1430650",
-                "y_num" to "4",
-                "last_y_num" to "5",
-                "homepage_ver" to "1",
-                "fresh_type" to freshType.coerceIn(3, 4).toString(),
-                "feed_version" to "V8",
-                "fresh_idx_1h" to idx,
-                "fresh_idx" to idx,
-                "brush" to brush.coerceAtLeast(1).toString(),
-                "fetch_row" to fetchRow.coerceAtLeast(1).toString(),
-                "ps" to pageSize.coerceIn(6, 30).toString(),
-            ),
-            referer = DEFAULT_REFERER,
-        )
-        mapWebRecommendFeed(data)
-    }
-
     suspend fun relationFollowed(mid: Long): Boolean = withContext(Dispatchers.IO) {
         val data = getDataObject(
             path = "x/relation",

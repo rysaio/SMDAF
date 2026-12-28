@@ -383,9 +383,6 @@ private fun RelatedCompactVideoCard(
             ) {
                 if (video.creatorName.isNotBlank()) {
                     Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(4.dp))
-                            .then(if (creatorClick != null) Modifier.clickable(onClick = creatorClick) else Modifier),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(5.dp),
                     ) {

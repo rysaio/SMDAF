@@ -252,7 +252,6 @@ class SettingsViewModelTest {
         assertFalse(saved.playerListLoop)
         assertFalse(saved.preferOfficialUposCdn)
         assertFalse(saved.enableWebPlayinfoFallback)
-        assertFalse(saved.enableAppDiscoverPush)
         assertFalse(saved.discoverDualColumn)
         assertEquals(1.00f, saved.discoverAmbientStrength, 0.001f)
         assertEquals(VideoCodecPreference.AUTO, saved.videoCodecPreference)
@@ -278,7 +277,6 @@ class SettingsViewModelTest {
         viewModel.setPlayerEngine(PlayerEngineType.LIBMPV)
         viewModel.setPreferOfficialUposCdn(true)
         viewModel.setEnableWebPlayinfoFallback(true)
-        viewModel.setEnableAppDiscoverPush(true)
         viewModel.setDiscoverDualColumn(true)
         viewModel.setDiscoverAmbientStrength(1.25f)
         advanceUntilIdle()
@@ -304,7 +302,6 @@ class SettingsViewModelTest {
         assertEquals(PlayerEngineType.LIBMPV, updated.playerEngine)
         assertTrue(updated.preferOfficialUposCdn)
         assertTrue(updated.enableWebPlayinfoFallback)
-        assertTrue(updated.enableAppDiscoverPush)
         assertEquals(1.25f, updated.discoverAmbientStrength, 0.001f)
         assertTrue(updated.discoverDualColumn)
 
@@ -543,10 +540,6 @@ class SettingsViewModelTest {
 
         override suspend fun setDiscoverAmbientStrength(strength: Float) {
             this.settings.value = this.settings.value.copy(discoverAmbientStrength = strength)
-        }
-
-        override suspend fun setEnableAppDiscoverPush(enabled: Boolean) {
-            this.settings.value = this.settings.value.copy(enableAppDiscoverPush = enabled)
         }
 
         override suspend fun setSponsorBlockEnabled(enabled: Boolean) {

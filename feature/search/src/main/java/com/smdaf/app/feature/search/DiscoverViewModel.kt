@@ -7,12 +7,9 @@ import com.smdaf.app.domain.DiscoverFeedItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
-import kotlinx.coroutines.flow.distinctUntilChanged
-import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
@@ -32,7 +29,6 @@ data class DiscoverUiState(
 class DiscoverViewModel(
     private val refreshAction: suspend (Boolean) -> DiscoverFeedBatch,
     private val loadMoreAction: suspend () -> DiscoverFeedBatch,
-    modeFlow: Flow<Boolean>? = null,
     private val interestedAction: (suspend (DiscoverFeedItem) -> Unit)? = null,
     private val notInterestedAction: (suspend (DiscoverFeedItem) -> Unit)? = null,
     private val blockCreatorAction: (suspend (Long, String) -> Unit)? = null,
@@ -43,30 +39,6 @@ class DiscoverViewModel(
     private var loadMoreJob: Job? = null
     private var consecutiveEmptyLoads: Int = 0
     private var singleColumnFeed = DiscoverSingleColumnFeedState()
-
-    init {
-        if (modeFlow != null) {
-            viewModelScope.launch {
-                modeFlow.distinctUntilChanged().drop(1).collect {
-                    val wasInitialized = mutableState.value.initialized
-                    refreshJob?.cancel()
-                    loadMoreJob?.cancel()
-                    consecutiveEmptyLoads = 0
-                    updateFeed(emptyList(), singleColumnFeed.resetForRefresh()) {
-                        it.copy(
-                            refreshing = false,
-                            loadingMore = false,
-                            error = null,
-                            loadMoreError = null,
-                            hasMore = true,
-                            initialized = false,
-                        )
-                    }
-                    if (wasInitialized) refresh(force = true)
-                }
-            }
-        }
-    }
 
     fun ensureLoaded() {
         val current = mutableState.value

@@ -355,7 +355,6 @@ data class SmdafSettings(
     val showVideoFps: Boolean = false,
     val preferOfficialUposCdn: Boolean = false,
     val enableWebPlayinfoFallback: Boolean = false,
-    val enableAppDiscoverPush: Boolean = false,
     val discoverDualColumn: Boolean = false,
     val discoverAmbientStrength: Float = 1.00f,
     val sponsorBlockEnabled: Boolean = false,

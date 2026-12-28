@@ -1,7 +1,6 @@
 package com.smdaf.app.data.recommend
 
 import com.smdaf.app.data.author.AuthorRepository
-import com.smdaf.app.data.bilibili.AppFeedPage
 import com.smdaf.app.data.bilibili.BilibiliApi
 import com.smdaf.app.data.bilibili.BilibiliAppSearchClient
 import com.smdaf.app.data.bilibili.BilibiliSearchRepository
@@ -22,19 +21,13 @@ import com.smdaf.app.domain.RecommendationCandidate
 import com.smdaf.app.domain.VideoStat
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -44,23 +37,19 @@ import kotlin.math.exp
 import kotlin.math.tanh
 
 /**
- * 双模发现页推送仓库：
- * - 默认模式（`useAppPush = false`）：优先 Web WBI 首页推荐流（异常回退 App 推荐），叠加本机拉黑与不感兴趣过滤；
- * - 应用推送模式（`useAppPush = true`）：可插拔多路召回（主题与历史搜索、相关图扩散、官号投稿、Web 推荐、竖屏 Story）
- *   → 通用质量过滤 → 透明线性打分（融合本机喜欢/不喜欢反馈）→ 轻量多样性混排。
+ * 发现页应用内置推送仓库：
+ * 可插拔多路召回（主题与历史搜索、相关图扩散、官号投稿、竖屏 Story 种子）
+ * → 通用质量过滤 → 透明线性打分（融合本机喜欢/不喜欢反馈）→ 轻量多样性混排。
  */
 class DiscoverRepository internal constructor(
     private val fetchCreator: suspend (mid: Long, page: Int, pageSize: Int) -> List<RecommendationCandidate>,
     private val fetchSearch: suspend (query: String, order: String, page: Int, recallSource: RecallSource, duration: Int) -> List<RecommendationCandidate>,
     private val contextLoader: suspend (nowSeconds: Long) -> DiscoveryContext,
     private val seenStore: DiscoverSeenTracker,
-    private val fetchAppFeed: (suspend (idx: Long, pull: Boolean, flush: Int) -> AppFeedPage)? = null,
-    private val fetchWebFeed: (suspend (freshIdx: Int) -> List<RecommendationCandidate>)? = null,
     private val fetchRelated: (suspend (bvid: String) -> List<RecommendationCandidate>)? = null,
     private val fetchStory: (suspend (seedAid: Long, displayId: Int) -> List<RecommendationCandidate>)? = null,
     private val topicSeeds: List<DiscoverTopicSeed> = DiscoverSources.defaultTopicSeeds,
     private val extraSources: List<DiscoverCandidateSource> = emptyList(),
-    initialUseAppPush: Boolean = true,
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
     private val nowMillis: () -> Long = { System.currentTimeMillis() },
     private val sourceTimeoutMs: Long = 3_800L,
@@ -68,8 +57,6 @@ class DiscoverRepository internal constructor(
     private val hardWaveDeadlineMs: Long = 3_200L,
     private val contextCacheTtlSeconds: Long = 0L,
     private val enableBackgroundPrefetch: Boolean = false,
-    private val webFeedTimeoutMs: Long = 2_500L,
-    private val appFeedTimeoutMs: Long = 8_000L,
     private val prefetchScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
 ) {
     constructor(
@@ -83,7 +70,6 @@ class DiscoverRepository internal constructor(
         appSearch: BilibiliAppSearchClient? = null,
         creatorGroups: CreatorGroupStore? = null,
         watchTelemetryDao: WatchTelemetryDao? = null,
-        initialUseAppPush: Boolean = false,
     ) : this(
         fetchCreator = { mid, page, ps ->
             val fromCursor = if (page == 1 && appSearch != null) {
@@ -108,31 +94,17 @@ class DiscoverRepository internal constructor(
         },
         contextLoader = { loadUserContext(library, following, authors, prefs, seenStore, creatorGroups, watchTelemetryDao, DiscoverSources.defaultTopicSeeds, it) },
         seenStore = seenStore,
-        fetchAppFeed = appSearch?.let { c -> { idx, pull, flush -> c.fetchAppFeed(idx, pull, flush) } },
-        fetchWebFeed = { api.webRecommendFeed(freshIdx = it, pageSize = 24) },
         fetchRelated = api::relatedVideos,
         fetchStory = appSearch?.let { c -> { aid, displayId -> c.fetchStoryFeed(aid, displayId) } },
-        initialUseAppPush = initialUseAppPush,
         contextCacheTtlSeconds = 60L,
         enableBackgroundPrefetch = true,
     )
-
-    private val mutableUseAppPush = MutableStateFlow(initialUseAppPush)
-    val useAppPushFlow: StateFlow<Boolean> = mutableUseAppPush.asStateFlow()
 
     private val lock = Any()
     private val fetchSemaphore = Semaphore(6)
     private val searchSemaphore = Semaphore(2)
     private val spaceSemaphore = Semaphore(2)
     private var prefetchJob: Job? = null
-    private class FeedRequest(val result: Deferred<List<DiscoverFeedItem>>, var waiters: Int = 0)
-    private val feedInFlight = arrayOfNulls<FeedRequest>(2)
-    private var sessionGeneration = 0L
-
-    private val defaultDisplayed = mutableListOf<DiscoverFeedItem>()
-    private val defaultBuffer = ArrayDeque<DiscoverFeedItem>()
-    private val defaultShownBvids = LinkedHashSet<String>()
-    private var appNextIdx = 0L; private var appFlush = 0; private var webIdx = 1; private var defaultCachedAt = 0L
 
     private val displayedPool = mutableListOf<DiscoverFeedItem>()
     private val candidatePool = linkedMapOf<String, PreparedCandidate>()
@@ -144,20 +116,13 @@ class DiscoverRepository internal constructor(
     private var cachedContext: DiscoveryContext? = null; private var contextCachedAt = 0L
     private var waveCursor = 0; private var refreshNonce = 0; private var cachedAt = 0L; private var lastWaveAt = 0L
 
-    fun setUseAppPush(enabled: Boolean) { if (mutableUseAppPush.value != enabled) { mutableUseAppPush.value = enabled; clearSession() } }
-
     suspend fun refresh(force: Boolean = false): DiscoverFeedBatch {
         val now = nowSeconds()
-        if (!mutableUseAppPush.value && (fetchAppFeed != null || fetchWebFeed != null)) return nextDefaultFeedBatch(now, append = false, force = force)
         synchronized(lock) { if (!force && displayedPool.isNotEmpty() && now - cachedAt < CACHE_TTL_SEC) return DiscoverFeedBatch(displayedPool.toList(), hasMore = true) }
-        return nextCustomBatch(now, append = false)
+        return nextBatch(now, append = false)
     }
 
-    suspend fun loadMore(): DiscoverFeedBatch {
-        val now = nowSeconds()
-        return if (!mutableUseAppPush.value && (fetchAppFeed != null || fetchWebFeed != null)) nextDefaultFeedBatch(now, append = true, force = true)
-        else nextCustomBatch(now, append = true)
-    }
+    suspend fun loadMore(): DiscoverFeedBatch = nextBatch(nowSeconds(), append = true)
 
     suspend fun localFeedbackOf(bvid: String): LocalDiscoverFeedback = seenStore.feedbackStateOf(bvid)
 
@@ -189,104 +154,20 @@ class DiscoverRepository internal constructor(
     }
 
     fun clearSession() = synchronized(lock) {
-        prefetchJob?.cancel(); prefetchJob = null; sessionGeneration++
-        feedInFlight.forEach { it?.result?.cancel() }; feedInFlight.fill(null)
-        defaultDisplayed.clear(); defaultBuffer.clear(); defaultShownBvids.clear(); appNextIdx = 0L; appFlush = 0; webIdx = 1; defaultCachedAt = 0L
+        prefetchJob?.cancel(); prefetchJob = null
         displayedPool.clear(); candidatePool.clear(); sessionShownAt.clear(); sessionShownSigs.clear(); lastBatchBvids.clear()
         sourcePullCounts.clear(); sourceCursors.clear(); cachedContext = null; contextCachedAt = 0L; waveCursor = 0; refreshNonce = 0; cachedAt = 0L; lastWaveAt = 0L
     }
 
     private fun evictFromPools(match: (RecommendationCandidate) -> Boolean) = synchronized(lock) {
         displayedPool.removeAll { match(it.candidate) }
-        defaultDisplayed.removeAll { match(it.candidate) }
         candidatePool.entries.removeIf { match(it.value.candidate) }
-        defaultBuffer.removeAll { match(it.candidate) }
     }
 
     private fun isSuppressed(bvid: String, creatorId: Long, disliked: Set<String>, blocked: Set<Long>): Boolean =
         bvid in disliked || (creatorId > 0L && creatorId in blocked)
 
-    private suspend fun nextDefaultFeedBatch(now: Long, append: Boolean, force: Boolean): DiscoverFeedBatch {
-        val target = if (append) 10 else 12
-        val blocked = seenStore.blockedCreatorIds(); val disliked = seenStore.notInterestedBvids()
-        val picked = ArrayList<DiscoverFeedItem>(target)
-        val gen = synchronized(lock) {
-            if (!append && !force && defaultDisplayed.isNotEmpty() && now - defaultCachedAt < CACHE_TTL_SEC) return DiscoverFeedBatch(defaultDisplayed.toList(), hasMore = true)
-            while (picked.size < target && defaultBuffer.isNotEmpty()) {
-                val next = defaultBuffer.removeFirst()
-                if (!isSuppressed(next.candidate.bvid, next.candidate.creatorId, disliked, blocked) && defaultShownBvids.add(next.candidate.bvid)) picked += next
-            }
-            sessionGeneration
-        }
-        val remote = if (picked.size < 6) {
-            fetchDefaultFeedCoalesced(pull = !append, gen = gen).filterNot { isSuppressed(it.candidate.bvid, it.candidate.creatorId, disliked, blocked) }
-        } else emptyList()
-        currentCoroutineContext().ensureActive()
-        val shouldPrefetch = synchronized(lock) {
-            if (gen != sessionGeneration) throw CancellationException("账号已切换")
-            if (remote.isNotEmpty()) {
-                val buffered = defaultBuffer.mapTo(HashSet()) { it.candidate.bvid }
-                for (item in remote) {
-                    if (item.candidate.bvid in defaultShownBvids) continue
-                    if (picked.size < target) { defaultShownBvids.add(item.candidate.bvid); picked += item }
-                    else if (defaultBuffer.size < 48 && buffered.add(item.candidate.bvid)) defaultBuffer.addLast(item)
-                }
-                if (picked.isEmpty()) remote.take(target).forEach { defaultShownBvids.add(it.candidate.bvid); picked += it }
-                while (defaultShownBvids.size > 1000) defaultShownBvids.iterator().apply { next(); remove() }
-            }
-            if (!append && picked.isEmpty()) throw IllegalStateException("哔哩哔哩推荐流暂时无法连接，请稍后重试")
-            if (!append) { defaultDisplayed.clear(); defaultCachedAt = now }
-            defaultDisplayed.addAll(picked)
-            while (defaultDisplayed.size > MAX_DISPLAYED_MEMORY) defaultDisplayed.removeAt(0)
-            enableBackgroundPrefetch && defaultBuffer.size < 12
-        }
-        if (shouldPrefetch) launchPrefetch {
-            val items = fetchDefaultFeedCoalesced(pull = false, gen = gen)
-            if (items.isNotEmpty()) synchronized(lock) {
-                if (gen != sessionGeneration) return@launchPrefetch
-                val buffered = defaultBuffer.mapTo(HashSet()) { it.candidate.bvid }
-                for (item in items) if (item.candidate.bvid !in defaultShownBvids && buffered.add(item.candidate.bvid) && defaultBuffer.size < 48) defaultBuffer.addLast(item)
-            }
-        }
-        return DiscoverFeedBatch(picked, remote.size, hasMore = true)
-    }
-
-    private suspend fun fetchDefaultFeedCoalesced(pull: Boolean, gen: Long): List<DiscoverFeedItem> {
-        val slot = if (pull) 1 else 0
-        val req = synchronized(lock) {
-            if (gen != sessionGeneration) throw CancellationException("账号已切换")
-            (feedInFlight[slot]?.takeUnless { it.result.isCompleted } ?: FeedRequest(prefetchScope.async(start = CoroutineStart.LAZY) {
-                fetchDefaultFeedOnce(pull, gen)
-            }).also { feedInFlight[slot] = it }).also { it.waiters++ }
-        }
-        return try { req.result.await() } finally {
-            synchronized(lock) { if (--req.waiters == 0) { if (feedInFlight[slot] === req) feedInFlight[slot] = null; req.result.cancel() } }
-        }
-    }
-
-    private suspend fun fetchDefaultFeedOnce(pull: Boolean, gen: Long): List<DiscoverFeedItem> {
-        val (idx, flush, nextWebIdx) = synchronized(lock) {
-            if (gen != sessionGeneration) throw CancellationException("账号已切换")
-            Triple(if (pull) 0L else appNextIdx, appFlush++, webIdx++)
-        }
-        var lastError: Throwable? = null
-        fetchWebFeed?.let { loader ->
-            try { withTimeoutOrNull(webFeedTimeoutMs) { loader(nextWebIdx) }?.takeIf { it.isNotEmpty() }?.let { return it.map(::DiscoverFeedItem) } }
-            catch (c: CancellationException) { throw c } catch (e: Throwable) { lastError = e }
-        }
-        fetchAppFeed?.let { loader ->
-            try {
-                withTimeoutOrNull(appFeedTimeoutMs) { loader(idx, pull, flush) }?.takeIf { it.items.isNotEmpty() }?.let { page ->
-                    synchronized(lock) { if (gen == sessionGeneration && page.nextIdx > 0L) appNextIdx = page.nextIdx }
-                    return page.items.map(::DiscoverFeedItem)
-                }
-            } catch (c: CancellationException) { throw c } catch (e: Throwable) { lastError = e }
-        }
-        lastError?.let { throw it }
-        return emptyList()
-    }
-
-    private suspend fun nextCustomBatch(now: Long, append: Boolean): DiscoverFeedBatch {
+    private suspend fun nextBatch(now: Long, append: Boolean): DiscoverFeedBatch {
         val limit = if (append) 20 else 24
         val ctx = synchronized(lock) { cachedContext?.takeIf { contextCacheTtlSeconds > 0L && now - contextCachedAt < contextCacheTtlSeconds } }
             ?: contextLoader(now).also { synchronized(lock) { cachedContext = it; contextCachedAt = now } }
@@ -404,13 +285,12 @@ class DiscoverRepository internal constructor(
     }
 
     private fun buildSources(ctx: DiscoveryContext, waveIndex: Int): List<DiscoverCandidateSource> = buildList {
-        fetchWebFeed?.let { loader -> add(DiscoverCandidateSource("web_feed", GENERAL_DISCOVER_TOPIC_ID, DiscoverSourceGroup.WEB_FEED, 1.00f, "web") { p, _ -> loader(p) }) }
         fetchRelated?.let { loader ->
             val seeds = ctx.relatedSeedBvids
             if (seeds.isNotEmpty()) {
                 val off = (waveIndex * 2) % seeds.size
                 (seeds.drop(off) + seeds.take(off)).take(2).forEach { (bvid, topicId) ->
-                    add(DiscoverCandidateSource("related_$bvid", topicId, DiscoverSourceGroup.RELATED, 1.12f, "related") { _, _ -> loader(bvid) })
+                    add(DiscoverCandidateSource("related_$bvid", topicId, DiscoverSourceGroup.RELATED, 1.04f, "related") { _, _ -> loader(bvid) })
                 }
             }
         }
@@ -587,22 +467,40 @@ class DiscoverRepository internal constructor(
             liked.take(60).forEach { v -> accumulate(v.title, v.creatorId, v.durationText, 2.0f * decay(v.viewedAtEpochMillis)) }
             favs.take(80).forEach { v -> accumulate(v.title, v.creatorId, v.durationText, 3.0f * decay(v.viewedAtEpochMillis)) }
             groups.forEach { g -> g.memberMids.forEach { if (it > 0L) creatorRaw[it] = (creatorRaw[it] ?: 0f) + 2.2f } }
-            feedback.likedCreatorWeights.forEach { (mid, w) -> creatorRaw[mid] = (creatorRaw[mid] ?: 0f) + w * 4.0f }
-            feedback.dislikedCreatorWeights.forEach { (mid, w) -> creatorRaw[mid] = (creatorRaw[mid] ?: 0f) - w * 4.5f }
-            feedback.likedTopicWeights.forEach { (t, w) -> topicRaw[t] = (topicRaw[t] ?: 0f) + w * 3.5f }
-            feedback.dislikedTopicWeights.forEach { (t, w) -> topicRaw[t] = (topicRaw[t] ?: 0f) - w * 3.5f }
+
+            // 温和叠加本机喜欢/不喜欢反馈，避免单次点击直接锁死整屏发散方向
+            feedback.likedCreatorWeights.forEach { (mid, w) -> creatorRaw[mid] = (creatorRaw[mid] ?: 0f) + w * 1.8f }
+            feedback.dislikedCreatorWeights.forEach { (mid, w) -> creatorRaw[mid] = (creatorRaw[mid] ?: 0f) - w * 3.0f }
+            feedback.likedTopicWeights.forEach { (t, w) -> topicRaw[t] = (topicRaw[t] ?: 0f) + w * 1.5f }
+            feedback.dislikedTopicWeights.forEach { (t, w) -> topicRaw[t] = (topicRaw[t] ?: 0f) - w * 2.5f }
 
             val recent = history.asSequence().filter { it.viewedAtEpochMillis <= 0L || nowMs - it.viewedAtEpochMillis <= HISTORY_WINDOW_MS }.take(200).map { it.bvid }.toSet() +
                 favs.asSequence().take(80).map { it.bvid } + liked.asSequence().take(80).map { it.bvid }
+
+            val likedSeeds = feedback.likedSeeds.filter { it.first.isNotBlank() && it.first !in feedback.dislikedBvids }.take(4)
+            val organicSeeds = buildList {
+                val seen = HashSet<String>()
+                fun addOrganic(id: String, title: String) {
+                    if (id.isNotBlank() && id !in feedback.dislikedBvids && seen.add(id)) add(id to DiscoverSources.inferTopicId(title, seeds = topicSeeds))
+                }
+                favs.take(6).forEach { addOrganic(it.bvid, it.title) }
+                liked.take(6).forEach { addOrganic(it.bvid, it.title) }
+                telemetry.filter { it.completed || (it.durationMs > 0L && it.maxPositionMs >= it.durationMs * 0.65) }.take(6).forEach { addOrganic(it.bvid, it.title) }
+                history.take(4).forEach { addOrganic(it.bvid, it.title) }
+            }
+            // 将本机喜欢种子与常规收藏/完播种子交错排布，确保每波最多 1 条从最近喜欢发散
             val seeds = buildList {
                 val seen = HashSet<String>()
-                fun push(id: String, topic: String) { if (id.isNotBlank() && id !in feedback.dislikedBvids && seen.add(id)) add(id to topic) }
-                feedback.likedSeeds.take(4).forEach { (id, topic) -> push(id, topic) }
-                favs.take(6).forEach { push(it.bvid, DiscoverSources.inferTopicId(it.title, seeds = topicSeeds)) }
-                liked.take(6).forEach { push(it.bvid, DiscoverSources.inferTopicId(it.title, seeds = topicSeeds)) }
-                telemetry.filter { it.completed || (it.durationMs > 0L && it.maxPositionMs >= it.durationMs * 0.65) }.take(6).forEach { push(it.bvid, DiscoverSources.inferTopicId(it.title, seeds = topicSeeds)) }
-                history.take(4).forEach { push(it.bvid, DiscoverSources.inferTopicId(it.title, seeds = topicSeeds)) }
-            }.take(10)
+                var li = 0; var oi = 0
+                while (size < 10 && (li < likedSeeds.size || oi < organicSeeds.size)) {
+                    if (li < likedSeeds.size) {
+                        val s = likedSeeds[li++]; if (seen.add(s.first)) add(s)
+                    }
+                    if (size < 10 && oi < organicSeeds.size) {
+                        val s = organicSeeds[oi++]; if (seen.add(s.first)) add(s)
+                    }
+                }
+            }
 
             val verticalSeedBvid = (favs + liked + history).firstOrNull { it.bvid !in feedback.dislikedBvids && (it.title.contains("竖屏") || parseDurationSeconds(it.durationText) in 10L..90L) }?.bvid.orEmpty()
             val validSearches = searches.map { it.trim() }

@@ -105,27 +105,6 @@ class DiscoverViewModelTest {
     }
 
     @Test
-    fun `switching discover push mode resets list and reloads from new source`() = runTest {
-        val mode = kotlinx.coroutines.flow.MutableStateFlow(false)
-        val vm = DiscoverViewModel(
-            refreshAction = {
-                val prefix = if (mode.value) "BV_APP_PUSH" else "BV_BILI_APP"
-                DiscoverFeedBatch(items = listOf(item(prefix)), hasMore = true)
-            },
-            loadMoreAction = { DiscoverFeedBatch(items = emptyList(), hasMore = false) },
-            modeFlow = mode,
-        )
-
-        vm.ensureLoaded()
-        advanceUntilIdle()
-        assertEquals(listOf("BV_BILI_APP"), vm.state.value.items.map { it.candidate.bvid })
-
-        mode.value = true
-        advanceUntilIdle()
-        assertEquals(listOf("BV_APP_PUSH"), vm.state.value.items.map { it.candidate.bvid })
-    }
-
-    @Test
     fun `notInterested and blockCreator immediately remove items and invoke persistence actions`() = runTest {
         val disliked = mutableListOf<String>()
         val blocked = mutableListOf<Long>()

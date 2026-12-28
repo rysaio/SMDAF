@@ -63,7 +63,6 @@ internal interface SettingsGateway {
     suspend fun setEnableWebPlayinfoFallback(enabled: Boolean)
     suspend fun setDiscoverDualColumn(enabled: Boolean)
     suspend fun setDiscoverAmbientStrength(strength: Float)
-    suspend fun setEnableAppDiscoverPush(enabled: Boolean)
     suspend fun setSponsorBlockEnabled(enabled: Boolean)
     suspend fun setSponsorBlockSkipMode(mode: SponsorBlockSkipMode)
     suspend fun setVideoTransitionStyle(style: VideoTransitionStyle)
@@ -179,10 +178,6 @@ private class StoreSettingsGateway(
 
     override suspend fun setDiscoverAmbientStrength(strength: Float) =
         store.setDiscoverAmbientStrength(strength)
-
-    override suspend fun setEnableAppDiscoverPush(enabled: Boolean) {
-        store.setEnableAppDiscoverPush(enabled)
-    }
 
     override suspend fun setSponsorBlockEnabled(enabled: Boolean) {
         store.setSponsorBlockEnabled(enabled)
@@ -516,15 +511,6 @@ class SettingsViewModel internal constructor(
             fallbackError = "发现页光效强度保存失败",
             optimistic = { it.copy(discoverAmbientStrength = value) },
         ) { gateway.setDiscoverAmbientStrength(value) }
-    }
-
-    fun setEnableAppDiscoverPush(enabled: Boolean) {
-        updateSetting(
-            fallbackError = "发现页推送方式设置保存失败",
-            optimistic = { it.copy(enableAppDiscoverPush = enabled) },
-        ) {
-            gateway.setEnableAppDiscoverPush(enabled)
-        }
     }
 
     fun setSponsorBlockEnabled(enabled: Boolean) {

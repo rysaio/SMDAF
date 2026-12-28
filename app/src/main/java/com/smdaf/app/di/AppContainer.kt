@@ -275,7 +275,6 @@ class AppContainer(context: Context) {
         appSearch = appSearch,
         creatorGroups = creatorGroups,
         watchTelemetryDao = watchTelemetryDao,
-        initialUseAppPush = false,
     )
     val commentFilter = CommentQualityFilter()
     val summarizer = AiCommentSummarizer(settings, secrets, httpClient.newBuilder().dns(Dns.SYSTEM).build(), json)
@@ -297,7 +296,6 @@ class AppContainer(context: Context) {
                 initialized = true
                 playbackRuntime.cdnOptimizer.preferOfficialUposMirrors = next.preferOfficialUposCdn
                 playbackResolver.enableWebPlayinfoFallback = next.enableWebPlayinfoFallback
-                discover.setUseAppPush(next.enableAppDiscoverPush)
                 activePlayback.setBackgroundPlayback(next.backgroundPlayback)
                 activePlayback.setBackgroundKeepVideoStream(next.backgroundKeepVideoStream)
                 syncLoopMode()

@@ -18,8 +18,6 @@ enum class RecallSource {
     TAG_SEARCH,
     PREFERRED_CREATOR,
     OFFICIAL_TOPIC,
-    WEB_FEED,
-    APP_FEED,
     STORY_FEED,
     DYNAMIC_SEARCH,
     CREATOR_SPACE,

@@ -398,7 +398,6 @@ fun DiscoverVideoCard(
                                 style = creatorStyle,
                                 fontSize = creatorStyle.fontSize * typeScale,
                                 lineHeight = creatorStyle.lineHeight * typeScale,
-                                modifier = if (compact) creatorLink else Modifier,
                                 color = metaColor,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,

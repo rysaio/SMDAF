@@ -559,17 +559,7 @@ private fun LibraryVideoRow(
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier
-                                .weight(1f, fill = false)
-                                .then(
-                                    if (onCreatorClick != null) {
-                                        Modifier
-                                            .clip(RoundedCornerShape(4.dp))
-                                            .clickable(onClick = onCreatorClick)
-                                    } else {
-                                        Modifier
-                                    },
-                                ),
+                            modifier = Modifier.weight(1f, fill = false),
                         )
                     }
                     if (!categoryTag.isNullOrBlank()) {

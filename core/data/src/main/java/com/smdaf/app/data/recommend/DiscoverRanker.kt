@@ -2,6 +2,8 @@ package com.smdaf.app.data.recommend
 
 import com.smdaf.app.domain.DiscoverDropReason
 import com.smdaf.app.domain.DiscoverFeedItem
+import com.smdaf.app.domain.GENERAL_DISCOVER_TOPIC_ID
+import com.smdaf.app.domain.RecallSource
 import com.smdaf.app.domain.RecommendationCandidate
 import kotlin.math.exp
 import kotlin.math.ln
@@ -90,6 +92,8 @@ internal object DiscoverRanker {
 
         val picked = ArrayList<DiscoverFeedItem>(limit)
         val creatorCounts = HashMap<Long, Int>(limit)
+        val topicCounts = HashMap<String, Int>(limit)
+        var relatedPicked = 0
 
         fun pickNext(relaxed: Boolean): Boolean {
             if (picked.size >= limit || pool.isEmpty()) return false
@@ -102,6 +106,11 @@ internal object DiscoverRanker {
                 if (mid > 0L && (count >= (if (relaxed) 3 else 2) || (!relaxed && (recentStart until window.size).any { window[it].candidate.creatorId == mid }))) continue
                 var eff = item.score
                 if (count > 0) eff *= if (count == 1) 0.72f else 0.45f
+                if (item.topicId != GENERAL_DISCOVER_TOPIC_ID) {
+                    val tCount = topicCounts[item.topicId] ?: 0
+                    if (tCount > 0) eff *= 1f / (1f + tCount * 0.16f)
+                }
+                if (item.candidate.recallSource == RecallSource.RELATED && relatedPicked >= 6) eff *= 0.78f
                 if (last != null && item.topicId == last.topicId) eff *= 0.85f
                 if (last != null && item.candidate.resolvedIsVertical == last.candidate.resolvedIsVertical) eff *= 0.92f
                 val maxSim = (recentStart until windowSigs.size).maxOfOrNull { DiscoverDeduplicator.similarity(cand.signature, windowSigs[it]) } ?: 0f
@@ -112,6 +121,8 @@ internal object DiscoverRanker {
             val chosen = pool.removeAt(bestIdx)
             picked.add(chosen.item); window.add(chosen.item); windowSigs.add(chosen.signature)
             chosen.item.candidate.creatorId.takeIf { it > 0L }?.let { creatorCounts[it] = (creatorCounts[it] ?: 0) + 1 }
+            if (chosen.item.topicId != GENERAL_DISCOVER_TOPIC_ID) topicCounts[chosen.item.topicId] = (topicCounts[chosen.item.topicId] ?: 0) + 1
+            if (chosen.item.candidate.recallSource == RecallSource.RELATED) relatedPicked++
             return true
         }
 

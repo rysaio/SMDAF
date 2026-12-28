@@ -14,7 +14,7 @@ data class DiscoverTopicSeed(
     val queries: List<TopicSearchQuery> = emptyList(),
 )
 
-internal enum class DiscoverSourceGroup { WEB_FEED, RELATED, STORY, CREATOR, SEARCH }
+internal enum class DiscoverSourceGroup { RELATED, STORY, CREATOR, SEARCH }
 
 /** 可插拔候选源：发现页各通道与后续搜索订阅源均以同一契约接入管线。 */
 internal class DiscoverCandidateSource(
@@ -33,8 +33,9 @@ internal data class SourceCursor(val orderIdx: Int = 0, val page: Int = 1, val l
 internal object DiscoverSources {
     const val VERTICAL_TOPIC_ID = "vertical_fan"
     const val WAVE_SIZE = 7
-    const val MAX_SEARCH_PER_WAVE = 3
+    const val MAX_SEARCH_PER_WAVE = 4
     const val MAX_CREATOR_PER_WAVE = 2
+    const val MAX_PER_TOPIC_PER_WAVE = 2
     const val MAX_PAGE_PER_ORDER = 5
     private val ORDER_CYCLE = arrayOf("stow", "totalrank", "pubdate", "dm", "click")
 
@@ -84,7 +85,6 @@ internal object DiscoverSources {
     ): List<DiscoverFetchPlan> {
         val chosen = ArrayList<DiscoverFetchPlan>(waveSize)
         val byGroup = sources.groupBy { it.group }
-        byGroup[DiscoverSourceGroup.WEB_FEED]?.firstOrNull()?.let { chosen += DiscoverFetchPlan(it, waveIndex + 1, "web") }
         byGroup[DiscoverSourceGroup.RELATED].orEmpty().take(2).forEach { if (chosen.size < waveSize) chosen += DiscoverFetchPlan(it, 1, "related") }
         if (waveIndex % 3 == 1 && chosen.size < waveSize) {
             byGroup[DiscoverSourceGroup.STORY]?.firstOrNull()?.let { chosen += DiscoverFetchPlan(it, (waveIndex / 3) + 1, "story") }
@@ -94,23 +94,28 @@ internal object DiscoverSources {
             .filter { (cursors[it.id]?.skipUntilWave ?: 0) <= waveIndex }
             .sortedWith(
                 compareByDescending<DiscoverCandidateSource> { s ->
-                    s.weight + (topicScores[s.topicId] ?: 0f) * 0.45f - (pullCounts[s.id] ?: 0) * 0.28f
+                    s.weight + (topicScores[s.topicId] ?: 0f) * 0.22f - (pullCounts[s.id] ?: 0) * 0.28f
                 }.thenBy { (it.id.hashCode() xor (waveIndex * 31)) and 0x7FFF },
             )
 
         val searchCap = if (chosen.isNotEmpty()) MAX_SEARCH_PER_WAVE else (waveSize - 2).coerceAtLeast(MAX_SEARCH_PER_WAVE)
         var searchUsed = 0
         var creatorUsed = 0
+        val topicUsed = HashMap<String, Int>()
         for (src in pool) {
             if (chosen.size >= waveSize) break
+            val isSpecificTopic = src.topicId != GENERAL_DISCOVER_TOPIC_ID
+            if (isSpecificTopic && (topicUsed[src.topicId] ?: 0) >= MAX_PER_TOPIC_PER_WAVE) continue
             val cur = cursors[src.id]
             when (src.group) {
                 DiscoverSourceGroup.CREATOR -> if (creatorUsed < MAX_CREATOR_PER_WAVE) {
                     creatorUsed++
+                    if (isSpecificTopic) topicUsed[src.topicId] = (topicUsed[src.topicId] ?: 0) + 1
                     chosen += DiscoverFetchPlan(src, (cur?.page ?: 1).coerceIn(1, 4), "pubdate")
                 }
                 DiscoverSourceGroup.SEARCH -> if (searchUsed < searchCap) {
                     searchUsed++
+                    if (isSpecificTopic) topicUsed[src.topicId] = (topicUsed[src.topicId] ?: 0) + 1
                     val oIdx = cur?.orderIdx ?: 0
                     val order = if (oIdx == 0 && (pullCounts[src.id] ?: 0) == 0) src.preferredOrder else ORDER_CYCLE[oIdx % ORDER_CYCLE.size]
                     chosen += DiscoverFetchPlan(src, (cur?.page ?: 1).coerceIn(1, MAX_PAGE_PER_ORDER), order)

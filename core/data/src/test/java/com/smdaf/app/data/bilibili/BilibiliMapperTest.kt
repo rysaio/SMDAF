@@ -39,51 +39,6 @@ class BilibiliMapperTest {
     }
 
     @Test
-    fun `maps web recommend feed vertical metadata and hour duration`() {
-        val webFeed = mapWebRecommendFeed(
-            json.parseToJsonElement(
-                """
-                {
-                  "item": [
-                    {
-                      "goto": "av",
-                      "bvid": "BV1LONG00001",
-                      "id": 1001,
-                      "title": "超长交响音乐会",
-                      "pic": "//example.invalid/long.jpg",
-                      "duration": 4505,
-                      "pubdate": 1700000100,
-                      "is_followed": 1,
-                      "rcmd_reason": {"reason_type": 3, "content": "2万点赞"},
-                      "owner": {"mid": 500, "name": "音乐UP", "face": "//example.invalid/f.jpg"},
-                      "stat": {"view": 100000, "like": 12000, "danmaku": 800}
-                    },
-                    {
-                      "goto": "vertical_av",
-                      "bvid": "BV1VERT00009",
-                      "id": 1002,
-                      "title": "竖屏二创手书",
-                      "pic": "//example.invalid/vert.jpg",
-                      "duration": 38,
-                      "dimension": {"width": 1080, "height": 1920, "rotate": 0},
-                      "owner": {"mid": 501, "name": "画师UP", "face": ""},
-                      "stat": {"view": 40000, "like": 4500, "danmaku": 90}
-                    }
-                  ]
-                }
-                """.trimIndent(),
-            ).jsonObject,
-        )
-        assertEquals(2, webFeed.size)
-        assertEquals("1:15:05", webFeed[0].durationText)
-        assertTrue(webFeed[0].isFollowed)
-        assertEquals("2万点赞", webFeed[0].rcmdReason)
-        assertTrue(webFeed[0].hasLikeStat)
-        assertTrue(webFeed[1].resolvedIsVertical)
-        assertEquals(1080 to 1920, webFeed[1].width to webFeed[1].height)
-    }
-
-    @Test
     fun `keeps only unique videos in current and legacy following shapes`() {
         val current = mapFollowingFeed(fixture("following-items.json"))
         val legacy = mapFollowingFeed(fixture("following-cards.json"))

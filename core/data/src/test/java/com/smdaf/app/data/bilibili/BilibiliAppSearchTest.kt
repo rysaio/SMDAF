@@ -463,75 +463,6 @@ class BilibiliAppSearchTest {
     }
 
     @Test
-    fun `parseAppFeed maps PiliPlus x-v2-feed-index videos keeps vertical_av strips ads and live and tracks idx`() {
-        val data = json.parseToJsonElement(
-            """
-            {
-              "items": [
-                {"card_goto": "ad_web_s", "card_type": "cm_v2", "idx": 1001, "title": "广告卡片"},
-                {
-                  "card_goto": "vertical_av",
-                  "card_type": "small_cover_v2",
-                  "idx": 1002,
-                  "param": "455017605",
-                  "uri": "bilibili://story/455017605?player_width=1080&player_height=1920",
-                  "title": "竖屏短视频二创",
-                  "cover": "//fixture.invalid/vert.jpg",
-                  "cover_right_text": "00:35",
-                  "args": {"up_id": 88, "up_name": "竖屏UP", "tname": "动画"},
-                  "player_args": {"aid": 455017605, "duration": 35}
-                },
-                {"card_goto": "live", "card_type": "small_cover_v9", "idx": 1003, "title": "直播间"},
-                {
-                  "card_goto": "av",
-                  "card_type": "small_cover_v2",
-                  "idx": 1004,
-                  "param": "170001",
-                  "title": "不可播视频",
-                  "can_play": 0
-                },
-                {
-                  "card_goto": "av",
-                  "card_type": "small_cover_v2",
-                  "idx": 1004,
-                  "param": "170001",
-                  "title": "普通视频标题",
-                  "can_play": 1,
-                  "cover": "http://fixture.invalid/cover.jpg",
-                  "cover_left_text_1": "12.5万",
-                  "cover_left_text_2": "680",
-                  "cover_right_text": "04:12",
-                  "args": {"up_id": 42, "up_name": "测试UP", "tname": "动画"},
-                  "player_args": {"aid": 170001, "cid": 9988, "duration": 252},
-                  "mask": {"avatar": {"cover": "//fixture.invalid/avatar.jpg"}}
-                }
-              ]
-            }
-            """.trimIndent(),
-        ) as kotlinx.serialization.json.JsonObject
-
-        val page = BilibiliAppSearchClient.parseAppFeed(data)
-        assertEquals(1004L, page.nextIdx)
-        assertEquals(2, page.items.size)
-        val vertical = page.items[0]
-        assertTrue(vertical.resolvedIsVertical)
-        assertEquals(1080 to 1920, vertical.width to vertical.height)
-        assertEquals("BV1Q541167Qg", vertical.bvid)
-        assertEquals(35L, vertical.durationSeconds)
-        val item = page.items[1]
-        assertFalse(item.resolvedIsVertical)
-        assertEquals("BV17x411w7KC", item.bvid)
-        assertEquals("普通视频标题", item.title)
-        assertEquals(42L, item.creatorId)
-        assertEquals("测试UP", item.creatorName)
-        assertEquals("https://fixture.invalid/avatar.jpg", item.creatorAvatar)
-        assertEquals("https://fixture.invalid/cover.jpg", item.coverUrl)
-        assertEquals(252L, item.durationSeconds)
-        assertEquals(125_000L, item.stat.view)
-        assertEquals(680L, item.stat.danmaku)
-    }
-
-    @Test
     fun `parseStoryFeed and parseSpaceArchiveCursor map vertical stats and cursor pagination`() {
         val story = BilibiliAppSearchClient.parseStoryFeed(
             json.parseToJsonElement(
@@ -603,13 +534,13 @@ class BilibiliAppSearchTest {
             override fun read(): BilibiliAppSession? = null
             override fun save(session: BilibiliAppSession?) = Unit
         }
-        val result = runCatching { BilibiliAppSearchClient(client, json, sessions).fetchAppFeed() }
+        val result = runCatching { BilibiliAppSearchClient(client, json, sessions).fetchStoryFeed() }
         assertEquals(-403, (result.exceptionOrNull() as BilibiliApiException).code)
         assertEquals(1, requests.get())
     }
 
     @Test
-    fun `fetchAppFeed falls back to guest and skips login probe during cooldown until expiry`() = runTest {
+    fun `fetchStoryFeed falls back to guest and skips login probe during cooldown until expiry`() = runTest {
         var now = 100_000L
         val withAccessKey = mutableListOf<Boolean>()
         val sessionStore = object : BilibiliAppSessionStorage {
@@ -622,14 +553,12 @@ class BilibiliAppSearchTest {
               "data": {
                 "items": [
                   {
-                    "card_goto": "av",
-                    "card_type": "small_cover_v2",
-                    "idx": 1001,
+                    "goto": "vertical_av",
                     "param": "170001",
-                    "title": "普通视频",
+                    "title": "竖屏视频",
                     "cover": "http://fixture.invalid/cover.jpg",
-                    "args": {"up_id": 42, "up_name": "测试UP"},
-                    "player_args": {"aid": 170001, "duration": 60}
+                    "duration": 40,
+                    "owner": {"mid": 42, "name": "测试UP"}
                   }
                 ]
               }
@@ -638,7 +567,7 @@ class BilibiliAppSearchTest {
         val client = OkHttpClient.Builder()
             .addInterceptor { chain ->
                 val req = chain.request()
-                assertTrue(req.url.encodedPath.endsWith("/x/v2/feed/index"))
+                assertTrue(req.url.encodedPath.endsWith("/x/v2/feed/index/story"))
                 val hasAccessKey = req.url.queryParameter("access_key") != null
                 withAccessKey += hasAccessKey
                 val body = if (hasAccessKey) {
@@ -659,20 +588,20 @@ class BilibiliAppSearchTest {
             nowSeconds = { now },
         )
 
-        val first = appSearch.fetchAppFeed()
-        assertEquals(1, first.items.size)
+        val first = appSearch.fetchStoryFeed()
+        assertEquals(1, first.size)
         assertEquals(listOf(true, false), withAccessKey.toList())
 
         // 冷却期内直接走游客请求，不再先打登录请求
         withAccessKey.clear()
-        val second = appSearch.fetchAppFeed(idx = 1001L)
-        assertEquals(1, second.items.size)
+        val second = appSearch.fetchStoryFeed(displayId = 2)
+        assertEquals(1, second.size)
         assertEquals(listOf(false), withAccessKey.toList())
 
         // 冷却过期后重新先尝试登录
         withAccessKey.clear()
         now += 301L
-        appSearch.fetchAppFeed(idx = 1002L)
+        appSearch.fetchStoryFeed(displayId = 3)
         assertEquals(listOf(true, false), withAccessKey.toList())
     }
 

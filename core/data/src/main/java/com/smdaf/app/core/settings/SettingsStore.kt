@@ -59,7 +59,6 @@ class SettingsStore(private val context: Context) {
             discoverAmbientStrength = values[DISCOVER_AMBIENT_STRENGTH]?.toFloatOrNull()
                 ?.coerceIn(MIN_DISCOVER_AMBIENT_STRENGTH, MAX_DISCOVER_AMBIENT_STRENGTH)
                 ?: DEFAULT_DISCOVER_AMBIENT_STRENGTH,
-            enableAppDiscoverPush = values[ENABLE_APP_DISCOVER_PUSH] ?: false,
             sponsorBlockEnabled = values[SPONSOR_BLOCK_ENABLED] ?: false,
             sponsorBlockSkipMode = parseSponsorBlockSkipMode(values[SPONSOR_BLOCK_SKIP_MODE]),
             videoTransitionStyle = parseVideoTransitionStyle(values[VIDEO_TRANSITION_STYLE]),
@@ -222,12 +221,6 @@ class SettingsStore(private val context: Context) {
         }
     }
 
-    suspend fun setEnableAppDiscoverPush(enabled: Boolean) {
-        context.settingsDataStore.edit {
-            it[ENABLE_APP_DISCOVER_PUSH] = enabled
-        }
-    }
-
     suspend fun setSponsorBlockEnabled(enabled: Boolean) {
         context.settingsDataStore.edit {
             it[SPONSOR_BLOCK_ENABLED] = enabled
@@ -312,7 +305,6 @@ class SettingsStore(private val context: Context) {
         private val ENABLE_WEB_PLAYINFO_FALLBACK = booleanPreferencesKey("enable_web_playinfo_fallback")
         private val DISCOVER_DUAL_COLUMN = booleanPreferencesKey("discover_dual_column")
         private val DISCOVER_AMBIENT_STRENGTH = stringPreferencesKey("discover_ambient_strength")
-        private val ENABLE_APP_DISCOVER_PUSH = booleanPreferencesKey("enable_app_discover_push")
         private val SPONSOR_BLOCK_ENABLED = booleanPreferencesKey("sponsor_block_enabled")
         private val SPONSOR_BLOCK_SKIP_MODE = stringPreferencesKey("sponsor_block_skip_mode")
         private val VIDEO_TRANSITION_STYLE = stringPreferencesKey("video_transition_style")

@@ -328,31 +328,7 @@ fun SearchVideoRow(
                 maxLines = 2,
             )
             Column(modifier = Modifier.padding(top = 4.dp)) {
-                if (onCreatorClick != null && video.creatorName.isNotBlank()) {
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(5.dp))
-                            .clickable(onClick = onCreatorClick)
-                            .padding(vertical = 1.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            text = video.creatorName,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                            color = MaterialTheme.colorScheme.primary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                        Icon(
-                            imageVector = SmdafIcons.ChevronRight,
-                            contentDescription = "进入作者主页",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(14.dp),
-                        )
-                    }
-                } else if (video.creatorName.isNotBlank()) {
+                if (video.creatorName.isNotBlank()) {
                     Text(
                         text = video.creatorName,
                         fontSize = 12.sp,

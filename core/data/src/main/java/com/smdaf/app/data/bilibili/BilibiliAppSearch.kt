@@ -42,13 +42,7 @@ import java.io.IOException
 import java.net.URLDecoder
 import java.util.concurrent.TimeUnit
 
-/** B 站 App 端首页推荐流单页返回结果（参考 PiliPlus / PiliNara `x/v2/feed/index`）。 */
-data class AppFeedPage(
-    val items: List<RecommendationCandidate>,
-    val nextIdx: Long = 0L,
-)
-
-/** B 站 App 端 UP 主空间投稿游标分页结果（参考 PiliPlus `x/v2/space/archive/cursor`，避开 Web 空间 `-352/-799`）。 */
+/** B 站 App 端 UP 主空间投稿游标分页结果（避开 Web 空间 `-352/-799`）。 */
 data class AppSpaceArchivePage(
     val items: List<RecommendationCandidate>,
     val nextAid: Long = 0L,
@@ -56,11 +50,10 @@ data class AppSpaceArchivePage(
 )
 
 /**
- * B 站原生移动端客户端（搜索 + App 端推荐 + 竖屏 Story + 空间投稿游标）：
+ * B 站原生移动端客户端（搜索 + 竖屏 Story 种子召回 + 空间投稿游标）：
  * - 搜索：App gRPC（Protobuf + Header 缓存）与签名 REST v2 双通道，fast-fail 超时控制；
- * - 推荐：参考 PiliPlus 接入 `app.bilibili.com/x/v2/feed/index` 与竖屏 `x/v2/feed/index/story`；
- * - 空间投稿：参考 PiliPlus 接入 `app.bilibili.com/x/v2/space/archive/cursor`，避免 Web 空间高频 `-352`；
- * - 严格剥离广告、推广、游戏卡与直播卡，保留常规横屏（`av`）与竖屏（`vertical_av`）视频。
+ * - 竖屏种子：`app.bilibili.com/x/v2/feed/index/story`；
+ * - 空间投稿：`app.bilibili.com/x/v2/space/archive/cursor`，避免 Web 空间高频 `-352`。
  */
 class BilibiliAppSearchClient(
     client: OkHttpClient,
@@ -181,21 +174,7 @@ class BilibiliAppSearchClient(
         }
     }
 
-    /** 参考 PiliPlus / PiliNara 调用 B 站 App 端首页推荐流 `app.bilibili.com/x/v2/feed/index`。 */
-    suspend fun fetchAppFeed(idx: Long = 0L, pull: Boolean = true, flush: Int = 0, column: Int = 4): AppFeedPage = withContext(Dispatchers.IO) {
-        parseAppFeed(
-            executeFeedRest(
-                "x/v2/feed/index",
-                mapOf(
-                    "idx" to idx.coerceAtLeast(0L).toString(), "pull" to pull.toString(), "flush" to flush.toString(),
-                    "column" to column.toString(), "login_event" to if (pull && idx <= 0L) "2" else "0",
-                    "network" to "wifi", "fnval" to "4048", "fnver" to "0", "fourk" to "1", "qn" to "64",
-                ),
-            ),
-        )
-    }
-
-    /** 参考 PiliPlus 调用 B 站 App 端竖屏 Story 推荐流 `app.bilibili.com/x/v2/feed/index/story`。 */
+    /** 调用 B 站 App 端竖屏 Story 种子召回 `app.bilibili.com/x/v2/feed/index/story`。 */
     suspend fun fetchStoryFeed(seedAid: Long = 0L, displayId: Int = 1, pull: Boolean = true): List<RecommendationCandidate> = withContext(Dispatchers.IO) {
         parseStoryFeed(
             executeFeedRest(
@@ -398,106 +377,6 @@ class BilibiliAppSearchClient(
         internal fun encodeDeviceHeader(buvid: String): ByteArray = ProtoBuf.encodeToByteArray(
             GrpcDeviceHeader(buvid = buvid),
         )
-
-        internal fun parseAppFeed(data: JsonObject): AppFeedPage {
-            val rawItems = (data["items"] as? JsonArray).orEmpty()
-            val out = ArrayList<RecommendationCandidate>(rawItems.size)
-            var lastIdx = 0L
-            for (el in rawItems) {
-                val obj = el as? JsonObject ?: continue
-                val idx = obj.longVal("idx")
-                if (idx > 0L) lastIdx = idx
-                mapAppFeedItem(obj)?.let(out::add)
-            }
-            return AppFeedPage(items = out.distinctBy { it.bvid }, nextIdx = lastIdx)
-        }
-
-        private fun mapAppFeedItem(obj: JsonObject): RecommendationCandidate? {
-            val cardGoto = obj.str("card_goto").ifBlank { obj.str("goto") }
-            if (cardGoto != "av" && cardGoto != "vertical_av") return null
-            obj["can_play"]?.takeUnless { it is JsonNull }?.let { raw ->
-                val prim = raw as? JsonPrimitive ?: return null
-                val playable = if (prim.isString) prim.content == "1" else prim.booleanOrNull ?: (prim.content == "1")
-                if (!playable) return null
-            }
-            if (obj["is_ad"]?.jsonPrimitive?.booleanOrNull == true) return null
-            val adInfo = obj["ad_info"] as? JsonObject
-            if (adInfo != null && adInfo.isNotEmpty()) return null
-            val cardType = obj.str("card_type").lowercase()
-            if (cardType.contains("ad") || cardType.contains("cm") || cardType.contains("banner")) {
-                return null
-            }
-            val playerArgs = obj["player_args"] as? JsonObject
-            val args = obj["args"] as? JsonObject
-            val aid = playerArgs?.longVal("aid")?.takeIf { it > 0L }
-                ?: args?.longVal("aid")?.takeIf { it > 0L }
-                ?: obj.str("param").trim().toLongOrNull()
-                ?: 0L
-            val bvid = obj.str("bvid").trim().takeIf { it.startsWith("BV1") && it.length == 12 }
-                ?: BilibiliIdCodec.aidToBvid(aid)
-            val title = cleanHtml(obj.str("title")).trim()
-            if (bvid.isBlank() || title.isBlank()) return null
-
-            val uri = obj.str("uri")
-            val (dimW, dimH) = extractAppDimensions(obj, uri)
-            val isVertical = cardGoto == "vertical_av" ||
-                cardType.contains("vertical") ||
-                uri.startsWith("bilibili://story/", ignoreCase = true) ||
-                (dimW > 0 && dimH > 0 && dimH > dimW)
-
-            val durationText = obj.str("cover_right_text").trim()
-            val durationSec = playerArgs?.longVal("duration")?.takeIf { it > 0L } ?: parseDurationSeconds(durationText)
-            val creatorName = args?.str("up_name").orEmpty()
-                .ifBlank { (obj["desc_button"] as? JsonObject)?.str("text").orEmpty() }
-                .ifBlank { obj.str("desc") }
-                .trim()
-            val creatorAvatar = ((obj["mask"] as? JsonObject)?.get("avatar") as? JsonObject)?.str("cover").orEmpty()
-                .ifBlank { (obj["avatar"] as? JsonObject)?.str("cover").orEmpty() }
-            val tname = args?.str("tname").orEmpty().trim()
-            val rname = args?.str("rname").orEmpty().trim()
-            val rcmdReason = (obj["rcmd_reason_style"] as? JsonObject)?.str("text").orEmpty()
-                .ifBlank { obj.str("rcmd_reason") }
-                .trim()
-            val icon1 = obj.intVal("cover_left_icon_1")
-            val icon2 = obj.intVal("cover_left_icon_2")
-            val leftText1 = obj.str("cover_left_text_1")
-            val leftText2 = obj.str("cover_left_text_2")
-            val viewCount = if (icon1 == 0 || icon1 == 1) parsePlayCount(leftText1) else 0L
-            val danmakuCount = if (icon2 == 0 || icon2 == 3) parsePlayCount(leftText2) else 0L
-            val likeCount = if (icon2 == 4 || icon2 == 7) parsePlayCount(leftText2) else 0L
-            val tags = buildList {
-                if (tname.isNotEmpty()) add(tname)
-                if (rname.isNotEmpty() && rname != tname) add(rname)
-            }
-            return RecommendationCandidate(
-                bvid = bvid,
-                aid = aid.takeIf { it > 0L } ?: BilibiliIdCodec.bvidToAid(bvid),
-                title = title,
-                creatorName = creatorName,
-                creatorId = args?.longVal("up_id") ?: 0L,
-                creatorAvatar = normalizeUrl(creatorAvatar),
-                isOfficialAccount = creatorName.contains("官方"),
-                coverUrl = normalizeUrl(obj.str("cover")),
-                durationSeconds = durationSec,
-                durationText = durationText.ifBlank { formatDurationText(durationSec) },
-                publishedAtEpochSeconds = obj.longVal("ptime"),
-                tname = tname.ifBlank { rname },
-                stat = VideoStat(
-                    view = viewCount,
-                    like = likeCount,
-                    danmaku = danmakuCount,
-                ),
-                tags = tags,
-                recallSource = RecallSource.APP_FEED,
-                width = dimW,
-                height = dimH,
-                isVertical = isVertical,
-                rcmdReason = rcmdReason,
-                isFollowed = rcmdReason.contains("已关注"),
-                hasLikeStat = likeCount > 0L,
-                hasSaveStat = false,
-            )
-        }
 
         internal fun parseStoryFeed(data: JsonObject): List<RecommendationCandidate> =
             (data["items"] as? JsonArray).orEmpty().mapNotNull { el ->
