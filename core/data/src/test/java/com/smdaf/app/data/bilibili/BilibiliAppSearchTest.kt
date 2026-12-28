@@ -463,13 +463,24 @@ class BilibiliAppSearchTest {
     }
 
     @Test
-    fun `parseAppFeed maps PiliPlus x-v2-feed-index videos strips ads vertical and live and tracks idx`() {
+    fun `parseAppFeed maps PiliPlus x-v2-feed-index videos keeps vertical_av strips ads and live and tracks idx`() {
         val data = json.parseToJsonElement(
             """
             {
               "items": [
                 {"card_goto": "ad_web_s", "card_type": "cm_v2", "idx": 1001, "title": "广告卡片"},
-                {"card_goto": "vertical_av", "card_type": "small_cover_v2", "idx": 1002, "param": "170001", "title": "竖屏短视频"},
+                {
+                  "card_goto": "vertical_av",
+                  "card_type": "small_cover_v2",
+                  "idx": 1002,
+                  "param": "455017605",
+                  "uri": "bilibili://story/455017605?player_width=1080&player_height=1920",
+                  "title": "竖屏短视频二创",
+                  "cover": "//fixture.invalid/vert.jpg",
+                  "cover_right_text": "00:35",
+                  "args": {"up_id": 88, "up_name": "竖屏UP", "tname": "动画"},
+                  "player_args": {"aid": 455017605, "duration": 35}
+                },
                 {"card_goto": "live", "card_type": "small_cover_v9", "idx": 1003, "title": "直播间"},
                 {
                   "card_goto": "av",
@@ -501,8 +512,14 @@ class BilibiliAppSearchTest {
 
         val page = BilibiliAppSearchClient.parseAppFeed(data)
         assertEquals(1004L, page.nextIdx)
-        assertEquals(1, page.items.size)
-        val item = page.items.single()
+        assertEquals(2, page.items.size)
+        val vertical = page.items[0]
+        assertTrue(vertical.resolvedIsVertical)
+        assertEquals(1080 to 1920, vertical.width to vertical.height)
+        assertEquals("BV1Q541167Qg", vertical.bvid)
+        assertEquals(35L, vertical.durationSeconds)
+        val item = page.items[1]
+        assertFalse(item.resolvedIsVertical)
         assertEquals("BV17x411w7KC", item.bvid)
         assertEquals("普通视频标题", item.title)
         assertEquals(42L, item.creatorId)
@@ -512,6 +529,66 @@ class BilibiliAppSearchTest {
         assertEquals(252L, item.durationSeconds)
         assertEquals(125_000L, item.stat.view)
         assertEquals(680L, item.stat.danmaku)
+    }
+
+    @Test
+    fun `parseStoryFeed and parseSpaceArchiveCursor map vertical stats and cursor pagination`() {
+        val story = BilibiliAppSearchClient.parseStoryFeed(
+            json.parseToJsonElement(
+                """
+                {
+                  "items": [
+                    {
+                      "goto": "vertical_av",
+                      "param": "455017605",
+                      "title": "鸣潮竖屏手书",
+                      "cover": "//fixture.invalid/story.jpg",
+                      "duration": 42,
+                      "dimension": {"width": 1080, "height": 1920, "rotate": 0},
+                      "owner": {"mid": 700, "name": "画师", "face": "//fixture.invalid/face.jpg"},
+                      "stat": {"view": 90000, "like": 9200, "coin": 1500, "favorite": 3200, "danmaku": 210},
+                      "tname": "动画"
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            ) as kotlinx.serialization.json.JsonObject,
+        )
+        assertEquals(1, story.size)
+        assertTrue(story.single().resolvedIsVertical)
+        assertEquals(9200L, story.single().stat.like)
+        assertTrue(story.single().hasLikeStat && story.single().hasSaveStat)
+
+        val space = BilibiliAppSearchClient.parseSpaceArchiveCursor(
+            json.parseToJsonElement(
+                """
+                {
+                  "has_next": true,
+                  "item": [
+                    {
+                      "param": "455017605",
+                      "bvid": "BV1Q541167Qg",
+                      "title": "《白银之城》实机演示",
+                      "author": "白银之城",
+                      "mid": 3546879304403742,
+                      "cover": "//fixture.invalid/sp.jpg",
+                      "duration": 210,
+                      "ctime": 1765670400,
+                      "play": 1800000,
+                      "danmaku": 12000,
+                      "tname": "手机游戏"
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            ) as kotlinx.serialization.json.JsonObject,
+            fallbackMid = 3546879304403742L,
+            isOfficial = true,
+        )
+        assertTrue(space.hasMore)
+        assertEquals(455017605L, space.nextAid)
+        assertTrue(space.items.single().isOfficialAccount)
+        assertEquals(1_800_000L, space.items.single().stat.view)
     }
 
     @Test

@@ -99,12 +99,14 @@ class BilibiliSearchRepository(
         order: String = "totalrank",
         page: Int = 1,
         recallSource: RecallSource = RecallSource.TAG_SEARCH,
+        pageSize: Int = 30,
+        duration: Int = 0,
     ): List<RecommendationCandidate> {
         val epoch = recCacheEpoch.get()
-        val key = "rec|$epoch|${query.trim()}|$order|$page|${recallSource.ordinal}"
+        val key = "rec|$epoch|${query.trim()}|$order|$page|$pageSize|$duration|${recallSource.ordinal}"
         recCandidatesCache.get(key)?.let { return it }
         return coalesce(inFlightRec, key) {
-            fetchRecommendationCandidates(query, order, page, recallSource).also {
+            fetchRecommendationCandidates(query, order, page, recallSource, pageSize, duration).also {
                 if (epoch == recCacheEpoch.get() && cacheTtlMs > 0L && recCacheTtlMs > 0L) {
                     recCandidatesCache.put(key, it, recCacheTtlMs)
                 }
@@ -117,13 +119,15 @@ class BilibiliSearchRepository(
         order: String,
         page: Int,
         recallSource: RecallSource,
+        pageSize: Int,
+        duration: Int,
     ): List<RecommendationCandidate> {
         var triedWeb = false
         var lastError: Throwable? = null
         if (webHealth.isAvailable()) {
             triedWeb = true
             try {
-                return webApi.searchRecommendationCandidates(query, order, page, recallSource).also {
+                return webApi.searchRecommendationCandidates(query, order, page, recallSource, pageSize, duration).also {
                     webHealth.onSuccess()
                 }
             } catch (cancelled: CancellationException) {
@@ -135,7 +139,7 @@ class BilibiliSearchRepository(
         }
         if (restHealth.isAvailable()) {
             try {
-                return appSearch.searchRecommendationCandidates(query, order, page, recallSource).also {
+                return appSearch.searchRecommendationCandidates(query, order, page, recallSource, duration).also {
                     restHealth.onSuccess()
                 }
             } catch (cancelled: CancellationException) {
@@ -146,7 +150,7 @@ class BilibiliSearchRepository(
             }
         }
         if (!triedWeb) {
-            return webApi.searchRecommendationCandidates(query, order, page, recallSource).also {
+            return webApi.searchRecommendationCandidates(query, order, page, recallSource, pageSize, duration).also {
                 webHealth.onSuccess()
             }
         }

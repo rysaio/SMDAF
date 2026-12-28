@@ -244,42 +244,57 @@ internal fun mapCollectionArchives(
     }.distinctBy { it.bvid }.normalizeChronologicalOrder()
 
 internal fun mapRelatedVideos(items: JsonArray): List<RecommendationCandidate> =
-    items.mapNotNull { element ->
-        val item = element as? JsonObject ?: return@mapNotNull null
-        val bvid = item.string("bvid")
-        if (bvid.isBlank()) return@mapNotNull null
-        val owner = item.obj("owner") ?: JsonObject(emptyMap())
-        val officialVerify = item.obj("official_verify") ?: owner.obj("official_verify")
-        val officialTitle = officialVerify?.string("desc").orEmpty()
-            .ifBlank { item.obj("owner_official")?.string("title").orEmpty() }
-            .trim()
-        val officialType = officialVerify?.int("type") ?: -1
-        val durationSec = item.long("duration")
-        val creatorName = owner.string("name")
-        val isOfficial = officialType == 1 ||
-            officialTitle.contains("官方") ||
-            officialTitle.contains("机构") ||
-            creatorName.contains("官方")
+    items.mapNotNull { (it as? JsonObject)?.let { o -> mapArchiveCandidate(o, RecallSource.RELATED, includeTnameTag = false) } }
+        .distinctBy { it.bvid }
 
-        RecommendationCandidate(
-            bvid = bvid,
-            aid = item.long("aid"),
-            title = cleanHtml(item.string("title")),
-            creatorName = creatorName,
-            creatorId = owner.long("mid"),
-            creatorAvatar = normalizeUrl(owner.string("face")),
-            creatorOfficialTitle = officialTitle,
-            isOfficialAccount = isOfficial,
-            coverUrl = normalizeUrl(item.string("pic")),
-            durationSeconds = durationSec,
-            durationText = formatDurationText(durationSec),
-            publishedAtEpochSeconds = item.long("pubdate"),
-            tname = item.string("tname"),
-            stat = mapVideoStat(item.obj("stat")),
-            tags = emptyList(),
-            recallSource = RecallSource.RELATED,
-        )
-    }.distinctBy { it.bvid }
+/** 共享解析 B 站标准稿件 JSON（用于 `archive/related`、综合热门、每周必看与分区排行榜）。 */
+private fun mapArchiveCandidate(
+    item: JsonObject,
+    recallSource: RecallSource,
+    includeTnameTag: Boolean,
+): RecommendationCandidate? {
+    val bvid = item.string("bvid").trim()
+    val title = cleanHtml(item.string("title")).trim()
+    if (bvid.isBlank() || (includeTnameTag && title.isBlank())) return null
+    val owner = item.obj("owner") ?: JsonObject(emptyMap())
+    val officialVerify = item.obj("official_verify") ?: owner.obj("official_verify")
+    val officialTitle = officialVerify?.string("desc").orEmpty()
+        .ifBlank { item.obj("owner_official")?.string("title").orEmpty() }
+        .trim()
+    val officialType = officialVerify?.int("type") ?: -1
+    val durationSec = item.long("duration").coerceAtLeast(0L)
+    val creatorName = owner.string("name").trim()
+    val (dimW, dimH) = extractVideoDimensions(item)
+    val statObj = item.obj("stat")
+    val tname = item.string("tname").trim()
+    val rcmdReason = (item.obj("rcmd_reason")?.string("content")
+        ?: item["rcmd_reason"]?.jsonPrimitive?.contentOrNull.orEmpty()).trim()
+    return RecommendationCandidate(
+        bvid = bvid,
+        aid = item.long("aid"),
+        title = title,
+        creatorName = creatorName,
+        creatorId = owner.long("mid"),
+        creatorAvatar = normalizeUrl(owner.string("face")),
+        creatorOfficialTitle = officialTitle,
+        isOfficialAccount = officialType == 1 || officialTitle.contains("官方") || officialTitle.contains("机构") || creatorName.contains("官方"),
+        coverUrl = normalizeUrl(item.string("pic")),
+        durationSeconds = durationSec,
+        durationText = formatDurationText(durationSec),
+        publishedAtEpochSeconds = item.long("pubdate"),
+        tname = tname,
+        stat = mapVideoStat(statObj),
+        tags = if (includeTnameTag && tname.isNotEmpty()) listOf(tname) else emptyList(),
+        recallSource = recallSource,
+        width = dimW,
+        height = dimH,
+        isVertical = dimW > 0 && dimH > 0 && dimH > dimW,
+        copyright = item.int("copyright"),
+        rcmdReason = rcmdReason,
+        hasLikeStat = statObj?.get("like") != null,
+        hasSaveStat = statObj?.get("favorite") != null || statObj?.get("coin") != null,
+    )
+}
 
 internal fun mapVideoTags(items: JsonArray): List<String> =
     items.mapNotNull { element ->
@@ -295,7 +310,9 @@ internal fun mapSearchRecommendationCandidates(
         val item = element as? JsonObject ?: return@mapNotNull null
         val bvid = item.string("bvid")
         if (bvid.isBlank()) return@mapNotNull null
-        if (item.int("is_union_video") == 1) return@mapNotNull null
+        val rawType = item.string("type")
+        if (rawType.isNotEmpty() && rawType != "video") return@mapNotNull null
+        if (item["is_ad"]?.jsonPrimitive?.booleanOrNull == true) return@mapNotNull null
         val rawDuration = item.string("duration")
         val durationSec = parseDurationSeconds(rawDuration)
         val rawTags = item.string("tag")
@@ -303,6 +320,7 @@ internal fun mapSearchRecommendationCandidates(
             .map { it.trim() }
             .filter { it.isNotBlank() }
         val creatorName = item.string("author")
+        val danmaku = item.long("danmaku").takeIf { it > 0L } ?: item.long("video_review")
         RecommendationCandidate(
             bvid = bvid,
             aid = item.long("aid"),
@@ -321,12 +339,23 @@ internal fun mapSearchRecommendationCandidates(
                 like = item.long("like"),
                 coin = item.long("coin"),
                 favorite = item.long("favorites"),
-                danmaku = item.long("danmaku"),
+                danmaku = danmaku,
             ),
             tags = rawTags,
             recallSource = recallSource,
+            hasLikeStat = item["like"] != null,
+            hasSaveStat = item["favorites"] != null || item["coin"] != null,
         )
     }.distinctBy { it.bvid }
+
+/** 映射综合热门 / 每周必看 / 分区排行榜的 `data.list[]` 稿件列表。 */
+internal fun mapPopularOrRankingFeed(
+    data: JsonObject,
+    recallSource: RecallSource,
+): List<RecommendationCandidate> =
+    (data["list"] as? JsonArray).orEmpty()
+        .mapNotNull { (it as? JsonObject)?.let { o -> mapArchiveCandidate(o, recallSource, includeTnameTag = true) } }
+        .distinctBy { it.bvid }
 
 internal fun parseDurationSeconds(text: String): Long {
     val trimmed = text.trim()
@@ -667,7 +696,9 @@ private fun mapSearchItem(element: JsonElement): SearchVideo? {
     val item = element as? JsonObject ?: return null
     val bvid = item.string("bvid")
     if (bvid.isBlank()) return null
-    if (item.int("is_union_video") == 1) return null
+    val rawType = item.string("type")
+    if (rawType.isNotEmpty() && rawType != "video") return null
+    if (item["is_ad"]?.jsonPrimitive?.booleanOrNull == true) return null
     return SearchVideo(
         bvid = bvid,
         title = cleanHtml(item.string("title")),
@@ -1105,31 +1136,61 @@ internal fun mapWebRecommendFeed(data: JsonObject): List<RecommendationCandidate
     for (el in items) {
         val obj = el as? JsonObject ?: continue
         val goto = obj.string("goto")
-        if (goto.isNotEmpty() && goto != "av") continue
+        if (goto.isNotEmpty() && goto != "av" && goto != "vertical_av") continue
         if (obj["is_ad"]?.jsonPrimitive?.booleanOrNull == true) continue
         if ((obj["business_info"] as? JsonObject)?.isNotEmpty() == true) continue
+        if ((obj["ad_info"] as? JsonObject)?.isNotEmpty() == true) continue
+        if ((obj["room_info"] as? JsonObject)?.isNotEmpty() == true) continue
+        if ((obj["ogv_info"] as? JsonObject)?.isNotEmpty() == true) continue
         val bvid = obj.string("bvid").trim()
         val title = cleanHtml(obj.string("title")).trim()
         if (bvid.isBlank() || title.isBlank()) continue
         val owner = obj.obj("owner")
         val stat = obj.obj("stat")
         val durationSec = obj.long("duration").coerceAtLeast(0L)
+        val (dimW, dimH) = extractVideoDimensions(obj)
+        val rcmdReasonObj = obj.obj("rcmd_reason")
+        val rcmdReason = (rcmdReasonObj?.string("content")
+            ?: obj["rcmd_reason"]?.jsonPrimitive?.contentOrNull.orEmpty()).trim()
+        val reasonType = rcmdReasonObj?.int("reason_type") ?: 0
+        val isFollowed = obj.int("is_followed") == 1 || reasonType == 1 || rcmdReason.contains("已关注")
+        val uri = obj.string("uri")
+        val isVertical = goto == "vertical_av" ||
+            (dimW > 0 && dimH > 0 && dimH > dimW) ||
+            uri.contains("story", ignoreCase = true) ||
+            rcmdReason.contains("竖屏")
+        val tname = obj.string("tname").trim()
+        val creatorName = owner?.string("name").orEmpty().trim()
         out += RecommendationCandidate(
             bvid = bvid,
             aid = obj.long("id"),
             title = title,
-            creatorName = owner?.string("name").orEmpty().trim(),
+            creatorName = creatorName,
             creatorId = owner?.long("mid") ?: 0L,
             creatorAvatar = normalizeUrl(owner?.string("face").orEmpty()),
+            isOfficialAccount = creatorName.contains("官方"),
             coverUrl = normalizeUrl(obj.string("pic")),
             durationSeconds = durationSec,
-            durationText = if (durationSec > 0L) "%d:%02d".format(durationSec / 60, durationSec % 60) else "",
+            durationText = formatDurationText(durationSec),
             publishedAtEpochSeconds = obj.long("pubdate"),
+            tname = tname,
             stat = VideoStat(
                 view = stat?.long("view") ?: 0L,
                 like = stat?.long("like") ?: 0L,
+                coin = stat?.long("coin") ?: 0L,
+                favorite = stat?.long("favorite") ?: 0L,
                 danmaku = stat?.long("danmaku") ?: 0L,
             ),
+            tags = if (tname.isNotEmpty()) listOf(tname) else emptyList(),
+            recallSource = RecallSource.WEB_FEED,
+            width = dimW,
+            height = dimH,
+            isVertical = isVertical,
+            copyright = obj.int("copyright"),
+            rcmdReason = rcmdReason,
+            isFollowed = isFollowed,
+            hasLikeStat = stat?.get("like") != null,
+            hasSaveStat = stat?.get("favorite") != null || stat?.get("coin") != null,
         )
     }
     return out.distinctBy { it.bvid }

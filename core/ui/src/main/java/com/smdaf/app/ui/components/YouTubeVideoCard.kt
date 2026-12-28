@@ -482,6 +482,8 @@ fun VideoCardOptionsSheet(
     publishedAtEpochSeconds: Long = 0L,
     onCreatorClick: (() -> Unit)?,
     onDismiss: () -> Unit,
+    onNotInterested: (() -> Unit)? = null,
+    onBlockCreator: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val libraryStore = LocalLibraryStore.current
@@ -613,6 +615,28 @@ fun VideoCardOptionsSheet(
                     onClick = {
                         onDismiss()
                         onCreatorClick()
+                    },
+                )
+            }
+
+            if (onNotInterested != null) {
+                OptionSheetRow(
+                    icon = SmdafIcons.ThumbDownOutline,
+                    label = "不感兴趣",
+                    onClick = {
+                        onDismiss()
+                        onNotInterested()
+                    },
+                )
+            }
+
+            if (creatorId > 0L && onBlockCreator != null) {
+                OptionSheetRow(
+                    icon = SmdafIcons.Close,
+                    label = if (creatorName.isNotBlank()) "不再推荐 $creatorName" else "不再推荐该 UP 主",
+                    onClick = {
+                        onDismiss()
+                        onBlockCreator()
                     },
                 )
             }

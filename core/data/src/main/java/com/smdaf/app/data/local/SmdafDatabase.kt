@@ -16,8 +16,11 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         PageStateSnapshotEntity::class,
         CreatorGroupEntity::class,
         CreatorGroupMemberEntity::class,
+        DiscoverExposureEntity::class,
+        DiscoverBlockedCreatorEntity::class,
+        WatchTelemetryEntity::class,
     ],
-    version = 3,
+    version = 4,
     exportSchema = true,
 )
 abstract class SmdafDatabase : RoomDatabase() {
@@ -25,6 +28,8 @@ abstract class SmdafDatabase : RoomDatabase() {
     abstract fun playbackProgressDao(): PlaybackProgressDao
     abstract fun pageStateSnapshotDao(): PageStateSnapshotDao
     abstract fun creatorGroupDao(): CreatorGroupDao
+    abstract fun discoverLedgerDao(): DiscoverLedgerDao
+    abstract fun watchTelemetryDao(): WatchTelemetryDao
 
     companion object {
         const val DATABASE_NAME = "smdaf.db"
@@ -92,13 +97,76 @@ abstract class SmdafDatabase : RoomDatabase() {
             }
         }
 
+        val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `discover_exposure_ledger` (
+                        `bvid` TEXT NOT NULL,
+                        `creator_id` INTEGER NOT NULL,
+                        `canonical_title` TEXT NOT NULL,
+                        `title_mask` INTEGER NOT NULL,
+                        `topic` TEXT NOT NULL,
+                        `first_shown_at_sec` INTEGER NOT NULL,
+                        `last_shown_at_sec` INTEGER NOT NULL,
+                        `impression_count` INTEGER NOT NULL,
+                        `feedback_state` INTEGER NOT NULL,
+                        PRIMARY KEY(`bvid`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_discover_exposure_ledger_last_shown_at_sec`
+                    ON `discover_exposure_ledger` (`last_shown_at_sec`)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_discover_exposure_ledger_creator_id_last_shown_at_sec`
+                    ON `discover_exposure_ledger` (`creator_id`, `last_shown_at_sec`)
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `discover_blocked_creators` (
+                        `creator_id` INTEGER NOT NULL,
+                        `creator_name` TEXT NOT NULL,
+                        `blocked_at_sec` INTEGER NOT NULL,
+                        PRIMARY KEY(`creator_id`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `watch_telemetry` (
+                        `bvid` TEXT NOT NULL,
+                        `creator_id` INTEGER NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `max_position_ms` INTEGER NOT NULL,
+                        `duration_ms` INTEGER NOT NULL,
+                        `completed` INTEGER NOT NULL,
+                        `updated_at_epoch_millis` INTEGER NOT NULL,
+                        PRIMARY KEY(`bvid`)
+                    )
+                    """.trimIndent(),
+                )
+                db.execSQL(
+                    """
+                    CREATE INDEX IF NOT EXISTS `index_watch_telemetry_updated_at_epoch_millis`
+                    ON `watch_telemetry` (`updated_at_epoch_millis`)
+                    """.trimIndent(),
+                )
+            }
+        }
+
         fun create(context: Context): SmdafDatabase =
             Room.databaseBuilder(
                 context.applicationContext,
                 SmdafDatabase::class.java,
                 DATABASE_NAME,
             )
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }

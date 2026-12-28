@@ -15,10 +15,22 @@
     {
       "type": "video",
       "bvid": "BV1UNION001",
-      "title": "联盟推广",
-      "author": "推广方",
+      "title": "联合投稿大制作",
+      "author": "主创团",
       "mid": 20002,
+      "pic": "//example.invalid/union.jpg",
+      "duration": "04:15",
+      "pubdate": 1700000100,
+      "play": 88000,
       "is_union_video": 1
+    },
+    {
+      "type": "video",
+      "bvid": "BV1AD000001",
+      "title": "商业广告",
+      "author": "推广方",
+      "mid": 20003,
+      "is_ad": true
     },
     {
       "type": "video",
@@ -28,5 +40,5 @@
   ],
   "page": 1,
   "numPages": 2,
-  "numResults": 3
+  "numResults": 4
 }

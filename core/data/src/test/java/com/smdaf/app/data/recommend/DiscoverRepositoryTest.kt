@@ -25,6 +25,9 @@ class DiscoverRepositoryTest {
 
     private class FakeSeenTracker : DiscoverSeenTracker {
         private val entries = linkedMapOf<String, Long>()
+        private val records = linkedMapOf<String, DiscoverTitleRecord>()
+        private val disliked = hashSetOf<String>()
+        private val blocked = hashSetOf<Long>()
 
         override suspend fun recentEntries(nowSeconds: Long, ttlSeconds: Long): Map<String, Long> =
             pruneSeenEntries(entries, nowSeconds, ttlSeconds)
@@ -33,8 +36,35 @@ class DiscoverRepositoryTest {
             bvids.forEach { entries[it] = nowSeconds }
         }
 
+        override suspend fun recordExposures(records: List<DiscoverExposureRecord>, nowSeconds: Long) {
+            records.forEach { r ->
+                entries[r.bvid] = nowSeconds
+                if (r.canonicalTitle.isNotEmpty()) {
+                    this.records[r.bvid] = DiscoverTitleRecord(r.canonicalTitle, r.titleMask, r.creatorId)
+                }
+            }
+        }
+
+        override suspend fun recentTitleSignatures(nowSeconds: Long, ttlSeconds: Long): List<DiscoverTitleRecord> =
+            records.values.toList()
+
+        override suspend fun notInterestedBvids(): Set<String> = disliked.toSet()
+        override suspend fun blockedCreatorIds(): Set<Long> = blocked.toSet()
+
+        override suspend fun markNotInterested(record: DiscoverExposureRecord, nowSeconds: Long) {
+            disliked += record.bvid
+            entries[record.bvid] = nowSeconds
+        }
+
+        override suspend fun blockCreator(creatorId: Long, creatorName: String, nowSeconds: Long) {
+            blocked += creatorId
+        }
+
         override suspend fun clear() {
             entries.clear()
+            records.clear()
+            disliked.clear()
+            blocked.clear()
         }
     }
 
@@ -44,6 +74,13 @@ class DiscoverRepositoryTest {
         query.contains("绝区零") -> "绝区零"
         query.contains("异环") -> "异环"
         query.contains("终末地") -> "终末地"
+        query.contains("白银之城") -> "白银之城"
+        query.contains("明日方舟") -> "明日方舟"
+        query.contains("无限大") -> "无限大"
+        query.contains("竖屏") -> "竖屏二创"
+        query.contains("AI小水怪") || query.contains("在这个小镇") || query.contains("AI动画") -> "在这个小镇"
+        query.contains("PVP") -> "我的世界PVP"
+        query.contains("我的世界") -> "我的世界"
         else -> "星穹铁道"
     }
 
@@ -54,6 +91,9 @@ class DiscoverRepositoryTest {
         1955897084L -> "《鸣潮》共鸣者演示"
         3546636978489848L -> "《异环》实机演示"
         1265652806L -> "《明日方舟：终末地》实机演示"
+        3546879304403742L -> "《白银之城》实机演示"
+        161775300L -> "《明日方舟》概念PV"
+        3494379073309365L -> "《无限大》实机演示"
         else -> "官方视频"
     }
 
@@ -166,7 +206,7 @@ class DiscoverRepositoryTest {
     }
 
     @Test
-    fun `bandit wave planner stays within six-game scope and adapts to user interest without fixed quotas`() {
+    fun `bandit wave planner adapts to user interest without fixed quotas and respects rate caps`() {
         val pulls = mutableMapOf<String, Int>()
         val wave0 = DiscoverSources.planBanditWave(waveIndex = 0, pullCounts = pulls)
         wave0.forEach { pulls[it.source.id] = (pulls[it.source.id] ?: 0) + 1 }
@@ -180,23 +220,31 @@ class DiscoverRepositoryTest {
         val ids1 = wave1.map { it.source.id }.toSet()
         assertTrue("Wave 0 and Wave 1 should explore distinct sources", (ids0 intersect ids1).isEmpty())
 
-        // 当用户强烈偏好终末地与鸣潮时，Bandit 自动向这两款游戏倾斜，不强制平均配比
-        val focusedAffinity = mapOf(
+        // 当用户强烈偏好终末地与白银之城时，Bandit 自动向这两款游戏倾斜，不强制平均配比
+        val focusedAffinity = DiscoverTopic.entries.filter { it.isSpecific }.associateWith { 0.15f } + mapOf(
             DiscoverTopic.ENDFIELD to 1.0f,
-            DiscoverTopic.WUTHERING_WAVES to 0.95f,
-            DiscoverTopic.GENSHIN to 0.15f,
-            DiscoverTopic.STAR_RAIL to 0.15f,
-            DiscoverTopic.ZZZ to 0.15f,
-            DiscoverTopic.NTE to 0.15f,
+            DiscoverTopic.SILVER_PALACE to 0.95f,
         )
         val focusedWave = DiscoverSources.planBanditWave(
             waveIndex = 0,
             topicAffinity = focusedAffinity,
         )
         val focusedCount = focusedWave.count {
-            it.source.topic == DiscoverTopic.ENDFIELD || it.source.topic == DiscoverTopic.WUTHERING_WAVES
+            it.source.topic == DiscoverTopic.ENDFIELD || it.source.topic == DiscoverTopic.SILVER_PALACE
         }
-        assertTrue("Expected bandit to favor user-preferred games, got $focusedCount/12", focusedCount >= 8)
+        assertTrue("Expected bandit to favor user-preferred games, got $focusedCount/${focusedWave.size}", focusedCount >= 5)
+
+        // 启用 Web 推荐与关联扩散后，搜索与空间请求均受限频上限保护
+        val mixedWave = DiscoverSources.planBanditWave(
+            waveIndex = 0,
+            includeWebFeed = true,
+            includePopular = true,
+            relatedSeeds = listOf("BV1SEED00001" to DiscoverTopic.WUTHERING_WAVES),
+        )
+        assertTrue(mixedWave.count { it.source.channel == DiscoverChannel.TOPIC_SEARCH } <= DiscoverSources.MAX_SEARCH_PER_WAVE)
+        assertTrue(mixedWave.count { it.source.channel == DiscoverChannel.CREATOR_SPACE } <= DiscoverSources.MAX_SPACE_PER_WAVE)
+        assertTrue(mixedWave.any { it.source.channel == DiscoverChannel.WEB_RECOMMEND })
+        assertTrue(mixedWave.any { it.source.channel == DiscoverChannel.RELATED_GRAPH })
     }
 
     @Test
@@ -502,13 +550,100 @@ class DiscoverRepositoryTest {
         assertTrue(appBatch.items.all { it.candidate.bvid.startsWith("BV1APP_") })
         assertEquals(1, appFeedCalls)
 
-        // 3. 设置内开启「应用推送」后无缝切回现有多路精选推送机制
+        // 3. 设置内开启「应用推送」后无缝切回多路精选推送机制（且可混入 Web 推荐流）
         repo.setUseAppPush(true)
         assertTrue(repo.useAppPushFlow.value)
         val customBatch = repo.refresh(force = true)
         assertTrue(customBatch.items.isNotEmpty())
-        assertTrue(customBatch.items.all { it.candidate.bvid.startsWith("BV1CUSTOM_") })
+        assertTrue(customBatch.items.any { it.candidate.bvid.startsWith("BV1CUSTOM_") })
         assertTrue(customSearchCalls > 0)
+    }
+
+    @Test
+    fun `app push mixes web feed related graph and respects not interested and blocked creators`() = runBlocking {
+        val seen = FakeSeenTracker()
+        val repo = DiscoverRepository(
+            fetchOfficial = { _, _, _ -> emptyList() },
+            fetchSearch = { query, _, _, _ ->
+                if (query.contains("白银之城")) {
+                    listOf(
+                        RecommendationCandidate(
+                            bvid = "BV1SP_SEARCH1",
+                            title = "【白银之城】雾宁同人动画短片",
+                            creatorName = "白银画师",
+                            creatorId = 5001L,
+                            durationSeconds = 45L,
+                            publishedAtEpochSeconds = baseTime - 86_400L,
+                            stat = VideoStat(view = 90_000L, like = 9_000L, favorite = 4_000L, danmaku = 500L),
+                            tags = listOf("白银之城"),
+                            hasLikeStat = true,
+                            hasSaveStat = true,
+                        ),
+                    )
+                } else emptyList()
+            },
+            fetchWebFeed = {
+                listOf(
+                    RecommendationCandidate(
+                        bvid = "BV1WEB_MIX_1",
+                        title = "在这个小镇，每个人都在藏着秘密",
+                        creatorName = "AI小水怪",
+                        creatorId = 6001L,
+                        durationSeconds = 135L,
+                        publishedAtEpochSeconds = baseTime - 40_000L,
+                        stat = VideoStat(view = 420_000L, like = 38_000L, danmaku = 2_100L),
+                        hasLikeStat = true,
+                    ),
+                    RecommendationCandidate(
+                        bvid = "BV1BLOCK_UP_1",
+                        title = "被屏蔽作者的视频",
+                        creatorName = "屏蔽UP",
+                        creatorId = 9999L,
+                        durationSeconds = 180L,
+                        publishedAtEpochSeconds = baseTime - 40_000L,
+                        stat = VideoStat(view = 120_000L, like = 10_000L),
+                        hasLikeStat = true,
+                    ),
+                )
+            },
+            fetchRelated = {
+                listOf(
+                    RecommendationCandidate(
+                        bvid = "BV1REL_MIX_1",
+                        title = "鸣潮 今汐 竖屏丝滑转场卡点",
+                        creatorName = "竖屏UP",
+                        creatorId = 7001L,
+                        durationSeconds = 28L,
+                        isVertical = true,
+                        publishedAtEpochSeconds = baseTime - 50_000L,
+                        stat = VideoStat(view = 150_000L, like = 16_000L, favorite = 8_000L, danmaku = 600L),
+                        hasLikeStat = true,
+                        hasSaveStat = true,
+                    ),
+                )
+            },
+            contextLoader = {
+                DiscoverRepository.DiscoveryContext(
+                    topicDistribution = mapOf(DiscoverTopic.SILVER_PALACE to 0.6f, DiscoverTopic.AI_SHORTS to 0.4f),
+                    relatedSeedCandidates = listOf("BV1SEED_AI" to DiscoverTopic.AI_SHORTS),
+                )
+            },
+            seenStore = seen,
+            initialUseAppPush = true,
+            nowSeconds = { baseTime },
+            enableBackgroundPrefetch = false,
+        )
+
+        repo.blockCreator(9999L, "屏蔽UP")
+        val batch = repo.refresh(force = true)
+        val ids = batch.items.map { it.candidate.bvid }
+        assertTrue("Web feed quality item should be mixed in", "BV1WEB_MIX_1" in ids)
+        assertTrue("Related graph vertical short should be mixed in", "BV1REL_MIX_1" in ids)
+        assertFalse("Blocked creator video must be dropped", "BV1BLOCK_UP_1" in ids)
+
+        val target = batch.items.first { it.candidate.bvid == "BV1WEB_MIX_1" }
+        repo.markNotInterested(target)
+        assertTrue("BV1WEB_MIX_1" in seen.notInterestedBvids())
     }
 
     @Test

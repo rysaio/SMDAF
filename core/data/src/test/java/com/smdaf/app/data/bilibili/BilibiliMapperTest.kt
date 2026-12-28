@@ -26,14 +26,91 @@ class BilibiliMapperTest {
     }
 
     @Test
-    fun `filters union and malformed search results`() {
+    fun `keeps collaborative union videos and filters ad or malformed search results`() {
         val result = mapSearch(fixture("search-mixed.json"), requestedPage = 1)
 
-        assertEquals(1, result.result.size)
-        assertEquals("BV1AAAAAAA1", result.result.single().bvid)
-        assertEquals("Compose & state", result.result.single().title)
-        assertEquals("https://example.invalid/cover.jpg", result.result.single().pic)
+        assertEquals(2, result.result.size)
+        assertEquals("BV1AAAAAAA1", result.result[0].bvid)
+        assertEquals("Compose & state", result.result[0].title)
+        assertEquals("https://example.invalid/cover.jpg", result.result[0].pic)
+        assertEquals("BV1UNION001", result.result[1].bvid)
+        assertEquals("联合投稿大制作", result.result[1].title)
         assertEquals(2, result.numberOfPages)
+    }
+
+    @Test
+    fun `maps web recommend feed vertical metadata hour duration and popular ranking feeds`() {
+        val webFeed = mapWebRecommendFeed(
+            json.parseToJsonElement(
+                """
+                {
+                  "item": [
+                    {
+                      "goto": "av",
+                      "bvid": "BV1LONG00001",
+                      "id": 1001,
+                      "title": "超长交响音乐会",
+                      "pic": "//example.invalid/long.jpg",
+                      "duration": 4505,
+                      "pubdate": 1700000100,
+                      "is_followed": 1,
+                      "rcmd_reason": {"reason_type": 3, "content": "2万点赞"},
+                      "owner": {"mid": 500, "name": "音乐UP", "face": "//example.invalid/f.jpg"},
+                      "stat": {"view": 100000, "like": 12000, "danmaku": 800}
+                    },
+                    {
+                      "goto": "vertical_av",
+                      "bvid": "BV1VERT00009",
+                      "id": 1002,
+                      "title": "竖屏二创手书",
+                      "pic": "//example.invalid/vert.jpg",
+                      "duration": 38,
+                      "dimension": {"width": 1080, "height": 1920, "rotate": 0},
+                      "owner": {"mid": 501, "name": "画师UP", "face": ""},
+                      "stat": {"view": 40000, "like": 4500, "danmaku": 90}
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            ).jsonObject,
+        )
+        assertEquals(2, webFeed.size)
+        assertEquals("1:15:05", webFeed[0].durationText)
+        assertTrue(webFeed[0].isFollowed)
+        assertEquals("2万点赞", webFeed[0].rcmdReason)
+        assertTrue(webFeed[0].hasLikeStat)
+        assertTrue(webFeed[1].resolvedIsVertical)
+        assertEquals(1080 to 1920, webFeed[1].width to webFeed[1].height)
+
+        val popular = mapPopularOrRankingFeed(
+            json.parseToJsonElement(
+                """
+                {
+                  "list": [
+                    {
+                      "bvid": "BV1POP000001",
+                      "aid": 9901,
+                      "title": "白银之城实机短片",
+                      "pic": "//example.invalid/pop.jpg",
+                      "duration": 185,
+                      "pubdate": 1700000900,
+                      "tname": "手机游戏",
+                      "copyright": 1,
+                      "dimension": {"width": 1920, "height": 1080, "rotate": 0},
+                      "rcmd_reason": {"content": "百万播放"},
+                      "owner": {"mid": 3546879304403742, "name": "白银之城", "face": "//example.invalid/sp.jpg"},
+                      "stat": {"view": 1200000, "like": 110000, "coin": 40000, "favorite": 65000, "danmaku": 8000}
+                    }
+                  ]
+                }
+                """.trimIndent(),
+            ).jsonObject,
+            recallSource = RecallSource.POPULAR,
+        )
+        assertEquals(1, popular.size)
+        assertEquals(1, popular.single().copyright)
+        assertEquals("百万播放", popular.single().rcmdReason)
+        assertTrue(popular.single().hasLikeStat && popular.single().hasSaveStat)
     }
 
     @Test

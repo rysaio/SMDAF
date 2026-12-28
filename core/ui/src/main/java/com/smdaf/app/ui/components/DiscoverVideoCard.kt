@@ -105,6 +105,8 @@ private val DISCOVER_BOTTOM_PADDING = 18.dp
 private val DISCOVER_AVATAR_TO_META_SPACING = 10.dp
 private val DISCOVER_META_LINE_SPACING = 4.dp
 private const val COMPACT_COVER_ASPECT_RATIO = 4f / 3f
+private const val COMPACT_VERTICAL_COVER_ASPECT_RATIO = 3f / 4f
+private const val SINGLE_VERTICAL_COVER_ASPECT_RATIO = 4f / 5f
 
 private val DiscoverPlatformTextStyle = PlatformTextStyle(includeFontPadding = false)
 private val DiscoverLineHeightStyle = LineHeightStyle(
@@ -182,6 +184,9 @@ fun DiscoverVideoCard(
     containerColor: Color = discoverVideoCardContainerColor(),
     compact: Boolean = false,
     coverWidth: Dp = videoCardCoverWidth(),
+    isVertical: Boolean = false,
+    onNotInterested: (() -> Unit)? = null,
+    onBlockCreator: (() -> Unit)? = null,
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val ambientStrength = LocalDiscoverAmbientStrength.current
@@ -190,7 +195,12 @@ fun DiscoverVideoCard(
     val moreIconTint = if (isDark) Color(0xFFEAEAEA) else Color(0xFF1A1A1A)
 
     val containerWidthPx = with(LocalDensity.current) { coverWidth.roundToPx() }
-    val coverAspectRatio = if (compact) COMPACT_COVER_ASPECT_RATIO else YOUTUBE_CARD_COVER_ASPECT_RATIO
+    val coverAspectRatio = when {
+        compact && isVertical -> COMPACT_VERTICAL_COVER_ASPECT_RATIO
+        compact -> COMPACT_COVER_ASPECT_RATIO
+        isVertical -> SINGLE_VERTICAL_COVER_ASPECT_RATIO
+        else -> YOUTUBE_CARD_COVER_ASPECT_RATIO
+    }
     val coverHeight = coverWidth / coverAspectRatio
     val coverSpec = remember(coverUrl, containerWidthPx) {
         resolveVideoCoverSpec(url = coverUrl, containerWidthPx = containerWidthPx)
@@ -280,7 +290,7 @@ fun DiscoverVideoCard(
                 heightDp = coverHeight,
                 shape = if (compact) CompactCoverShape else RectangleShape,
                 aspectRatio = coverAspectRatio,
-                contentScale = if (compact) ContentScale.Crop else ContentScale.Fit,
+                contentScale = if (compact || isVertical) ContentScale.Crop else ContentScale.Fit,
                 containerColor = Color.Black,
                 resolutionMultiplier = VIDEO_COVER_RESOLUTION_MULTIPLIER,
                 minEdgePx = VIDEO_COVER_MIN_EDGE_PX,
@@ -420,6 +430,8 @@ fun DiscoverVideoCard(
             publishedAtEpochSeconds = publishedAtEpochSeconds,
             onCreatorClick = onCreatorClick,
             onDismiss = { optionsSheetVisible = false },
+            onNotInterested = onNotInterested,
+            onBlockCreator = onBlockCreator,
         )
     }
 }

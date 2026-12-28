@@ -31,11 +31,13 @@ import com.smdaf.app.data.library.LibraryStore
 import com.smdaf.app.data.local.LegacyLibraryMigrator
 import com.smdaf.app.data.local.RoomLibraryLocalDataSource
 import com.smdaf.app.data.local.SmdafDatabase
+import com.smdaf.app.data.local.WatchTelemetryEntity
 import com.smdaf.app.data.playlist.PlaybackQueueStore
 import com.smdaf.app.data.recommend.DiscoverRepository
 import com.smdaf.app.data.recommend.DiscoverSeenStore
 import com.smdaf.app.data.recommend.PreferenceProfileStore
 import com.smdaf.app.data.recommend.RecommendationRepository
+import com.smdaf.app.data.recommend.RoomDiscoverLedgerStore
 import com.smdaf.app.data.sponsorblock.SponsorBlockClient
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
@@ -78,6 +80,7 @@ class AppContainer(context: Context) {
     val database = SmdafDatabase.create(context)
     val playbackProgressDao = database.playbackProgressDao()
     val pageStateSnapshotDao = database.pageStateSnapshotDao()
+    val watchTelemetryDao = database.watchTelemetryDao()
     val settings = SettingsStore(context)
     val library = LibraryStore(
         local = RoomLibraryLocalDataSource(database),
@@ -229,9 +232,31 @@ class AppContainer(context: Context) {
         },
         loadChapters = bilibiliApi::videoChapters,
         loadSponsorSegments = sponsorBlockClient::fetchSegments,
+        onWatchProgress = { bvid, creatorId, title, posMs, durMs, completed ->
+            playbackScope.launch(Dispatchers.IO) {
+                runCatching {
+                    val prev = watchTelemetryDao.get(bvid)
+                    watchTelemetryDao.upsert(
+                        WatchTelemetryEntity(
+                            bvid = bvid,
+                            creatorId = creatorId.takeIf { it > 0L } ?: prev?.creatorId ?: 0L,
+                            title = title.ifBlank { prev?.title.orEmpty() },
+                            maxPositionMs = maxOf(posMs, prev?.maxPositionMs ?: 0L),
+                            durationMs = durMs.takeIf { it > 0L } ?: prev?.durationMs ?: 0L,
+                            completed = completed || (prev?.completed == true),
+                            updatedAtEpochMillis = System.currentTimeMillis(),
+                        ),
+                    )
+                    watchTelemetryDao.trimToLimit(400)
+                }
+            }
+        },
     )
     val recommendPrefs = PreferenceProfileStore(context, json)
-    val discoverSeen = DiscoverSeenStore(context, json)
+    val discoverSeen = RoomDiscoverLedgerStore(
+        dao = database.discoverLedgerDao(),
+        legacyStore = DiscoverSeenStore(context, json),
+    )
     val recommendations = RecommendationRepository(
         api = bilibiliApi,
         library = library,
@@ -248,6 +273,8 @@ class AppContainer(context: Context) {
         seenStore = discoverSeen,
         searchRepository = searchRepository,
         appSearch = appSearch,
+        creatorGroups = creatorGroups,
+        watchTelemetryDao = watchTelemetryDao,
         initialUseAppPush = false,
     )
     val commentFilter = CommentQualityFilter()

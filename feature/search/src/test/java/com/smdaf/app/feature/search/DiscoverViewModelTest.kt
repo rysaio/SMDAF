@@ -127,4 +127,39 @@ class DiscoverViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf("BV_APP_PUSH"), vm.state.value.items.map { it.candidate.bvid })
     }
+
+    @Test
+    fun `notInterested and blockCreator immediately remove items and invoke persistence actions`() = runTest {
+        val disliked = mutableListOf<String>()
+        val blocked = mutableListOf<Long>()
+        val vm = DiscoverViewModel(
+            refreshAction = {
+                DiscoverFeedBatch(
+                    items = listOf(
+                        item("BV_A"),
+                        item("BV_B").copy(candidate = item("BV_B").candidate.copy(creatorId = 2002L)),
+                        item("BV_C").copy(candidate = item("BV_C").candidate.copy(creatorId = 2002L)),
+                    ),
+                    hasMore = true,
+                )
+            },
+            loadMoreAction = { DiscoverFeedBatch(emptyList(), hasMore = false) },
+            notInterestedAction = { disliked += it.candidate.bvid },
+            blockCreatorAction = { id, _ -> blocked += id },
+        )
+
+        vm.ensureLoaded()
+        advanceUntilIdle()
+        assertEquals(listOf("BV_A", "BV_B", "BV_C"), vm.state.value.items.map { it.candidate.bvid })
+
+        vm.markNotInterested(vm.state.value.items.first())
+        advanceUntilIdle()
+        assertEquals(listOf("BV_B", "BV_C"), vm.state.value.items.map { it.candidate.bvid })
+        assertEquals(listOf("BV_A"), disliked)
+
+        vm.blockCreator(2002L, "UP")
+        advanceUntilIdle()
+        assertTrue(vm.state.value.items.isEmpty())
+        assertEquals(listOf(2002L), blocked)
+    }
 }

@@ -184,4 +184,40 @@ class DiscoverNeuralScorerTest {
             personalizedOut.score > coldOut.score,
         )
     }
+
+    @Test
+    fun `high engagement vertical short scores competitively without short duration penalty`() {
+        val verticalShort = makeCandidate(
+            bvid = "BV1VERT001",
+            title = "【白银之城】雾宁竖屏丝滑转场卡点",
+            view = 80_000L,
+            like = 9_600L,
+            coin = 1_800L,
+            favorite = 4_200L,
+            danmaku = 320L,
+            durationSeconds = 28L,
+            ageDays = 3L,
+            tags = listOf("白银之城", "竖屏"),
+        ).copy(isVertical = true, hasLikeStat = true, hasSaveStat = true, rcmdReason = "高赞推荐")
+
+        val out = DiscoverNeuralScorer.score(
+            candidate = verticalShort,
+            topic = DiscoverTopic.SILVER_PALACE,
+            kind = DiscoverSourceKind.VERTICAL_SHORT,
+            nowSeconds = now,
+            ctx = DiscoverNeuralContext(
+                creatorAffinity = 0.2f,
+                topicAffinity = 0.6f,
+                kindAffinity = 0.6f,
+                topicStrength = 0.9f,
+                sourcePrior = 0.85f,
+                noveltyScore = 0.7f,
+                titleRisk = DiscoverTitleModel.risk(verticalShort.title),
+                craftScore = DiscoverTitleModel.craftScore(verticalShort.title, verticalShort.tags),
+                formatAffinity = 0.75f,
+                multiChannelCount = 2,
+            ),
+        )
+        assertTrue("Good vertical short should score high (>= 75), got ${out.score}", out.score >= 75f)
+    }
 }

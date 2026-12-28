@@ -1,6 +1,6 @@
 package com.smdaf.app.domain
 
-/** 发现页推送主题。 */
+/** 发现页推送主题（可扩展，不再硬编码 6 游戏位宽限制）。 */
 enum class DiscoverTopic {
     GENSHIN,
     STAR_RAIL,
@@ -8,7 +8,16 @@ enum class DiscoverTopic {
     WUTHERING_WAVES,
     NTE,
     ENDFIELD,
-    GENERAL,
+    SILVER_PALACE,
+    ARKNIGHTS,
+    ANANTA,
+    VERTICAL_FAN,
+    AI_SHORTS,
+    MC_SHORTS,
+    MC_PVP,
+    GENERAL;
+
+    val isSpecific: Boolean get() = this != GENERAL
 }
 
 /** 发现页召回内容形态，仅用于本地混合与排序，不向界面展示。 */
@@ -19,7 +28,24 @@ enum class DiscoverSourceKind {
     MUSIC,
     CLIP,
     SHOWCASE,
+    VERTICAL_SHORT,
+    AI_FILM,
+    MC_CRAFT,
+    MC_PVP,
+    RELATED_GRAPH,
+    BILIBILI_WEB,
     BILIBILI_APP,
+    BILIBILI_STORY,
+    POPULAR_CHART,
+    DYNAMIC_INTEREST,
+}
+
+/** 视频时长与画面形态分桶（用于公平评估优质短视频与竖屏二创）。 */
+enum class DiscoverFormatBucket {
+    VERTICAL_SHORT,
+    HORIZ_SHORT,
+    STANDARD,
+    LONG,
 }
 
 /** 发现页单条推送。 */
@@ -39,9 +65,12 @@ enum class DiscoverDropReason {
     SPAM,
     ATTACK,
     CLICKBAIT,
+    MC_CHEAT,
     LOW_ENGAGEMENT,
     DUPLICATE,
     SEEN,
+    DISLIKED,
+    BLOCKED_CREATOR,
 }
 
 /** 发现页一轮召回结果。 */

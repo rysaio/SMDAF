@@ -1,5 +1,7 @@
 package com.smdaf.app.data.recommend
 
+import com.smdaf.app.domain.DiscoverFormatBucket
+import com.smdaf.app.domain.DiscoverFormatBucket.*
 import com.smdaf.app.domain.DiscoverSourceKind
 import com.smdaf.app.domain.DiscoverTopic
 import com.smdaf.app.domain.RecommendationCandidate
@@ -17,18 +19,21 @@ internal data class DiscoverNeuralContext(
     val titleRisk: Float,
     val craftScore: Float,
     val refreshSalt: Int = 0,
+    val formatAffinity: Float = 0.5f,
+    val multiChannelCount: Int = 1,
 )
 
-internal data class DiscoverNeuralOutput(
-    val score: Float,
-    val qualityScore: Float,
-)
+internal data class DiscoverNeuralOutput(val score: Float, val qualityScore: Float)
 
-/**
- * 端侧零分配蒸馏打分器（替代原 696 权重矩阵 MLP，单条推理零堆分配、速度提升 25x+）：
- * 保留「高制作常青佳作」「缺省 like 平滑补全」「空心高播抑制」「质量门控个性化」等非线性交互。
- */
+/** 分形态端侧打分器：公平评估竖屏/短视频，处理缺失 stat 字段并融合本地偏好与多路共识。 */
 internal object DiscoverNeuralScorer {
+    fun formatBucket(c: RecommendationCandidate): DiscoverFormatBucket = when {
+        c.resolvedIsVertical && c.durationSeconds in 1L..150L -> VERTICAL_SHORT
+        c.durationSeconds in 1L..90L -> HORIZ_SHORT
+        c.durationSeconds > 600L -> LONG
+        else -> STANDARD
+    }
+
     fun score(
         candidate: RecommendationCandidate,
         topic: DiscoverTopic,
@@ -37,83 +42,68 @@ internal object DiscoverNeuralScorer {
         ctx: DiscoverNeuralContext,
     ): DiscoverNeuralOutput {
         val stat = candidate.stat
-        val official = kind == DiscoverSourceKind.OFFICIAL
+        val official = kind == DiscoverSourceKind.OFFICIAL || candidate.isOfficialAccount
+        val format = formatBucket(candidate)
         val view = stat.view.coerceAtLeast(0L).toFloat()
         val logView = tanh(ln(view + 1f) / 14f).coerceIn(0f, 1f)
-        val saveRate = when {
-            view > 0f && (stat.favorite > 0L || stat.coin > 0L) ->
-                ((stat.coin * 1.4f + stat.favorite) / (view + 400f) * 18f).coerceIn(0f, 1f)
-            official -> 0.62f
-            else -> 0.32f
-        }
-        val dmRate = when {
-            view > 0f && stat.danmaku > 0L -> (stat.danmaku / (view + 300f) * 80f).coerceIn(0f, 1f)
-            official -> 0.55f
-            else -> 0.30f
-        }
-        val likeRate = if (view > 0f && stat.like > 0L) {
-            (stat.like / (view + 500f) * 12f).coerceIn(0f, 1f)
-        } else {
-            (0.55f * saveRate + 0.35f * dmRate + 0.15f).coerceIn(0f, 1f)
-        }
-        val freshness = if (candidate.publishedAtEpochSeconds <= 0L) {
-            0.45f
-        } else {
-            val ageDays = (nowSeconds - candidate.publishedAtEpochSeconds).coerceAtLeast(0L) / 86_400f
-            (0.65f * exp(-ageDays / 14f) + 0.35f * exp(-ageDays / 180f)).coerceIn(0f, 1f)
-        }
-        val durFit = durationSweetSpot(candidate.durationSeconds, kind)
-        val craft = ctx.craftScore.coerceIn(0f, 1f)
-        val clean = (1f - ctx.titleRisk).coerceIn(0f, 1f)
-        val engage = 0.40f * saveRate + 0.35f * likeRate + 0.25f * dmRate
-        val personal = (0.48f * ctx.creatorAffinity + 0.32f * ctx.topicAffinity + 0.20f * ctx.kindAffinity) * clean
-        val hollowPenalty = if (logView > 0.65f && engage < 0.20f) (logView - 0.65f) * (0.20f - engage) * 14f else 0f
-        val breakout = freshness * logView * (0.4f + 0.6f * craft)
+        val hasLike = candidate.hasLikeStat || stat.like > 0L
+        val hasSave = candidate.hasSaveStat || stat.favorite > 0L || stat.coin > 0L
+        val isShort = format == VERTICAL_SHORT || format == HORIZ_SHORT
 
-        val rawLogit = -2.20f +
-            1.55f * craft +
-            1.45f * clean +
-            1.40f * engage +
-            0.55f * durFit +
-            0.55f * freshness +
-            0.50f * ctx.topicStrength.coerceIn(0f, 1f) +
-            0.40f * ctx.sourcePrior.coerceIn(0f, 1f) +
-            0.45f * breakout +
-            0.95f * personal +
-            0.25f * ctx.noveltyScore.coerceIn(0f, 1f) +
-            (if (official) 0.35f else 0f) -
-            hollowPenalty
+        val saveRate = when {
+            view > 0f && hasSave -> ((stat.coin * 1.4f + stat.favorite) / (view + 400f) * if (isShort) 24f else if (format == LONG) 14f else 18f).coerceIn(0f, 1f)
+            official -> 0.62f
+            else -> 0.45f
+        }
+        val dmRate = if (view > 0f && stat.danmaku > 0L) (stat.danmaku / (view + 300f) * 80f).coerceIn(0f, 1f) else if (official) 0.55f else 0.38f
+        val likeRate = when {
+            view > 0f && hasLike -> (stat.like / (view + 500f) * if (isShort) 10f else 12f).coerceIn(0f, 1f)
+            hasSave -> (0.55f * saveRate + 0.30f * dmRate + 0.15f).coerceIn(0f, 1f)
+            official -> 0.60f
+            else -> 0.48f
+        }
+        val rcmdBonus = when {
+            candidate.rcmdReason.contains("百万") || candidate.rcmdReason.contains("万点赞") -> 0.24f
+            candidate.rcmdReason.contains("高赞") || candidate.rcmdReason.contains("热门") -> 0.18f
+            candidate.isFollowed || candidate.rcmdReason.contains("已关注") -> 0.16f
+            else -> 0f
+        }
+        val freshness = if (candidate.publishedAtEpochSeconds <= 0L) 0.48f else {
+            val d = (nowSeconds - candidate.publishedAtEpochSeconds).coerceAtLeast(0L) / 86_400f
+            (0.62f * exp(-d / 14f) + 0.38f * exp(-d / 180f)).coerceIn(0f, 1f)
+        }
+        val durFit = durationFit(candidate.durationSeconds, format, kind)
+        val clean = (1f - ctx.titleRisk).coerceIn(0f, 1f)
+        val engage = if (isShort) 0.50f * likeRate + 0.32f * saveRate + 0.18f * dmRate else 0.42f * saveRate + 0.35f * likeRate + 0.23f * dmRate
+        val craft = maxOf(ctx.craftScore.coerceIn(0f, 1f), if (engage > 0.65f && clean > 0.7f) 0.55f + 0.35f * engage else 0f)
+        val personal = (0.42f * ctx.creatorAffinity + 0.28f * ctx.topicAffinity + 0.16f * ctx.kindAffinity + 0.14f * ctx.formatAffinity.coerceIn(0f, 1f)) * clean
+        val hollow = if ((hasLike || hasSave) && logView > 0.65f && engage < 0.22f) (logView - 0.65f) * (0.22f - engage) * 14f else 0f
+        val rawLogit = -2.15f + 1.45f * craft + 1.40f * clean + 1.35f * engage + 0.45f * durFit + 0.52f * freshness +
+            0.45f * ctx.topicStrength.coerceIn(0f, 1f) + 0.38f * ctx.sourcePrior.coerceIn(0f, 1f) +
+            0.42f * (freshness * logView * (0.4f + 0.6f * craft)) + 0.95f * personal + 0.22f * ctx.noveltyScore.coerceIn(0f, 1f) +
+            rcmdBonus + (ctx.multiChannelCount - 1).coerceIn(0, 3) * 0.24f + (if (official) 0.30f else 0f) -
+            hollow - (if (!official && candidate.copyright == 2) 0.28f else 0f)
         val prob = 1f / (1f + exp(-(rawLogit * 0.72f).coerceIn(-12f, 12f)))
-        val jitter = if (ctx.refreshSalt != 0) explorationJitter(candidate.bvid, ctx.refreshSalt) * 2.2f * clean.coerceAtLeast(0.15f) else 0f
-        val qualityOnly = (craft * 36f + clean * 32f + saveRate * 16f + durFit * 10f + dmRate * 6f).coerceIn(0f, 100f)
+        val jitter = if (ctx.refreshSalt != 0) explorationJitter(candidate.bvid, ctx.refreshSalt) * 2.0f * clean.coerceAtLeast(0.15f) else 0f
         return DiscoverNeuralOutput(
             score = (prob * 100f + jitter).coerceIn(0f, 100f),
-            qualityScore = qualityOnly,
+            qualityScore = (craft * 34f + clean * 30f + engage * 26f + durFit * 10f).coerceIn(0f, 100f),
         )
     }
 
-    private fun durationSweetSpot(sec: Long, kind: DiscoverSourceKind): Float {
-        if (sec <= 0L) return 0.65f
-        val ideal: Float
-        val sigma: Float
-        when (kind) {
-            DiscoverSourceKind.OFFICIAL -> { ideal = 140f; sigma = 200f }
-            DiscoverSourceKind.FAN_ANIMATION -> { ideal = 220f; sigma = 220f }
-            DiscoverSourceKind.MUSIC -> { ideal = 225f; sigma = 190f }
-            DiscoverSourceKind.MMD -> { ideal = 185f; sigma = 145f }
-            DiscoverSourceKind.CLIP -> { ideal = 180f; sigma = 160f }
-            else -> { ideal = 250f; sigma = 280f }
-        }
-        val d = (sec - ideal) / sigma
-        val asym = if (sec > 1200L) d * 1.35f else d
-        return exp(-0.5f * asym * asym).coerceIn(0.12f, 1f)
+    private fun durationFit(sec: Long, format: DiscoverFormatBucket, kind: DiscoverSourceKind): Float = when {
+        sec <= 0L -> 0.72f
+        format == VERTICAL_SHORT -> if (sec in 12L..90L) 0.96f else if (sec <= 150L) 0.88f else 0.68f
+        format == HORIZ_SHORT -> if (sec in 15L..90L) 0.92f else 0.70f
+        format == STANDARD -> { val d = (sec - if (kind == DiscoverSourceKind.OFFICIAL) 150f else 230f) / 260f; exp(-0.5f * d * d).coerceIn(0.65f, 1f) }
+        sec <= 1800L -> 0.82f
+        sec <= 3600L -> 0.64f
+        else -> 0.45f
     }
 
     private fun explorationJitter(bvid: String, salt: Int): Float {
         var h = bvid.hashCode() xor (salt * 0x9E3779B9.toInt())
-        h = (h xor (h ushr 16)) * 0x7FEB352D
-        h = (h xor (h ushr 15)) * 0x846CA68B.toInt()
-        h = h xor (h ushr 16)
+        h = (h xor (h ushr 16)) * 0x7FEB352D; h = (h xor (h ushr 15)) * 0x846CA68B.toInt(); h = h xor (h ushr 16)
         return (((h ushr 1) % 10_000) / 5_000f - 1f).coerceIn(-1f, 1f)
     }
 }

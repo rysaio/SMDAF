@@ -259,13 +259,16 @@ fun DiscoverScreen(
                         items(
                             items = state.items,
                             key = { item -> item.candidate.bvid },
-                            contentType = { "discover-video-card" },
+                            contentType = { item ->
+                                if (item.candidate.resolvedIsVertical) "discover-video-card-vertical" else "discover-video-card"
+                            },
                         ) { item ->
                             val video = item.candidate
                             DiscoverVideoCard(
                                 containerColor = cardColor,
                                 compact = dualColumn,
                                 coverWidth = coverWidth,
+                                isVertical = video.resolvedIsVertical,
                                 bvid = video.bvid,
                                 title = video.title,
                                 creatorName = video.creatorName,
@@ -285,6 +288,12 @@ fun DiscoverScreen(
                                             video.creatorAvatar,
                                         )
                                     }
+                                } else {
+                                    null
+                                },
+                                onNotInterested = { viewModel.markNotInterested(item) },
+                                onBlockCreator = if (video.creatorId > 0L) {
+                                    { viewModel.blockCreator(video.creatorId, video.creatorName) }
                                 } else {
                                     null
                                 },

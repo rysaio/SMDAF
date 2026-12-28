@@ -121,6 +121,8 @@ internal class PageViewModels(private val container: AppContainer) {
         refreshAction = { force -> container.discover.refresh(force) },
         loadMoreAction = { container.discover.loadMore() },
         modeFlow = container.discover.useAppPushFlow,
+        notInterestedAction = container.discover::markNotInterested,
+        blockCreatorAction = container.discover::blockCreator,
     )
 
     fun recommendLab() = RecommendLabViewModel(        configFlow = container.recommendPrefs.config,

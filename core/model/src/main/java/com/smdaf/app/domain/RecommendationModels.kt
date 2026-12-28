@@ -18,6 +18,13 @@ enum class RecallSource {
     TAG_SEARCH,
     PREFERRED_CREATOR,
     OFFICIAL_TOPIC,
+    WEB_FEED,
+    APP_FEED,
+    STORY_FEED,
+    POPULAR,
+    RANKING,
+    DYNAMIC_SEARCH,
+    CREATOR_SPACE,
 }
 
 /** 推荐槽位分桶。 */
@@ -53,7 +60,18 @@ data class RecommendationCandidate(
     val stat: VideoStat = VideoStat(),
     val tags: List<String> = emptyList(),
     val recallSource: RecallSource = RecallSource.RELATED,
-)
+    val width: Int = 0,
+    val height: Int = 0,
+    val isVertical: Boolean = false,
+    val copyright: Int = 0,
+    val rcmdReason: String = "",
+    val isFollowed: Boolean = false,
+    val hasLikeStat: Boolean = false,
+    val hasSaveStat: Boolean = false,
+) {
+    val resolvedIsVertical: Boolean
+        get() = isVertical || (width > 0 && height > 0 && height > width)
+}
 
 /** 主题加权规则（例如针对「崩坏：星穹铁道」定向提升喜好主播与官方账号比例）。 */
 @Serializable

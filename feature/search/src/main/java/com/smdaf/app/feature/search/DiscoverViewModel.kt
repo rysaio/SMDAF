@@ -32,6 +32,8 @@ class DiscoverViewModel(
     private val refreshAction: suspend (Boolean) -> DiscoverFeedBatch,
     private val loadMoreAction: suspend () -> DiscoverFeedBatch,
     modeFlow: Flow<Boolean>? = null,
+    private val notInterestedAction: (suspend (DiscoverFeedItem) -> Unit)? = null,
+    private val blockCreatorAction: (suspend (Long, String) -> Unit)? = null,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(DiscoverUiState())
     val state: StateFlow<DiscoverUiState> = mutableState.asStateFlow()
@@ -152,6 +154,23 @@ class DiscoverViewModel(
                     )
                 }
             }
+        }
+    }
+
+    fun markNotInterested(item: DiscoverFeedItem) {
+        val bvid = item.candidate.bvid
+        if (bvid.isBlank()) return
+        mutableState.update { it.copy(items = it.items.filterNot { existing -> existing.candidate.bvid == bvid }) }
+        notInterestedAction?.let { action ->
+            viewModelScope.launch { runCatching { action(item) } }
+        }
+    }
+
+    fun blockCreator(creatorId: Long, creatorName: String) {
+        if (creatorId <= 0L) return
+        mutableState.update { it.copy(items = it.items.filterNot { existing -> existing.candidate.creatorId == creatorId }) }
+        blockCreatorAction?.let { action ->
+            viewModelScope.launch { runCatching { action(creatorId, creatorName) } }
         }
     }
 

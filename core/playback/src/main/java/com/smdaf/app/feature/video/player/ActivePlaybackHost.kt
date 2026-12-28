@@ -147,6 +147,7 @@ class ActivePlaybackHost(
     private val loadPartMedia: (suspend (bvid: String, cid: Long, refresh: Boolean) -> Pair<VideoDetail, PlaybackSource>)? = null,
     private val loadChapters: (suspend (bvid: String, cid: Long) -> List<VideoChapter>)? = null,
     private val loadSponsorSegments: (suspend (bvid: String, cid: Long) -> List<SponsorSegment>)? = null,
+    private val onWatchProgress: (bvid: String, creatorId: Long, title: String, positionMs: Long, durationMs: Long, completed: Boolean) -> Unit = { _, _, _, _, _, _ -> },
 ) {
     private val appContext = context.applicationContext
     internal var testEngineFactory: ((PlayerEngineType) -> PlaybackEngine)? = null
@@ -2055,42 +2056,33 @@ class ActivePlaybackHost(
         syncProgressFromPlayer()
     }
 
+    private fun reportWatchProgress(bvid: String, positionMs: Long, durationMs: Long, completed: Boolean) {
+        val snap = mutableSnapshot.value.takeIf { it.bvid == bvid }
+        val safeDur = durationMs.coerceAtLeast(0L).takeIf { it > 0L } ?: snap?.durationMs?.coerceAtLeast(0L) ?: 0L
+        val safePos = if (completed && safeDur > 0L) safeDur else positionMs.coerceAtLeast(0L)
+        onWatchProgress(bvid, snap?.creatorId ?: 0L, snap?.title.orEmpty(), safePos, safeDur, completed || (safeDur > 0L && safePos >= (safeDur * 0.88).toLong()))
+    }
+
     private fun saveEndedPosition(bvid: String, cid: Long) {
         if (bvid.isEmpty() || cid <= 0L) return
-        positions.save(
-            PlaybackProgressEntity(
-                bvid = bvid,
-                cid = cid,
-                positionMs = 0L,
-                durationMs = 0L,
-                updatedAtEpochMillis = System.currentTimeMillis(),
-            ),
-        )
+        reportWatchProgress(bvid, 0L, 0L, completed = true)
+        positions.save(PlaybackProgressEntity(bvid, cid, 0L, 0L, System.currentTimeMillis()))
     }
 
     private fun saveSnapshotPosition(bvid: String, cid: Long, positionMs: Long, durationMs: Long) {
         if (bvid.isEmpty() || cid <= 0L) return
-        positions.save(
-            PlaybackProgressEntity(
-                bvid = bvid,
-                cid = cid,
-                positionMs = positionMs.coerceAtLeast(0L),
-                durationMs = durationMs.coerceAtLeast(0L),
-                updatedAtEpochMillis = System.currentTimeMillis(),
-            ),
-        )
+        val safePos = positionMs.coerceAtLeast(0L); val safeDur = durationMs.coerceAtLeast(0L)
+        reportWatchProgress(bvid, safePos, safeDur, completed = false)
+        positions.save(PlaybackProgressEntity(bvid, cid, safePos, safeDur, System.currentTimeMillis()))
     }
 
     private fun savePosition() {
         val engine = engineInstance ?: return
         if (!ownsSource(engine.currentMediaId) || loadedCid <= 0L || engine.currentSource == null) return
         val s = engine.state.value
-        val position = if (s.isEnded) 0L else s.positionMs
-        val progress = PlaybackProgressEntity(
-            bvid = loadedBvid, cid = loadedCid, positionMs = position.coerceAtLeast(0L),
-            durationMs = s.durationMs.coerceAtLeast(0L), updatedAtEpochMillis = System.currentTimeMillis(),
-        )
-        positions.save(progress)
+        val safeDur = s.durationMs.coerceAtLeast(0L)
+        reportWatchProgress(loadedBvid, s.positionMs, safeDur, completed = s.isEnded)
+        positions.save(PlaybackProgressEntity(loadedBvid, loadedCid, (if (s.isEnded) 0L else s.positionMs).coerceAtLeast(0L), safeDur, System.currentTimeMillis()))
     }
 
     /** 切换新视频源前的轻量收尾：保存进度并解除过渡静音，但不先停机清空媒体项，避免后台前台服务掉活。 */

@@ -48,21 +48,30 @@ data class AppFeedPage(
     val nextIdx: Long = 0L,
 )
 
+/** B 站 App 端 UP 主空间投稿游标分页结果（参考 PiliPlus `x/v2/space/archive/cursor`，避开 Web 空间 `-352/-799`）。 */
+data class AppSpaceArchivePage(
+    val items: List<RecommendationCandidate>,
+    val nextAid: Long = 0L,
+    val hasMore: Boolean = false,
+)
+
 /**
- * B 站原生移动端客户端（搜索 + App 端首页推荐推送）：
+ * B 站原生移动端客户端（搜索 + App 端推荐 + 竖屏 Story + 空间投稿游标）：
  * - 搜索：App gRPC（Protobuf + Header 缓存）与签名 REST v2 双通道，fast-fail 超时控制；
- * - 推荐：参考 PiliPlus / PiliNara 接入 `app.bilibili.com/x/v2/feed/index`，支持登录 `access_key` 与游客态；
- * - 严格剥离广告、推广、游戏卡、直播卡与竖屏短视频，只保留横版常规视频（`av`）与 UP 主卡片。
+ * - 推荐：参考 PiliPlus 接入 `app.bilibili.com/x/v2/feed/index` 与竖屏 `x/v2/feed/index/story`；
+ * - 空间投稿：参考 PiliPlus 接入 `app.bilibili.com/x/v2/space/archive/cursor`，避免 Web 空间高频 `-352`；
+ * - 严格剥离广告、推广、游戏卡与直播卡，保留常规横屏（`av`）与竖屏（`vertical_av`）视频。
  */
 class BilibiliAppSearchClient(
     client: OkHttpClient,
     private val json: Json,
     private val sessionStore: BilibiliAppSessionStorage,
-    private val buvidProvider: () -> String = { DEFAULT_BUVID },
+    private val buvidProvider: () -> String = { generateFallbackBuvid() },
     private val grpcBaseUrl: String = GRPC_BASE_URL,
     private val appRestBaseUrl: String = APP_REST_BASE_URL,
     private val nowSeconds: () -> Long = { System.currentTimeMillis() / 1000L },
 ) {
+    private val fallbackBuvid: String = generateFallbackBuvid()
     private val fastClient: OkHttpClient = client.newBuilder()
         .connectTimeout(4, TimeUnit.SECONDS)
         .readTimeout(6, TimeUnit.SECONDS)
@@ -157,38 +166,58 @@ class BilibiliAppSearchClient(
         parseRestSearchUsers(executeSignedRest("x/v2/search/type", params), safePage)
     }
 
-    /** 参考 PiliPlus / PiliNara 调用 B 站 App 端首页推荐流 `app.bilibili.com/x/v2/feed/index`。 */
-    suspend fun fetchAppFeed(
-        idx: Long = 0L,
-        pull: Boolean = true,
-        flush: Int = 0,
-        column: Int = 4,
-    ): AppFeedPage = withContext(Dispatchers.IO) {
-        val params = mapOf(
-            "idx" to idx.coerceAtLeast(0L).toString(),
-            "pull" to pull.toString(),
-            "flush" to flush.toString(),
-            "column" to column.toString(),
-            "login_event" to if (pull && idx <= 0L) "2" else "0",
-            "network" to "wifi",
-            "fnval" to "4048",
-            "fnver" to "0",
-            "fourk" to "1",
-            "qn" to "64",
-        )
+    private suspend fun executeFeedRest(path: String, params: Map<String, String>): JsonObject {
         val now = nowSeconds()
         val session = sessionStore.read()?.takeIf { it.isUsable(now) }?.takeUnless { account ->
             guestCooldown?.let { it.first == account.accessKey && now < it.second } == true
         }
-        val data = try {
-            executeSignedRest("x/v2/feed/index", params, preferAndroidKey = true, session = session)
+        return try {
+            executeSignedRest(path, params, preferAndroidKey = true, session = session)
         } catch (error: BilibiliApiException) {
             if (session == null || error.code !in setOf(-3, -101, -403)) throw error
-            executeSignedRest("x/v2/feed/index", params, preferAndroidKey = true, session = null).also {
+            executeSignedRest(path, params, preferAndroidKey = true, session = null).also {
                 guestCooldown = session.accessKey to (nowSeconds() + GUEST_COOLDOWN_SECONDS)
             }
         }
-        parseAppFeed(data)
+    }
+
+    /** 参考 PiliPlus / PiliNara 调用 B 站 App 端首页推荐流 `app.bilibili.com/x/v2/feed/index`。 */
+    suspend fun fetchAppFeed(idx: Long = 0L, pull: Boolean = true, flush: Int = 0, column: Int = 4): AppFeedPage = withContext(Dispatchers.IO) {
+        parseAppFeed(
+            executeFeedRest(
+                "x/v2/feed/index",
+                mapOf(
+                    "idx" to idx.coerceAtLeast(0L).toString(), "pull" to pull.toString(), "flush" to flush.toString(),
+                    "column" to column.toString(), "login_event" to if (pull && idx <= 0L) "2" else "0",
+                    "network" to "wifi", "fnval" to "4048", "fnver" to "0", "fourk" to "1", "qn" to "64",
+                ),
+            ),
+        )
+    }
+
+    /** 参考 PiliPlus 调用 B 站 App 端竖屏 Story 推荐流 `app.bilibili.com/x/v2/feed/index/story`。 */
+    suspend fun fetchStoryFeed(seedAid: Long = 0L, displayId: Int = 1, pull: Boolean = true): List<RecommendationCandidate> = withContext(Dispatchers.IO) {
+        parseStoryFeed(
+            executeFeedRest(
+                "x/v2/feed/index/story",
+                buildMap {
+                    if (seedAid > 0L) put("aid", seedAid.toString())
+                    put("display_id", displayId.coerceAtLeast(1).toString()); put("pull", if (pull) "1" else "0")
+                    put("network", "wifi"); put("fnval", "4048"); put("fnver", "0"); put("fourk", "1"); put("qn", "64")
+                },
+            ),
+        )
+    }
+
+    /** 参考 PiliPlus 调用 B 站 App 端 UP 主空间投稿游标 `x/v2/space/archive/cursor`，避开 Web 空间 `-352/-799`。 */
+    suspend fun fetchSpaceArchiveCursor(mid: Long, aid: Long = 0L, pageSize: Int = 20, order: String = "pubdate", isOfficial: Boolean = false): AppSpaceArchivePage = withContext(Dispatchers.IO) {
+        if (mid <= 0L) return@withContext AppSpaceArchivePage(emptyList())
+        val params = buildMap {
+            put("vmid", mid.toString()); put("ps", pageSize.coerceIn(1, 30).toString())
+            put("order", if (order == "click" || order == "play") "click" else "pubdate")
+            if (aid > 0L) put("aid", aid.toString())
+        }
+        parseSpaceArchiveCursor(executeSignedRest("x/v2/space/archive/cursor", params, preferAndroidKey = true, session = null), mid, isOfficial)
     }
 
     suspend fun searchRecommendationCandidates(
@@ -196,14 +225,26 @@ class BilibiliAppSearchClient(
         order: String = "totalrank",
         page: Int = 1,
         recallSource: RecallSource = RecallSource.TAG_SEARCH,
+        duration: Int = 0,
     ): List<RecommendationCandidate> {
-        val sort = when (order) {
-            "pubdate" -> SearchVideoSort.PUBDATE
-            "click", "view" -> SearchVideoSort.VIEW
-            "dm", "danmaku" -> SearchVideoSort.DANMAKU
-            else -> SearchVideoSort.DEFAULT
+        val safePage = page.coerceAtLeast(1)
+        val params = buildMap {
+            put("keyword", query.trim())
+            put("pn", safePage.toString())
+            put("ps", DEFAULT_PAGE_SIZE.toString())
+            when (order) {
+                "pubdate" -> put("order", "pubdate")
+                "click", "view" -> put("order", "view")
+                "dm", "danmaku" -> put("order", "danmaku")
+                "stow" -> put("order", "stow")
+            }
+            if (duration in 1..4) put("duration", duration.toString())
         }
-        val videos = searchAllRest(query, page.coerceAtLeast(1), sort).videos
+        val videos = parseRestSearchAll(
+            data = executeSignedRest("x/v2/search", params),
+            requestedPage = safePage,
+            includeInlineCreators = false,
+        ).videos
         return videos.map { v ->
             RecommendationCandidate(
                 bvid = v.bvid,
@@ -219,6 +260,8 @@ class BilibiliAppSearchClient(
                 publishedAtEpochSeconds = v.publishedAtEpochSeconds,
                 stat = VideoStat(view = v.viewCount, danmaku = v.danmakuCount),
                 recallSource = recallSource,
+                hasLikeStat = false,
+                hasSaveStat = false,
             )
         }
     }
@@ -235,7 +278,7 @@ class BilibiliAppSearchClient(
 
     private suspend fun executeGrpc(url: String, requestBytes: ByteArray): ByteArray {
         val accessKey = sessionStore.read()?.takeIf { it.isUsable(nowSeconds()) }?.accessKey.orEmpty()
-        val buvid = buvidProvider().ifBlank { DEFAULT_BUVID }
+        val buvid = buvidProvider().ifBlank { fallbackBuvid }
         val headers = grpcHeaders(accessKey, buvid)
         val req = Request.Builder()
             .url(url)
@@ -302,7 +345,7 @@ class BilibiliAppSearchClient(
         val req = Request.Builder()
             .url(url)
             .header("User-Agent", APP_USER_AGENT)
-            .header("buvid", buvidProvider().ifBlank { DEFAULT_BUVID })
+            .header("buvid", buvidProvider().ifBlank { fallbackBuvid })
             .header("Accept", "application/json")
             .build()
         val rawBody = try {
@@ -340,13 +383,17 @@ class BilibiliAppSearchClient(
         private const val APP_BUILD = 7740200
         private const val MAX_REST_PAGES = 50
         private const val GUEST_COOLDOWN_SECONDS = 300L
-        private const val DEFAULT_BUVID = "XY00000000000000000000000000000000000"
         private const val ANDROID_APP_KEY = "1d8b6e7d45233436"
         private const val ANDROID_APP_SEC = "560c52ccd288fed045859ed18bffd973"
         private const val APP_USER_AGENT =
             "Mozilla/5.0 BiliDroid/7.74.0 (bbcallen@gmail.com) os/android model/Pixel mobi_app/android build/7740200 channel/master innerVer/7740200 osVer/14 network/2"
         private val GRPC_MEDIA_TYPE = "application/grpc".toMediaType()
         private val ALLOWED_QUALITY_BADGES = setOf("8K", "4K", "高帧数", "杜比视界", "杜比音效", "HDR", "Hi-Res")
+
+        internal fun generateFallbackBuvid(): String {
+            val hex = java.util.UUID.randomUUID().toString().replace("-", "").uppercase()
+            return "XY${hex.take(35).padEnd(35, 'A')}"
+        }
 
         internal fun encodeDeviceHeader(buvid: String): ByteArray = ProtoBuf.encodeToByteArray(
             GrpcDeviceHeader(buvid = buvid),
@@ -367,7 +414,7 @@ class BilibiliAppSearchClient(
 
         private fun mapAppFeedItem(obj: JsonObject): RecommendationCandidate? {
             val cardGoto = obj.str("card_goto").ifBlank { obj.str("goto") }
-            if (cardGoto != "av") return null
+            if (cardGoto != "av" && cardGoto != "vertical_av") return null
             obj["can_play"]?.takeUnless { it is JsonNull }?.let { raw ->
                 val prim = raw as? JsonPrimitive ?: return null
                 val playable = if (prim.isString) prim.content == "1" else prim.booleanOrNull ?: (prim.content == "1")
@@ -377,18 +424,26 @@ class BilibiliAppSearchClient(
             val adInfo = obj["ad_info"] as? JsonObject
             if (adInfo != null && adInfo.isNotEmpty()) return null
             val cardType = obj.str("card_type").lowercase()
-            if (cardType.contains("ad") || cardType.contains("cm") || cardType.contains("vertical") || cardType.contains("banner")) {
+            if (cardType.contains("ad") || cardType.contains("cm") || cardType.contains("banner")) {
                 return null
             }
             val playerArgs = obj["player_args"] as? JsonObject
             val args = obj["args"] as? JsonObject
             val aid = playerArgs?.longVal("aid")?.takeIf { it > 0L }
+                ?: args?.longVal("aid")?.takeIf { it > 0L }
                 ?: obj.str("param").trim().toLongOrNull()
                 ?: 0L
             val bvid = obj.str("bvid").trim().takeIf { it.startsWith("BV1") && it.length == 12 }
                 ?: BilibiliIdCodec.aidToBvid(aid)
             val title = cleanHtml(obj.str("title")).trim()
             if (bvid.isBlank() || title.isBlank()) return null
+
+            val uri = obj.str("uri")
+            val (dimW, dimH) = extractAppDimensions(obj, uri)
+            val isVertical = cardGoto == "vertical_av" ||
+                cardType.contains("vertical") ||
+                uri.startsWith("bilibili://story/", ignoreCase = true) ||
+                (dimW > 0 && dimH > 0 && dimH > dimW)
 
             val durationText = obj.str("cover_right_text").trim()
             val durationSec = playerArgs?.longVal("duration")?.takeIf { it > 0L } ?: parseDurationSeconds(durationText)
@@ -399,6 +454,21 @@ class BilibiliAppSearchClient(
             val creatorAvatar = ((obj["mask"] as? JsonObject)?.get("avatar") as? JsonObject)?.str("cover").orEmpty()
                 .ifBlank { (obj["avatar"] as? JsonObject)?.str("cover").orEmpty() }
             val tname = args?.str("tname").orEmpty().trim()
+            val rname = args?.str("rname").orEmpty().trim()
+            val rcmdReason = (obj["rcmd_reason_style"] as? JsonObject)?.str("text").orEmpty()
+                .ifBlank { obj.str("rcmd_reason") }
+                .trim()
+            val icon1 = obj.intVal("cover_left_icon_1")
+            val icon2 = obj.intVal("cover_left_icon_2")
+            val leftText1 = obj.str("cover_left_text_1")
+            val leftText2 = obj.str("cover_left_text_2")
+            val viewCount = if (icon1 == 0 || icon1 == 1) parsePlayCount(leftText1) else 0L
+            val danmakuCount = if (icon2 == 0 || icon2 == 3) parsePlayCount(leftText2) else 0L
+            val likeCount = if (icon2 == 4 || icon2 == 7) parsePlayCount(leftText2) else 0L
+            val tags = buildList {
+                if (tname.isNotEmpty()) add(tname)
+                if (rname.isNotEmpty() && rname != tname) add(rname)
+            }
             return RecommendationCandidate(
                 bvid = bvid,
                 aid = aid.takeIf { it > 0L } ?: BilibiliIdCodec.bvidToAid(bvid),
@@ -406,17 +476,101 @@ class BilibiliAppSearchClient(
                 creatorName = creatorName,
                 creatorId = args?.longVal("up_id") ?: 0L,
                 creatorAvatar = normalizeUrl(creatorAvatar),
+                isOfficialAccount = creatorName.contains("官方"),
                 coverUrl = normalizeUrl(obj.str("cover")),
                 durationSeconds = durationSec,
-                durationText = durationText,
+                durationText = durationText.ifBlank { formatDurationText(durationSec) },
                 publishedAtEpochSeconds = obj.longVal("ptime"),
-                tname = tname,
+                tname = tname.ifBlank { rname },
                 stat = VideoStat(
-                    view = parsePlayCount(obj.str("cover_left_text_1")),
-                    danmaku = parsePlayCount(obj.str("cover_left_text_2")),
+                    view = viewCount,
+                    like = likeCount,
+                    danmaku = danmakuCount,
                 ),
-                tags = if (tname.isNotEmpty()) listOf(tname) else emptyList(),
+                tags = tags,
+                recallSource = RecallSource.APP_FEED,
+                width = dimW,
+                height = dimH,
+                isVertical = isVertical,
+                rcmdReason = rcmdReason,
+                isFollowed = rcmdReason.contains("已关注"),
+                hasLikeStat = likeCount > 0L,
+                hasSaveStat = false,
             )
+        }
+
+        internal fun parseStoryFeed(data: JsonObject): List<RecommendationCandidate> =
+            (data["items"] as? JsonArray).orEmpty().mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val goto = obj.str("goto").ifBlank { obj.str("card_goto") }
+                if ((goto.isNotEmpty() && goto != "av" && goto != "vertical_av") || obj["is_ad"]?.jsonPrimitive?.booleanOrNull == true) return@mapNotNull null
+                val playerArgs = obj["player_args"] as? JsonObject
+                val (bvid, aid) = resolveAppIds(obj, playerArgs?.longVal("aid") ?: 0L)
+                val title = cleanHtml(obj.str("title")).trim()
+                if (bvid.isBlank() || title.isBlank()) return@mapNotNull null
+                val owner = obj["owner"] as? JsonObject; val stat = obj["stat"] as? JsonObject
+                val dur = obj.longVal("duration").takeIf { it > 0L } ?: playerArgs?.longVal("duration") ?: 0L
+                val (w, h) = extractAppDimensions(obj, obj.str("uri"))
+                val tname = obj.str("tname").trim(); val creator = owner?.str("name").orEmpty().trim()
+                RecommendationCandidate(
+                    bvid = bvid, aid = aid, title = title, creatorName = creator, creatorId = owner?.longVal("mid") ?: 0L,
+                    creatorAvatar = normalizeUrl(owner?.str("face").orEmpty()), isOfficialAccount = creator.contains("官方"),
+                    coverUrl = normalizeUrl(obj.str("cover")), durationSeconds = dur, durationText = formatDurationText(dur),
+                    publishedAtEpochSeconds = obj.longVal("pubdate").takeIf { it > 0L } ?: obj.longVal("ctime"), tname = tname,
+                    stat = VideoStat(stat?.longVal("view") ?: 0L, stat?.longVal("like") ?: 0L, stat?.longVal("coin") ?: 0L, stat?.longVal("favorite") ?: 0L, stat?.longVal("danmaku") ?: 0L),
+                    tags = if (tname.isNotEmpty()) listOf(tname) else emptyList(), recallSource = RecallSource.STORY_FEED,
+                    width = w, height = h, isVertical = if (w > 0 && h > 0) h >= w else true, copyright = obj.intVal("copyright"),
+                    hasLikeStat = stat?.get("like") != null, hasSaveStat = stat?.get("favorite") != null || stat?.get("coin") != null,
+                )
+            }.distinctBy { it.bvid }
+
+        internal fun parseSpaceArchiveCursor(data: JsonObject, fallbackMid: Long, isOfficial: Boolean = false): AppSpaceArchivePage {
+            var lastAid = 0L
+            val out = (data["item"] as? JsonArray).orEmpty().mapNotNull { el ->
+                val obj = el as? JsonObject ?: return@mapNotNull null
+                val (bvid, aid) = resolveAppIds(obj)
+                if (aid > 0L) lastAid = aid
+                val title = cleanHtml(obj.str("title")).trim()
+                if (bvid.isBlank() || title.isBlank()) return@mapNotNull null
+                val dur = obj.longVal("duration").coerceAtLeast(0L)
+                val tname = obj.str("tname").trim(); val creator = obj.str("author").trim()
+                val (w, h) = extractAppDimensions(obj, obj.str("uri"))
+                RecommendationCandidate(
+                    bvid = bvid, aid = aid, title = title, creatorName = creator, creatorId = obj.longVal("mid").takeIf { it > 0L } ?: fallbackMid,
+                    isOfficialAccount = isOfficial || creator.contains("官方"), coverUrl = normalizeUrl(obj.str("cover")),
+                    durationSeconds = dur, durationText = formatDurationText(dur),
+                    publishedAtEpochSeconds = obj.longVal("ctime").takeIf { it > 0L } ?: obj.longVal("pubdate"), tname = tname,
+                    stat = VideoStat(view = obj.longVal("play"), danmaku = obj.longVal("danmaku")),
+                    tags = if (tname.isNotEmpty()) listOf(tname) else emptyList(),
+                    recallSource = if (isOfficial) RecallSource.OFFICIAL_TOPIC else RecallSource.CREATOR_SPACE,
+                    width = w, height = h, isVertical = w > 0 && h > 0 && h > w,
+                )
+            }.distinctBy { it.bvid }
+            val hasNext = (data["has_next"] as? JsonPrimitive)?.let { it.booleanOrNull ?: (it.intOrNull == 1) } == true
+            return AppSpaceArchivePage(out, lastAid, hasNext && out.isNotEmpty() && lastAid > 0L)
+        }
+
+        private fun resolveAppIds(obj: JsonObject, preferredAid: Long = 0L): Pair<String, Long> {
+            val aid = preferredAid.takeIf { it > 0L } ?: obj.str("param").trim().toLongOrNull() ?: obj.longVal("aid")
+            val bvid = obj.str("bvid").trim().takeIf { it.startsWith("BV1") && it.length == 12 } ?: BilibiliIdCodec.aidToBvid(aid)
+            return bvid to (aid.takeIf { it > 0L } ?: BilibiliIdCodec.bvidToAid(bvid))
+        }
+
+        private fun extractAppDimensions(obj: JsonObject, uri: String): Pair<Int, Int> {
+            val dim = obj["dimension"] as? JsonObject
+            if (dim != null) {
+                val w = dim.intVal("width")
+                val h = dim.intVal("height")
+                if (w > 0 && h > 0) {
+                    return if (dim.intVal("rotate") == 1) h to w else w to h
+                }
+            }
+            if (uri.contains("player_width=") && uri.contains("player_height=")) {
+                val w = Regex("player_width=(\\d+)").find(uri)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                val h = Regex("player_height=(\\d+)").find(uri)?.groupValues?.getOrNull(1)?.toIntOrNull() ?: 0
+                if (w > 0 && h > 0) return w to h
+            }
+            return 0 to 0
         }
 
         internal fun decodeSearchAllReply(
