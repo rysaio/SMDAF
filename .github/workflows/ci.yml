@@ -97,15 +97,9 @@ jobs:
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${PACKAGES[@]}"
           fi
 
-      - name: Cache VFI upstream sources and prebuilts
+      - name: Prepare VFI dependencies and QNN model
         if: ${{ inputs.skip_vfi_native != true }}
-        uses: actions/cache@v5
-        with:
-          path: |
-            tmp/vfi/sources
-            tmp/vfi/ffmpeg-8.1
-            tmp/vfi/rife/ncnn-20261020-android-vulkan-shared/arm64-v8a
-          key: vfi-upstream-${{ runner.os }}-arm64-${{ hashFiles('scripts/research/prepare_rife.py', 'scripts/research/build_vfi.py') }}
+        uses: ./.github/actions/prepare-vfi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -132,6 +126,8 @@ jobs:
           fi
           if [ "$SKIP_VFI_NATIVE" = "true" ]; then
             GRADLE_ARGS+=(-PskipVfiNative=true)
+          else
+            GRADLE_ARGS+=(-PvfiQnn=true)
           fi
           ./gradlew "${GRADLE_ARGS[@]}" \
             "-Dorg.gradle.jvmargs=${GRADLE_JVMARGS}" \

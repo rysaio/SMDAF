@@ -1,0 +1,29 @@
+name: Prepare VFI cache
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/vfi-cache.yml'
+      - '.github/actions/prepare-vfi/action.yml'
+      - 'gradle.properties'
+      - 'gradle/libs.versions.toml'
+      - 'scripts/research/prepare_rife.py'
+      - 'scripts/research/build_vfi.py'
+      - 'scripts/research/rife_onnx.py'
+
+permissions:
+  contents: read
+
+concurrency: vfi-cache-main
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/prepare-vfi
+        with:
+          cache-only: 'true'

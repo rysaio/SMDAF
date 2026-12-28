@@ -174,14 +174,8 @@ jobs:
             "$SDKMANAGER" --sdk_root="$SDK_ROOT" "${PACKAGES[@]}"
           fi
 
-      - name: Cache VFI upstream sources and prebuilts
-        uses: actions/cache@v5
-        with:
-          path: |
-            tmp/vfi/sources
-            tmp/vfi/ffmpeg-8.1
-            tmp/vfi/rife/ncnn-20261020-android-vulkan-shared/arm64-v8a
-          key: vfi-upstream-${{ runner.os }}-arm64-${{ hashFiles('scripts/research/prepare_rife.py', 'scripts/research/build_vfi.py') }}
+      - name: Prepare VFI dependencies and QNN model
+        uses: ./.github/actions/prepare-vfi
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
@@ -239,7 +233,7 @@ jobs:
             KOTLIN_JVMARGS="-Xmx2g -XX:MaxMetaspaceSize=512m"
           fi
           ./gradlew :app:assembleRelease \
-            -PrequireReleaseSigning=true \
+            -PrequireReleaseSigning=true -PvfiQnn=true \
             "-Dorg.gradle.jvmargs=${GRADLE_JVMARGS}" \
             "-Pkotlin.daemon.jvmargs=${KOTLIN_JVMARGS}" \
             --no-build-cache \
