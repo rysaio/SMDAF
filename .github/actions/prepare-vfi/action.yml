@@ -7,16 +7,21 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Read QNN versions from the Android catalog
+    - name: Read VFI dependency and model versions
       id: versions
       shell: bash
       run: |
-        python3 - <<'PY' >> "$GITHUB_OUTPUT"
+        PYTHONPATH=scripts/research python3 -B - <<'PY' >> "$GITHUB_OUTPUT"
         import tomllib
+        from build_vfi import FFMPEG, K4Y, NCNN, NIHUI, RIFE_VERSIONS
         with open('gradle/libs.versions.toml', 'rb') as catalog:
             versions = tomllib.load(catalog)['versions']
-        for name in ('onnxruntime', 'qnnEp', 'qnnRuntime'):
-            print(f'{name}={versions[name]}')
+        onnx = '1.20.1'
+        print(f"packages=onnx=={onnx} onnxruntime=={versions['onnxruntime']} onnxruntime-qnn=={versions['qnnEp']}")
+        print(f"model={K4Y}-{onnx}-{versions['onnxruntime']}-{versions['qnnEp']}-{versions['qnnRuntime']}")
+        print(f"upstream={NIHUI}-{K4Y}-{'-'.join(RIFE_VERSIONS)}-{FFMPEG}-{NCNN}")
+        print(f'ffmpeg={FFMPEG}')
+        print(f'ncnn={NCNN}')
         PY
 
     - name: Cache RIFE 4.25 Lite SM8850 context
@@ -25,7 +30,7 @@ runs:
       with:
         lookup-only: ${{ inputs.cache-only == 'true' }}
         path: tmp/vfi/onnx/rife-4.25-lite-full-1280x768.sm8850.onnx
-        key: vfi-sm8850-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.onnxruntime }}-${{ steps.versions.outputs.qnnEp }}-${{ steps.versions.outputs.qnnRuntime }}-${{ hashFiles('.github/actions/prepare-vfi/action.yml', 'scripts/research/prepare_rife.py', 'scripts/research/rife_onnx.py') }}
+        key: vfi-sm8850-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.model }}-${{ hashFiles('scripts/research/rife_onnx.py') }}
 
     - name: Cache VFI upstream sources and prebuilts
       id: upstream
@@ -34,9 +39,9 @@ runs:
         lookup-only: ${{ inputs.cache-only == 'true' && steps.model.outputs.cache-hit == 'true' }}
         path: |
           tmp/vfi/sources
-          tmp/vfi/ffmpeg-8.1
-          tmp/vfi/rife/ncnn-20261020-android-vulkan-shared/arm64-v8a
-        key: vfi-upstream-${{ runner.os }}-arm64-${{ hashFiles('scripts/research/prepare_rife.py', 'scripts/research/build_vfi.py') }}
+          tmp/vfi/${{ steps.versions.outputs.ffmpeg }}
+          tmp/vfi/rife/${{ steps.versions.outputs.ncnn }}/arm64-v8a
+        key: vfi-upstream-${{ runner.os }}-arm64-${{ steps.versions.outputs.upstream }}
 
     - name: Populate upstream cache without Gradle
       if: inputs.cache-only == 'true' && steps.upstream.outputs.cache-hit != 'true'
@@ -53,6 +58,5 @@ runs:
       shell: bash
       run: |
         python -m venv tmp/vfi/qnn-env
-        tmp/vfi/qnn-env/bin/python -m pip install --no-cache-dir onnx==1.20.1 \
-          'onnxruntime==${{ steps.versions.outputs.onnxruntime }}' 'onnxruntime-qnn==${{ steps.versions.outputs.qnnEp }}'
+        tmp/vfi/qnn-env/bin/python -m pip install --no-cache-dir ${{ steps.versions.outputs.packages }}
         tmp/vfi/qnn-env/bin/python -B scripts/research/rife_onnx.py 1280 720 --qnn

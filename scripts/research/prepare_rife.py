@@ -5,6 +5,8 @@ import re
 import shutil
 import subprocess
 import sys
+import time
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -12,16 +14,27 @@ ROOT = Path(__file__).resolve().parents[2]
 WORK = ROOT / "tmp/vfi"
 NIHUI = "nihui/rife-ncnn-vulkan/a7532fc3f9f8f008cd6eecd6f2ffe2a9698e0cf7"
 K4Y = "k4yt3x/librife-ncnn-vulkan/f1de3a97c49e1bed4a625aa8eef92586a4871e74"
-NCNN = "ncnn-20261020-android-vulkan-shared"
+NCNN_VERSION = "20261020"
+NCNN = f"ncnn-{NCNN_VERSION}-android-vulkan-shared"
 
 
 def fetch(url, path):
-    if not path.exists():
-        path.parent.mkdir(parents=True, exist_ok=True)
-        partial = path.with_suffix(path.suffix + ".part")
-        with urllib.request.urlopen(url, timeout=90) as response, partial.open("wb") as out:
-            shutil.copyfileobj(response, out)
-        partial.replace(path)
+    if path.exists():
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    partial = path.with_suffix(path.suffix + ".part")
+    for attempt in range(5):
+        try:
+            with urllib.request.urlopen(url, timeout=90) as response, partial.open("wb") as out:
+                shutil.copyfileobj(response, out)
+            break
+        except urllib.error.HTTPError as error:
+            if error.code not in (429, 500, 502, 503, 504) or attempt == 4:
+                raise
+            delay = 2 ** attempt
+            print(f"HTTP {error.code}: {url}, retrying in {delay}s", file=sys.stderr)
+            time.sleep(delay)
+    partial.replace(path)
     return path
 
 
@@ -62,7 +75,7 @@ def prepare(abi, *versions):
         (dest / (shader.name + ".h")).write_text(
             f'static const char {shader.stem}[] = R"glsl({shader.read_text()})glsl";\n')
     if not (WORK / "rife" / NCNN / abi / "lib/libncnn.so").exists():
-        archive = fetch(f"https://github.com/Tencent/ncnn/releases/download/20261020/{NCNN}.zip",
+        archive = fetch(f"https://github.com/Tencent/ncnn/releases/download/{NCNN_VERSION}/{NCNN}.zip",
                         WORK / "rife" / (NCNN + ".zip"))
         with zipfile.ZipFile(archive) as package:
             package.extractall(WORK / "rife", [p for p in package.namelist()

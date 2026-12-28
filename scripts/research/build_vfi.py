@@ -8,9 +8,10 @@ import sys
 import tarfile
 import zipfile
 
-from prepare_rife import K4Y, NCNN, NIHUI, ROOT, WORK, fetch, prepare, upstream
+from prepare_rife import K4Y, NCNN, NCNN_VERSION, NIHUI, ROOT, WORK, fetch, prepare, upstream
 
 
+FFMPEG = "ffmpeg-8.1"
 FFMPEG_LIBS = ("avformat", "avcodec", "avutil", "swresample", "swscale")
 RIFE_VERSIONS = ("4.6", "4.25-lite")
 TARGETS = {
@@ -20,9 +21,9 @@ TARGETS = {
 
 
 def ffmpeg_headers():
-    root = WORK / "ffmpeg-8.1"
+    root = WORK / FFMPEG
     if not (root / "libswscale/swscale.h").is_file() or not (root / "libavutil/avconfig.h").is_file():
-        archive = fetch("https://ffmpeg.org/releases/ffmpeg-8.1.tar.xz", WORK / "ffmpeg-8.1.tar.xz")
+        archive = fetch(f"https://ffmpeg.org/releases/{FFMPEG}.tar.xz", WORK / f"{FFMPEG}.tar.xz")
         with tarfile.open(archive) as package:
             for entry in package:
                 if entry.isfile() and entry.name.endswith(".h") and entry.name.split("/")[1] in {
@@ -38,8 +39,8 @@ def ffmpeg_headers():
 
 
 def ncnn_license():
-    return fetch("https://raw.githubusercontent.com/Tencent/ncnn/20261020/LICENSE.txt",
-                 WORK / "sources/ncnn-20261020/LICENSE.txt")
+    return fetch(f"https://raw.githubusercontent.com/Tencent/ncnn/{NCNN_VERSION}/LICENSE.txt",
+                 WORK / f"sources/ncnn-{NCNN_VERSION}/LICENSE.txt")
 
 
 def build(abi, ndk, aar, headers, jni, assets):

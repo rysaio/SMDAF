@@ -34,7 +34,7 @@
 
 ### 3. 确认版本并发布（一站式自动改版本号 + GitHub Release，无本地构建）
 
-`main` 更新版本或补帧构建依赖时，`vfi-cache.yml` 补齐缺失的 RIFE 权重和 QNN 模型缓存。CI 和发布可分别复用主分支的缓存，命中后省去上游下载或模型编译。
+`main` 推送涉及补帧准备脚本、工作流或依赖版本表时，`vfi-cache.yml` 分别检查上游依赖和 QNN 模型，只补齐缺失的缓存。单独更新应用版本号时跳过预热。发布按标签独立检查并复用主分支缓存；同时推送时两者可并行运行。
 
 项目版本（SemVer，如 `0.1.0-alpha.8`、`0.1.0`）统一声明在根目录 [gradle.properties](../gradle.properties) 的 `version=`（内部 `versionCode` 由 [app/build.gradle.kts](../app/build.gradle.kts) 自动推导）。仓库不维护 `CHANGELOG.md`，发版不在本地构建 APK 或保存 release 副本：
 

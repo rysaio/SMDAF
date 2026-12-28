@@ -6,7 +6,6 @@ on:
     paths:
       - '.github/workflows/vfi-cache.yml'
       - '.github/actions/prepare-vfi/action.yml'
-      - 'gradle.properties'
       - 'gradle/libs.versions.toml'
       - 'scripts/research/prepare_rife.py'
       - 'scripts/research/build_vfi.py'
