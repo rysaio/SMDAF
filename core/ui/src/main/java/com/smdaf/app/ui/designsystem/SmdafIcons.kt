@@ -17,6 +17,7 @@ import com.composables.icons.lucide.ChevronRight
 import com.composables.icons.lucide.ChevronUp
 import com.composables.icons.lucide.ChevronsRight
 import com.composables.icons.lucide.CircleArrowUp
+import com.composables.icons.lucide.Download
 import com.composables.icons.lucide.Compass
 import com.composables.icons.lucide.Copy
 import com.composables.icons.lucide.Ellipsis
@@ -127,6 +128,7 @@ object SmdafIcons {
     val StarFilled: ImageVector get() = starFilledVector
     val ShareFilled: ImageVector get() = shareFilledVector
     val Update: ImageVector get() = Lucide.CircleArrowUp
+    val Download: ImageVector get() = Lucide.Download
 }
 
 private val solidBlack = SolidColor(Color.Black)

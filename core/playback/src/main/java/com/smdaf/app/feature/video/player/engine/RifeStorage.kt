@@ -3,8 +3,20 @@ package com.smdaf.app.feature.video.player.engine
 import com.smdaf.app.domain.RifeModel
 import kotlinx.coroutines.flow.StateFlow
 
+data class VideoCacheState(
+    val key: String,
+    val title: String,
+    val quality: String,
+    val bytes: Long = 0,
+    val ready: Boolean = false,
+    val error: String? = null,
+    val inUse: Boolean = false,
+)
+
 interface RifeTaskState {
     val key: String
+    val sourceKey: String
+    val canRetry: Boolean
     val title: String
     val quality: String
     val model: RifeModel
@@ -28,5 +40,10 @@ interface RifeStorage : RifeTaskControls {
     val supported: Boolean
     val path: String
     val entries: StateFlow<Map<String, RifeTaskState>>
-    fun remove(key: String)
+    val sources: StateFlow<Map<String, VideoCacheState>>
+    fun retry(key: String)
+    fun removeSource(key: String)
+    fun remove(key: String, includeSource: Boolean = false)
+    suspend fun playbackCacheBytes(): Long
+    suspend fun clearPlaybackCache()
 }

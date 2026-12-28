@@ -1,6 +1,7 @@
 # AGENTS.md
 >coding agents guidance in SMDAF
-
+- 超长任务合理swarm，高难子问题开max级的
+- 严肃对待调研搜索、spec等pretask部分别吹牛
 ## 代码部分
 只在修改内部代码用
 1. **先读指引文档**：开始任何代码排查或修改前，先读取根目录 `CODEBASE_MAP.md`，根据 `ENTRIES` 与 `FLOWS` 路由定位目标模块；命中 `[map]` 时继续读取对应子部分 `<dir>/CODEBASE_MAP.md`。

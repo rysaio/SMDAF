@@ -13,6 +13,7 @@ extern "C" {
 #include <cstdlib>
 #include <cstring>
 #include <memory>
+#include <unistd.h>
 #include <vector>
 
 using Pixels = std::vector<unsigned char>;
@@ -85,7 +86,7 @@ static int accept_frame(AVFrame *frame, void *opaque)
     if (frame->pts == AV_NOPTS_VALUE) return AVERROR_INVALIDDATA;
     if (frame->color_trc == AVCOL_TRC_SMPTE2084 || frame->color_trc == AVCOL_TRC_ARIB_STD_B67)
         return AVERROR(ENOSYS);
-    if (s.index == 0) {
+    if (!s.width) {
         s.resize(frame->width, frame->height);
         s.start = frame->pts;
         auto rate = video.timing.frame_rate;
@@ -99,9 +100,20 @@ static int accept_frame(AVFrame *frame, void *opaque)
         video.rgb->format = AV_PIX_FMT_RGB24;
         video.rgb->color_range = AVCOL_RANGE_JPEG;
         video.rgb->colorspace = AVCOL_SPC_RGB;
+        if (s.output) {
+            if (access((std::string(s.output) + ".tail").c_str(), F_OK) == 0) return AVERROR_EOF;
+            s.index = s.cache->resume_frame();
+            if (s.index) {
+                video.timing.resume_us = s.start + s.cadence.timestamp(s.index) - AV_TIME_BASE;
+                s.previous_pts = AV_NOPTS_VALUE;
+                return 0;
+            }
+        }
     } else if (frame->width != s.width || frame->height != s.height || frame->pts <= s.previous_pts) {
         return AVERROR_INVALIDDATA;
     }
+    if (s.previous_pts == AV_NOPTS_VALUE && frame->pts > s.start + s.cadence.timestamp(s.index))
+        return AVERROR_INVALIDDATA;
     if (video.progress && !video.progress(s.cadence.timestamp(s.index), video.timing.duration_us, s.index))
         return AVERROR_EXIT;
     int ret = sws_scale_frame(video.converter, video.rgb, frame);
@@ -129,13 +141,22 @@ static int process_video(Sequence& s, const char *input, int fps, bool parallel,
 {
     Video video{s, fps, parallel, progress};
     int ret = read_h264(input, false, false, accept_frame, &video, &video.timing);
+    if (ret == AVERROR_EOF && s.output && s.cache) {
+        ret = s.cache->finish();
+        return ret ? ret : s.cache->assemble(-1, progress);
+    }
     if (ret || s.out) return ret;
     if (!s.index) return AVERROR_INVALIDDATA;
     while (s.cadence.timestamp(s.index) < video.timing.duration_us - s.cadence.tolerance_us) {
+        if (progress && !progress(s.cadence.timestamp(s.index), video.timing.duration_us, s.index))
+            return AVERROR_EXIT;
         ret = s.emit(s.start + s.cadence.timestamp(s.index++), 0);
         if (ret) return ret;
     }
-    return s.cache->finish();
+    if (progress && !progress(-1, 0, s.index)) return AVERROR_EXIT;
+    ret = s.cache->finish();
+    if (ret || !s.output) return ret;
+    return s.cache->assemble(s.index, progress);
 }
 
 int prepare_video(const char *input, const char *output, const char *dir, const char *model, int divisor, const RifeProgress& progress)

@@ -1,0 +1,99 @@
+package com.smdaf.app.feature.video.player.engine.media3
+
+import com.smdaf.app.domain.RifeModel
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+
+class RifeCheckpointTest {
+    @get:Rule val temp = TemporaryFolder()
+
+    private fun task(model: RifeModel = RifeModel.V4_6) = RifeEntry(
+        "video:part:1280x720:${model.version}", "视频", "720P", model, temp.newFolder(), 135_000,
+    )
+
+    private fun RifeEntry.checkpoint() = folder.saveInfo(key, title, quality, model, durationMs)
+
+    @Test
+    fun discardsIncompleteDownload() {
+        val entry = task()
+        val folder = entry.original.parentFile!!
+        folder.saveInfo(entry.sourceKey, entry.title, entry.quality)
+        folder.resolve("source.mp4.pending").writeText("partial")
+        assertNull(restoreVideoSource(folder))
+        assertFalse(folder.exists())
+    }
+
+    @Test
+    fun cachesVideoWithoutStartingInterpolation() {
+        val entry = task()
+        val folder = entry.original.parentFile!!
+        folder.saveInfo(entry.sourceKey, entry.title, entry.quality)
+        entry.original.writeText("source")
+        val source = restoreVideoSource(folder)!!
+        assertTrue(source.ready)
+        assertEquals("video:part:1280x720", source.key)
+        assertEquals(6L + folder.resolve("info").length(), source.bytes)
+        assertNull(restoreRifeEntry(entry.folder))
+        assertTrue(entry.original.isFile)
+    }
+
+    @Test
+    fun resumesCompletedSegmentsAndTailAfterInterruptedMerge() {
+        val entry = task()
+        entry.folder.resolve("source.mp4").writeText("source")
+        entry.checkpoint()
+        val folder = entry.folder
+        for (suffix in listOf("0", "1", "tail", "pending", "merging")) {
+            folder.resolve("prepared.mp4.$suffix").writeText(suffix)
+        }
+        val restored = restoreRifeEntry(folder)!!
+        assertEquals(entry.key, restored.key)
+        assertFalse(restored.ready)
+        assertNotNull(restored.error)
+        assertEquals("source", restored.original.readText())
+        assertTrue(restored.canRetry)
+        assertEquals(6L + folder.resolve("info").length(), restored.bytes)
+        assertEquals(6L, restored.requiredBytes(100))
+        assertEquals("封装中", entry.copy(progress = 100).progressLabel)
+    }
+
+    @Test
+    fun migratesSharedLegacySourcesAndKeepsResultsAndSegmentsWhenSourceIsRemoved() {
+        val entry = task()
+        entry.folder.resolve("info").writeText("key=${entry.key}\ntitle=video\nquality=720P\nmodel=V4_6\n")
+        entry.folder.resolve("source.mp4").writeText("source")
+        entry.prepared.writeText("published")
+        val restored = restoreRifeEntry(entry.folder)!!
+        assertTrue(restored.ready)
+        assertNull(restored.error)
+        val other = task(RifeModel.V4_25_LITE)
+        other.checkpoint()
+        other.folder.resolve("source.mp4").writeText("duplicate")
+        other.folder.resolve("prepared.mp4.0").writeText("segment")
+        assertTrue(restoreRifeEntry(other.folder)!!.canRetry)
+        assertEquals("source", other.original.readText())
+        assertFalse(other.folder.resolve("source.mp4").exists())
+        restored.original.parentFile!!.deleteRecursively()
+        assertTrue(restoreRifeEntry(entry.folder)!!.ready)
+        assertFalse(restoreRifeEntry(other.folder)!!.canRetry)
+        assertEquals("segment", other.folder.resolve("prepared.mp4.0").readText())
+        other.original.parentFile!!.saveInfo(other.sourceKey, other.title, other.quality)
+        other.original.writeText("downloaded")
+        assertTrue(restoreRifeEntry(other.folder)!!.canRetry)
+    }
+
+    @Test
+    fun reservesMergeSpaceOnlyForMultipleSegmentsAndCreditsSavedWork() {
+        val entry = task().copy(durationMs = 90_000)
+        assertEquals(6_000L, entry.copy(durationMs = 60_000).requiredBytes(100))
+        assertEquals(18_000L, entry.requiredBytes(100))
+        entry.folder.resolve("prepared.mp4.0").writeBytes(ByteArray(5_000))
+        assertEquals(11_000L, entry.requiredBytes(100))
+    }
+}

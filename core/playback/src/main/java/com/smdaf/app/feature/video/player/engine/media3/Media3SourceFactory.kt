@@ -151,7 +151,20 @@ internal class Media3SourceFactory(
     }
     private val progressive = ProgressiveMediaSource.Factory(data).setLoadErrorHandlingPolicy(policy)
 
-    fun openTrack(url: String) = DataSourceInputStream(data.createDataSource(), DataSpec(url.toUri()))
+    fun openTrack(url: String): DataSourceInputStream {
+        val input = runtime?.mediaCache?.wrapUpstream(resolving, write = false) ?: resolving
+        return DataSourceInputStream(input.createDataSource(), DataSpec(url.toUri()))
+    }
+
+    private fun videoData(dash: PlaybackSource.Dash, mediaId: String): DataSource.Factory {
+        val runtime = runtime ?: return data
+        val keys = dash.video.associate { it.urls.firstOrNull() to it.cacheKey("$mediaId:${dash.partId}") }
+        return ResolvingDataSource.Factory(runtime.mediaCache.withLocalFiles(data)) { spec ->
+            val key = keys[spec.uri.toString()]
+            val local = key?.let(runtime.rifeTasks::cachedFile)
+            if (local == null) spec else spec.withUri(local.toUri())
+        }
+    }
 
     fun localVideo(video: File, metadata: MediaMetadata, id: String, audio: Boolean = true): MediaSource {
         val item = MediaItem.Builder().setUri(video.toUri()).setMediaId(id).setMediaMetadata(metadata).build()
@@ -193,7 +206,7 @@ internal class Media3SourceFactory(
                     unset, source.durationMs, 0, false, unset, unset, unset, unset,
                     null, null, null, listOf(period), emptyList(),
                 )
-                DashMediaSource.Factory(data)
+                DashMediaSource.Factory(videoData(source, mediaId))
                     .setLoadErrorHandlingPolicy(policy)
                     .createMediaSource(manifest, canonicalMediaItem(mediaId, mediaMetadata))
             } else {
@@ -205,7 +218,9 @@ internal class Media3SourceFactory(
                     codecPreference = codecPreference,
                     selector = PlaybackTrack::toVideoCandidate,
                 ) ?: rankedVideos.compatibleVideo(deviceCapabilities, codecPreference)
-                val video = file(chosenVideo.urls.first(), mediaMetadata, mediaId)
+                val cached = runtime?.rifeTasks?.cachedFile(chosenVideo.cacheKey("$mediaId:${source.partId}"))
+                val video = cached?.let { localVideo(it, mediaMetadata, mediaId, audio = false) }
+                    ?: file(chosenVideo.urls.first(), mediaMetadata, mediaId)
                 val audio = playableAudio.firstOrNull()
                 if (audio == null) video else MergingMediaSource(video, file(audio.urls.first()))
             }

@@ -6,12 +6,15 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.cache.CacheDataSink
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.CacheKeyFactory
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
 import androidx.media3.datasource.cache.SimpleCache
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 private val BILIBILI_STREAM_FILE_REGEX =
     Regex("^[0-9]{4,}(?:_[a-zA-Z0-9]+)?-[0-9]+-[0-9]+\\.(?:m4s|mp4|flv)$", RegexOption.IGNORE_CASE)
@@ -82,7 +85,16 @@ class VideoMediaCache(
         getOrCreate()
     }
 
-    fun wrapUpstream(upstream: DataSource.Factory): DataSource.Factory {
+    internal suspend fun sizeBytes() = withContext(Dispatchers.IO) { getOrCreate()?.cacheSpace ?: 0L }
+
+    internal suspend fun clear() = withContext(Dispatchers.IO) {
+        val cache = getOrCreate() ?: return@withContext
+        cache.keys.forEach(cache::removeResource)
+    }
+
+    internal fun withLocalFiles(upstream: DataSource.Factory) = DefaultDataSource.Factory(appContext, upstream)
+
+    fun wrapUpstream(upstream: DataSource.Factory, write: Boolean = true): DataSource.Factory {
         val cache = getOrCreate() ?: return upstream
         val sinkFactory = CacheDataSink.Factory()
             .setCache(cache)
@@ -91,7 +103,7 @@ class VideoMediaCache(
             .setCache(cache)
             .setUpstreamDataSourceFactory(upstream)
             .setCacheKeyFactory(BilibiliCacheKeyFactory)
-            .setCacheWriteDataSinkFactory(sinkFactory)
+            .setCacheWriteDataSinkFactory(sinkFactory.takeIf { write })
             .setFlags(CacheDataSource.FLAG_IGNORE_CACHE_ON_ERROR)
     }
 

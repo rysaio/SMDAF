@@ -33,6 +33,7 @@ class RifeWorker : Service() {
                         withContext(Dispatchers.IO) {
                             val fallbackUs = args.getLong("duration") * 1000L
                             var lastReport = 0L
+                            var finishing = false
                             NativeRife.prepare(
                                 args.getString("input")!!, args.getString("output")!!,
                                 args.getString("directory")!!, args.getString("model")!!,
@@ -40,9 +41,14 @@ class RifeWorker : Service() {
                                 Progress { positionUs, durationUs, frames ->
                                     if (paused.value) runBlocking { paused.first { !it } }
                                     val now = SystemClock.elapsedRealtime()
-                                    if (frames <= 1 || now - lastReport >= 500) {
+                                    if (frames <= 1 || now - lastReport >= 500 || positionUs < 0 && !finishing) {
+                                        finishing = positionUs < 0
                                         val total = durationUs.takeIf { it > 0 } ?: fallbackUs
-                                        val percent = if (total > 0) (100 * positionUs / total).coerceAtMost(99).toInt() else 0
+                                        val percent = when {
+                                            finishing -> 100
+                                            total > 0 -> (100 * positionUs / total).coerceAtMost(99).toInt()
+                                            else -> 0
+                                        }
                                         client.send(Message.obtain(null, PROGRESS, percent, frames))
                                         lastReport = now
                                     }

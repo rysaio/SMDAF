@@ -49,6 +49,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -89,6 +90,7 @@ import com.smdaf.app.ui.theme.SettingsBackgroundDark
 import com.smdaf.app.ui.theme.SettingsBackgroundLight
 import kotlin.math.abs
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 private data class BrightnessPreset(val label: String, val brightness: Float)
 
@@ -275,7 +277,7 @@ private fun SettingsCategoryIndex(
         YouTubeCategoryRow(
             icon = SmdafIcons.Layers,
             title = SettingsCategory.STORAGE.label(),
-            summary = "AI 补帧数据",
+            summary = "视频缓存、AI 补帧",
             onClick = { onOpenCategory(SettingsCategory.STORAGE) },
         )
         YouTubeCategoryRow(
@@ -1307,34 +1309,64 @@ private fun NotificationSettingsSection(
 @Composable
 private fun RifeStorageSection(tasks: RifeStorage) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val sources by tasks.sources.collectAsStateWithLifecycle()
     val entries by tasks.entries.collectAsStateWithLifecycle()
+    var playbackBytes by remember(tasks) { mutableStateOf<Long?>(null) }
+    var clearing by remember { mutableStateOf(false) }
+    var deleteSourceKey by remember { mutableStateOf<String?>(null) }
     var deleteKey by remember { mutableStateOf<String?>(null) }
-    val colors = MaterialTheme.colorScheme
     fun size(bytes: Long) = android.text.format.Formatter.formatFileSize(context, bytes)
-    SettingsSectionLabel("AI 补帧")
-    Column(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) {
-        Text("已用 ${size(entries.values.sumOf { it.bytes })}", color = colors.onSurface)
-        Text(tasks.path, color = colors.onSurfaceVariant, fontSize = 13.sp)
-    }
-    entries.values.forEach { entry ->
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text(entry.title, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                Text(
-                    "${entry.quality} · RIFE ${entry.model.label} · ${size(entry.bytes)}",
-                    fontSize = 13.sp, color = colors.onSurfaceVariant,
-                )
-                if (!entry.ready || entry.inUse || entry.error != null) {
-                    Text(
-                        entry.progressLabel,
-                        fontSize = 13.sp, color = colors.onSurfaceVariant,
-                    )
+
+    LaunchedEffect(tasks) { playbackBytes = tasks.playbackCacheBytes() }
+
+    val videoBytes = sources.values.sumOf { it.bytes } + (playbackBytes ?: 0L)
+    SettingsSectionLabel("视频缓存 · ${size(videoBytes)}")
+    StorageRow("普通播放临时缓存", playbackBytes?.let { size(it) }.orEmpty()) {
+        TextButton(
+            enabled = !clearing && (playbackBytes ?: 0L) > 0L,
+            onClick = {
+                scope.launch {
+                    clearing = true
+                    tasks.clearPlaybackCache()
+                    playbackBytes = tasks.playbackCacheBytes()
+                    clearing = false
                 }
-            }
-            if (!entry.ready && entry.error == null) {
+            },
+        ) { Text("清除") }
+    }
+    sources.values.forEach { source ->
+        StorageRow(
+            title = source.title,
+            detail = "${source.quality} · ${size(source.bytes)}",
+            status = when {
+                source.error != null -> source.error
+                !source.ready -> "缓存中"
+                source.inUse -> "使用中"
+                else -> null
+            },
+        ) {
+            TextButton(enabled = !source.inUse, onClick = { deleteSourceKey = source.key }) { Text("删除") }
+        }
+    }
+
+    SettingsSectionDivider()
+    SettingsSectionLabel("AI 补帧 · ${size(entries.values.sumOf { it.bytes })}")
+    Text(
+        text = tasks.path,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        fontSize = 13.sp,
+        modifier = Modifier.padding(horizontal = 20.dp),
+    )
+    entries.values.forEach { entry ->
+        StorageRow(
+            title = entry.title,
+            detail = "${entry.quality} · RIFE ${entry.model.label} · ${size(entry.bytes)}",
+            status = entry.progressLabel.takeIf { !entry.ready || entry.inUse || entry.error != null },
+        ) {
+            if (entry.error != null && entry.canRetry) {
+                TextButton(onClick = { tasks.retry(entry.key) }) { Text("续算") }
+            } else if (!entry.ready && entry.error == null) {
                 TextButton(onClick = { tasks.pause(entry.key, !entry.paused) }) {
                     Text(if (entry.paused) "继续" else "暂停")
                 }
@@ -1342,20 +1374,73 @@ private fun RifeStorageSection(tasks: RifeStorage) {
             TextButton(enabled = !entry.inUse, onClick = { deleteKey = entry.key }) { Text("删除") }
         }
     }
-    entries[deleteKey]?.let { entry ->
-        val dismiss = { deleteKey = null }
+    sources[deleteSourceKey]?.let { source ->
+        val dismiss = { deleteSourceKey = null }
         AlertDialog(
             onDismissRequest = dismiss,
-            title = { Text("删除补帧数据？") },
-            text = { Text("${entry.title}\n${entry.quality} · RIFE ${entry.model.label}") },
+            title = { Text("删除缓存原片？") },
+            text = { Text("${source.title}\n${source.quality} · ${size(source.bytes)}") },
             confirmButton = {
-                TextButton(onClick = {
-                    tasks.remove(entry.key)
+                TextButton(enabled = !source.inUse, onClick = {
+                    tasks.removeSource(source.key)
                     dismiss()
                 }) { Text("删除") }
             },
             dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
         )
+    }
+    entries[deleteKey]?.let { entry ->
+        val dismiss = { deleteKey = null }
+        val source = sources[entry.sourceKey]
+        val shared = entries.values.any { it.key != entry.key && it.sourceKey == entry.sourceKey }
+        var includeSource by remember(entry.key, shared, source?.ready) { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = dismiss,
+            title = { Text("删除补帧数据？") },
+            text = {
+                Column {
+                    Text("${entry.title}\n${entry.quality} · RIFE ${entry.model.label}")
+                    if (source != null && !shared) {
+                        Row(Modifier.padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text("同时删除原片", modifier = Modifier.weight(1f))
+                            SmdafSwitch(
+                                checked = includeSource,
+                                onCheckedChange = { includeSource = it },
+                                enabled = !entry.inUse,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(enabled = !entry.inUse, onClick = {
+                    tasks.remove(entry.key, includeSource = includeSource)
+                    dismiss()
+                }) { Text(if (includeSource) "删除补帧和原片" else "仅删补帧数据") }
+            },
+            dismissButton = { TextButton(onClick = dismiss) { Text("取消") } },
+        )
+    }
+}
+
+@Composable
+private fun StorageRow(
+    title: String,
+    detail: String,
+    status: String? = null,
+    actions: @Composable () -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            Text(detail, fontSize = 13.sp, color = colors.onSurfaceVariant)
+            status?.let { Text(it, fontSize = 13.sp, color = colors.onSurfaceVariant) }
+        }
+        actions()
     }
 }
 

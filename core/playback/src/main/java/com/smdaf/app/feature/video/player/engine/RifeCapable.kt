@@ -10,9 +10,13 @@ data class RifeAction(
     val quality: String,
     val entry: RifeTaskState?,
     val playing: Boolean,
+    val canCompare: Boolean,
 )
 
+data class VideoCacheAction(val quality: String, val entry: VideoCacheState?, val cache: () -> Unit)
+
 internal interface RifeCapable {
+    val videoCacheAction: StateFlow<VideoCacheAction?>
     val rifeControls: RifeTaskControls
     val rifeAction: StateFlow<RifeAction?>
     fun toggleRife()

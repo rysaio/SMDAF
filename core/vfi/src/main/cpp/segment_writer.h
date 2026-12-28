@@ -1,12 +1,14 @@
 #pragma once
 #include "preparation_clock.h"
 #include "output_cadence.h"
+#include "rife_frames.h"
 
 #include <condition_variable>
 #include <cstdint>
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaMuxer.h>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <vector>
 
@@ -21,6 +23,9 @@ public:
     ~SegmentWriter();
     int append(std::vector<uint8_t>& rgb, int64_t pts, bool generated);
     int finish();
+    int assemble(int64_t frames, const RifeProgress& progress);
+    int64_t resume_frame() const { return int64_t(number) * segment_frames(); }
+    int segment_frames() const { return cadence.frames * (output ? 60 : 1); }
 
 private:
     void encode();
@@ -33,6 +38,7 @@ private:
 
     int64_t epoch, start = 0;
     const char *output;
+    std::string pending;
     int width, height, count = 0, number = 0;
     OutputCadence cadence;
     PreparationClock clock;

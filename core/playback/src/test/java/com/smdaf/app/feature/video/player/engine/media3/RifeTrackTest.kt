@@ -14,6 +14,16 @@ class RifeTrackTest {
     )
 
     @Test
+    fun standaloneCacheReusesInterpolationInputButAlsoAcceptsOtherTracks() {
+        val highRate = avc.copy(qualityLabel = "1080P60", frameRate = 60f, codec = "hev1.1.6.L120")
+        val source = PlaybackSource.Dash(listOf(avc, highRate), emptyList(), 5000)
+        assertEquals(source.rifeTrack("720P"), source.cacheTrack("720P"))
+        assertEquals(highRate, source.cacheTrack("1080P60"))
+        assertEquals(highRate, source.copy(video = listOf(highRate)).cacheTrack(null))
+        org.junit.Assert.assertNotEquals(avc.cacheKey("part"), highRate.cacheKey("part"))
+    }
+
+    @Test
     fun usesBestAvailableSdrAvcIncludingPortrait() {
         val portrait = avc.copy(width = 1080, height = 1920, qualityLabel = "1080P")
         val tracks = listOf(avc, portrait, portrait.copy(width = 2160, height = 3840))

@@ -6,6 +6,7 @@ import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.feature.video.player.engine.RifeAction
+import com.smdaf.app.feature.video.player.engine.VideoCacheAction
 import com.smdaf.app.feature.video.player.stream.StreamMimeTypes
 import com.smdaf.app.feature.video.player.stream.videoMimeType
 import kotlinx.coroutines.CoroutineScope
@@ -28,20 +29,39 @@ internal fun PlaybackSource.Dash.rifeTrack(quality: String? = null): PlaybackTra
         .thenBy { it.width * it.height }.thenBy { it.bandwidth })
 }
 
+internal fun PlaybackSource.Dash.cacheTrack(quality: String?): PlaybackTrack? {
+    val preferred = video.filter { it.qualityLabel == quality && it.urls.isNotEmpty() }
+    val avc = rifeTrack(quality)
+    if (avc != null && (preferred.isEmpty() || avc in preferred)) return avc
+    return preferred.ifEmpty { video.filter { it.urls.isNotEmpty() } }.maxByOrNull { it.bandwidth }
+}
+
+internal fun PlaybackTrack.cacheKey(id: String): String {
+    val base = "$id:${width}x$height"
+    return if (videoMimeType == StreamMimeTypes.VIDEO_H264 && frameRate in 1f..30.1f &&
+        dynamicRange == VideoDynamicRange.SDR) base else "$base:$codec:$qualityId:$bandwidth"
+}
+
 @androidx.annotation.OptIn(UnstableApi::class)
-internal class RifeSession(context: Context) {
+internal class RifeSession(context: Context, cacheVideo: () -> Unit) {
     val tasks = RifeTasks.get(context)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private data class Selection(val id: String, val track: PlaybackTrack, val durationMs: Long)
     private val selection = MutableStateFlow<Selection?>(null)
+    private val cacheSelection = MutableStateFlow<Selection?>(null)
+    val cacheAction = combine(cacheSelection, tasks.sources) { current, sources ->
+        current?.let { VideoCacheAction(it.track.qualityLabel, sources[it.track.cacheKey(it.id)], cacheVideo) }
+    }.stateIn(scope, SharingStarted.Eagerly, null)
     private val playing = MutableStateFlow<RifeEntry?>(null)
     private var comparing: RifeEntry? = null
-    val action = combine(selection, tasks.model, tasks.entries, playing) { current, model, entries, active ->
-        if (active != null) return@combine RifeAction(active.key, active.model, active.quality, active, true)
+    val action = combine(selection, tasks.model, tasks.entries, playing, tasks.sources) { current, model, entries, active, sources ->
+        if (active != null) return@combine RifeAction(active.key, active.model, active.quality, active, true,
+            sources[active.sourceKey]?.ready == true)
         if (model == null || current == null) return@combine null
         val video = current.track
-        val key = "${current.id}:${video.width}x${video.height}:${model.version}"
-        RifeAction(key, model, video.qualityLabel, entries[key], false)
+        val sourceKey = video.cacheKey(current.id)
+        val key = "$sourceKey:${model.version}"
+        RifeAction(key, model, video.qualityLabel, entries[key], false, sources[sourceKey]?.ready == true)
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
     val active get() = playing.value != null
@@ -50,14 +70,23 @@ internal class RifeSession(context: Context) {
 
     fun bind(source: PlaybackSource?, id: String, quality: String?) {
         val dash = source as? PlaybackSource.Dash
+        cacheSelection.value = dash?.cacheTrack(quality)?.let {
+            Selection("$id:${dash.partId}", it, dash.durationMs)
+        }
         selection.value = dash?.rifeTrack(quality)?.let {
             Selection("$id:${dash.partId}", it, dash.durationMs)
         }
     }
 
+    fun cache(factory: Media3SourceFactory, title: String) {
+        val current = cacheSelection.value ?: return
+        tasks.cache(current.track.cacheKey(current.id), title.ifBlank { current.id }, current.track, current.durationMs, factory)
+    }
+
     fun beginComparison(): RifeEntry? {
         val key = action.value?.key ?: return null
         val entry = tasks.entries.value[key]?.takeIf { it.ready } ?: return null
+        if (tasks.cachedFile(entry.sourceKey) == null) return null
         comparing = entry
         tasks.markInUse(entry.key, true)
         return entry
@@ -83,6 +112,7 @@ internal class RifeSession(context: Context) {
 
     fun clear() {
         selection.value = null
+        cacheSelection.value = null
         playing.value?.let { tasks.markInUse(it.key, false) }
         playing.value = null
         endComparison()

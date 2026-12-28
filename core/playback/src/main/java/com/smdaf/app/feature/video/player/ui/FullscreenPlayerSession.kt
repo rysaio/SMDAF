@@ -78,6 +78,7 @@ fun FullscreenPlayerSession(
 
     var playerSettingsVisible by remember { mutableStateOf(false) }
     val rifeEngine = engine as? RifeCapable
+    val videoCache = if (playerSettingsVisible) rifeEngine?.videoCacheAction?.collectAsStateWithLifecycle()?.value else null
     val rifeAction = if (rifeEngine != null && playerSettingsVisible) {
         rifeEngine.rifeAction.collectAsStateWithLifecycle().value
     } else {
@@ -329,6 +330,7 @@ fun FullscreenPlayerSession(
                 onSelectQuality = engine::selectQuality,
                 callbacks = effectiveSettingsCallbacks,
                 rifeAction = rifeAction,
+                videoCache = videoCache,
                 rifeControls = rifeEngine?.rifeControls,
                 onToggleRife = onToggleRife,
                 onCompareRife = onCompareRife,
@@ -406,6 +408,7 @@ fun FullscreenPlayerSession(
             onSelectSpeed = engine::selectPlaybackSpeed,
             callbacks = effectiveSettingsCallbacks,
             rifeAction = rifeAction,
+            videoCache = videoCache,
             rifeControls = rifeEngine?.rifeControls,
             onToggleRife = onToggleRife,
             onCompareRife = onCompareRife,

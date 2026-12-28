@@ -19,7 +19,7 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -67,6 +67,7 @@ class RifePreparation(context: Context) {
         }
         val intent = Intent(app, RifeWorker::class.java)
         if (!app.bindService(intent, connection, Context.BIND_AUTO_CREATE)) throw IOException("补帧进程启动失败")
+        val pauseChanges = Channel<Boolean>(Channel.CONFLATED)
         val controls = launch {
             val worker = connected.await()
             var first = true
@@ -78,20 +79,31 @@ class RifePreparation(context: Context) {
                         replyTo = receiver
                     }
                 })
+                pauseChanges.trySend(stop)
                 first = false
             }
         }
         try {
+            var suspended = false
+            var finishing = false
             while (true) {
-                val next = withTimeoutOrNull(90_000L) { reports.receiveCatching() }
-                if (next == null) {
-                    if (!paused.first()) throw IOException("补帧超时")
-                    paused.first { !it }
-                    continue
-                }
-                next.exceptionOrNull()?.let { throw it }
-                val (percent, frames) = next.getOrNull() ?: break
-                onProgress(percent, frames)
+                val timeout = if (finishing) 300_000L else 90_000L
+                val more = withTimeoutOrNull(if (suspended) Long.MAX_VALUE else timeout) {
+                    select<Boolean> {
+                        pauseChanges.onReceive {
+                            suspended = it
+                            true
+                        }
+                        reports.onReceiveCatching { next ->
+                            next.exceptionOrNull()?.let { throw it }
+                            val (percent, frames) = next.getOrNull() ?: return@onReceiveCatching false
+                            finishing = percent == 100
+                            onProgress(percent, frames)
+                            true
+                        }
+                    }
+                } ?: throw IOException(if (finishing) "封装超时" else "补帧超时")
+                if (!more) break
             }
         } finally {
             controls.cancel()

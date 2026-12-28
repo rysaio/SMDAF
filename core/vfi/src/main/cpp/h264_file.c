@@ -3,7 +3,7 @@
 #include <libavformat/avformat.h>
 
 static int decode(AVFormatContext *input, int stream, H264Decoder *decoder,
-                  AVPacket *packet, AVFrame *frame, bool reset, FrameSink sink, void *opaque)
+                  AVPacket *packet, AVFrame *frame, bool reset, FrameSink sink, void *opaque, VideoTiming *timing)
 {
     AVStream *video = input->streams[stream];
     for (;;) {
@@ -33,6 +33,14 @@ static int decode(AVFormatContext *input, int stream, H264Decoder *decoder,
             ret = sink(frame, opaque);
             av_frame_unref(frame);
             if (ret < 0) return ret;
+            if (timing && timing->resume_us > 0) {
+                int64_t target = av_rescale_q(timing->resume_us, AV_TIME_BASE_Q, video->time_base);
+                timing->resume_us = 0;
+                if (!av_seek_frame(input, stream, target, AVSEEK_FLAG_BACKWARD)) {
+                    h264_reset(decoder);
+                    break;
+                }
+            }
         }
         if (ret == AVERROR_EOF) return 0;
         if (ret < 0 && ret != AVERROR(EAGAIN)) return ret;
@@ -59,6 +67,7 @@ int read_h264(const char *path, bool mvs, bool reset, FrameSink sink, void *opaq
     }
     AVStream *video = input->streams[stream];
     if (timing) {
+        timing->resume_us = 0;
         timing->frame_rate = av_guess_frame_rate(input, video, NULL);
         timing->tick_us = av_rescale_q_rnd(1, video->time_base, AV_TIME_BASE_Q, AV_ROUND_UP);
         if (video->duration > 0)
@@ -73,7 +82,7 @@ int read_h264(const char *path, bool mvs, bool reset, FrameSink sink, void *opaq
         goto done;
     }
     ret = h264_open(&decoder, params->extradata, params->extradata_size, mvs);
-    if (ret == 0) ret = decode(input, stream, decoder, packet, frame, reset, sink, opaque);
+    if (ret == 0) ret = decode(input, stream, decoder, packet, frame, reset, sink, opaque, timing);
 
 done:
     h264_close(&decoder);

@@ -4,6 +4,7 @@ import android.os.SystemClock
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.platform.LocalContext
 import com.smdaf.app.feature.video.player.engine.RifeAction
+import com.smdaf.app.feature.video.player.engine.VideoCacheAction
 import com.smdaf.app.feature.video.player.engine.RifeTaskControls
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
@@ -136,6 +137,7 @@ fun PlayerSettingsSheet(
     anchorTopPx: Int? = null,
     heightFraction: Float? = null,
     rifeAction: RifeAction? = null,
+    videoCache: VideoCacheAction? = null,
     rifeControls: RifeTaskControls? = null,
     onToggleRife: (() -> Unit)? = null,
     onCompareRife: (() -> Unit)? = null,
@@ -168,6 +170,7 @@ fun PlayerSettingsSheet(
             callbacks = callbacks,
             onDismiss = onDismiss,
             rifeAction = rifeAction,
+            videoCache = videoCache,
             rifeControls = rifeControls,
             onToggleRife = onToggleRife,
             onCompareRife = onCompareRife,
@@ -262,6 +265,7 @@ internal fun PlayerSettingsSidebar(
     sleepTimerState: SleepTimerState = SleepTimerState.Off,
     showSleepTimer: Boolean = false,
     rifeAction: RifeAction? = null,
+    videoCache: VideoCacheAction? = null,
     rifeControls: RifeTaskControls? = null,
     onToggleRife: (() -> Unit)? = null,
     onCompareRife: (() -> Unit)? = null,
@@ -294,6 +298,7 @@ internal fun PlayerSettingsSidebar(
             callbacks = callbacks,
             onDismiss = onDismiss,
             rifeAction = rifeAction,
+            videoCache = videoCache,
             rifeControls = rifeControls,
             onToggleRife = onToggleRife,
             onCompareRife = onCompareRife,
@@ -323,6 +328,7 @@ private fun PlayerSettingsMenuContent(
     callbacks: PlayerSettingsCallbacks,
     onDismiss: () -> Unit,
     rifeAction: RifeAction?,
+    videoCache: VideoCacheAction?,
     rifeControls: RifeTaskControls?,
     onToggleRife: (() -> Unit)?,
     onCompareRife: (() -> Unit)?,
@@ -379,9 +385,10 @@ private fun PlayerSettingsMenuContent(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                     Text("${entry.quality} · RIFE ${entry.model.label}")
-                    val downloaded = android.text.format.Formatter.formatFileSize(LocalContext.current, entry.bytes)
-                    Text(if (entry.progress == null) "${entry.status} · $downloaded" else entry.progressLabel)
-                    val percent = entry.progress?.takeIf { it > 0 }
+                    val sourceBytes = videoCache?.entry?.takeIf { it.key == entry.sourceKey }?.bytes ?: 0L
+                    val downloaded = android.text.format.Formatter.formatFileSize(LocalContext.current, sourceBytes)
+                    Text(if (entry.progress == null && sourceBytes > 0) "${entry.status} · $downloaded" else entry.progressLabel)
+                    val percent = entry.progress?.takeIf { it in 1..99 }
                     if (percent != null) {
                         LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
                     } else if (!entry.paused) {
@@ -449,6 +456,24 @@ private fun PlayerSettingsMenuContent(
                     mutedText = mutedText,
                     onClick = { if (canSelectQuality) subPage = PlayerSettingsSubPage.QUALITY },
                 )
+                if (videoCache != null) {
+                    val cached = videoCache.entry
+                    YouTubeActionRow(
+                        icon = SmdafIcons.Download,
+                        title = when {
+                            cached == null -> "缓存视频"
+                            cached.ready -> "视频已缓存"
+                            cached.error != null -> "重新缓存视频"
+                            else -> "视频缓存中"
+                        },
+                        trailingValue = videoCache.quality,
+                        showChevron = false,
+                        enabled = cached == null || cached.error != null,
+                        primaryText = primaryText,
+                        mutedText = mutedText,
+                        onClick = videoCache.cache,
+                    )
+                }
                 if (rifeAction != null && onToggleRife != null) {
                     YouTubeActionRow(
                         icon = SmdafIcons.Sparkles,
@@ -460,6 +485,7 @@ private fun PlayerSettingsMenuContent(
                         },
                         trailingValue = when {
                             running -> entry.progressLabel
+                            entry?.canRetry == true -> "${entry.error} · 续算"
                             entry?.error != null -> "${entry.error} · 重试"
                             else -> "${rifeAction.quality} · ${rifeAction.model.label}"
                         },
@@ -471,7 +497,7 @@ private fun PlayerSettingsMenuContent(
                         },
                     )
                 }
-                if (onCompareRife != null && entry?.ready == true) {
+                if (onCompareRife != null && entry?.ready == true && rifeAction.canCompare) {
                     YouTubeActionRow(
                         icon = SmdafIcons.Sparkles,
                         title = "双窗对比",

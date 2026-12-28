@@ -1,0 +1,137 @@
+package com.smdaf.app.feature.video.player.engine.media3
+
+import androidx.media3.common.util.UnstableApi
+import com.smdaf.app.data.bilibili.PlaybackTrack
+import com.smdaf.app.feature.video.player.engine.VideoCacheState
+import java.io.File
+import java.io.IOException
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+@androidx.annotation.OptIn(UnstableApi::class)
+internal class VideoSources(
+    private val root: File,
+    private val scope: CoroutineScope,
+    private val foreground: () -> Unit,
+    private val changed: (String) -> Unit,
+) {
+    private val items = MutableStateFlow<Map<String, VideoCacheState>>(emptyMap())
+    val states = items.asStateFlow()
+    private val downloads = mutableMapOf<String, Job>()
+    private val standalone = mutableSetOf<String>()
+    private val removing = mutableMapOf<String, Job>()
+
+    suspend fun restore() {
+        items.value = withContext(Dispatchers.IO) {
+            root.resolve("sources").listFiles().orEmpty().mapNotNull(::restoreVideoSource).associateBy { it.key }
+        }
+    }
+
+    fun file(key: String): File? {
+        if (items.value[key]?.ready != true) return null
+        return root.sourceFolder(key).resolve("source.mp4").takeIf { it.length() > 0 }
+    }
+
+    fun markInUse(key: String, used: Boolean) {
+        items.update { map -> map[key]?.let { map + (key to it.copy(inUse = used)) } ?: map }
+    }
+
+    suspend fun obtain(
+        key: String, title: String, video: PlaybackTrack, durationMs: Long, factory: Media3SourceFactory,
+        independent: Boolean,
+    ) {
+        removing[key]?.join()
+        if (file(key) != null) return
+        if (independent) standalone.add(key)
+        val task = downloads[key] ?: scope.launch {
+            downloads[key] = currentCoroutineContext().job
+            val folder = root.sourceFolder(key)
+            val source = VideoCacheState(key, title, video.qualityLabel)
+            items.update { it + (key to source) }
+            changed(key)
+            var failure = "缓存中断"
+            try {
+                if (independent) foreground()
+                withContext(Dispatchers.IO) {
+                    folder.mkdirs()
+                    if (folder.usableSpace < video.bandwidth / 8 * durationMs / 1000 + RESERVE) throw IOException("空间不足")
+                    val pending = folder.resolve("source.mp4.pending")
+                    download(factory, video, pending) { bytes ->
+                        items.update { map -> map[key]?.let { map + (key to it.copy(bytes = bytes)) } ?: map }
+                    }
+                    folder.saveInfo(key, title, source.quality)
+                    if (!pending.renameTo(folder.resolve("source.mp4"))) throw IOException("保存失败")
+                }
+            } catch (cancel: CancellationException) {
+                throw cancel
+            } catch (cause: Exception) {
+                failure = if (cause.message == "空间不足") "空间不足" else "缓存失败"
+            } finally {
+                val saved = withContext(NonCancellable) { withContext(Dispatchers.IO) { restoreVideoSource(folder) } }
+                downloads.remove(key)
+                standalone.remove(key)
+                if (key !in removing) {
+                    items.update { it + (key to (saved ?: source.copy(error = failure))) }
+                    changed(key)
+                }
+            }
+        }
+        task.join()
+    }
+
+    fun remove(key: String, onlyAutomatic: Boolean = false) {
+        if (key in removing || items.value[key]?.inUse != false) return
+        if (onlyAutomatic && (key !in downloads || key in standalone)) return
+        scope.launch {
+            removing[key] = currentCoroutineContext().job
+            items.update { it - key }
+            changed(key)
+            downloads[key]?.cancelAndJoin()
+            withContext(Dispatchers.IO) { root.sourceFolder(key).deleteRecursively() }
+            removing.remove(key)
+        }
+    }
+
+    fun stopAll() = downloads.values.toList().forEach { it.cancel() }
+
+    private suspend fun download(
+        factory: Media3SourceFactory, video: PlaybackTrack, pending: File, progress: (Long) -> Unit,
+    ) {
+        val buffer = ByteArray(128 * 1024)
+        for (url in video.urls) {
+            currentCoroutineContext().ensureActive()
+            try {
+                factory.openTrack(url).use { input ->
+                    pending.outputStream().use { output ->
+                        var bytes = 0L
+                        while (true) {
+                            currentCoroutineContext().ensureActive()
+                            val count = input.read(buffer)
+                            if (count < 0) break
+                            output.write(buffer, 0, count)
+                            bytes += count
+                            if (bytes % (1024 * 1024) < count) progress(bytes)
+                        }
+                        if (bytes == 0L) throw IOException("缓存失败")
+                    }
+                }
+                return
+            } catch (error: IOException) {
+                if (url == video.urls.last()) throw error
+            }
+        }
+        throw IOException("缓存失败")
+    }
+}

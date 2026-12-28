@@ -9,6 +9,9 @@ extern "C" {
 #include <cstring>
 #include <dlfcn.h>
 #include <fcntl.h>
+#include <media/NdkMediaExtractor.h>
+#include <memory>
+#include <sys/stat.h>
 #include <unistd.h>
 
 void SegmentWriter::close()
@@ -30,6 +33,10 @@ SegmentWriter::SegmentWriter(int64_t epoch, int w, int h, OutputCadence rate, in
                              bool parallel, const char *output)
     : epoch(epoch), output(output), width(w), height(h), cadence(rate), clock(duration, rate.period_us)
 {
+    pending = output ? std::string(output) + ".pending" : "cache/pending";
+    if (output) {
+        while (access((std::string(output) + "." + std::to_string(number)).c_str(), F_OK) == 0) ++number;
+    }
     if (parallel) {
         for (auto& slot : queue) slot.pixels.resize((size_t)w * h * 3);
         worker = std::thread(&SegmentWriter::encode, this);
@@ -99,7 +106,7 @@ int SegmentWriter::open()
                                (AVPixelFormat)input->format, SWS_BILINEAR, nullptr, nullptr, nullptr);
     if (!converter) return AVERROR_EXTERNAL;
 
-    int fd = ::open(output ? output : "cache/pending", O_CREAT | O_TRUNC | O_RDWR, 0600);
+    int fd = ::open(pending.c_str(), O_CREAT | O_TRUNC | O_RDWR, 0600);
     if (fd < 0) return AVERROR(errno);
     muxer = AMediaMuxer_new(fd, AMEDIAMUXER_OUTPUT_FORMAT_MPEG_4);
     ::close(fd);
@@ -135,11 +142,17 @@ int SegmentWriter::drain(int64_t timeout)
 
 int SegmentWriter::send(const uint8_t *rgb, int64_t pts)
 {
-    int ret;
-    while ((ret = drain(0)) == 0) {}
-    if (ret != AVERROR(EAGAIN)) return ret;
-    ssize_t i = AMediaCodec_dequeueInputBuffer(encoder, 1000000);
-    if (i < 0) return AVERROR(ETIMEDOUT);
+    ssize_t i;
+    int64_t lastOutput = av_gettime_relative();
+    for (;;) {
+        int ret;
+        while ((ret = drain(0)) == 0) lastOutput = av_gettime_relative();
+        if (ret != AVERROR(EAGAIN)) return ret;
+        i = AMediaCodec_dequeueInputBuffer(encoder, 10000);
+        if (i >= 0) break;
+        if (i != AMEDIACODEC_INFO_TRY_AGAIN_LATER) return AVERROR_EXTERNAL;
+        if (av_gettime_relative() - lastOutput >= 30000000) return AVERROR(ETIMEDOUT);
+    }
     size_t bytes = 0;
     if (rgb) {
         size_t capacity;
@@ -180,7 +193,7 @@ int SegmentWriter::write(const uint8_t *rgb, int64_t pts)
     int ret = send(rgb, pts - start);
     if (ret) return ret;
     ++count;
-    return !output && count == cadence.frames ? seal() : 0;
+    return count == segment_frames() ? seal() : 0;
 }
 
 int SegmentWriter::append(std::vector<uint8_t>& rgb, int64_t pts, bool generated)
@@ -236,10 +249,20 @@ int SegmentWriter::seal()
     const int64_t duration = cadence.timestamp(count);
     int ret = send(nullptr, duration);
     if (ret < 0) return ret;
-    while ((ret = drain(2000000)) == 0) {}
+    int64_t lastOutput = av_gettime_relative();
+    for (;;) {
+        ret = drain(100000);
+        if (ret == 0) lastOutput = av_gettime_relative();
+        else if (ret != AVERROR(EAGAIN)) break;
+        else if (av_gettime_relative() - lastOutput >= 30000000) return AVERROR(ETIMEDOUT);
+    }
     if (ret != AVERROR_EOF || written != count || AMediaMuxer_stop(muxer)) return AVERROR_EXTERNAL;
     close();
-    if (output) return 0;
+    if (output) {
+        if (count < segment_frames()) return 0;
+        const auto part = std::string(output) + "." + std::to_string(number++);
+        return rename(pending.c_str(), part.c_str()) ? AVERROR(errno) : 0;
+    }
     char name[64];
     snprintf(name, sizeof(name), "cache/%05d.mp4", number++);
     if (rename("cache/pending", name)) return AVERROR(errno);
@@ -251,4 +274,56 @@ int SegmentWriter::seal()
     fprintf(index, "%s,%lld,%lld,%lld,%d,%lld\n", name + 6, (long long)start,
             (long long)duration, (long long)ready, count, (long long)launch);
     return fclose(index) ? AVERROR(EIO) : 0;
+}
+
+int SegmentWriter::assemble(int64_t frames, const RifeProgress& progress)
+{
+    const std::string base(output);
+    const auto tail = base + ".tail";
+    const auto merging = base + ".merging";
+    const bool hasTail = frames < 0 || frames > resume_frame();
+    if (frames > resume_frame() && rename(pending.c_str(), tail.c_str())) return AVERROR(errno);
+    const int parts = number + hasTail;
+    auto path = [&](int part) { return part == number ? tail : base + "." + std::to_string(part); };
+    if (parts == 1) return rename(path(0).c_str(), output) ? AVERROR(errno) : 0;
+
+    int fd = ::open(merging.c_str(), O_CREAT | O_TRUNC | O_RDWR, 0600);
+    if (fd < 0) return AVERROR(errno);
+    muxer = AMediaMuxer_new(fd, AMEDIAMUXER_OUTPUT_FORMAT_MPEG_4);
+    ::close(fd);
+    if (!muxer) return AVERROR_EXTERNAL;
+    std::vector<uint8_t> sample(size_t(width) * height * 3);
+    int64_t index = 0;
+    for (int part = 0; part < parts; ++part) {
+        std::unique_ptr<AMediaExtractor, decltype(&AMediaExtractor_delete)> reader(
+            AMediaExtractor_new(), AMediaExtractor_delete);
+        fd = ::open(path(part).c_str(), O_RDONLY);
+        if (fd < 0) return AVERROR(errno);
+        struct stat info{};
+        bool opened = !fstat(fd, &info) && !AMediaExtractor_setDataSourceFd(reader.get(), fd, 0, info.st_size);
+        ::close(fd);
+        if (!opened || AMediaExtractor_selectTrack(reader.get(), 0)) return AVERROR_INVALIDDATA;
+        if (!part) {
+            auto *format = AMediaExtractor_getTrackFormat(reader.get(), 0);
+            track = AMediaMuxer_addTrack(muxer, format);
+            AMediaFormat_delete(format);
+            if (track < 0 || AMediaMuxer_start(muxer)) return AVERROR_EXTERNAL;
+        }
+        do {
+            if (index % 30 == 0 && !progress(-1, 0, index)) return AVERROR_EXIT;
+            ssize_t bytes = AMediaExtractor_readSampleData(reader.get(), sample.data(), sample.size());
+            if (bytes <= 0) return AVERROR_INVALIDDATA;
+            AMediaCodecBufferInfo buffer{};
+            buffer.size = bytes;
+            buffer.presentationTimeUs = cadence.timestamp(index++);
+            buffer.flags = AMediaExtractor_getSampleFlags(reader.get()) & AMEDIAEXTRACTOR_SAMPLE_FLAG_SYNC;
+            if (AMediaMuxer_writeSampleData(muxer, track, sample.data(), &buffer)) return AVERROR_EXTERNAL;
+        } while (AMediaExtractor_advance(reader.get()));
+        if (part < number && index != int64_t(part + 1) * segment_frames()) return AVERROR_INVALIDDATA;
+    }
+    if ((frames >= 0 && index != frames) || AMediaMuxer_stop(muxer)) return AVERROR_EXTERNAL;
+    close();
+    if (rename(merging.c_str(), output)) return AVERROR(errno);
+    for (int part = 0; part < parts; ++part) unlink(path(part).c_str());
+    return 0;
 }

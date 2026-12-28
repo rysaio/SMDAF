@@ -339,7 +339,12 @@ internal class Media3PlaybackEngine(
     )
 
     private val appHandler = Handler(player.applicationLooper)
-    private val rife = RifeSession(appContext)
+    private val rife = RifeSession(appContext, ::cacheVideo)
+    override val videoCacheAction get() = rife.cacheAction
+
+    private fun cacheVideo() {
+        rife.cache(sourceFactory ?: return, currentMetadata.title?.toString().orEmpty())
+    }
     override val rifeControls: RifeTaskControls get() = rife.tasks
     override val rifeAction get() = rife.action
     private var comparison: ComparisonSession? = null
