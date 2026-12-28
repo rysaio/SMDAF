@@ -1,6 +1,7 @@
 package com.smdaf.app.feature.video.player.engine.media3
 
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.view.Surface
 import android.view.SurfaceHolder
@@ -35,6 +36,7 @@ import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlaybackException
@@ -46,9 +48,12 @@ import androidx.media3.exoplayer.analytics.PlayerId
 import androidx.media3.exoplayer.source.TrackGroupArray
 import androidx.media3.exoplayer.trackselection.ExoTrackSelection
 import androidx.media3.exoplayer.upstream.Allocator
+import androidx.media3.exoplayer.audio.AudioOutputProvider
 import androidx.media3.exoplayer.audio.AudioRendererEventListener
 import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.AudioTrackAudioOutputProvider
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import androidx.media3.exoplayer.audio.ForwardingAudioOutputProvider
 import androidx.media3.exoplayer.audio.MediaCodecAudioRenderer
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
 import androidx.media3.exoplayer.source.MediaSource
@@ -167,7 +172,8 @@ internal class Media3PlaybackEngine(
                     context,
                     DefaultAudioSink.Builder(context)
                         .setEnableFloatOutput(true)
-                        .setEnableAudioTrackPlaybackParams(true)
+                        .setEnableAudioOutputPlaybackParameters(true)
+                        .setAudioOutputProvider(playbackAudioOutput(context))
                         .build(),
                     volumeEqualizer,
                 )
@@ -1095,7 +1101,7 @@ internal class Media3PlaybackEngine(
     }
 
     override fun setDefaultPlaybackSpeed(speed: Float, applyImmediately: Boolean) {
-        val clamped = speed.coerceIn(0.25f, 3f)
+        val clamped = speed.coerceIn(0.25f, MAX_PLAYBACK_SPEED)
         defaultPlaybackSpeed = clamped
         if (applyImmediately) {
             selectPlaybackSpeed(clamped)
@@ -1103,7 +1109,7 @@ internal class Media3PlaybackEngine(
     }
 
     override fun selectPlaybackSpeed(speed: Float) {
-        val clamped = speed.coerceIn(0.25f, 3f)
+        val clamped = speed.coerceIn(0.25f, MAX_PLAYBACK_SPEED)
         preferredPlaybackSpeed = clamped
         isLongPressBoosting = false
         if (player.playbackParameters.speed != clamped) {
@@ -1876,6 +1882,21 @@ internal class Media3PlaybackEngine(
     }
 
     companion object {
+        private const val MAX_PLAYBACK_SPEED = 3f
+
+        /** 倍速需要预留容量，但短片或队尾剩余的 PCM 可能永远填不满整条音轨。 */
+        private fun playbackAudioOutput(context: Context): AudioOutputProvider {
+            val tracks = AudioTrackAudioOutputProvider.Builder(context).setMaxPlaybackSpeed(MAX_PLAYBACK_SPEED).build()
+            return object : ForwardingAudioOutputProvider(tracks) {
+                override fun getAudioOutput(config: AudioOutputProvider.OutputConfig) = tracks.getAudioOutput(config).apply {
+                    if (Util.isEncodingLinearPcm(config.encoding)) {
+                        if (Build.VERSION.SDK_INT >= 31) audioTrack.setStartThresholdInFrames(1)
+                        else audioTrack.setBufferSizeInFrames(config.sampleRate / 10)
+                    }
+                }
+            }
+        }
+
         private const val MIN_BUFFER_MS = 25_000
         private const val MAX_BUFFER_MS = 60_000
         private const val BUFFER_FOR_PLAYBACK_MS = 400

@@ -161,6 +161,10 @@ class ActivePlaybackHostRuntimeTest {
         assertTrue(fakeEngine.singleLoop)
         assertTrue(fakeEngine.listLoop)
         assertEquals(listOf("BV1V1", "BV1V2", "BV1V3"), fakeEngine.syncedQueueBvids)
+
+        loadVideo(host, "BV1V1", cid = 301L, autoPlay = host.hasStartedVideo("BV1V1"))
+        assertTrue(fakeEngine.state.value.isEnded)
+        assertFalse(fakeEngine.state.value.playWhenReady)
     }
 
     @Test

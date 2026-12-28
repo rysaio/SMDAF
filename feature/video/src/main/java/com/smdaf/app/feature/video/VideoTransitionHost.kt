@@ -150,18 +150,16 @@ internal fun VideoTransitionHost(
     isPortraitVideo: Boolean = false,
     bottomBarRestoredVisible: Boolean,
     onDetailTravelPxChanged: (Float) -> Unit = {},
-    onPhaseSettledChanged: (Boolean) -> Unit = {},
     onExpandSettled: () -> Unit = {},
     onCloseComplete: (keepMiniPlayer: Boolean) -> Unit,
     videoCanvas: @Composable (Modifier, Boolean, Boolean, Boolean, Boolean, Boolean) -> Unit,
-    detailContent: @Composable (Modifier) -> Unit,
+    detailContent: @Composable (Modifier, Boolean) -> Unit,
     contentController: @Composable (VideoOverlayController) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
     val density = LocalDensity.current
     val latestStyle by rememberUpdatedState(transitionStyle)
     val latestOnTravel by rememberUpdatedState(onDetailTravelPxChanged)
-    val latestOnSettledChanged by rememberUpdatedState(onPhaseSettledChanged)
     val latestOnExpandSettled by rememberUpdatedState(onExpandSettled)
     val latestOnCloseComplete by rememberUpdatedState(onCloseComplete)
 
@@ -188,7 +186,6 @@ internal fun VideoTransitionHost(
     var closeStartCornerDp by remember(bvid) { mutableFloatStateOf(0f) }
     val liveFrameRef = remember(bvid) { arrayOf<(() -> VideoOverlayFrame)?>(null) }
 
-    LaunchedEffect(phase) { latestOnSettledChanged(phase == VideoOverlayPhase.SETTLED) }
     LaunchedEffect(bvid, fullscreen) {
         if (hasExpandedOnce || fullscreen) {
             hasExpandedOnce = true
@@ -259,10 +256,10 @@ internal fun VideoTransitionHost(
         derivedStateOf { if (fullscreen) VideoOverlayTouchMode.INTERACTIVE else resolveVideoOverlayTouchMode(phase, progress.value) }
     }
     val touchModifier = when (touchMode) {
-        VideoOverlayTouchMode.BLOCK_ALL -> Modifier.pointerInput(bvid) {
+        VideoOverlayTouchMode.BLOCK_ALL -> Modifier.pointerInput(bvid, touchMode) {
             awaitPointerEventScope { while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() } }
         }
-        VideoOverlayTouchMode.INTERACTIVE -> Modifier.pointerInput(bvid) {}
+        VideoOverlayTouchMode.INTERACTIVE -> Modifier.pointerInput(bvid, touchMode) {}
         VideoOverlayTouchMode.PASS_THROUGH_UNDERLYING -> Modifier
     }
 
@@ -338,7 +335,7 @@ internal fun VideoTransitionHost(
                     .brightnessDimOverlay(appDimAlpha)
                     .background(backgroundColor),
             ) {
-                detailContent(Modifier.fillMaxSize())
+                detailContent(Modifier.fillMaxSize(), touchMode == VideoOverlayTouchMode.INTERACTIVE)
             }
         }
 

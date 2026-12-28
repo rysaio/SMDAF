@@ -28,7 +28,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
@@ -38,12 +37,16 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.PlayerAspectMode
@@ -127,6 +130,7 @@ fun FloatingMiniPlayerOverlay(
 
         var posX by remember { mutableFloatStateOf(defaultRect.leftPx) }
         var posY by remember { mutableFloatStateOf(defaultRect.topPx) }
+        var coordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
         var hasCustomPosition by remember { mutableStateOf(false) }
         var controlsVisible by remember { mutableStateOf(false) }
         var controlsInteractionId by remember { mutableIntStateOf(0) }
@@ -164,69 +168,45 @@ fun FloatingMiniPlayerOverlay(
             }
         }
 
-        val currentRect = VideoLaunchRect(
-            leftPx = posX,
-            topPx = posY,
-            widthPx = defaultRect.widthPx,
-            heightPx = defaultRect.heightPx,
-        )
-        val miniWidthDp = with(density) { defaultRect.widthPx.toDp() }
-        val miniHeightDp = with(density) { defaultRect.heightPx.toDp() }
+        val size = with(density) { DpSize(defaultRect.widthPx.toDp(), defaultRect.heightPx.toDp()) }
         val shape = RoundedCornerShape(12.dp)
         val appDimAlpha = computeAppDimOverlayAlpha(LocalAppBrightness.current)
         val stage = LocalPlayerSurfaceStage.current
         val hasStartedVideo = activePlayback.hasStartedVideo(snapshot.bvid)
         val useSharedStage = stage != null && hasStartedVideo
-        val miniSlotToken = remember { Any() }
-        val readMiniFrame: () -> PlayerSurfaceViewportFrame = {
-            PlayerSurfaceViewportFrame(
-                leftPx = posX,
-                topPx = posY,
-                widthPx = defaultRect.widthPx,
-                heightPx = defaultRect.heightPx,
-                cornerRadiusDp = 12f,
-                alpha = 1f,
-            )
-        }
-        val miniSlot = remember(miniSlotToken) {
-            MiniPlayerStageSlot(miniSlotToken).apply {
-                dimOverlayAlpha = appDimAlpha
-                readFrame = readMiniFrame
+        val miniSlot = remember(size, defaultRect, appDimAlpha) {
+            MiniPlayerStageSlot(size, appDimAlpha) {
+                PlayerSurfaceViewportFrame(posX, posY, defaultRect.widthPx, defaultRect.heightPx, cornerRadiusDp = 12f)
             }
         }
-        SideEffect {
-            miniSlot.dimOverlayAlpha = appDimAlpha
-            miniSlot.readFrame = readMiniFrame
-        }
-        DisposableEffect(stage, useSharedStage) {
-            if (stage != null && useSharedStage) {
+        if (stage != null && useSharedStage) {
+            DisposableEffect(stage, miniSlot) {
                 stage.miniSlot = miniSlot
+                onDispose { if (stage.miniSlot === miniSlot) stage.miniSlot = null }
             }
-            onDispose {
-                if (stage != null && stage.miniSlot?.token === miniSlotToken) {
-                    stage.miniSlot = null
-                }
-            }
+        } else {
+            MiniPlayerDropShadow(miniSlot)
         }
 
         Surface(
             shape = shape,
             color = if (useSharedStage) Color.Transparent else Color.Black,
-            shadowElevation = if (useSharedStage) 0.dp else 10.dp,
             border = BorderStroke(0.75.dp, Color.White.copy(alpha = 0.14f)),
             modifier = Modifier
                 .graphicsLayer {
                     translationX = posX
                     translationY = posY
                 }
-                .size(width = miniWidthDp, height = miniHeightDp)
+                .size(size)
+                .onPlaced { coordinates = it }
                 .pointerInput(Unit) {
-                    detectDragGestures { change, dragAmount ->
-                        change.consume()
-                        hasCustomPosition = true
+                    val window = checkNotNull(coordinates)
+                    var grab = Offset.Zero
+                    fun moveTo(point: Offset) {
+                        val target = window.localToRoot(point) - grab
                         val (nx, ny) = clampMiniPlayerPosition(
-                            x = posX + dragAmount.x,
-                            y = posY + dragAmount.y,
+                            x = target.x,
+                            y = target.y,
                             minX = latestMinX,
                             maxX = latestMaxX,
                             minY = latestMinY,
@@ -235,13 +215,22 @@ fun FloatingMiniPlayerOverlay(
                         posX = nx
                         posY = ny
                     }
+                    detectDragGestures(
+                        orientationLock = null,
+                        onDragStart = { down, _, _ ->
+                            grab = window.localToRoot(down.position) - Offset(posX, posY)
+                            hasCustomPosition = true
+                        },
+                        onDragEnd = { moveTo(it.position) },
+                        onDrag = { change, _ -> moveTo(change.position) },
+                    )
                 }
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                 ) {
                     if (controlsVisible) {
-                        onExpand(snapshot, currentRect)
+                        onExpand(snapshot, defaultRect.copy(leftPx = posX, topPx = posY))
                     } else {
                         controlsVisible = true
                         controlsInteractionId += 1

@@ -8,8 +8,9 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.dropShadow
 import androidx.compose.ui.graphics.*
+import androidx.compose.ui.graphics.shadow.Shadow
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
@@ -17,6 +18,8 @@ import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.DpOffset
+import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.PlayerAspectMode
@@ -62,9 +65,27 @@ internal class DetailPlayerStageSlot(val token: Any) {
 }
 
 @Stable
-internal class MiniPlayerStageSlot(val token: Any) {
-    var dimOverlayAlpha by mutableFloatStateOf(0f)
-    var readFrame: () -> PlayerSurfaceViewportFrame by mutableStateOf({ PlayerSurfaceViewportFrame() })
+internal class MiniPlayerStageSlot(
+    val size: DpSize,
+    val dimOverlayAlpha: Float,
+    val readFrame: () -> PlayerSurfaceViewportFrame,
+)
+
+/** 投影连同留边一起移动，让旧位置的重绘区域覆盖整个阴影。 */
+@Composable
+internal fun MiniPlayerDropShadow(slot: MiniPlayerStageSlot) {
+    val inset = 12.dp
+    Spacer(
+        Modifier.graphicsLayer {
+            val frame = slot.readFrame()
+            translationX = frame.leftPx - inset.roundToPx()
+            translationY = frame.topPx - inset.roundToPx()
+            clip = true
+        }.padding(inset).size(slot.size).dropShadow(
+            RoundedCornerShape(12.dp),
+            Shadow(radius = 8.dp, offset = DpOffset(0.dp, 3.dp), color = Color(0x42000000)),
+        ),
+    )
 }
 
 @Stable
@@ -241,19 +262,7 @@ fun SharedPlayerSurfaceHost(
         val baseHDp = if (useFullStageH) maxHeight else normalPlayerH
         val baseHPx = if (useFullStageH) screenH else normalPlayerHPx
 
-        mini?.readFrame()?.takeIf { it.widthPx > 0.5f && it.heightPx > 0.5f }?.let { mf ->
-            Box(
-                Modifier
-                    .graphicsLayer {
-                        val live = mini.readFrame()
-                        translationX = live.leftPx
-                        translationY = live.topPx
-                        alpha = live.alpha
-                    }
-                    .size(with(density) { mf.widthPx.toDp() }, with(density) { mf.heightPx.toDp() })
-                    .shadow(10.dp, RoundedCornerShape(12.dp), clip = false),
-            )
-        }
+        if (mini != null) MiniPlayerDropShadow(mini)
 
         if (shouldMountSurface) {
             // SurfaceView、全屏与竖屏下拉用 layout 精准定尺寸；小窗与暂停态保活 TextureView 维持 GPU 变换零切换。

@@ -305,7 +305,6 @@ fun VideoScreen(
     // 横屏全屏由外层根级 FullscreenPlayerSession 托管；竖屏全屏/下拉隐藏详情在当前页内无缝连续承接，支持随时上滑拉回详情
     val delegatedFullscreenActive = externallyManagedFullscreen && fullscreenMode == PlayerFullscreenMode.LANDSCAPE
     val localUiFullscreen = fullscreen && !delegatedFullscreenActive
-    var hostSettled by remember(viewModel) { mutableStateOf(transitionSeed.skipExpandAnimation || fullscreen) }
     val detailScroll = rememberFeedListState()
     val dismissDetailSheets = {
         playerSettingsVisible = false
@@ -598,7 +597,6 @@ fun VideoScreen(
     val latestOnFolded by rememberUpdatedState(onFolded)
     val portraitPullDownEnabled = {
         isTopRoute &&
-            hostSettled &&
             !fullscreen &&
             portraitCollapse.progress < 0.95f &&
             !descriptionSheetVisible &&
@@ -636,7 +634,6 @@ fun VideoScreen(
         readPortraitCollapseProgress = { portraitCollapse.progress },
         isPortraitVideo = isPortraitVideo,
         onDetailTravelPxChanged = { portraitCollapse.detailTravelPx = it },
-        onPhaseSettledChanged = { hostSettled = it },
         onExpandSettled = onExpandSettled,
         onCloseComplete = { latestOnFolded() },
         contentController = { overlayController ->
@@ -781,7 +778,7 @@ fun VideoScreen(
                 modifier = canvasModifier,
             )
         },
-        detailContent = { detailModifier ->
+        detailContent = { detailModifier, interactive ->
             val staffMembers = state.detail?.staff.orEmpty()
             val hasMultiStaff = staffMembers.size > 1
             Box(
@@ -904,7 +901,7 @@ fun VideoScreen(
                             isPagePlaying = isCurrentVideoPlaying,
                             onSelectPage = handleSelectPage,
                             onOpenAllPages = { pagesSheetVisible = true },
-                            canPullDownDetail = portraitPullDownEnabled,
+                            canPullDownDetail = { interactive && portraitPullDownEnabled() },
                             onPullDownDetailStart = { portraitCollapse.startDrag(clearSheets = true) },
                             onPullDownDetailDelta = portraitCollapse::dragBy,
                             onPullDownDetailEnd = { portraitCollapse.finishDrag(it, fromCollapsed = false) },
