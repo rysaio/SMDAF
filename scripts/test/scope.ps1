@@ -46,9 +46,9 @@ $scopeMap = [ordered]@{
         Summary = '独立 GPU 实时 60fps 补帧策略、多方案注册与帧步进'
     }
     video = @{
-        Area    = 'feature/video + core/playback + core/memc'
+        Area    = 'feature/video + core/playback + core/memc + core/vfi + core/vfi-qnn'
         Tests   = [ordered]@{ 'feature:video' = 'com.smdaf.app.feature.video.*'; 'core:playback' = 'com.smdaf.app.feature.video.*'; 'core:memc' = 'com.smdaf.app.memc.*' }
-        Summary = '视频详情、评论AI入口、播放器手势/双内核控制与实时补帧'
+        Summary = '视频详情、评论AI入口、播放器手势/双内核控制、实时补帧与 RIFE'
     }
     settings = @{
         Area    = 'feature/settings + core/data/settings'
@@ -116,6 +116,8 @@ function Resolve-ChangedScopes([string]$root) {
         elseif ($file -like 'feature/search/*') { $detected.Add('search') }
         elseif ($file -like 'feature/library/*') { $detected.Add('library') }
         elseif ($file -like 'core/memc/*') { $detected.Add('memc'); $detected.Add('video') }
+        elseif ($file -like 'core/vfi/*' -or $file -like 'core/vfi-qnn/*' -or
+                $file -in 'scripts/research/rife_onnx.py', 'scripts/research/prepare_rife.py', 'scripts/research/build_vfi.py') { $detected.Add('video') }
         elseif ($file -like 'feature/video/*' -or $file -like 'core/playback/*') { $detected.Add('video') }
         elseif ($file -like 'feature/settings/*') { $detected.Add('settings') }
         elseif ($file -like 'feature/login/*') { $detected.Add('login') }
@@ -144,6 +146,7 @@ function Resolve-ChangedScopes([string]$root) {
 }
 
 if ($List) {
+    Write-Output '日常验证：-Changed，按需加 -Compile -Lint。需要安装包时显式加 -Apk。'
     Write-Output '可用单域工作空间（Scope）：'
     foreach ($entry in $scopeMap.GetEnumerator()) {
         $filters = $entry.Value.Tests.Values | ForEach-Object { $_ }
@@ -176,7 +179,7 @@ if ($Changed) {
 $requestedScopes = @($requestedScopes | Select-Object -Unique)
 
 if (-not $SkipTests -and $requestedScopes.Count -eq 0 -and -not $Apk) {
-    Write-Error "请指定至少一个 Scope、使用 -Changed 自动推断，或用 -List 查看可用列表。示例：.\scripts\test\scope.ps1 -Changed 或 .\scripts\test\scope.ps1 video -Apk"
+    Write-Error "请指定至少一个 Scope、使用 -Changed 自动推断，或用 -List 查看可用列表。示例：.\scripts\test\scope.ps1 -Changed 或 .\scripts\test\scope.ps1 video -Compile -Lint"
 }
 
 $unknown = @($requestedScopes | Where-Object { -not $scopeMap.Contains($_) })
@@ -199,6 +202,7 @@ foreach ($item in $requestedScopes) {
 
 $jvmOnlyModules = @('core:model')
 $targetModules = @($testsByModule.Keys)
+if ($requestedScopes -contains 'video') { $targetModules += 'core:vfi', 'core:vfi-qnn' }
 $lintModules = New-Object System.Collections.Generic.List[string]
 
 $buildArguments = New-Object System.Collections.Generic.List[string]

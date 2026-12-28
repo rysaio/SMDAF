@@ -1,6 +1,7 @@
 ﻿[CmdletBinding()]
 param(
     [string]$GradlePath,
+    [switch]$Apk,
     [switch]$Offline,
     [switch]$Raw,
     [string[]]$GradleArguments = @()
@@ -17,10 +18,13 @@ if (!$GradlePath) {
 $buildArguments = New-Object System.Collections.Generic.List[string]
 foreach ($arg in @(
     '-p', $projectRoot,
-    'testDebugUnitTest', ':core:model:test', ':app:lintDebug',
-    ':app:assembleRelease', '-PrequireReleaseSigning=true'
+    'testDebugUnitTest', ':core:model:test', ':app:lintDebug'
 )) {
     $buildArguments.Add($arg)
+}
+if ($Apk) {
+    $buildArguments.Add(':app:assembleRelease')
+    $buildArguments.Add('-PrequireReleaseSigning=true')
 }
 $buildArguments.Add('--console=plain')
 if ($Offline) {
@@ -42,7 +46,8 @@ foreach ($line in $gradleResult.SummaryLines) {
     Write-Output $line
 }
 
-if ($gradleResult.ExitCode -ne 0) { throw 'Android 全量验证与 Release 构建失败。' }
+if ($gradleResult.ExitCode -ne 0) { throw 'Android 全量验证失败。' }
+if (-not $Apk) { return }
 
 $releaseApk = Join-Path $projectRoot 'app/build/outputs/apk/release/app-release.apk'
 if (-not (Test-Path -LiteralPath $releaseApk)) {

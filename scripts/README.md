@@ -8,14 +8,14 @@
 
 ## 两阶段构建与发版
 
-### 1. 小阶段开发测试（本地临时构建，非发版）
+### 1. 日常开发测试
 
-不修改版本号、不打 Tag，日常开发测试只需用 `-Changed` 自动识别 git 改动范围并跑编译、单测、Lint 或构建正式签名测试包，无需手动挑选模块：
+日常验收以改动域单测为主，按需补充编译和 Lint。安装包构建与签名校验由发布流程完成，本地装机或排查打包问题时显式加 `-Apk`。
 
 ```powershell
 .\scripts\test\scope.ps1 -Changed                  # 根据 git 改动自动识别域并跑局部单测
 .\scripts\test\scope.ps1 -Changed -Compile -Lint    # 自动识别改动域并跑编译、单测与 Lint
-.\scripts\test\scope.ps1 -Changed -Apk              # 自动识别改动域并产出测试Apk
+.\scripts\test\scope.ps1 -Changed -Apk              # 可选：产出正式签名测试包
 .\scripts\test\scope.ps1 -Changed -Apk -Clean       # 同前，但清空 build 并绕过增量与构建缓存（与 CI 干净构建对齐）
 # .\scripts\test\scope.ps1 -List 查看脚本命令参数用法
 ```
@@ -23,15 +23,18 @@
 - 默认仅作用于命中模块（`-Compile` / `-Lint` 不拉起 `:app` 全量构建）；完整 Gradle 日志静默落盘 `.tmp/test-logs/`，终端通过 `com.adarshr.test-logger` + `rg` + AGP Lint 报告（本机有 `sarif-tools` 时自动调 `sarif summary`）输出精简结果与 warn/error 摘要，需要实时全量日志加 `-Raw`。
 - `-Apk` 执行 `:app:assembleRelease -PrequireReleaseSigning=true`（启用 R8 压缩混淆、资源压缩与正式签名），自动同步至 `artifacts/dev/smdaf-dev.apk` 并打印体积、SHA-256、版本号与构建模式（本地崩溃还原映射见 `app/build/outputs/mapping/release/mapping.txt`）；默认增量构建，`-Clean` 会清空各模块 `build` 目录并追加 `--no-build-cache --rerun-tasks`，用于排除旧中间产物与缓存导致的产物偏差；**严禁用 `assembleDebug` 替代 `artifacts/dev/smdaf-dev.apk`**。
 
-### 2. 本地全量门禁校验（可选，仅限本地排查/大改验证，较少用）
+### 2. 本地全量校验（可选）
 
 ```powershell
-.\scripts\test\check.ps1
+.\scripts\test\check.ps1          # 全模块单测和 Lint
+.\scripts\test\check.ps1 -Apk     # 额外构建 Release APK 并校验签名
 ```
 
-依次执行全模块 `testDebugUnitTest`、`:core:model:test`、`:app:lintDebug`、`:app:assembleRelease -PrequireReleaseSigning=true`、`apksigner verify` 正式签名校验。
+默认执行 `testDebugUnitTest`、`:core:model:test`、`:app:lintDebug`。`-Apk` 追加 `:app:assembleRelease -PrequireReleaseSigning=true`，使用本地 SDK 的 `apksigner verify` 校验签名。
 
 ### 3. 确认版本并发布（一站式自动改版本号 + GitHub Release，无本地构建）
+
+`main` 更新版本或补帧构建依赖时，`vfi-cache.yml` 补齐缺失的 RIFE 权重和 QNN 模型缓存。CI 和发布可分别复用主分支的缓存，命中后省去上游下载或模型编译。
 
 项目版本（SemVer，如 `0.1.0-alpha.8`、`0.1.0`）统一声明在根目录 [gradle.properties](../gradle.properties) 的 `version=`（内部 `versionCode` 由 [app/build.gradle.kts](../app/build.gradle.kts) 自动推导）。仓库不维护 `CHANGELOG.md`，发版不在本地构建 APK 或保存 release 副本：
 
@@ -70,7 +73,7 @@ git config --local core.hooksPath .githooks
 | --- | --- |
 | `scripts/test/scope.ps1` | `-Changed` 自动识别改动域跑局部编译/单测/Lint 与本地正式签名测试包构建 |
 | `scripts/debug/debug-playback.ps1` | 播放与队列动态调试脚本：本地 Robolectric Media3 回归测试、真机 Debug 包 `SMDAF_PLAYBACK` 日志流、实时状态转储与尾段跳转复现 |
-| `scripts/test/check.ps1` | 本地可选全模块单测、Lint、Release 构建与签名校验 |
+| `scripts/test/check.ps1` | 全模块单测和 Lint，`-Apk` 可选构建与签名校验 |
 | `scripts/test/gradle-summary.ps1` | Gradle 日志落盘（`.tmp/test-logs/`）并借助 `test-logger` / `rg` / `sarif-tools` 提取 warn 与报错摘要 |
 | `scripts/release/release-common.ps1` | 发布共享基础库：SemVer 解析/单调性比较、`gradle.properties` 读写、纯版本提交判定、`ls-remote`/GitHub API 状态查询与 Release Notes 格式化 |
 | `scripts/release/verify-release-tag.ps1` | 共享发布校验脚本（`.githooks/pre-push`、`release.ps1` 与 `release.yml` 共用）：校验标签格式、`versionCode` 范围、附注标签、`gradle.properties` 一致性、真实远端 `main` 归属、版本单调性及 CI 路由判定 |
