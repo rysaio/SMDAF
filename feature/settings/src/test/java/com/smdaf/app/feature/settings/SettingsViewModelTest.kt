@@ -3,7 +3,10 @@ package com.smdaf.app.feature.settings
 import com.smdaf.app.data.bilibili.NavData
 import com.smdaf.app.domain.CodecDecodeSupport
 import com.smdaf.app.domain.DeviceCodecReport
+import com.smdaf.app.domain.LogExportScope
+import com.smdaf.app.domain.MiniPlayerMode
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.domain.PlayerDiagnosticsReport
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.domain.SmdafSettings
@@ -11,6 +14,7 @@ import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoTransitionStyle
 import com.smdaf.app.testing.MainDispatcherRule
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -401,6 +405,89 @@ class SettingsViewModelTest {
         assertFalse(gateway.settings.value.frameInterpolationEnabled)
     }
 
+    @Test
+    fun `miniPlayerMode maps off normal persistent and absolute to underlying flags`() = runTest {
+        val gateway = FakeSettingsGateway()
+        val viewModel = viewModel(gateway)
+        advanceUntilIdle()
+
+        assertEquals(MiniPlayerMode.PERSISTENT, viewModel.state.value.settings.miniPlayerMode)
+
+        viewModel.setMiniPlayerMode(MiniPlayerMode.OFF)
+        advanceUntilIdle()
+        assertFalse(gateway.settings.value.miniPlayerOnExit)
+        assertFalse(gateway.settings.value.keepMiniPlayerOnNewVideo)
+        assertFalse(gateway.settings.value.absoluteKeepMiniPlayer)
+        assertEquals(MiniPlayerMode.OFF, viewModel.state.value.settings.miniPlayerMode)
+
+        viewModel.setMiniPlayerMode(MiniPlayerMode.NORMAL)
+        advanceUntilIdle()
+        assertTrue(gateway.settings.value.miniPlayerOnExit)
+        assertFalse(gateway.settings.value.keepMiniPlayerOnNewVideo)
+        assertFalse(gateway.settings.value.absoluteKeepMiniPlayer)
+        assertEquals(MiniPlayerMode.NORMAL, viewModel.state.value.settings.miniPlayerMode)
+
+        viewModel.setMiniPlayerMode(MiniPlayerMode.PERSISTENT)
+        advanceUntilIdle()
+        assertTrue(gateway.settings.value.miniPlayerOnExit)
+        assertTrue(gateway.settings.value.keepMiniPlayerOnNewVideo)
+        assertFalse(gateway.settings.value.absoluteKeepMiniPlayer)
+
+        viewModel.setMiniPlayerMode(MiniPlayerMode.ABSOLUTE)
+        advanceUntilIdle()
+        assertTrue(gateway.settings.value.miniPlayerOnExit)
+        assertTrue(gateway.settings.value.keepMiniPlayerOnNewVideo)
+        assertTrue(gateway.settings.value.absoluteKeepMiniPlayer)
+        assertEquals(MiniPlayerMode.ABSOLUTE, viewModel.state.value.settings.miniPlayerMode)
+    }
+
+    @Test
+    fun `detailed logging toggle persists and diagnostics report reflects player state`() = runTest {
+        val gateway = FakeSettingsGateway()
+        val exportedScopes = mutableListOf<LogExportScope>()
+        val dummyFile = File.createTempFile("smdaf-vm-test", ".log")
+        try {
+            val viewModel = SettingsViewModel(
+                gateway = gateway,
+                readAccount = { NavData() },
+                clearSession = {},
+                readPlayerDiagnostics = {
+                    PlayerDiagnosticsReport(
+                        engineLabel = "Media3",
+                        playbackState = "播放中",
+                        resolution = "1920×1080",
+                        recentEvents = listOf("1000 [Host] ready"),
+                    )
+                },
+                exportDiagnosticsLog = { scope ->
+                    exportedScopes += scope
+                    dummyFile
+                },
+                appVersionName = "0.1.0-test",
+            )
+            advanceUntilIdle()
+
+            assertFalse(viewModel.state.value.settings.detailedLoggingEnabled)
+            viewModel.setDetailedLoggingEnabled(true)
+            advanceUntilIdle()
+            assertTrue(gateway.settings.value.detailedLoggingEnabled)
+
+            viewModel.refreshPlayerDiagnostics()
+            val reportText = viewModel.buildPlayerDiagnosticsReportText()
+            assertTrue(reportText.contains("0.1.0-test"))
+            assertTrue(reportText.contains("1920×1080"))
+            assertTrue(reportText.contains("1000 [Host] ready"))
+
+            var delivered: File? = null
+            viewModel.exportLog(LogExportScope.CRASH_SUMMARY) { delivered = it }
+            advanceUntilIdle()
+            assertEquals(listOf(LogExportScope.CRASH_SUMMARY), exportedScopes)
+            assertEquals(dummyFile, delivered)
+        } finally {
+            dummyFile.delete()
+        }
+    }
+
     private fun viewModel(
         gateway: FakeSettingsGateway,
         account: NavData = NavData(),
@@ -458,6 +545,14 @@ class SettingsViewModelTest {
 
         override suspend fun setAutoPlayCollection(enabled: Boolean) {
             this.settings.value = this.settings.value.copy(autoPlayCollection = enabled)
+        }
+
+        override suspend fun setMiniPlayerMode(mode: MiniPlayerMode) {
+            this.settings.value = this.settings.value.copy(
+                miniPlayerOnExit = mode != MiniPlayerMode.OFF,
+                keepMiniPlayerOnNewVideo = mode == MiniPlayerMode.PERSISTENT || mode == MiniPlayerMode.ABSOLUTE,
+                absoluteKeepMiniPlayer = mode == MiniPlayerMode.ABSOLUTE,
+            )
         }
 
         override suspend fun setMiniPlayerOnExit(enabled: Boolean) {
@@ -560,6 +655,10 @@ class SettingsViewModelTest {
 
         override suspend fun setCommentsEnabled(enabled: Boolean) {
             this.settings.value = this.settings.value.copy(commentsEnabled = enabled)
+        }
+
+        override suspend fun setDetailedLoggingEnabled(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(detailedLoggingEnabled = enabled)
         }
 
         override fun putAiKey(apiKey: String?) {

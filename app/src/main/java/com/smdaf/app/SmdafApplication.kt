@@ -37,28 +37,42 @@ class SmdafApplication : Application(), ImageLoaderFactory, PlaybackService.Host
         if (BuildConfig.DEBUG) {
             PlaybackDebugTrace.install { tag, message -> Log.d(tag, message) }
         }
-        container = AppContainer(this)
-        if (BuildConfig.DEBUG) {
-            installDebugCrashTraceDump()
-        }
+        container = AppContainer(
+            context = this,
+            isDebugBuild = BuildConfig.DEBUG,
+            appVersionName = BuildConfig.VERSION_NAME,
+        )
+        installCrashTraceDump()
     }
 
-    private fun installDebugCrashTraceDump() {
+    private fun installCrashTraceDump() {
         val previous = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
             runCatching {
-                val dump = buildString {
-                    appendLine("=== SMDAF DEBUG CRASH SNAPSHOT (thread=${thread.name}) ===")
-                    appendLine("exception: ${throwable::class.java.name}: ${throwable.message}")
-                    if (::container.isInitialized) {
-                        appendLine("queue: ${container.playbackQueue.debugSummary()}")
-                        appendLine("host: ${container.activePlayback.debugSummary()}")
-                    }
-                    val events = PlaybackDebugTrace.recentEvents(40)
-                    appendLine("recentTrace(${events.size}):")
-                    events.forEach { appendLine("  $it") }
+                val playbackSummary = if (::container.isInitialized) {
+                    "queue=${container.playbackQueue.debugSummary()} | host=${container.activePlayback.debugSummary()}"
+                } else {
+                    null
                 }
-                Log.e(PlaybackDebugTrace.TAG, dump)
+                val events = PlaybackDebugTrace.recentEvents(40)
+                if (::container.isInitialized) {
+                    container.diagnosticsLog.recordCrash(
+                        threadName = thread.name,
+                        throwable = throwable,
+                        playbackSummary = playbackSummary,
+                        recentTrace = events,
+                    )
+                }
+                if (BuildConfig.DEBUG) {
+                    val dump = buildString {
+                        appendLine("=== SMDAF DEBUG CRASH SNAPSHOT (thread=${thread.name}) ===")
+                        appendLine("exception: ${throwable::class.java.name}: ${throwable.message}")
+                        if (playbackSummary != null) appendLine(playbackSummary)
+                        appendLine("recentTrace(${events.size}):")
+                        events.forEach { appendLine("  $it") }
+                    }
+                    Log.e(PlaybackDebugTrace.TAG, dump)
+                }
             }
             previous?.uncaughtException(thread, throwable)
         }

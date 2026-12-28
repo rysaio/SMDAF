@@ -267,6 +267,35 @@ enum class VideoTransitionStyle(
     CUPERTINO("Cupertino", "Cupertino"),
 }
 
+enum class MiniPlayerMode(
+    val label: String,
+    val description: String?,
+) {
+    OFF("关闭", null),
+    NORMAL("普通", "返回时收起到小窗，打开新视频后关闭小窗"),
+    PERSISTENT("持久", "视频页内保持小窗，从列表自动播放时关闭"),
+    ABSOLUTE("绝对", "打开新视频始终保持小窗，直到手动播放或关闭"),
+}
+
+enum class LogExportScope(
+    val label: String,
+    val description: String,
+) {
+    CRASH_SUMMARY("崩溃摘要", "仅导出设备信息与近期崩溃摘要"),
+    DETAILED_LOGS("崩溃摘要与详细日志", "包含崩溃摘要、详细运行日志与播放器状态"),
+}
+
+data class PlayerDiagnosticsReport(
+    val engineLabel: String = "",
+    val playbackState: String = "",
+    val resolution: String = "",
+    val positionLabel: String = "",
+    val surfaceAndMode: String = "",
+    val queueAndCacheSummary: String = "",
+    val lastError: String? = null,
+    val recentEvents: List<String> = emptyList(),
+)
+
 data class CodecDecodeSupport(
     val codec: VideoCodecPreference,
     val hardwareSupported: Boolean,
@@ -363,7 +392,16 @@ data class SmdafSettings(
     val videoTransitionStyle: VideoTransitionStyle = VideoTransitionStyle.DEFAULT,
     val animatedDescriptionExpand: Boolean = false,
     val commentsEnabled: Boolean = true,
-)
+    val detailedLoggingEnabled: Boolean = false,
+) {
+    val miniPlayerMode: MiniPlayerMode
+        get() = when {
+            !miniPlayerOnExit -> MiniPlayerMode.OFF
+            !keepMiniPlayerOnNewVideo -> MiniPlayerMode.NORMAL
+            !absoluteKeepMiniPlayer -> MiniPlayerMode.PERSISTENT
+            else -> MiniPlayerMode.ABSOLUTE
+        }
+}
 
 data class FeedPage(
     val videos: List<SubscriptionVideo>,

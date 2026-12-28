@@ -5,7 +5,10 @@ import android.net.ConnectivityManager
 import android.net.LinkProperties
 import android.net.Network
 import android.os.Build
+import android.util.Log
 import android.webkit.CookieManager
+import com.smdaf.app.core.diagnostics.AppDiagnosticsLog
+import com.smdaf.app.core.diagnostics.sanitizeDiagnosticsText
 import com.smdaf.app.core.security.BilibiliAppSessionStore
 import com.smdaf.app.core.security.SecretVault
 import com.smdaf.app.core.settings.SettingsStore
@@ -70,7 +73,15 @@ import okhttp3.Dispatcher
 import okhttp3.Dns
 import okhttp3.OkHttpClient
 
-class AppContainer(context: Context) {
+class AppContainer(
+    context: Context,
+    private val isDebugBuild: Boolean = false,
+    val appVersionName: String = "",
+) {
+    val diagnosticsLog = AppDiagnosticsLog(
+        logDir = context.filesDir.resolve("diagnostics"),
+        exportDir = context.cacheDir.resolve("shared_logs"),
+    )
     val json = Json {
         ignoreUnknownKeys = true
         coerceInputValues = true
@@ -294,6 +305,10 @@ class AppContainer(context: Context) {
                     )
                 latestSettings = next
                 initialized = true
+                diagnosticsLog.configureDetailedLogging(
+                    enabled = next.detailedLoggingEnabled,
+                    forwardToLogcat = if (isDebugBuild) { tag, msg -> Log.d(tag, msg) } else null,
+                )
                 playbackRuntime.cdnOptimizer.preferOfficialUposMirrors = next.preferOfficialUposCdn
                 playbackResolver.enableWebPlayinfoFallback = next.enableWebPlayinfoFallback
                 activePlayback.setBackgroundPlayback(next.backgroundPlayback)
@@ -373,6 +388,42 @@ class AppContainer(context: Context) {
         discover.clearSession()
         searchRepository.clearCache()
         mutableSessionCleared.tryEmit(Unit)
+    }
+
+    fun readSanitizedPlayerDiagnostics(): com.smdaf.app.domain.PlayerDiagnosticsReport {
+        val raw = activePlayback.playerDiagnosticsReport()
+        return raw.copy(
+            lastError = raw.lastError?.let(::sanitizeDiagnosticsText),
+            recentEvents = raw.recentEvents.map(::sanitizeDiagnosticsText),
+        )
+    }
+
+    fun exportDiagnosticsFile(scope: com.smdaf.app.domain.LogExportScope): java.io.File {
+        val report = readSanitizedPlayerDiagnostics()
+        val settingsSnapshot = latestSettings
+        val codecReport = playbackRuntime.deviceCodecReport
+        val configSummary = buildString {
+            appendLine("播放内核: ${settingsSnapshot.playerEngine.shortLabel}")
+            appendLine("优先编码: ${settingsSnapshot.videoCodecPreference.shortLabel}")
+            appendLine("设备硬解: AV1=${codecReport.av1.statusBadge}, HEVC=${codecReport.hevc.statusBadge}, AVC=${codecReport.avc.statusBadge}")
+            appendLine("官方 CDN: ${settingsSnapshot.preferOfficialUposCdn}, 网页补取: ${settingsSnapshot.enableWebPlayinfoFallback}")
+            appendLine("补帧: MEMC=${settingsSnapshot.frameInterpolationEnabled}, RIFE=${settingsSnapshot.rifeEnabled}(${settingsSnapshot.rifeModel.label})")
+            appendLine("小窗模式: ${settingsSnapshot.miniPlayerMode.label}, 后台播放: ${settingsSnapshot.backgroundPlayback}(维持视频流=${settingsSnapshot.backgroundKeepVideoStream})")
+        }
+        val playbackSummary = buildString {
+            appendLine("内核: ${report.engineLabel} · 状态: ${report.playbackState}")
+            if (report.resolution.isNotBlank()) appendLine("分辨率: ${report.resolution}")
+            if (report.positionLabel.isNotBlank()) appendLine("进度: ${report.positionLabel}")
+            if (report.surfaceAndMode.isNotBlank()) appendLine("运行模式: ${report.surfaceAndMode}")
+            if (report.queueAndCacheSummary.isNotBlank()) appendLine("队列与缓存: ${report.queueAndCacheSummary}")
+            if (!report.lastError.isNullOrBlank()) appendLine("最近错误: ${report.lastError}")
+        }
+        return diagnosticsLog.exportLogFile(
+            scope = scope,
+            appVersion = appVersionName.ifBlank { "unknown" },
+            playbackDiagnostics = playbackSummary,
+            extraConfigSummary = configSummary,
+        )
     }
 
     fun finishLogin() {

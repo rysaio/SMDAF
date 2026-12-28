@@ -2165,6 +2165,52 @@ class ActivePlaybackHost(
         return true
     }
 
+    fun playerDiagnosticsReport(): com.smdaf.app.domain.PlayerDiagnosticsReport {
+        val snap = mutableSnapshot.value
+        val engine = engineInstance
+        val st = engine?.state?.value
+        val cachedCount = synchronized(resolveCacheLock) { resolvedCache.size }
+        val activeEngine = engine?.engineType ?: selectedEngineType
+        val playbackState = when {
+            !snap.active && engine == null -> "空闲"
+            !st?.failure.isNullOrBlank() || !snap.error.isNullOrBlank() -> "异常"
+            st?.isEnded == true -> "已结束"
+            st?.isBuffering == true -> "缓冲中"
+            st?.isPlaying == true || snap.isPlaying -> "播放中"
+            snap.playWhenReady -> "准备起播"
+            else -> "已暂停"
+        }
+        val resolution = if (snap.videoWidth > 0 && snap.videoHeight > 0) {
+            "${snap.videoWidth}×${snap.videoHeight}"
+        } else {
+            ""
+        }
+        val posMs = st?.positionMs ?: snap.positionMs
+        val durMs = st?.durationMs ?: snap.durationMs
+        val positionLabel = if (durMs > 0L) {
+            "${com.smdaf.app.feature.video.player.ui.playerTime(posMs)} / ${com.smdaf.app.feature.video.player.ui.playerTime(durMs)}"
+        } else {
+            ""
+        }
+        val modes = buildList {
+            add(if (inBackground) "后台" else "前台")
+            if (mutablePinnedMiniBvid.value != null) add("小窗活跃")
+            if (frameInterpolationEnabled && activeEngine == PlayerEngineType.MEDIA3) add("60fps补帧")
+        }.joinToString(" · ")
+        val queueAndCache = "队列 ${latestQueueItems.size} 项 · 解析缓存 $cachedCount 项"
+        val err = st?.failure?.takeIf { it.isNotBlank() } ?: snap.error?.takeIf { it.isNotBlank() }
+        return com.smdaf.app.domain.PlayerDiagnosticsReport(
+            engineLabel = activeEngine.shortLabel,
+            playbackState = playbackState,
+            resolution = resolution,
+            positionLabel = positionLabel,
+            surfaceAndMode = modes,
+            queueAndCacheSummary = queueAndCache,
+            lastError = err,
+            recentEvents = PlaybackDebugTrace.recentEvents(80),
+        )
+    }
+
     fun debugSummary(): String {
         val snap = mutableSnapshot.value
         val engine = engineInstance

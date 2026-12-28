@@ -6,7 +6,10 @@ import com.smdaf.app.core.security.SecretVault
 import com.smdaf.app.core.settings.SettingsStore
 import com.smdaf.app.data.bilibili.NavData
 import com.smdaf.app.domain.DeviceCodecReport
+import com.smdaf.app.domain.LogExportScope
+import com.smdaf.app.domain.MiniPlayerMode
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.domain.PlayerDiagnosticsReport
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.domain.SmdafSettings
@@ -14,6 +17,7 @@ import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoTransitionStyle
 import com.smdaf.app.feature.video.player.engine.RifeStorage
+import java.io.File
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +29,7 @@ import kotlinx.coroutines.launch
 data class SettingsUiState(
     val settings: SmdafSettings = SmdafSettings(),
     val deviceCodecReport: DeviceCodecReport = DeviceCodecReport.Fallback,
+    val playerDiagnostics: PlayerDiagnosticsReport = PlayerDiagnosticsReport(),
     val hasAiKey: Boolean = false,
     val loggedIn: Boolean = false,
     val hasAppSession: Boolean = false,
@@ -44,6 +49,7 @@ internal interface SettingsGateway {
     suspend fun setBackgroundKeepVideoStream(enabled: Boolean)
     suspend fun setAutoPlayOnOpen(enabled: Boolean)
     suspend fun setAutoPlayCollection(enabled: Boolean)
+    suspend fun setMiniPlayerMode(mode: MiniPlayerMode)
     suspend fun setMiniPlayerOnExit(enabled: Boolean)
     suspend fun setKeepMiniPlayerOnNewVideo(enabled: Boolean)
     suspend fun setAbsoluteKeepMiniPlayer(enabled: Boolean)
@@ -68,6 +74,7 @@ internal interface SettingsGateway {
     suspend fun setVideoTransitionStyle(style: VideoTransitionStyle)
     suspend fun setAnimatedDescriptionExpand(enabled: Boolean)
     suspend fun setCommentsEnabled(enabled: Boolean)
+    suspend fun setDetailedLoggingEnabled(enabled: Boolean)
     fun putAiKey(apiKey: String?)
 }
 
@@ -109,6 +116,10 @@ private class StoreSettingsGateway(
 
     override suspend fun setAutoPlayCollection(enabled: Boolean) {
         store.setAutoPlayCollection(enabled)
+    }
+
+    override suspend fun setMiniPlayerMode(mode: MiniPlayerMode) {
+        store.setMiniPlayerMode(mode)
     }
 
     override suspend fun setMiniPlayerOnExit(enabled: Boolean) {
@@ -199,6 +210,10 @@ private class StoreSettingsGateway(
         store.setCommentsEnabled(enabled)
     }
 
+    override suspend fun setDetailedLoggingEnabled(enabled: Boolean) {
+        store.setDetailedLoggingEnabled(enabled)
+    }
+
     override fun putAiKey(apiKey: String?) {
         secrets.put(SecretVault.AI_API_KEY, apiKey)
     }
@@ -215,6 +230,10 @@ class SettingsViewModel internal constructor(
     private val onPreviewVolumeEqualizer: (Boolean) -> Unit = {},
     val frameInterpolationUnsupported: StateFlow<String?> = MutableStateFlow(null),
     val rifeStorage: RifeStorage? = null,
+    private val readPlayerDiagnostics: () -> PlayerDiagnosticsReport = { PlayerDiagnosticsReport() },
+    private val clearPlayerDiagnosticsLog: () -> Unit = {},
+    private val exportDiagnosticsLog: suspend (LogExportScope) -> File? = { null },
+    val appVersionName: String = "",
 ) : ViewModel() {
     constructor(
         settings: SettingsStore,
@@ -228,6 +247,10 @@ class SettingsViewModel internal constructor(
         onPreviewVolumeEqualizer: (Boolean) -> Unit = {},
         frameInterpolationUnsupported: StateFlow<String?> = MutableStateFlow(null),
         rifeStorage: RifeStorage,
+        readPlayerDiagnostics: () -> PlayerDiagnosticsReport = { PlayerDiagnosticsReport() },
+        clearPlayerDiagnosticsLog: () -> Unit = {},
+        exportDiagnosticsLog: suspend (LogExportScope) -> File? = { null },
+        appVersionName: String = "",
     ) : this(
         StoreSettingsGateway(settings, secrets),
         readAccount,
@@ -239,6 +262,10 @@ class SettingsViewModel internal constructor(
         onPreviewVolumeEqualizer,
         frameInterpolationUnsupported,
         rifeStorage,
+        readPlayerDiagnostics,
+        clearPlayerDiagnosticsLog,
+        exportDiagnosticsLog,
+        appVersionName,
     )
 
     private val mutableState = MutableStateFlow(
@@ -325,6 +352,21 @@ class SettingsViewModel internal constructor(
             optimistic = { it.copy(autoPlayCollection = enabled) },
         ) {
             gateway.setAutoPlayCollection(enabled)
+        }
+    }
+
+    fun setMiniPlayerMode(mode: MiniPlayerMode) {
+        updateSetting(
+            fallbackError = "小窗播放设置保存失败",
+            optimistic = {
+                it.copy(
+                    miniPlayerOnExit = mode != MiniPlayerMode.OFF,
+                    keepMiniPlayerOnNewVideo = mode == MiniPlayerMode.PERSISTENT || mode == MiniPlayerMode.ABSOLUTE,
+                    absoluteKeepMiniPlayer = mode == MiniPlayerMode.ABSOLUTE,
+                )
+            },
+        ) {
+            gateway.setMiniPlayerMode(mode)
         }
     }
 
@@ -555,6 +597,68 @@ class SettingsViewModel internal constructor(
             optimistic = { it.copy(commentsEnabled = enabled) },
         ) {
             gateway.setCommentsEnabled(enabled)
+        }
+    }
+
+    fun setDetailedLoggingEnabled(enabled: Boolean) {
+        updateSetting(
+            fallbackError = "详细运行日志设置保存失败",
+            optimistic = { it.copy(detailedLoggingEnabled = enabled) },
+        ) {
+            gateway.setDetailedLoggingEnabled(enabled)
+        }
+    }
+
+    fun refreshPlayerDiagnostics() {
+        mutableState.update { it.copy(playerDiagnostics = readPlayerDiagnostics()) }
+    }
+
+    fun clearPlayerDiagnostics() {
+        clearPlayerDiagnosticsLog()
+        refreshPlayerDiagnostics()
+        showMessage("已清空本地详细运行日志")
+    }
+
+    fun exportLog(scope: LogExportScope, onExported: (File) -> Unit) {
+        viewModelScope.launch {
+            try {
+                val file = exportDiagnosticsLog(scope)
+                if (file != null) {
+                    onExported(file)
+                } else {
+                    showMessage("日志导出不可用")
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                showMessage(error.message ?: "日志导出失败")
+            }
+        }
+    }
+
+    fun buildPlayerDiagnosticsReportText(): String {
+        val current = state.value
+        val s = current.settings
+        val codec = current.deviceCodecReport
+        val diag = current.playerDiagnostics
+        return buildString {
+            appendLine("SMDAF 播放器诊断报告")
+            if (appVersionName.isNotBlank()) appendLine("版本: $appVersionName")
+            appendLine("内核: ${diag.engineLabel.ifBlank { s.playerEngine.shortLabel }} · 状态: ${diag.playbackState.ifBlank { "空闲" }}")
+            if (diag.resolution.isNotBlank()) appendLine("分辨率: ${diag.resolution}")
+            if (diag.positionLabel.isNotBlank()) appendLine("进度: ${diag.positionLabel}")
+            if (diag.surfaceAndMode.isNotBlank()) appendLine("运行模式: ${diag.surfaceAndMode}")
+            if (diag.queueAndCacheSummary.isNotBlank()) appendLine("队列与缓存: ${diag.queueAndCacheSummary}")
+            if (!diag.lastError.isNullOrBlank()) appendLine("最近错误: ${diag.lastError}")
+            appendLine("编码偏好: ${s.videoCodecPreference.shortLabel} (推荐 ${codec.recommendedAutoCodec.shortLabel})")
+            appendLine("硬解能力: AV1=${codec.av1.statusBadge}, HEVC=${codec.hevc.statusBadge}, AVC=${codec.avc.statusBadge}")
+            appendLine("线路配置: 官方CDN=${s.preferOfficialUposCdn}, 网页补取=${s.enableWebPlayinfoFallback}")
+            appendLine("补帧配置: MEMC=${s.frameInterpolationEnabled}, RIFE=${s.rifeEnabled}(${s.rifeModel.label})")
+            if (diag.recentEvents.isNotEmpty()) {
+                appendLine()
+                appendLine("近期事件(${diag.recentEvents.size}):")
+                diag.recentEvents.forEach { appendLine(it) }
+            }
         }
     }
 

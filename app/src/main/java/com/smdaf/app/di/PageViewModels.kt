@@ -15,6 +15,7 @@ import com.smdaf.app.navigation.AppRoute
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.withContext
 
 internal class PageViewModels(private val container: AppContainer) {
     fun home() = HomeViewModel(
@@ -261,6 +262,12 @@ internal class PageViewModels(private val container: AppContainer) {
         readHasAppSession = container.bilibiliAppAuth::hasAppSession,
         onPreviewPlayerVolume = container.activePlayback::setPlayerVolume,
         onPreviewVolumeEqualizer = container.activePlayback::setVolumeEqualizerEnabled,
+        readPlayerDiagnostics = container::readSanitizedPlayerDiagnostics,
+        clearPlayerDiagnosticsLog = container.diagnosticsLog::clearDetailedLogs,
+        exportDiagnosticsLog = { scope ->
+            withContext(Dispatchers.IO) { container.exportDiagnosticsFile(scope) }
+        },
+        appVersionName = container.appVersionName,
     )
 
     fun library(savedState: SavedStateHandle) = LibraryViewModel(

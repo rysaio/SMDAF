@@ -64,6 +64,7 @@ class SettingsStore(private val context: Context) {
             videoTransitionStyle = parseVideoTransitionStyle(values[VIDEO_TRANSITION_STYLE]),
             animatedDescriptionExpand = values[ANIMATED_DESCRIPTION_EXPAND] ?: false,
             commentsEnabled = values[COMMENTS_ENABLED] ?: true,
+            detailedLoggingEnabled = values[DETAILED_LOGGING_ENABLED] ?: false,
         )
     }
 
@@ -112,6 +113,15 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setAutoPlayCollection(enabled: Boolean) {
         context.settingsDataStore.edit { it[AUTO_PLAY_COLLECTION] = enabled }
+    }
+
+    suspend fun setMiniPlayerMode(mode: com.smdaf.app.domain.MiniPlayerMode) {
+        context.settingsDataStore.edit {
+            it[MINI_PLAYER_ON_EXIT] = mode != com.smdaf.app.domain.MiniPlayerMode.OFF
+            it[KEEP_MINI_PLAYER_ON_NEW_VIDEO] = mode == com.smdaf.app.domain.MiniPlayerMode.PERSISTENT ||
+                mode == com.smdaf.app.domain.MiniPlayerMode.ABSOLUTE
+            it[ABSOLUTE_KEEP_MINI_PLAYER] = mode == com.smdaf.app.domain.MiniPlayerMode.ABSOLUTE
+        }
     }
 
     suspend fun setMiniPlayerOnExit(enabled: Boolean) {
@@ -251,6 +261,12 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setDetailedLoggingEnabled(enabled: Boolean) {
+        context.settingsDataStore.edit {
+            it[DETAILED_LOGGING_ENABLED] = enabled
+        }
+    }
+
     private fun parseVideoTransitionStyle(raw: String?): VideoTransitionStyle =
         VideoTransitionStyle.entries.firstOrNull { it.name == raw } ?: VideoTransitionStyle.DEFAULT
 
@@ -310,6 +326,7 @@ class SettingsStore(private val context: Context) {
         private val VIDEO_TRANSITION_STYLE = stringPreferencesKey("video_transition_style")
         private val ANIMATED_DESCRIPTION_EXPAND = booleanPreferencesKey("animated_description_expand")
         private val COMMENTS_ENABLED = booleanPreferencesKey("comments_enabled")
+        private val DETAILED_LOGGING_ENABLED = booleanPreferencesKey("detailed_logging_enabled")
     }
 }
 
