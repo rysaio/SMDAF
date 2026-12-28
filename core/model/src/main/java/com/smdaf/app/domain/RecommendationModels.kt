@@ -21,8 +21,6 @@ enum class RecallSource {
     WEB_FEED,
     APP_FEED,
     STORY_FEED,
-    POPULAR,
-    RANKING,
     DYNAMIC_SEARCH,
     CREATOR_SPACE,
 }

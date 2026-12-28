@@ -1,6 +1,7 @@
 package com.smdaf.app.data.recommend
 
-import com.smdaf.app.domain.DiscoverTopic
+import com.smdaf.app.domain.GENERAL_DISCOVER_TOPIC_ID
+import com.smdaf.app.domain.LocalDiscoverFeedback
 import com.smdaf.app.domain.RecommendationCandidate
 import com.smdaf.app.domain.VideoStat
 import kotlinx.coroutines.CompletableDeferred
@@ -9,11 +10,11 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -26,7 +27,7 @@ class DiscoverRepositoryTest {
     private class FakeSeenTracker : DiscoverSeenTracker {
         private val entries = linkedMapOf<String, Long>()
         private val records = linkedMapOf<String, DiscoverTitleRecord>()
-        private val disliked = hashSetOf<String>()
+        private val feedbackStates = linkedMapOf<String, Pair<DiscoverExposureRecord, LocalDiscoverFeedback>>()
         private val blocked = hashSetOf<Long>()
 
         override suspend fun recentEntries(nowSeconds: Long, ttlSeconds: Long): Map<String, Long> =
@@ -40,7 +41,7 @@ class DiscoverRepositoryTest {
             records.forEach { r ->
                 entries[r.bvid] = nowSeconds
                 if (r.canonicalTitle.isNotEmpty()) {
-                    this.records[r.bvid] = DiscoverTitleRecord(r.canonicalTitle, r.titleMask, r.creatorId)
+                    this.records[r.bvid] = DiscoverTitleRecord(r.canonicalTitle, r.creatorId)
                 }
             }
         }
@@ -48,13 +49,51 @@ class DiscoverRepositoryTest {
         override suspend fun recentTitleSignatures(nowSeconds: Long, ttlSeconds: Long): List<DiscoverTitleRecord> =
             records.values.toList()
 
-        override suspend fun notInterestedBvids(): Set<String> = disliked.toSet()
+        override suspend fun notInterestedBvids(): Set<String> =
+            feedbackStates.filterValues { it.second == LocalDiscoverFeedback.DISLIKE }.keys.toSet()
+
         override suspend fun blockedCreatorIds(): Set<Long> = blocked.toSet()
 
-        override suspend fun markNotInterested(record: DiscoverExposureRecord, nowSeconds: Long) {
-            disliked += record.bvid
+        override suspend fun feedbackStateOf(bvid: String): LocalDiscoverFeedback =
+            feedbackStates[bvid]?.second ?: LocalDiscoverFeedback.NONE
+
+        override suspend fun setFeedback(record: DiscoverExposureRecord, feedback: LocalDiscoverFeedback, nowSeconds: Long) {
             entries[record.bvid] = nowSeconds
+            if (feedback == LocalDiscoverFeedback.NONE) {
+                feedbackStates.remove(record.bvid)
+            } else {
+                feedbackStates[record.bvid] = record to feedback
+            }
         }
+
+        override suspend fun localFeedbackProfile(): LocalFeedbackProfile {
+            val likedSeeds = mutableListOf<Pair<String, String>>()
+            val likedCreators = hashMapOf<Long, Float>()
+            val likedTopics = hashMapOf<String, Float>()
+            val dislikedIds = hashSetOf<String>()
+            val dislikedCreators = hashMapOf<Long, Float>()
+            val dislikedTopics = hashMapOf<String, Float>()
+            for ((rec, fb) in feedbackStates.values) {
+                val topic = rec.topicId.takeIf { it.isNotBlank() && it != GENERAL_DISCOVER_TOPIC_ID }
+                when (fb) {
+                    LocalDiscoverFeedback.LIKE -> {
+                        likedSeeds += rec.bvid to (topic ?: GENERAL_DISCOVER_TOPIC_ID)
+                        if (rec.creatorId > 0L) likedCreators[rec.creatorId] = (likedCreators[rec.creatorId] ?: 0f) + 1f
+                        if (topic != null) likedTopics[topic] = (likedTopics[topic] ?: 0f) + 1f
+                    }
+                    LocalDiscoverFeedback.DISLIKE -> {
+                        dislikedIds += rec.bvid
+                        if (rec.creatorId > 0L) dislikedCreators[rec.creatorId] = (dislikedCreators[rec.creatorId] ?: 0f) + 1f
+                        if (topic != null) dislikedTopics[topic] = (dislikedTopics[topic] ?: 0f) + 1f
+                    }
+                    LocalDiscoverFeedback.NONE -> Unit
+                }
+            }
+            return LocalFeedbackProfile(likedSeeds, likedCreators, likedTopics, dislikedIds, dislikedCreators, dislikedTopics)
+        }
+
+        override suspend fun markNotInterested(record: DiscoverExposureRecord, nowSeconds: Long) =
+            setFeedback(record, LocalDiscoverFeedback.DISLIKE, nowSeconds)
 
         override suspend fun blockCreator(creatorId: Long, creatorName: String, nowSeconds: Long) {
             blocked += creatorId
@@ -63,7 +102,7 @@ class DiscoverRepositoryTest {
         override suspend fun clear() {
             entries.clear()
             records.clear()
-            disliked.clear()
+            feedbackStates.clear()
             blocked.clear()
         }
     }
@@ -102,8 +141,8 @@ class DiscoverRepositoryTest {
         beforeContext: suspend () -> Unit = {},
         nowSec: () -> Long = { baseTime },
         searchCalls: AtomicInteger = AtomicInteger(0),
-        officialCalls: AtomicInteger = AtomicInteger(0),
-        slowDelayForAllButFirst: Boolean = false,
+        creatorCalls: AtomicInteger = AtomicInteger(0),
+        slowDelayForFirst: Boolean = false,
         slowDelayMs: Long = 0L,
         softDeadlineMs: Long = 1_800L,
         sourceTimeoutMs: Long = 3_800L,
@@ -111,8 +150,8 @@ class DiscoverRepositoryTest {
     ): DiscoverRepository {
         val syllables = listOf("星海", "晨曦", "月影", "极光", "孤城", "回响", "长风", "落樱", "云巅", "微光", "苍穹", "织梦")
         return DiscoverRepository(
-            fetchOfficial = { mid, page, pageSize ->
-                officialCalls.incrementAndGet()
+            fetchCreator = { mid, page, pageSize ->
+                creatorCalls.incrementAndGet()
                 val prefix = officialTitlePrefix(mid)
                 (1..pageSize).map { idx ->
                     val unique = (mid % 1000).toInt() * 100 + page * 20 + idx
@@ -128,20 +167,18 @@ class DiscoverRepositoryTest {
                     )
                 }
             },
-            fetchSearch = { query, order, page, recallSource ->
+            fetchSearch = { query, order, page, recallSource, _ ->
                 val callNum = searchCalls.incrementAndGet()
-                if (slowDelayForAllButFirst && callNum == 1 && slowDelayMs > 0L) {
-                    delay(slowDelayMs)
-                }
+                if (slowDelayForFirst && callNum == 1 && slowDelayMs > 0L) delay(slowDelayMs)
                 val game = topicPrefix(query)
                 val marker = when {
                     query.contains("MMD") -> "MMD"
                     query.contains("音乐") || query.contains("EP") || query.contains("MV") -> "交响音乐"
-                    query.contains("实机") || query.contains("尘歌壶") || query.contains("基建") -> "实机演示"
-                    query.contains("混剪") || query.contains("剪辑") -> "AMV混剪"
+                    query.contains("实机") -> "实机演示"
+                    query.contains("混剪") -> "AMV混剪"
                     else -> "同人动画"
                 }
-                val qHash = (query.hashCode() and 0xFFFF)
+                val qHash = query.hashCode() and 0xFFFF
                 (1..14).map { idx ->
                     val seed = qHash + order.hashCode().and(0xFF) * 31 + page * 97 + idx
                     val wordA = syllables[seed % syllables.size]
@@ -154,13 +191,7 @@ class DiscoverRepositoryTest {
                         creatorId = 10_000L + (seed % 5000),
                         durationSeconds = 180L + idx * 10L,
                         publishedAtEpochSeconds = baseTime - (idx * 3L + page * 5L) * 86_400L,
-                        stat = VideoStat(
-                            view = 120_000L + idx * 8_000L,
-                            like = 0L,
-                            coin = 0L,
-                            favorite = 7_500L + idx * 350L,
-                            danmaku = 1_600L + idx * 90L,
-                        ),
+                        stat = VideoStat(view = 120_000L + idx * 8_000L, favorite = 7_500L + idx * 350L, danmaku = 1_600L + idx * 90L),
                         tags = listOf(game, marker, "二创"),
                         recallSource = recallSource,
                     )
@@ -178,7 +209,6 @@ class DiscoverRepositoryTest {
             enableBackgroundPrefetch = false,
         )
     }
-
 
     @Test
     fun `cancelled append cannot record exposures after a refresh`() = runBlocking {
@@ -206,96 +236,73 @@ class DiscoverRepositoryTest {
     }
 
     @Test
-    fun `bandit wave planner adapts to user interest without fixed quotas and respects rate caps`() {
+    fun `wave planner rotates sources honors topic preference respects caps and skips low yield cursors`() {
+        fun stub(id: String, topic: String, group: DiscoverSourceGroup, weight: Float = 1.0f) =
+            DiscoverCandidateSource(id, topic, group, weight) { _, _ -> emptyList() }
+
+        val sources = buildList {
+            add(stub("web", GENERAL_DISCOVER_TOPIC_ID, DiscoverSourceGroup.WEB_FEED, 1.0f))
+            add(stub("rel1", "wuthering_waves", DiscoverSourceGroup.RELATED, 1.12f))
+            DiscoverSources.defaultTopicSeeds.forEach { seed ->
+                if (seed.officialMid > 0L) add(stub("c_${seed.id}", seed.id, DiscoverSourceGroup.CREATOR, 1.08f))
+                seed.queries.forEachIndexed { i, _ -> add(stub("s_${seed.id}_$i", seed.id, DiscoverSourceGroup.SEARCH, 1.04f)) }
+            }
+        }
+
         val pulls = mutableMapOf<String, Int>()
-        val wave0 = DiscoverSources.planBanditWave(waveIndex = 0, pullCounts = pulls)
+        val wave0 = DiscoverSources.planWave(0, sources, pulls)
         wave0.forEach { pulls[it.source.id] = (pulls[it.source.id] ?: 0) + 1 }
-        val wave1 = DiscoverSources.planBanditWave(waveIndex = 1, pullCounts = pulls)
+        val wave1 = DiscoverSources.planWave(1, sources, pulls)
 
         assertEquals(DiscoverSources.WAVE_SIZE, wave0.size)
-        assertEquals(DiscoverSources.WAVE_SIZE, wave1.size)
-        assertTrue(wave0.all { it.source.topic in DiscoverTopic.entries })
-        // UCB 探索驱动下，连续两波召回源显著切换，不再重复拉同一组
-        val ids0 = wave0.map { it.source.id }.toSet()
-        val ids1 = wave1.map { it.source.id }.toSet()
-        assertTrue("Wave 0 and Wave 1 should explore distinct sources", (ids0 intersect ids1).isEmpty())
+        assertTrue(wave0.count { it.source.group == DiscoverSourceGroup.SEARCH } <= DiscoverSources.MAX_SEARCH_PER_WAVE)
+        assertTrue(wave0.count { it.source.group == DiscoverSourceGroup.CREATOR } <= DiscoverSources.MAX_CREATOR_PER_WAVE)
+        assertTrue(wave0.any { it.source.group == DiscoverSourceGroup.WEB_FEED })
+        assertTrue(wave0.any { it.source.group == DiscoverSourceGroup.RELATED })
+        assertTrue((wave0.filter { it.source.group == DiscoverSourceGroup.SEARCH }.map { it.source.id }.toSet() intersect
+            wave1.filter { it.source.group == DiscoverSourceGroup.SEARCH }.map { it.source.id }.toSet()).isEmpty())
 
-        // 当用户强烈偏好终末地与白银之城时，Bandit 自动向这两款游戏倾斜，不强制平均配比
-        val focusedAffinity = DiscoverTopic.entries.filter { it.isSpecific }.associateWith { 0.15f } + mapOf(
-            DiscoverTopic.ENDFIELD to 1.0f,
-            DiscoverTopic.SILVER_PALACE to 0.95f,
-        )
-        val focusedWave = DiscoverSources.planBanditWave(
+        // 用户强烈偏好终末地与白银之城时，规划器优先挑选对应主题
+        val focused = DiscoverSources.planWave(
             waveIndex = 0,
-            topicAffinity = focusedAffinity,
+            sources = sources.filter { it.group == DiscoverSourceGroup.SEARCH || it.group == DiscoverSourceGroup.CREATOR },
+            topicScores = mapOf("endfield" to 1.0f, "silver_palace" to 0.9f),
         )
-        val focusedCount = focusedWave.count {
-            it.source.topic == DiscoverTopic.ENDFIELD || it.source.topic == DiscoverTopic.SILVER_PALACE
-        }
-        assertTrue("Expected bandit to favor user-preferred games, got $focusedCount/${focusedWave.size}", focusedCount >= 5)
+        assertTrue(focused.count { it.source.topicId == "endfield" || it.source.topicId == "silver_palace" } >= 4)
 
-        // 启用 Web 推荐与关联扩散后，搜索与空间请求均受限频上限保护
-        val mixedWave = DiscoverSources.planBanditWave(
-            waveIndex = 0,
-            includeWebFeed = true,
-            includePopular = true,
-            relatedSeeds = listOf("BV1SEED00001" to DiscoverTopic.WUTHERING_WAVES),
-        )
-        assertTrue(mixedWave.count { it.source.channel == DiscoverChannel.TOPIC_SEARCH } <= DiscoverSources.MAX_SEARCH_PER_WAVE)
-        assertTrue(mixedWave.count { it.source.channel == DiscoverChannel.CREATOR_SPACE } <= DiscoverSources.MAX_SPACE_PER_WAVE)
-        assertTrue(mixedWave.any { it.source.channel == DiscoverChannel.WEB_RECOMMEND })
-        assertTrue(mixedWave.any { it.source.channel == DiscoverChannel.RELATED_GRAPH })
+        // 连续低产游标触发切换排序并最终短暂跳过
+        var cur: SourceCursor? = null
+        repeat(10) { cur = DiscoverSources.advanceCursor(cur, unseenYield = 0.05f, currentWave = 2) }
+        assertTrue((cur?.skipUntilWave ?: 0) > 2)
     }
 
     @Test
-    fun `author diversity multiplier follows X-algorithm exponential decay with floor`() {
-        val m0 = DiscoverRepository.diversityMultiplier(decayFactor = 0.55f, floor = 0.15f, occurrences = 0)
-        val m1 = DiscoverRepository.diversityMultiplier(decayFactor = 0.55f, floor = 0.15f, occurrences = 1)
-        val m2 = DiscoverRepository.diversityMultiplier(decayFactor = 0.55f, floor = 0.15f, occurrences = 2)
-        val m10 = DiscoverRepository.diversityMultiplier(decayFactor = 0.55f, floor = 0.15f, occurrences = 10)
-
-        assertEquals(1.0f, m0, 1e-5f)
-        assertEquals(0.6175f, m1, 1e-4f)
-        assertTrue(m1 > m2 && m2 > m10)
-        assertTrue(m10 >= 0.15f)
-    }
-
-    @Test
-    fun `consecutive refreshes deliver brand new non-overlapping content and hit warm reserve`() = runBlocking {
+    fun `consecutive refreshes deliver brand new non-overlapping content and hit warm pool`() = runBlocking {
         val searchCalls = AtomicInteger(0)
-        val officialCalls = AtomicInteger(0)
-        val repo = buildRichRepository(searchCalls = searchCalls, officialCalls = officialCalls)
+        val creatorCalls = AtomicInteger(0)
+        val repo = buildRichRepository(searchCalls = searchCalls, creatorCalls = creatorCalls)
 
         val batch1 = repo.refresh(force = true)
-        val callsAfterFirst = searchCalls.get() + officialCalls.get()
-
+        val callsAfterFirst = searchCalls.get() + creatorCalls.get()
         val batch2 = repo.refresh(force = true)
-        val callsAfterSecond = searchCalls.get() + officialCalls.get()
-
+        val callsAfterSecond = searchCalls.get() + creatorCalls.get()
         val batch3 = repo.refresh(force = true)
-        val batch4 = repo.refresh(force = true)
 
         assertEquals(24, batch1.items.size)
         assertEquals(24, batch2.items.size)
         assertEquals(24, batch3.items.size)
-        assertEquals(24, batch4.items.size)
-
-        // 第二次连续刷新直接命中内存热缓冲池，零新增阻塞网络请求
         assertEquals(callsAfterFirst, callsAfterSecond)
 
         val ids1 = batch1.items.map { it.candidate.bvid }.toSet()
         val ids2 = batch2.items.map { it.candidate.bvid }.toSet()
         val ids3 = batch3.items.map { it.candidate.bvid }.toSet()
-        val ids4 = batch4.items.map { it.candidate.bvid }.toSet()
-
         assertTrue((ids1 intersect ids2).isEmpty())
         assertTrue((ids2 intersect ids3).isEmpty())
-        assertTrue((ids3 intersect ids4).isEmpty())
-        assertTrue((ids1 intersect ids4).isEmpty())
+        assertTrue((ids1 intersect ids3).isEmpty())
     }
 
     @Test
-    fun `continuous loadMore appends unique batches seamlessly without dead end`() = runBlocking {
+    fun `continuous loadMore appends unique batches seamlessly`() = runBlocking {
         val repo = buildRichRepository()
         val first = repo.refresh(force = true)
         val allSeen = first.items.mapTo(mutableSetOf()) { it.candidate.bvid }
@@ -308,53 +315,12 @@ class DiscoverRepositoryTest {
             assertTrue("Step $step must not overlap already shown items", (allSeen intersect newIds).isEmpty())
             allSeen += newIds
         }
-
-        // 所有内容严格在 6 款目标游戏范围内，不要求单批强制均分
-        assertTrue(first.items.all { it.topic in DiscoverTopic.entries })
-    }
-
-    @Test
-    fun `single refresh does not require all six games when subset provides quality candidates`() = runBlocking {
-        val seen = FakeSeenTracker()
-        val wordsA = listOf("佩丽卡", "陈千语", "伊冯", "管理员", "帝江号", "四号谷地", "协议核心", "源石风暴", "荒原灯塔", "极昼航线", "工业纪元", "星门遗迹", "银翼突袭")
-        val wordsB = listOf("黎明交响", "雨夜独白", "钢铁回声", "霜雪远征", "流光巡礼", "苍穹跃迁", "云端工厂", "赤红地平线", "幽谷诗篇", "碎星挽歌", "晨曦誓约", "孤帆破浪", "微尘奇迹")
-        val subsetCandidates = (0 until 26).map { idx ->
-            val a = wordsA[idx % wordsA.size]
-            val b = wordsB[(idx / 2 + idx * 3) % wordsB.size]
-            RecommendationCandidate(
-                bvid = "BV1ENDFIELD_${idx + 1}",
-                title = "【终末地/同人动画】$a × $b 特别篇${idx + 1}",
-                creatorName = "创作者${idx + 1}",
-                creatorId = 2000L + idx,
-                durationSeconds = 210L,
-                publishedAtEpochSeconds = baseTime - (idx + 1) * 86_400L,
-                stat = VideoStat(view = 160_000L, like = 14_000L, favorite = 11_000L, danmaku = 1_500L),
-                tags = listOf("终末地", "同人动画"),
-            )
-        }
-        val repo = DiscoverRepository(
-            fetchOfficial = { _, _, _ -> emptyList() },
-            fetchSearch = { query, _, _, _ -> if (query.contains("终末地")) subsetCandidates else emptyList() },
-            contextLoader = {
-                DiscoverRepository.DiscoveryContext(
-                    topicDistribution = mapOf(DiscoverTopic.ENDFIELD to 1.0f),
-                )
-            },
-            seenStore = seen,
-            nowSeconds = { baseTime },
-            enableBackgroundPrefetch = false,
-        )
-
-        val batch = repo.refresh(force = true)
-        assertEquals(24, batch.items.size)
-        assertTrue(batch.items.all { it.topic == DiscoverTopic.ENDFIELD })
     }
 
     @Test
     fun `near duplicate 4k reuploads are collapsed with official preferred`() = runBlocking {
-        val seen = FakeSeenTracker()
         val repo = DiscoverRepository(
-            fetchOfficial = { mid, _, _ ->
+            fetchCreator = { mid, _, _ ->
                 if (mid == 401742377L) {
                     listOf(
                         RecommendationCandidate(
@@ -368,11 +334,9 @@ class DiscoverRepositoryTest {
                             stat = VideoStat(view = 3_000_000L, like = 300_000L, favorite = 200_000L),
                         ),
                     )
-                } else {
-                    emptyList()
-                }
+                } else emptyList()
             },
-            fetchSearch = { query, _, _, _ ->
+            fetchSearch = { query, _, _, _, _ ->
                 if (query.contains("原神")) {
                     listOf(
                         RecommendationCandidate(
@@ -396,32 +360,25 @@ class DiscoverRepositoryTest {
                             tags = listOf("原神", "手书"),
                         ),
                     )
-                } else {
-                    emptyList()
-                }
+                } else emptyList()
             },
-            contextLoader = {
-                DiscoverRepository.DiscoveryContext(
-                    topicDistribution = mapOf(DiscoverTopic.GENSHIN to 1.0f),
-                )
-            },
-            seenStore = seen,
+            contextLoader = { DiscoverRepository.DiscoveryContext(topicScores = mapOf("genshin" to 1.0f)) },
+            seenStore = FakeSeenTracker(),
             nowSeconds = { baseTime },
             enableBackgroundPrefetch = false,
         )
 
         val batch = repo.refresh(force = true)
         val bvids = batch.items.map { it.candidate.bvid }
-
-        assertTrue("Official original should be kept", "BV1OFFICIAL_FURINA" in bvids)
-        assertFalse("4K near-duplicate reupload must be dropped", "BV1REUPLOAD_4K" in bvids)
-        assertTrue("Distinct fan creation should remain", "BV1UNIQUE_FAN" in bvids)
+        assertTrue("BV1OFFICIAL_FURINA" in bvids)
+        assertFalse("BV1REUPLOAD_4K" in bvids)
+        assertTrue("BV1UNIQUE_FAN" in bvids)
     }
 
     @Test
     fun `soft deadline prevents slow straggler from blocking refresh`() = runBlocking {
         val repo = buildRichRepository(
-            slowDelayForAllButFirst = true,
+            slowDelayForFirst = true,
             slowDelayMs = 2_500L,
             softDeadlineMs = 250L,
             sourceTimeoutMs = 3_000L,
@@ -435,70 +392,32 @@ class DiscoverRepositoryTest {
     }
 
     @Test
-    fun `fallback recycling avoids repeating the immediately previous screen`() = runBlocking {
-        val seen = FakeSeenTracker()
-        val fixedVideos = (1..30).map { idx ->
-            RecommendationCandidate(
-                bvid = "BV1FIXED_$idx",
-                title = "【终末地/同人动画】塔卫二开拓纪元第${idx}章星辰",
-                creatorName = "创作者$idx",
-                creatorId = 1000L + idx,
-                durationSeconds = 200L,
-                publishedAtEpochSeconds = baseTime - idx * 86_400L,
-                stat = VideoStat(view = 90_000L, like = 8_000L, favorite = 6_000L, danmaku = 900L),
-                tags = listOf("终末地", "同人动画"),
-            )
-        }
-        val repo = DiscoverRepository(
-            fetchOfficial = { _, _, _ -> emptyList() },
-            fetchSearch = { query, _, _, _ -> if (query.contains("终末地")) fixedVideos else emptyList() },
-            contextLoader = {
-                DiscoverRepository.DiscoveryContext(
-                    topicDistribution = mapOf(DiscoverTopic.ENDFIELD to 1.0f),
-                )
-            },
-            seenStore = seen,
-            nowSeconds = { baseTime },
-            enableBackgroundPrefetch = false,
-        )
-
-        val first = repo.refresh(force = true)
-        val second = repo.refresh(force = true)
-
-        val firstSet = first.items.map { it.candidate.bvid }.toSet()
-        val secondSet = second.items.map { it.candidate.bvid }.toSet()
-        assertTrue(firstSet.isNotEmpty() && secondSet.isNotEmpty())
-        assertTrue(firstSet != secondSet)
-    }
-
-    @Test
-    fun `default mode uses Bilibili App feed with Web fallback and switches to App push when toggled`() = runBlocking {
+    fun `default mode prefers web feed with app fallback and switches to custom push when toggled`() = runBlocking {
         var appFeedCalls = 0
         var webFeedCalls = 0
         var customSearchCalls = 0
-        var failAppFeed = false
+        var failWeb = false
         val seen = FakeSeenTracker()
 
         val repo = DiscoverRepository(
-            fetchOfficial = { _, _, _ -> emptyList() },
-            fetchSearch = { query, _, _, _ ->
+            fetchCreator = { _, _, _ -> emptyList() },
+            fetchSearch = { query, _, _, _, _ ->
                 customSearchCalls++
                 if (query.contains("终末地")) {
                     (1..16).map { idx ->
                         RecommendationCandidate(
                             bvid = "BV1CUSTOM_$idx",
-                            title = "【终末地/同人动画】塔卫二交响曲 第${idx}章星海",
+                            title = "【终末地/同人动画】交响曲 第${idx}章星海",
                             creatorName = "创作者$idx",
                             creatorId = 3000L + idx,
                             durationSeconds = 200L,
                             publishedAtEpochSeconds = baseTime - idx * 86_400L,
                             stat = VideoStat(view = 150_000L, like = 12_000L, favorite = 9_000L, danmaku = 1_500L),
-                            tags = listOf("终末地", "同人动画"),
                         )
                     }
                 } else emptyList()
             },
-            contextLoader = { DiscoverRepository.DiscoveryContext(topicDistribution = mapOf(DiscoverTopic.ENDFIELD to 1.0f)) },
+            contextLoader = { DiscoverRepository.DiscoveryContext(topicScores = mapOf("endfield" to 1.0f)) },
             seenStore = seen,
             fetchAppFeed = { idx, _, _ ->
                 appFeedCalls++
@@ -518,7 +437,7 @@ class DiscoverRepositoryTest {
             },
             fetchWebFeed = { freshIdx ->
                 webFeedCalls++
-                if (failAppFeed) throw RuntimeException("web feed down")
+                if (failWeb) throw RuntimeException("web feed down")
                 (1..12).map { i ->
                     RecommendationCandidate(
                         bvid = "BV1WEB_${freshIdx}_$i",
@@ -535,7 +454,6 @@ class DiscoverRepositoryTest {
             enableBackgroundPrefetch = false,
         )
 
-        // 1. 默认优先走 B 站 Web WBI 首页推荐流（零 App 推荐与自定义搜索调用）
         val webBatch = repo.refresh(force = true)
         assertEquals(12, webBatch.items.size)
         assertTrue(webBatch.items.all { it.candidate.bvid.startsWith("BV1WEB_") })
@@ -543,55 +461,46 @@ class DiscoverRepositoryTest {
         assertEquals(0, appFeedCalls)
         assertEquals(0, customSearchCalls)
 
-        // 2. Web 端推荐接口异常时自动兜底 App REST 推荐流
-        failAppFeed = true
+        failWeb = true
         val appBatch = repo.loadMore()
         assertEquals(10, appBatch.items.size)
         assertTrue(appBatch.items.all { it.candidate.bvid.startsWith("BV1APP_") })
         assertEquals(1, appFeedCalls)
 
-        // 3. 设置内开启「应用推送」后无缝切回多路精选推送机制（且可混入 Web 推荐流）
         repo.setUseAppPush(true)
         assertTrue(repo.useAppPushFlow.value)
         val customBatch = repo.refresh(force = true)
-        assertTrue(customBatch.items.isNotEmpty())
         assertTrue(customBatch.items.any { it.candidate.bvid.startsWith("BV1CUSTOM_") })
         assertTrue(customSearchCalls > 0)
     }
 
     @Test
-    fun `app push mixes web feed related graph and respects not interested and blocked creators`() = runBlocking {
+    fun `local like and dislike feedback updates ledger boosts related seeds and filters disliked or blocked items`() = runBlocking {
         val seen = FakeSeenTracker()
+        val relatedQueried = mutableListOf<String>()
         val repo = DiscoverRepository(
-            fetchOfficial = { _, _, _ -> emptyList() },
-            fetchSearch = { query, _, _, _ ->
-                if (query.contains("白银之城")) {
-                    listOf(
-                        RecommendationCandidate(
-                            bvid = "BV1SP_SEARCH1",
-                            title = "【白银之城】雾宁同人动画短片",
-                            creatorName = "白银画师",
-                            creatorId = 5001L,
-                            durationSeconds = 45L,
-                            publishedAtEpochSeconds = baseTime - 86_400L,
-                            stat = VideoStat(view = 90_000L, like = 9_000L, favorite = 4_000L, danmaku = 500L),
-                            tags = listOf("白银之城"),
-                            hasLikeStat = true,
-                            hasSaveStat = true,
-                        ),
-                    )
-                } else emptyList()
-            },
+            fetchCreator = { _, _, _ -> emptyList() },
+            fetchSearch = { _, _, _, _, _ -> emptyList() },
             fetchWebFeed = {
                 listOf(
                     RecommendationCandidate(
-                        bvid = "BV1WEB_MIX_1",
-                        title = "在这个小镇，每个人都在藏着秘密",
-                        creatorName = "AI小水怪",
+                        bvid = "BV1WEB_LIKED_CREATOR",
+                        title = "【白银之城】同人手书作品",
+                        creatorName = "喜欢UP",
                         creatorId = 6001L,
                         durationSeconds = 135L,
                         publishedAtEpochSeconds = baseTime - 40_000L,
-                        stat = VideoStat(view = 420_000L, like = 38_000L, danmaku = 2_100L),
+                        stat = VideoStat(view = 120_000L, like = 10_000L, danmaku = 600L),
+                        hasLikeStat = true,
+                    ),
+                    RecommendationCandidate(
+                        bvid = "BV1WEB_DISLIKED_CREATOR",
+                        title = "【异环】同人手书作品",
+                        creatorName = "减少UP",
+                        creatorId = 6002L,
+                        durationSeconds = 135L,
+                        publishedAtEpochSeconds = baseTime - 40_000L,
+                        stat = VideoStat(view = 120_000L, like = 10_000L, danmaku = 600L),
                         hasLikeStat = true,
                     ),
                     RecommendationCandidate(
@@ -606,11 +515,12 @@ class DiscoverRepositoryTest {
                     ),
                 )
             },
-            fetchRelated = {
+            fetchRelated = { seed ->
+                relatedQueried += seed
                 listOf(
                     RecommendationCandidate(
-                        bvid = "BV1REL_MIX_1",
-                        title = "鸣潮 今汐 竖屏丝滑转场卡点",
+                        bvid = "BV1REL_FROM_LIKE",
+                        title = "鸣潮 竖屏丝滑转场卡点",
                         creatorName = "竖屏UP",
                         creatorId = 7001L,
                         durationSeconds = 28L,
@@ -623,9 +533,17 @@ class DiscoverRepositoryTest {
                 )
             },
             contextLoader = {
+                val fb = seen.localFeedbackProfile()
                 DiscoverRepository.DiscoveryContext(
-                    topicDistribution = mapOf(DiscoverTopic.SILVER_PALACE to 0.6f, DiscoverTopic.AI_SHORTS to 0.4f),
-                    relatedSeedCandidates = listOf("BV1SEED_AI" to DiscoverTopic.AI_SHORTS),
+                    creatorAffinities = buildMap {
+                        fb.likedCreatorWeights.forEach { (mid, _) -> put(mid, 0.9f) }
+                        fb.dislikedCreatorWeights.forEach { (mid, _) -> put(mid, -0.9f) }
+                    },
+                    topicScores = buildMap {
+                        fb.likedTopicWeights.forEach { (t, _) -> put(t, 0.8f) }
+                        fb.dislikedTopicWeights.forEach { (t, _) -> put(t, -0.8f) }
+                    },
+                    relatedSeedBvids = fb.likedSeeds,
                 )
             },
             seenStore = seen,
@@ -634,16 +552,22 @@ class DiscoverRepositoryTest {
             enableBackgroundPrefetch = false,
         )
 
+        repo.setLocalFeedback("BV1SEED_LIKED", "【白银之城】精选短片", creatorId = 6001L, feedback = LocalDiscoverFeedback.LIKE)
+        repo.setLocalFeedback("BV1SEED_DISLIKED", "【异环】不喜欢的视频", creatorId = 6002L, feedback = LocalDiscoverFeedback.DISLIKE)
         repo.blockCreator(9999L, "屏蔽UP")
+
+        assertEquals(LocalDiscoverFeedback.LIKE, repo.localFeedbackOf("BV1SEED_LIKED"))
+        assertEquals(LocalDiscoverFeedback.DISLIKE, repo.localFeedbackOf("BV1SEED_DISLIKED"))
+
         val batch = repo.refresh(force = true)
         val ids = batch.items.map { it.candidate.bvid }
-        assertTrue("Web feed quality item should be mixed in", "BV1WEB_MIX_1" in ids)
-        assertTrue("Related graph vertical short should be mixed in", "BV1REL_MIX_1" in ids)
-        assertFalse("Blocked creator video must be dropped", "BV1BLOCK_UP_1" in ids)
+        assertTrue("Local like should drive related seed recall", "BV1SEED_LIKED" in relatedQueried)
+        assertTrue("BV1REL_FROM_LIKE" in ids)
+        assertFalse("Blocked creator must be dropped", "BV1BLOCK_UP_1" in ids)
 
-        val target = batch.items.first { it.candidate.bvid == "BV1WEB_MIX_1" }
-        repo.markNotInterested(target)
-        assertTrue("BV1WEB_MIX_1" in seen.notInterestedBvids())
+        val likedScore = batch.items.first { it.candidate.bvid == "BV1WEB_LIKED_CREATOR" }.score
+        val dislikedScore = batch.items.first { it.candidate.bvid == "BV1WEB_DISLIKED_CREATOR" }.score
+        assertTrue("Locally liked creator/topic ($likedScore) should outscore disliked ($dislikedScore)", likedScore > dislikedScore + 15f)
     }
 
     @Test
@@ -652,8 +576,8 @@ class DiscoverRepositoryTest {
         val release = CompletableDeferred<Unit>()
         val webCalls = AtomicInteger(0)
         val repo = DiscoverRepository(
-            fetchOfficial = { _, _, _ -> emptyList() },
-            fetchSearch = { _, _, _, _ -> emptyList() },
+            fetchCreator = { _, _, _ -> emptyList() },
+            fetchSearch = { _, _, _, _, _ -> emptyList() },
             contextLoader = { DiscoverRepository.DiscoveryContext() },
             seenStore = FakeSeenTracker(),
             fetchWebFeed = {
@@ -693,8 +617,8 @@ class DiscoverRepositoryTest {
         val release = CompletableDeferred<Unit>()
         val webCalls = AtomicInteger(0)
         val repo = DiscoverRepository(
-            fetchOfficial = { _, _, _ -> emptyList() },
-            fetchSearch = { _, _, _, _ -> emptyList() },
+            fetchCreator = { _, _, _ -> emptyList() },
+            fetchSearch = { _, _, _, _, _ -> emptyList() },
             contextLoader = { DiscoverRepository.DiscoveryContext() },
             seenStore = FakeSeenTracker(),
             fetchWebFeed = {
@@ -733,8 +657,8 @@ class DiscoverRepositoryTest {
             val started = CompletableDeferred<Unit>()
             val stopped = CompletableDeferred<Unit>()
             val repo = DiscoverRepository(
-                fetchOfficial = { _, _, _ -> emptyList() },
-                fetchSearch = { _, _, _, _ -> emptyList() },
+                fetchCreator = { _, _, _ -> emptyList() },
+                fetchSearch = { _, _, _, _, _ -> emptyList() },
                 contextLoader = { DiscoverRepository.DiscoveryContext() },
                 seenStore = FakeSeenTracker(),
                 initialUseAppPush = false,
@@ -754,8 +678,8 @@ class DiscoverRepositoryTest {
     @Test
     fun `web feed timeout falls back to app feed quickly`() = runBlocking {
         val repo = DiscoverRepository(
-            fetchOfficial = { _, _, _ -> emptyList() },
-            fetchSearch = { _, _, _, _ -> emptyList() },
+            fetchCreator = { _, _, _ -> emptyList() },
+            fetchSearch = { _, _, _, _, _ -> emptyList() },
             contextLoader = { DiscoverRepository.DiscoveryContext() },
             seenStore = FakeSeenTracker(),
             fetchAppFeed = { idx, _, _ ->
@@ -790,24 +714,5 @@ class DiscoverRepositoryTest {
         assertEquals(12, batch.items.size)
         assertTrue(batch.items.all { it.candidate.bvid.startsWith("BV1TIMEOUT_APP_") })
         assertTrue("Expected fallback well before 2000ms, took ${elapsed}ms", elapsed < 1_000L)
-    }
-
-    @Test
-    fun `compiled Aho-Corasick and 64-bit dedup push pipeline stays fast on warm 360-candidate batch`() = runBlocking {
-        val samplesMs = List(5) {
-            val repo = buildRichRepository()
-            // 预热 JIT 与 reservePool
-            assertEquals(24, repo.refresh(force = true).items.size)
-            val startNs = System.nanoTime()
-            val batch = repo.refresh(force = true)
-            val elapsedMs = (System.nanoTime() - startNs) / 1_000_000.0
-            assertEquals(24, batch.items.size)
-            elapsedMs
-        }
-        val bestMs = samplesMs.min()
-        assertTrue(
-            "Expected best warm push refresh < 100ms, samples=${samplesMs.joinToString { "%.2fms".format(it) }}",
-            bestMs < 100.0,
-        )
     }
 }

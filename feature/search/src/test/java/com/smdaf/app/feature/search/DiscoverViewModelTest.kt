@@ -2,8 +2,6 @@ package com.smdaf.app.feature.search
 
 import com.smdaf.app.domain.DiscoverFeedBatch
 import com.smdaf.app.domain.DiscoverFeedItem
-import com.smdaf.app.domain.DiscoverSourceKind
-import com.smdaf.app.domain.DiscoverTopic
 import com.smdaf.app.domain.RecommendationCandidate
 import com.smdaf.app.testing.MainDispatcherRule
 import kotlinx.coroutines.CompletableDeferred
@@ -33,8 +31,7 @@ class DiscoverViewModelTest {
             creatorName = "UP",
             creatorId = 1001L,
         ),
-        topic = DiscoverTopic.ENDFIELD,
-        sourceKind = DiscoverSourceKind.SHOWCASE,
+        topicId = "endfield",
         score = 85f,
     )
 

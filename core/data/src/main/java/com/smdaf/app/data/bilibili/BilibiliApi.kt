@@ -83,10 +83,6 @@ class BilibiliApi(
         maxEntries = VIDEO_DETAIL_CACHE_MAX_ENTRIES,
         nowMs = nowMs,
     )
-    private val popularFeedCache = TtlLruCache<String, List<RecommendationCandidate>>(
-        maxEntries = 16,
-        nowMs = nowMs,
-    )
     private var sessionGeneration = 0L
 
     @Synchronized
@@ -98,7 +94,6 @@ class BilibiliApi(
         videoTagsCache.clear()
         followHintCache.clear()
         videoChaptersCache.clear()
-        popularFeedCache.clear()
         sessionGeneration++
         writeAccountHint(null)
     }
@@ -427,75 +422,6 @@ class BilibiliApi(
             referer = DEFAULT_REFERER,
         )
         mapWebRecommendFeed(data)
-    }
-
-    /** B 站综合热门（低风控，内存缓存 20 分钟）。 */
-    suspend fun popularVideos(
-        page: Int = 1,
-        pageSize: Int = 30,
-    ): List<RecommendationCandidate> = withContext(Dispatchers.IO) {
-        val safePage = page.coerceIn(1, 5)
-        val cacheKey = "popular:$safePage:$pageSize"
-        popularFeedCache.get(cacheKey)?.let { return@withContext it }
-        ensureBuvid3()
-        val data = getDataObject(
-            path = "x/web-interface/popular",
-            query = mapOf(
-                "pn" to safePage.toString(),
-                "ps" to pageSize.coerceIn(10, 50).toString(),
-            ),
-            referer = "https://www.bilibili.com/v/popular/all",
-        )
-        mapPopularOrRankingFeed(data, RecallSource.POPULAR).also {
-            if (it.isNotEmpty()) popularFeedCache.put(cacheKey, it, POPULAR_CACHE_TTL_MS)
-        }
-    }
-
-    /** B 站每周必看（先取最新期号，低频缓存 6 小时）。 */
-    suspend fun weeklyMustWatch(number: Int = 0): List<RecommendationCandidate> = withContext(Dispatchers.IO) {
-        val cacheKey = "weekly:$number"
-        popularFeedCache.get(cacheKey)?.let { return@withContext it }
-        ensureBuvid3()
-        val resolvedNumber = if (number > 0) {
-            number
-        } else {
-            val listData = getDataObject(
-                path = "x/web-interface/popular/series/list",
-                referer = "https://www.bilibili.com/v/popular/weekly",
-            )
-            ((listData["list"] as? JsonArray)?.firstOrNull() as? JsonObject)
-                ?.get("number")?.jsonPrimitive?.intOrNull
-                ?: return@withContext emptyList()
-        }
-        val data = getDataObject(
-            path = "x/web-interface/popular/series/one",
-            query = mapOf("number" to resolvedNumber.toString()),
-            referer = "https://www.bilibili.com/v/popular/weekly?num=$resolvedNumber",
-        )
-        mapPopularOrRankingFeed(data, RecallSource.POPULAR).also {
-            if (it.isNotEmpty()) popularFeedCache.put(cacheKey, it, WEEKLY_CACHE_TTL_MS)
-        }
-    }
-
-    /** B 站分区排行榜（WBI 签名，优先原创榜 `origin`，缓存 30 分钟）。 */
-    suspend fun rankingVideos(
-        rid: Int = 0,
-        type: String = "origin",
-    ): List<RecommendationCandidate> = withContext(Dispatchers.IO) {
-        val safeType = type.takeIf { it in setOf("all", "origin", "rookie") } ?: "origin"
-        val cacheKey = "ranking:$rid:$safeType"
-        popularFeedCache.get(cacheKey)?.let { return@withContext it }
-        val data = getSignedDataObject(
-            path = "x/web-interface/ranking/v2",
-            query = mapOf(
-                "rid" to rid.coerceAtLeast(0).toString(),
-                "type" to safeType,
-            ),
-            referer = "https://www.bilibili.com/v/popular/rank/all",
-        )
-        mapPopularOrRankingFeed(data, RecallSource.RANKING).also {
-            if (it.isNotEmpty()) popularFeedCache.put(cacheKey, it, RANKING_CACHE_TTL_MS)
-        }
     }
 
     suspend fun relationFollowed(mid: Long): Boolean = withContext(Dispatchers.IO) {
@@ -1219,9 +1145,6 @@ class BilibiliApi(
         private const val VIDEO_DETAIL_CACHE_MAX_ENTRIES = 48
         private const val VIDEO_DETAIL_CACHE_TTL_MS = 5 * 60_000L
         private const val FOLLOW_HINT_CACHE_TTL_MS = 30_000L
-        private const val POPULAR_CACHE_TTL_MS = 20 * 60_000L
-        private const val RANKING_CACHE_TTL_MS = 30 * 60_000L
-        private const val WEEKLY_CACHE_TTL_MS = 6 * 60 * 60_000L
         private val BILIBILI_API_BASE = "https://api.bilibili.com/".toHttpUrl()
     }
 }

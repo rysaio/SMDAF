@@ -248,6 +248,7 @@ fun DiscoverScreen(
                         transitionScene = "discover",
                         onClick = { onOpenVideo(video.bvid, video.coverUrl) },
                         onCreatorClick = if (video.creatorId > 0L) ({ onOpenAuthor(video.creatorId, video.creatorName, video.creatorAvatar) }) else null,
+                        onInterested = { viewModel.markInterested(item) },
                         onNotInterested = { viewModel.markNotInterested(item) },
                         onBlockCreator = if (video.creatorId > 0L) ({ viewModel.blockCreator(video.creatorId, video.creatorName) }) else null,
                     )
@@ -309,6 +310,7 @@ fun DiscoverScreen(
                                         transitionScene = "discover",
                                         onOpenVideo = onOpenVideo,
                                         onOpenAuthor = onOpenAuthor,
+                                        onInterested = viewModel::markInterested,
                                         onNotInterested = viewModel::markNotInterested,
                                         onBlockCreator = viewModel::blockCreator,
                                         groupWidth = coverWidth,

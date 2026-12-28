@@ -202,6 +202,7 @@ fun DiscoverVideoCard(
     compact: Boolean = false,
     coverWidth: Dp = videoCardCoverWidth(),
     isVertical: Boolean = false,
+    onInterested: (() -> Unit)? = null,
     onNotInterested: (() -> Unit)? = null,
     onBlockCreator: (() -> Unit)? = null,
 ) {
@@ -446,6 +447,7 @@ fun DiscoverVideoCard(
             publishedAtEpochSeconds = publishedAtEpochSeconds,
             onCreatorClick = onCreatorClick,
             onDismiss = { optionsSheetVisible = false },
+            onInterested = onInterested,
             onNotInterested = onNotInterested,
             onBlockCreator = onBlockCreator,
         )
@@ -459,6 +461,7 @@ fun DiscoverVerticalGroupCard(
     transitionScene: String,
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit,
+    onInterested: ((DiscoverFeedItem) -> Unit)? = null,
     onNotInterested: (DiscoverFeedItem) -> Unit,
     onBlockCreator: (Long, String) -> Unit,
     modifier: Modifier = Modifier,
@@ -504,7 +507,9 @@ fun DiscoverVerticalGroupCard(
                         if (menuOpen) VideoCardOptionsSheet(
                             v.bvid, v.title, v.creatorName, v.creatorId, v.coverUrl, v.durationText, v.publishedAtEpochSeconds,
                             onCreatorClick = if (v.creatorId > 0L) ({ onOpenAuthor(v.creatorId, v.creatorName, v.creatorAvatar) }) else null,
-                            onDismiss = { menuOpen = false }, onNotInterested = { onNotInterested(item) },
+                            onDismiss = { menuOpen = false },
+                            onInterested = onInterested?.let { action -> { action(item) } },
+                            onNotInterested = { onNotInterested(item) },
                             onBlockCreator = if (v.creatorId > 0L) ({ onBlockCreator(v.creatorId, v.creatorName) }) else null,
                         )
                     }

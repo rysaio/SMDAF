@@ -12,6 +12,7 @@ import com.smdaf.app.domain.CommentSubRepliesPage
 import com.smdaf.app.domain.CommentSummary
 import com.smdaf.app.domain.DiscussionComment
 import com.smdaf.app.domain.LibraryVideo
+import com.smdaf.app.domain.LocalDiscoverFeedback
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlaylistItem
@@ -1616,6 +1617,34 @@ class VideoViewModelTest {
         assertFalse(vmUnauth.state.value.isFavorite)
         assertFalse(vmUnauth.state.value.favoriteFoldersLoading)
         assertTrue(vmUnauth.state.value.interactionRequiresLogin)
+    }
+
+    @Test
+    fun `local recommend feedback loads and toggles between like dislike and none without network`() = runTest {
+        val saved = mutableListOf<LocalDiscoverFeedback>()
+        val vm = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL },
+            loadPlayback = { SOURCE },
+            loadFilteredComments = { CommentFilterResult(emptyList(), emptyList()) },
+            summarizeDiscussion = { CommentSummary("", 0, "") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadLocalRecommendFeedback = { LocalDiscoverFeedback.LIKE },
+            setLocalRecommendFeedback = { _, fb -> saved += fb },
+        )
+        advanceUntilIdle()
+        assertEquals(LocalDiscoverFeedback.LIKE, vm.state.value.localRecommendFeedback)
+
+        vm.toggleLocalRecommendFeedback(LocalDiscoverFeedback.LIKE)
+        advanceUntilIdle()
+        assertEquals(LocalDiscoverFeedback.NONE, vm.state.value.localRecommendFeedback)
+
+        vm.toggleLocalRecommendFeedback(LocalDiscoverFeedback.DISLIKE)
+        advanceUntilIdle()
+        assertEquals(LocalDiscoverFeedback.DISLIKE, vm.state.value.localRecommendFeedback)
+        assertEquals(listOf(LocalDiscoverFeedback.NONE, LocalDiscoverFeedback.DISLIKE), saved)
     }
 
     private fun comment(id: Long) = DiscussionComment(

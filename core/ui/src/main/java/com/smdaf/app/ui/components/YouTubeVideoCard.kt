@@ -482,6 +482,7 @@ fun VideoCardOptionsSheet(
     publishedAtEpochSeconds: Long = 0L,
     onCreatorClick: (() -> Unit)?,
     onDismiss: () -> Unit,
+    onInterested: (() -> Unit)? = null,
     onNotInterested: (() -> Unit)? = null,
     onBlockCreator: (() -> Unit)? = null,
 ) {
@@ -615,6 +616,18 @@ fun VideoCardOptionsSheet(
                     onClick = {
                         onDismiss()
                         onCreatorClick()
+                    },
+                )
+            }
+
+            if (onInterested != null) {
+                OptionSheetRow(
+                    icon = SmdafIcons.ThumbUpOutline,
+                    label = "多推荐此类",
+                    onClick = {
+                        onDismiss()
+                        onInterested()
+                        Toast.makeText(context, "已记下，后续多推荐此类", Toast.LENGTH_SHORT).show()
                     },
                 )
             }

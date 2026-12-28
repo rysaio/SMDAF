@@ -124,6 +124,7 @@ import androidx.compose.ui.util.lerp
 import androidx.core.net.toUri
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.smdaf.app.domain.LocalDiscoverFeedback
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.VideoTransitionStyle
@@ -1035,6 +1036,11 @@ fun VideoScreen(
             creatorId = displayCreatorId,
             hasMultiStaff = hasMultiStaff,
             blockedAuthorMid = blockedAuthorMid,
+            localFeedback = state.localRecommendFeedback,
+            onToggleLocalFeedback = { target ->
+                viewModel.toggleLocalRecommendFeedback(target)
+                moreSheetVisible = false
+            },
             onOpenAuthor = {
                 moreSheetVisible = false
                 if (hasMultiStaff) {
@@ -2421,6 +2427,8 @@ private fun VideoDetailMoreSheet(
     creatorId: Long,
     hasMultiStaff: Boolean,
     blockedAuthorMid: Long?,
+    localFeedback: LocalDiscoverFeedback,
+    onToggleLocalFeedback: (LocalDiscoverFeedback) -> Unit,
     onOpenAuthor: () -> Unit,
     onOpenPlaybackQueue: () -> Unit,
     onOpenSettings: () -> Unit,
@@ -2452,6 +2460,28 @@ private fun VideoDetailMoreSheet(
                 )
                 Spacer(Modifier.height(6.dp))
             }
+
+            DetailMoreSheetRow(
+                icon = if (localFeedback == LocalDiscoverFeedback.LIKE) SmdafIcons.ThumbUpFilled else SmdafIcons.ThumbUpOutline,
+                label = if (localFeedback == LocalDiscoverFeedback.LIKE) "已设为多推荐此类" else "多推荐此类（本机）",
+                highlighted = localFeedback == LocalDiscoverFeedback.LIKE,
+                onClick = {
+                    val turningOff = localFeedback == LocalDiscoverFeedback.LIKE
+                    onToggleLocalFeedback(LocalDiscoverFeedback.LIKE)
+                    Toast.makeText(context, if (turningOff) "已取消推荐偏好" else "已记下，后续多推荐此类", Toast.LENGTH_SHORT).show()
+                },
+            )
+
+            DetailMoreSheetRow(
+                icon = if (localFeedback == LocalDiscoverFeedback.DISLIKE) SmdafIcons.ThumbDownFilled else SmdafIcons.ThumbDownOutline,
+                label = if (localFeedback == LocalDiscoverFeedback.DISLIKE) "已设为少推荐此类" else "少推荐此类（本机）",
+                highlighted = localFeedback == LocalDiscoverFeedback.DISLIKE,
+                onClick = {
+                    val turningOff = localFeedback == LocalDiscoverFeedback.DISLIKE
+                    onToggleLocalFeedback(LocalDiscoverFeedback.DISLIKE)
+                    Toast.makeText(context, if (turningOff) "已取消推荐偏好" else "已记下，后续减少此类推荐", Toast.LENGTH_SHORT).show()
+                },
+            )
 
             if (canOpenAuthor) {
                 DetailMoreSheetRow(
@@ -2508,9 +2538,10 @@ private fun VideoDetailMoreSheet(
 private fun DetailMoreSheetRow(
     icon: ImageVector,
     label: String,
+    highlighted: Boolean = false,
     onClick: () -> Unit,
 ) {
-    val tint = MaterialTheme.colorScheme.onSurface
+    val tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
     Row(
         modifier = Modifier
             .fillMaxWidth()

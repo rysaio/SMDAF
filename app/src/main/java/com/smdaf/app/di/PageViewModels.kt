@@ -121,6 +121,7 @@ internal class PageViewModels(private val container: AppContainer) {
         refreshAction = { force -> container.discover.refresh(force) },
         loadMoreAction = { container.discover.loadMore() },
         modeFlow = container.discover.useAppPushFlow,
+        interestedAction = container.discover::markInterested,
         notInterestedAction = container.discover::markNotInterested,
         blockCreatorAction = container.discover::blockCreator,
     )
@@ -237,6 +238,15 @@ internal class PageViewModels(private val container: AppContainer) {
         },
         createFavoriteFolderRemote = { title ->
             container.bilibiliApi.createFavoriteFolder(title)
+        },
+        loadLocalRecommendFeedback = container.discover::localFeedbackOf,
+        setLocalRecommendFeedback = { detail, feedback ->
+            container.discover.setLocalFeedback(
+                bvid = detail.bvid,
+                title = detail.title,
+                creatorId = detail.creatorId,
+                feedback = feedback,
+            )
         },
     )
 

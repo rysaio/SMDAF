@@ -33,6 +33,7 @@ class DiscoverViewModel(
     private val refreshAction: suspend (Boolean) -> DiscoverFeedBatch,
     private val loadMoreAction: suspend () -> DiscoverFeedBatch,
     modeFlow: Flow<Boolean>? = null,
+    private val interestedAction: (suspend (DiscoverFeedItem) -> Unit)? = null,
     private val notInterestedAction: (suspend (DiscoverFeedItem) -> Unit)? = null,
     private val blockCreatorAction: (suspend (Long, String) -> Unit)? = null,
 ) : ViewModel() {
@@ -163,6 +164,11 @@ class DiscoverViewModel(
                 }
             }
         }
+    }
+
+    fun markInterested(item: DiscoverFeedItem) {
+        if (item.candidate.bvid.isBlank()) return
+        interestedAction?.let { action -> viewModelScope.launch { runCatching { action(item) } } }
     }
 
     fun markNotInterested(item: DiscoverFeedItem) {

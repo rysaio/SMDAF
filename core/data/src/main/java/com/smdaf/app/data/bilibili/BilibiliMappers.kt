@@ -244,18 +244,14 @@ internal fun mapCollectionArchives(
     }.distinctBy { it.bvid }.normalizeChronologicalOrder()
 
 internal fun mapRelatedVideos(items: JsonArray): List<RecommendationCandidate> =
-    items.mapNotNull { (it as? JsonObject)?.let { o -> mapArchiveCandidate(o, RecallSource.RELATED, includeTnameTag = false) } }
+    items.mapNotNull { (it as? JsonObject)?.let(::mapArchiveCandidate) }
         .distinctBy { it.bvid }
 
-/** 共享解析 B 站标准稿件 JSON（用于 `archive/related`、综合热门、每周必看与分区排行榜）。 */
-private fun mapArchiveCandidate(
-    item: JsonObject,
-    recallSource: RecallSource,
-    includeTnameTag: Boolean,
-): RecommendationCandidate? {
+/** 映射 B 站标准稿件 JSON（`archive/related`）。 */
+private fun mapArchiveCandidate(item: JsonObject): RecommendationCandidate? {
     val bvid = item.string("bvid").trim()
     val title = cleanHtml(item.string("title")).trim()
-    if (bvid.isBlank() || (includeTnameTag && title.isBlank())) return null
+    if (bvid.isBlank()) return null
     val owner = item.obj("owner") ?: JsonObject(emptyMap())
     val officialVerify = item.obj("official_verify") ?: owner.obj("official_verify")
     val officialTitle = officialVerify?.string("desc").orEmpty()
@@ -284,8 +280,8 @@ private fun mapArchiveCandidate(
         publishedAtEpochSeconds = item.long("pubdate"),
         tname = tname,
         stat = mapVideoStat(statObj),
-        tags = if (includeTnameTag && tname.isNotEmpty()) listOf(tname) else emptyList(),
-        recallSource = recallSource,
+        tags = emptyList(),
+        recallSource = RecallSource.RELATED,
         width = dimW,
         height = dimH,
         isVertical = dimW > 0 && dimH > 0 && dimH > dimW,
@@ -347,15 +343,6 @@ internal fun mapSearchRecommendationCandidates(
             hasSaveStat = item["favorites"] != null || item["coin"] != null,
         )
     }.distinctBy { it.bvid }
-
-/** 映射综合热门 / 每周必看 / 分区排行榜的 `data.list[]` 稿件列表。 */
-internal fun mapPopularOrRankingFeed(
-    data: JsonObject,
-    recallSource: RecallSource,
-): List<RecommendationCandidate> =
-    (data["list"] as? JsonArray).orEmpty()
-        .mapNotNull { (it as? JsonObject)?.let { o -> mapArchiveCandidate(o, recallSource, includeTnameTag = true) } }
-        .distinctBy { it.bvid }
 
 internal fun parseDurationSeconds(text: String): Long {
     val trimmed = text.trim()

@@ -14,6 +14,7 @@ import com.smdaf.app.domain.CommentSubRepliesPage
 import com.smdaf.app.domain.CommentSummary
 import com.smdaf.app.domain.DiscussionComment
 import com.smdaf.app.domain.LibraryVideo
+import com.smdaf.app.domain.LocalDiscoverFeedback
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
@@ -54,6 +55,7 @@ data class VideoUiState(
     val isFavorite: Boolean = false,
     val isLiked: Boolean = false,
     val isDisliked: Boolean = false,
+    val localRecommendFeedback: LocalDiscoverFeedback = LocalDiscoverFeedback.NONE,
     val favoriteCategory: String = "",
     val availableCategories: List<String> = emptyList(),
     val bilibiliFavoriteFolders: List<BilibiliFavoriteFolder> = emptyList(),
@@ -170,6 +172,8 @@ class VideoViewModel(
     private val dealFavoriteRemote: (suspend (VideoDetail, List<Long>, List<Long>) -> Unit)? = null,
     private val unfavAllRemote: (suspend (VideoDetail) -> Unit)? = null,
     private val createFavoriteFolderRemote: (suspend (String) -> BilibiliFavoriteFolder)? = null,
+    private val loadLocalRecommendFeedback: (suspend (String) -> LocalDiscoverFeedback)? = null,
+    private val setLocalRecommendFeedback: (suspend (VideoDetail, LocalDiscoverFeedback) -> Unit)? = null,
 ) : ViewModel() {
     constructor(
         bvid: String,
@@ -337,6 +341,12 @@ class VideoViewModel(
                 }
             }
         }
+        loadLocalRecommendFeedback?.let { loader ->
+            viewModelScope.launch {
+                val feedback = runCatching { loader(bvid) }.getOrDefault(LocalDiscoverFeedback.NONE)
+                mutableState.update { it.copy(localRecommendFeedback = feedback) }
+            }
+        }
         load()
     }
 
@@ -358,6 +368,7 @@ class VideoViewModel(
                     isFavorite = current.isFavorite,
                     isLiked = current.isLiked,
                     isDisliked = current.isDisliked,
+                    localRecommendFeedback = current.localRecommendFeedback,
                     favoriteCategory = current.favoriteCategory,
                     availableCategories = current.availableCategories,
                     playerSingleLoop = current.playerSingleLoop,
@@ -883,6 +894,18 @@ class VideoViewModel(
                 }
             } finally {
                 dislikeInFlight = false
+            }
+        }
+    }
+
+    fun toggleLocalRecommendFeedback(target: LocalDiscoverFeedback) {
+        val current = mutableState.value
+        val detail = current.detail ?: return
+        val next = if (current.localRecommendFeedback == target) LocalDiscoverFeedback.NONE else target
+        mutableState.update { it.copy(localRecommendFeedback = next) }
+        setLocalRecommendFeedback?.let { saver ->
+            viewModelScope.launch {
+                runCatching { saver(detail, next) }
             }
         }
     }
