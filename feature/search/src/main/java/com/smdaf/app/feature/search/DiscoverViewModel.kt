@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 
 data class DiscoverUiState(
     val items: List<DiscoverFeedItem> = emptyList(),
+    val singleColumnEntries: List<DiscoverSingleColumnEntry> = emptyList(),
     val refreshing: Boolean = false,
     val loadingMore: Boolean = false,
     val error: String? = null,
@@ -40,6 +41,7 @@ class DiscoverViewModel(
     private var refreshJob: Job? = null
     private var loadMoreJob: Job? = null
     private var consecutiveEmptyLoads: Int = 0
+    private var singleColumnFeed = DiscoverSingleColumnFeedState()
 
     init {
         if (modeFlow != null) {
@@ -49,9 +51,8 @@ class DiscoverViewModel(
                     refreshJob?.cancel()
                     loadMoreJob?.cancel()
                     consecutiveEmptyLoads = 0
-                    mutableState.update {
+                    updateFeed(emptyList(), singleColumnFeed.resetForRefresh()) {
                         it.copy(
-                            items = emptyList(),
                             refreshing = false,
                             loadingMore = false,
                             error = null,
@@ -88,9 +89,15 @@ class DiscoverViewModel(
             try {
                 val batch = refreshAction(force)
                 ensureActive()
-                mutableState.update {
+                val current = mutableState.value
+                val nextItems = if (force) batch.items else merge(current.items, batch.items)
+                val nextFeed = if (force || current.items.isEmpty()) {
+                    singleColumnFeed.resetForRefresh().append(nextItems)
+                } else {
+                    singleColumnFeed.append(newItemsOnly(current.items, batch.items))
+                }
+                updateFeed(nextItems, nextFeed) {
                     it.copy(
-                        items = if (force) batch.items else merge(it.items, batch.items),
                         refreshing = false,
                         loadingMore = false,
                         initialized = true,
@@ -127,16 +134,17 @@ class DiscoverViewModel(
             try {
                 val batch = loadMoreAction()
                 ensureActive()
-                mutableState.update { stateNow ->
-                    val merged = merge(stateNow.items, batch.items)
-                    val appendedCount = merged.size - stateNow.items.size
-                    if (appendedCount > 0) {
-                        consecutiveEmptyLoads = 0
-                    } else {
-                        consecutiveEmptyLoads++
-                    }
-                    stateNow.copy(
-                        items = merged,
+                val stateNow = mutableState.value
+                val appended = newItemsOnly(stateNow.items, batch.items)
+                val nextFeed = if (appended.isNotEmpty()) {
+                    consecutiveEmptyLoads = 0
+                    singleColumnFeed.append(appended)
+                } else {
+                    consecutiveEmptyLoads++
+                    singleColumnFeed
+                }
+                updateFeed(if (appended.isEmpty()) stateNow.items else stateNow.items + appended, nextFeed) {
+                    it.copy(
                         loadingMore = false,
                         loadMoreError = null,
                         hasMore = batch.hasMore && consecutiveEmptyLoads < MAX_EMPTY_LOAD_RETRIES,
@@ -160,27 +168,42 @@ class DiscoverViewModel(
     fun markNotInterested(item: DiscoverFeedItem) {
         val bvid = item.candidate.bvid
         if (bvid.isBlank()) return
-        mutableState.update { it.copy(items = it.items.filterNot { existing -> existing.candidate.bvid == bvid }) }
-        notInterestedAction?.let { action ->
-            viewModelScope.launch { runCatching { action(item) } }
-        }
+        val filter: (DiscoverFeedItem) -> Boolean = { it.candidate.bvid == bvid }
+        updateFeed(mutableState.value.items.filterNot(filter), singleColumnFeed.removeWhere(filter))
+        notInterestedAction?.let { action -> viewModelScope.launch { runCatching { action(item) } } }
     }
 
     fun blockCreator(creatorId: Long, creatorName: String) {
         if (creatorId <= 0L) return
-        mutableState.update { it.copy(items = it.items.filterNot { existing -> existing.candidate.creatorId == creatorId }) }
-        blockCreatorAction?.let { action ->
-            viewModelScope.launch { runCatching { action(creatorId, creatorName) } }
-        }
+        val filter: (DiscoverFeedItem) -> Boolean = { it.candidate.creatorId == creatorId }
+        updateFeed(mutableState.value.items.filterNot(filter), singleColumnFeed.removeWhere(filter))
+        blockCreatorAction?.let { action -> viewModelScope.launch { runCatching { action(creatorId, creatorName) } } }
+    }
+
+    private fun updateFeed(
+        items: List<DiscoverFeedItem>,
+        feed: DiscoverSingleColumnFeedState,
+        transform: (DiscoverUiState) -> DiscoverUiState = { it },
+    ) {
+        singleColumnFeed = feed
+        mutableState.update { transform(it).copy(items = items, singleColumnEntries = feed.entries) }
+    }
+
+    private fun newItemsOnly(
+        current: List<DiscoverFeedItem>,
+        incoming: List<DiscoverFeedItem>,
+    ): List<DiscoverFeedItem> {
+        if (incoming.isEmpty()) return emptyList()
+        val seen = current.mapTo(HashSet()) { it.candidate.bvid }
+        return incoming.filter { it.candidate.bvid !in seen }
     }
 
     private fun merge(
         current: List<DiscoverFeedItem>,
         incoming: List<DiscoverFeedItem>,
     ): List<DiscoverFeedItem> {
-        if (incoming.isEmpty()) return current
-        val seen = current.mapTo(HashSet()) { it.candidate.bvid }
-        return current + incoming.filter { it.candidate.bvid !in seen }
+        val appended = newItemsOnly(current, incoming)
+        return if (appended.isEmpty()) current else current + appended
     }
 
     private companion object {

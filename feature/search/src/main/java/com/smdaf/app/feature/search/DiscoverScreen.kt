@@ -38,6 +38,8 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.smdaf.app.domain.DiscoverFeedItem
+import com.smdaf.app.ui.components.DiscoverVerticalGroupCard
 import com.smdaf.app.ui.components.DiscoverVideoCard
 import com.smdaf.app.ui.components.DiscoverVideoCardSkeleton
 import com.smdaf.app.ui.components.EmptyCanvas
@@ -137,10 +139,12 @@ fun DiscoverScreen(
             last >= 2 && last >= info.totalItemsCount - 10
         }
     }
+    val hasVisibleFeedItems = if (dualColumn) state.items.isNotEmpty() else state.singleColumnEntries.isNotEmpty()
     LaunchedEffect(
         nearEnd,
         isActive,
         isAtBottom,
+        hasVisibleFeedItems,
         state.items.size,
         state.hasMore,
         state.loadingMore,
@@ -148,7 +152,7 @@ fun DiscoverScreen(
         state.loadMoreError,
     ) {
         if (isActive &&
-            (nearEnd || isAtBottom) &&
+            (nearEnd || isAtBottom || !hasVisibleFeedItems) &&
             state.items.isNotEmpty() &&
             state.hasMore &&
             !state.loadingMore &&
@@ -225,6 +229,29 @@ fun DiscoverScreen(
                 val columnGap = 5.dp
                 val sidePadding = if (dualColumn) columnGap else 0.dp
                 val coverWidth = if (dualColumn) (maxWidth - sidePadding * 2 - columnGap) / 2 else maxWidth
+                val renderCard: @Composable (DiscoverFeedItem, Boolean) -> Unit = { item, vertical ->
+                    val video = item.candidate
+                    DiscoverVideoCard(
+                        containerColor = cardColor,
+                        compact = dualColumn,
+                        coverWidth = coverWidth,
+                        isVertical = vertical,
+                        bvid = video.bvid,
+                        title = video.title,
+                        creatorName = video.creatorName,
+                        creatorId = video.creatorId,
+                        creatorAvatar = video.creatorAvatar,
+                        coverUrl = video.coverUrl,
+                        durationText = video.durationText,
+                        publishedAtEpochSeconds = video.publishedAtEpochSeconds,
+                        viewCount = video.stat.view,
+                        transitionScene = "discover",
+                        onClick = { onOpenVideo(video.bvid, video.coverUrl) },
+                        onCreatorClick = if (video.creatorId > 0L) ({ onOpenAuthor(video.creatorId, video.creatorName, video.creatorAvatar) }) else null,
+                        onNotInterested = { viewModel.markNotInterested(item) },
+                        onBlockCreator = if (video.creatorId > 0L) ({ viewModel.blockCreator(video.creatorId, video.creatorName) }) else null,
+                    )
+                }
                 PullToRefreshBox(
                     isRefreshing = state.refreshing,
                     onRefresh = { viewModel.refresh(force = true) },
@@ -251,53 +278,43 @@ fun DiscoverScreen(
                         horizontalArrangement = Arrangement.spacedBy(columnGap),
                         verticalItemSpacing = if (dualColumn) columnGap else 20.dp,
                     ) {
-                        if (state.items.isEmpty()) {
+                        if (!hasVisibleFeedItems &&
+                            (!state.initialized || state.refreshing || state.loadingMore || (state.hasMore && state.loadMoreError == null))
+                        ) {
                             items(if (dualColumn) 6 else 3, key = { "discover-skeleton-$it" }) {
                                 DiscoverVideoCardSkeleton(compact = dualColumn, containerColor = cardColor)
                             }
                         }
-                        items(
-                            items = state.items,
-                            key = { item -> item.candidate.bvid },
-                            contentType = { item ->
-                                if (item.candidate.resolvedIsVertical) "discover-video-card-vertical" else "discover-video-card"
-                            },
-                        ) { item ->
-                            val video = item.candidate
-                            DiscoverVideoCard(
-                                containerColor = cardColor,
-                                compact = dualColumn,
-                                coverWidth = coverWidth,
-                                isVertical = video.resolvedIsVertical,
-                                bvid = video.bvid,
-                                title = video.title,
-                                creatorName = video.creatorName,
-                                creatorId = video.creatorId,
-                                creatorAvatar = video.creatorAvatar,
-                                coverUrl = video.coverUrl,
-                                durationText = video.durationText,
-                                publishedAtEpochSeconds = video.publishedAtEpochSeconds,
-                                viewCount = video.stat.view,
-                                transitionScene = "discover",
-                                onClick = { onOpenVideo(video.bvid, video.coverUrl) },
-                                onCreatorClick = if (video.creatorId > 0L) {
-                                    {
-                                        onOpenAuthor(
-                                            video.creatorId,
-                                            video.creatorName,
-                                            video.creatorAvatar,
-                                        )
+                        if (dualColumn) {
+                            items(
+                                items = state.items,
+                                key = { it.candidate.bvid },
+                                contentType = { if (it.candidate.resolvedIsVertical) "discover-video-card-vertical" else "discover-video-card" },
+                            ) { item -> renderCard(item, item.candidate.resolvedIsVertical) }
+                        } else {
+                            items(
+                                items = state.singleColumnEntries,
+                                key = { it.key },
+                                contentType = { entry ->
+                                    when (entry) {
+                                        is DiscoverSingleColumnEntry.Horizontal -> "discover-video-card"
+                                        is DiscoverSingleColumnEntry.VerticalGroup -> if (entry.items.size > 2) "discover-vg-4" else "discover-vg-2"
                                     }
-                                } else {
-                                    null
                                 },
-                                onNotInterested = { viewModel.markNotInterested(item) },
-                                onBlockCreator = if (video.creatorId > 0L) {
-                                    { viewModel.blockCreator(video.creatorId, video.creatorName) }
-                                } else {
-                                    null
-                                },
-                            )
+                            ) { entry ->
+                                when (entry) {
+                                    is DiscoverSingleColumnEntry.Horizontal -> renderCard(entry.item, false)
+                                    is DiscoverSingleColumnEntry.VerticalGroup -> DiscoverVerticalGroupCard(
+                                        items = entry.items,
+                                        transitionScene = "discover",
+                                        onOpenVideo = onOpenVideo,
+                                        onOpenAuthor = onOpenAuthor,
+                                        onNotInterested = viewModel::markNotInterested,
+                                        onBlockCreator = viewModel::blockCreator,
+                                        groupWidth = coverWidth,
+                                    )
+                                }
+                            }
                         }
                         when {
                             state.loadingMore -> {

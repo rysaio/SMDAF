@@ -160,6 +160,28 @@ class DiscoverViewModelTest {
         vm.blockCreator(2002L, "UP")
         advanceUntilIdle()
         assertTrue(vm.state.value.items.isEmpty())
+        assertTrue(vm.state.value.singleColumnEntries.isEmpty())
         assertEquals(listOf(2002L), blocked)
+    }
+
+    @Test
+    fun `single column state groups vertical items across loadMore and resets on refresh`() = runTest {
+        fun v(n: Int) = item("BV_V_$n").copy(candidate = item("BV_V_$n").candidate.copy(isVertical = true))
+        val vm = DiscoverViewModel(
+            refreshAction = { DiscoverFeedBatch((1..8).map { item("BV_H_$it") } + v(1), hasMore = true) },
+            loadMoreAction = { DiscoverFeedBatch((9..16).map { item("BV_H_$it") } + (2..4).map(::v), hasMore = true) },
+        )
+
+        vm.ensureLoaded(); advanceUntilIdle()
+        assertEquals(8, vm.state.value.singleColumnEntries.size)
+        assertTrue(vm.state.value.singleColumnEntries.none { it is DiscoverSingleColumnEntry.VerticalGroup })
+
+        vm.loadMore(); advanceUntilIdle()
+        val group = vm.state.value.singleColumnEntries.filterIsInstance<DiscoverSingleColumnEntry.VerticalGroup>().single()
+        assertEquals(listOf("BV_V_1", "BV_V_2", "BV_V_3", "BV_V_4"), group.items.map { it.candidate.bvid })
+
+        vm.refresh(force = true); advanceUntilIdle()
+        assertEquals(8, vm.state.value.singleColumnEntries.size)
+        assertTrue(vm.state.value.singleColumnEntries.none { it is DiscoverSingleColumnEntry.VerticalGroup })
     }
 }

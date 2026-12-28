@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -30,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -37,10 +39,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -65,6 +69,7 @@ import coil.imageLoader
 import coil.request.CachePolicy
 import coil.request.ImageRequest
 import coil.request.SuccessResult
+import com.smdaf.app.domain.DiscoverFeedItem
 import com.smdaf.app.ui.designsystem.LocalSmdafShimmer
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafShimmerBox
@@ -92,6 +97,12 @@ private val DefaultAmbientFrostDark = Color(0xFF2B2E36)
 private val DefaultAmbientFrostLight = Color(0xFFEEEFF4)
 
 private val DiscoverCardShape = RoundedCornerShape(bottomStart = 12.dp, bottomEnd = 12.dp)
+private val VerticalGroupOuterShape = RoundedCornerShape(12.dp)
+private val VerticalGroupInnerGap = 2.dp
+private val VerticalTileTopScrim = Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.36f), Color.Transparent))
+private val VerticalTileBottomScrim = Brush.verticalGradient(
+    0f to Color.Transparent, 0.42f to Color.Black.copy(alpha = 0.32f), 1f to Color.Black.copy(alpha = 0.78f),
+)
 private val CompactCardRadius = 4.dp
 private val CompactCardShape = RoundedCornerShape(CompactCardRadius)
 private val CompactCoverShape = RoundedCornerShape(topStart = CompactCardRadius, topEnd = CompactCardRadius)
@@ -106,7 +117,7 @@ private val DISCOVER_AVATAR_TO_META_SPACING = 10.dp
 private val DISCOVER_META_LINE_SPACING = 4.dp
 private const val COMPACT_COVER_ASPECT_RATIO = 4f / 3f
 private const val COMPACT_VERTICAL_COVER_ASPECT_RATIO = 3f / 4f
-private const val SINGLE_VERTICAL_COVER_ASPECT_RATIO = 4f / 5f
+private const val VERTICAL_GROUP_TILE_ASPECT_RATIO = 2f / 3f
 
 private val DiscoverPlatformTextStyle = PlatformTextStyle(includeFontPadding = false)
 private val DiscoverLineHeightStyle = LineHeightStyle(
@@ -149,6 +160,12 @@ private val DiscoverStatsTextStyle = TextStyle(
     letterSpacing = 0.sp,
     platformStyle = DiscoverPlatformTextStyle,
     lineHeightStyle = DiscoverLineHeightStyle,
+)
+
+private val VerticalTileTitleTextStyle = DiscoverTitleTextStyle.copy(
+    fontSize = 14.sp,
+    lineHeight = 18.5.sp,
+    shadow = Shadow(Color.Black.copy(alpha = 0.55f), Offset(0f, 1.5f), 4f),
 )
 
 /** 发现页画布底色（深色模式 `#0F0F0F`，浅色模式 `#F2F2F4`）。 */
@@ -198,7 +215,6 @@ fun DiscoverVideoCard(
     val coverAspectRatio = when {
         compact && isVertical -> COMPACT_VERTICAL_COVER_ASPECT_RATIO
         compact -> COMPACT_COVER_ASPECT_RATIO
-        isVertical -> SINGLE_VERTICAL_COVER_ASPECT_RATIO
         else -> YOUTUBE_CARD_COVER_ASPECT_RATIO
     }
     val coverHeight = coverWidth / coverAspectRatio
@@ -290,7 +306,7 @@ fun DiscoverVideoCard(
                 heightDp = coverHeight,
                 shape = if (compact) CompactCoverShape else RectangleShape,
                 aspectRatio = coverAspectRatio,
-                contentScale = if (compact || isVertical) ContentScale.Crop else ContentScale.Fit,
+                contentScale = if (compact) ContentScale.Crop else ContentScale.Fit,
                 containerColor = Color.Black,
                 resolutionMultiplier = VIDEO_COVER_RESOLUTION_MULTIPLIER,
                 minEdgePx = VIDEO_COVER_MIN_EDGE_PX,
@@ -433,6 +449,68 @@ fun DiscoverVideoCard(
             onNotInterested = onNotInterested,
             onBlockCreator = onBlockCreator,
         )
+    }
+}
+
+/** 单列发现页 2×2 / 1×2 竖屏拼图卡片：仅外围四角圆角、内角直角，格内只留标题与右上角三点。 */
+@Composable
+fun DiscoverVerticalGroupCard(
+    items: List<DiscoverFeedItem>,
+    transitionScene: String,
+    onOpenVideo: (String, String) -> Unit,
+    onOpenAuthor: (Long, String, String) -> Unit,
+    onNotInterested: (DiscoverFeedItem) -> Unit,
+    onBlockCreator: (Long, String) -> Unit,
+    modifier: Modifier = Modifier,
+    groupWidth: Dp = videoCardCoverWidth(),
+) {
+    if (items.isEmpty()) return
+    val tileW = ((groupWidth - VerticalGroupInnerGap) / 2f).coerceAtLeast(1.dp)
+    val tileH = tileW / VERTICAL_GROUP_TILE_ASPECT_RATIO
+    val scale = (tileW / 184.dp).coerceIn(0.92f, 1.12f)
+    val (tileWPx, tileHPx) = with(LocalDensity.current) { tileW.roundToPx().coerceAtLeast(1) to tileH.roundToPx().coerceAtLeast(1) }
+
+    Column(modifier.fillMaxWidth().clip(VerticalGroupOuterShape), Arrangement.spacedBy(VerticalGroupInnerGap)) {
+        items.chunked(2).forEach { rowItems ->
+            Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(VerticalGroupInnerGap)) {
+                rowItems.forEach { item ->
+                    val v = item.candidate
+                    key(v.bvid) {
+                        val coverSpec = remember(v.coverUrl, tileWPx, tileHPx) {
+                            resolveSmdafImageSpec(v.coverUrl, tileWPx, tileHPx, VIDEO_COVER_RESOLUTION_MULTIPLIER, VIDEO_COVER_MIN_EDGE_PX, true)
+                        }
+                        val bounds = remember(v.bvid) { VideoLaunchRectHolder() }
+                        val open = rememberVideoCardClick(
+                            v.bvid, transitionScene, v.title, v.creatorName, v.creatorId, v.creatorAvatar, v.coverUrl,
+                            v.publishedAtEpochSeconds, v.stat.view, tileW, tileH, VIDEO_COVER_RESOLUTION_MULTIPLIER,
+                            VIDEO_COVER_MIN_EDGE_PX, true, coverSpec.url, bounds::launchRect, true,
+                        ) { onOpenVideo(v.bvid, v.coverUrl) }
+                        var menuOpen by remember(v.bvid) { mutableStateOf(false) }
+
+                        Box(Modifier.weight(1f).aspectRatio(VERTICAL_GROUP_TILE_ASPECT_RATIO).background(Color.Black).clickable(onClick = open).onPlaced { bounds.coordinates = it }) {
+                            SizedAsyncImage(v.coverUrl, tileW, tileH, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, resolutionMultiplier = VIDEO_COVER_RESOLUTION_MULTIPLIER, minEdgePx = VIDEO_COVER_MIN_EDGE_PX, preserveAspectRatio = true, imageSpecOverride = coverSpec)
+                            Spacer(Modifier.align(Alignment.TopCenter).fillMaxWidth().height(44.dp).background(VerticalTileTopScrim))
+                            Spacer(Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(84.dp).background(VerticalTileBottomScrim))
+                            IconButton(onClick = { menuOpen = true }, modifier = Modifier.align(Alignment.TopEnd).padding(2.dp).size(34.dp)) {
+                                Icon(SmdafIcons.MoreHorizontalDots, "更多选项", tint = Color.White, modifier = Modifier.size(18.dp))
+                            }
+                            Text(
+                                v.title, Modifier.align(Alignment.BottomStart).fillMaxWidth().padding(10.dp),
+                                color = Color.White, fontSize = VerticalTileTitleTextStyle.fontSize * scale,
+                                lineHeight = VerticalTileTitleTextStyle.lineHeight * scale, maxLines = 2,
+                                overflow = TextOverflow.Ellipsis, style = VerticalTileTitleTextStyle,
+                            )
+                        }
+                        if (menuOpen) VideoCardOptionsSheet(
+                            v.bvid, v.title, v.creatorName, v.creatorId, v.coverUrl, v.durationText, v.publishedAtEpochSeconds,
+                            onCreatorClick = if (v.creatorId > 0L) ({ onOpenAuthor(v.creatorId, v.creatorName, v.creatorAvatar) }) else null,
+                            onDismiss = { menuOpen = false }, onNotInterested = { onNotInterested(item) },
+                            onBlockCreator = if (v.creatorId > 0L) ({ onBlockCreator(v.creatorId, v.creatorName) }) else null,
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
