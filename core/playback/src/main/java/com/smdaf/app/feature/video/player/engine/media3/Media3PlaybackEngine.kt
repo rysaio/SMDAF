@@ -163,11 +163,14 @@ internal class Media3PlaybackEngine(
                     context: Context,
                     enableFloatOutput: Boolean,
                     enableAudioTrackPlaybackParams: Boolean,
-                ): AudioSink = DefaultAudioSink.Builder(context)
-                    .setEnableFloatOutput(true)
-                    .setEnableAudioTrackPlaybackParams(true)
-                    .setAudioProcessors(arrayOf(volumeEqualizer))
-                    .build()
+                ): AudioSink = EqualizingAudioSink(
+                    context,
+                    DefaultAudioSink.Builder(context)
+                        .setEnableFloatOutput(true)
+                        .setEnableAudioTrackPlaybackParams(true)
+                        .build(),
+                    volumeEqualizer,
+                )
 
                 @OptIn(ExperimentalApi::class)
                 override fun buildAudioRenderers(

@@ -278,7 +278,7 @@ internal class MpvPlaybackEngine(
             detectedCodecLabel = null
             loudnessProbeJob?.cancel()
             loudnessProbeJob = null
-            activeLoudnessGainDb = LoudnessEstimator.DEFAULT_PRE_GAIN_DB
+            activeLoudnessGainDb = PROBE_PRE_GAIN_DB
             loudnessMeasuredForLoadToken = -1L
         }
         val wasStarted = hasStartedPlayback
@@ -500,7 +500,7 @@ internal class MpvPlaybackEngine(
                 activeLoudnessGainDb = knownDb
                 loudnessMeasuredForLoadToken = pendingLoadToken
             } else {
-                activeLoudnessGainDb = LoudnessEstimator.DEFAULT_PRE_GAIN_DB
+                activeLoudnessGainDb = PROBE_PRE_GAIN_DB
                 activePlan?.let { startLoudnessProbe(it, pendingLoadToken) }
             }
         }
@@ -708,7 +708,7 @@ internal class MpvPlaybackEngine(
         loudnessProbeJob?.cancel()
         loudnessProbeJob = null
         val knownDb = resolveKnownLoudnessGainDb(plan)
-        activeLoudnessGainDb = knownDb ?: LoudnessEstimator.DEFAULT_PRE_GAIN_DB
+        activeLoudnessGainDb = knownDb ?: PROBE_PRE_GAIN_DB
         loudnessMeasuredForLoadToken = if (knownDb != null) loadToken else -1L
 
         val headerProps = MpvConfig.buildHeaderProperties(plan.headers)
@@ -1162,6 +1162,7 @@ internal class MpvPlaybackEngine(
 
     companion object {
         private const val TAG = "MpvPlaybackEngine"
+        private const val PROBE_PRE_GAIN_DB = -3.0
         private const val MAX_AUDIO_FALLBACK_ATTEMPTS = 3
         private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1_000L
         private const val WAKE_LOCK_RENEW_INTERVAL_MS = 2 * 60 * 60 * 1_000L

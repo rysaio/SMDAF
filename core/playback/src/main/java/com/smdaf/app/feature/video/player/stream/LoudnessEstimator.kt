@@ -12,15 +12,16 @@ import kotlin.math.tan
  * ITU-R BS.1770-4 / EBU R128 K 加权门控积分响度估算器（纯 Kotlin，双内核共用）：
  * - K 加权双二阶滤波器（高频搁架 + 38Hz RLB 高通）仅作用于侧链测量，绝不修改原始音频频响与相位；
  * - 结合绝对静音门控（-50 LUFS）与 -10 LU 相对门控，忽略静音底噪与片内轻声气口，保留视频内部自然动态；
- * - 统一输出纯线性增益（-12 dB ~ +9 dB）与对应 dB 值，配合峰值余量上限避免削波失真，
+ * - 输出纯线性增益与对应 dB 值，配合峰值余量上限避免削波失真，
  *   最大限度缩小不同视频间音量差距而不劣化音质。
  */
 internal class LoudnessEstimator(
     private val targetLufs: Double = TARGET_LUFS,
-    private val minGain: Float = MIN_GAIN,
+    private val minGainDb: Double = MIN_GAIN_DB,
     private val maxGain: Float = MAX_GAIN,
     private val frameWindowMs: Long = FRAME_WINDOW_MS,
 ) {
+    private val minGain = dbToLinear(minGainDb)
     private var sampleRate: Int = 48_000
     private var channelCount: Int = 2
     private var windowFrames: Int = computeWindowFrames(sampleRate, frameWindowMs)
@@ -61,6 +62,9 @@ internal class LoudnessEstimator(
 
     val isSeededByMetadata: Boolean
         get() = seededByMetadata
+
+    val measuredBlocks: Int
+        get() = activeBlockCount - if (seededByMetadata) SEEDED_INITIAL_BLOCKS else 0
 
     val targetGain: Float
         get() = computedGain
@@ -116,7 +120,7 @@ internal class LoudnessEstimator(
         seededByMetadata = true
         integratedEnergy = lufsToEnergy(measured)
         activeBlockCount = SEEDED_INITIAL_BLOCKS
-        computedGain = dbToLinear((targetLufs - measured).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)).coerceIn(minGain, maxGain)
+        computedGain = gainForLufs(measured)
         loudness.measuredTruePeakDbtp?.takeIf { it.isFinite() && it > -40.0 }?.let {
             measuredPeak = dbToLinear(it).coerceAtLeast(0f)
         }
@@ -130,8 +134,8 @@ internal class LoudnessEstimator(
         windowFrameCount = 0
     }
 
-    /** 逐采样送入交错 PCM 归一化值（[-1.0, 1.0]），内部按声道做 K 加权并按窗统计门控积分响度。 */
-    fun observeInterleavedSample(sample: Double) {
+    /** 每个交错帧仅在最后一个声道返回 K 加权能量，供输出前的短窗测量复用。 */
+    fun observeInterleavedSample(sample: Double): Double {
         val absVal = abs(sample).toFloat()
         if (absVal > measuredPeak) measuredPeak = absVal
 
@@ -154,11 +158,10 @@ internal class LoudnessEstimator(
                 if (earlyLufs < ABS_GATE_LUFS) {
                     windowEnergySum = 0.0
                     windowFrameCount = 0
-                    return
+                    return frameEnergy
                 }
                 bootstrapDone = true
-                computedGain = dbToLinear((targetLufs - earlyLufs).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB))
-                    .coerceIn(minGain, maxGain)
+                computedGain = gainForLufs(earlyLufs)
             }
             if (windowFrameCount >= windowFrames) {
                 val blockEnergy = windowEnergySum / windowFrameCount
@@ -166,13 +169,22 @@ internal class LoudnessEstimator(
                 windowFrameCount = 0
                 observeLoudnessBlock(blockEnergy)
             }
+            return frameEnergy
         }
+        return 0.0
     }
+
+    private fun gainForLufs(lufs: Double): Float =
+        dbToLinear((targetLufs - lufs).coerceIn(minGainDb, MAX_GAIN_DB)).coerceAtMost(maxGain)
 
     /** 直接馈入单窗平均能量（用于纯逻辑单测或外部窗聚合）。 */
     fun observeLoudnessBlock(blockEnergy: Double) {
         if (!blockEnergy.isFinite() || blockEnergy <= 1e-12) return
         val blockLufs = energyToLufs(blockEnergy)
+        if (seededByMetadata && measuredBlocks < CALIBRATION_BLOCKS && blockEnergy > integratedEnergy * 4.0) {
+            seededByMetadata = false
+            activeBlockCount = 0
+        }
         if (blockLufs < ABS_GATE_LUFS) {
             // 绝对静音门控：跳过静音段与底噪，绝不拉高空场噪声
             return
@@ -189,8 +201,7 @@ internal class LoudnessEstimator(
         integratedEnergy += (blockEnergy - integratedEnergy) / weight
 
         val nextLufs = energyToLufs(integratedEnergy)
-        val gainDb = (targetLufs - nextLufs).coerceIn(MIN_GAIN_DB, MAX_GAIN_DB)
-        val candidateGain = dbToLinear(gainDb).coerceIn(minGain, maxGain)
+        val candidateGain = gainForLufs(nextLufs)
         if (activeBlockCount <= CALIBRATION_BLOCKS) {
             computedGain = candidateGain
         } else {
@@ -256,7 +267,7 @@ internal class LoudnessEstimator(
 
     companion object {
         const val TARGET_LUFS = -16.0
-        const val DEFAULT_PRE_GAIN_DB = -3.0
+        const val DEFAULT_PRE_GAIN_DB = -12.0
         val DEFAULT_PRE_GAIN: Float = dbToLinear(DEFAULT_PRE_GAIN_DB)
         const val MIN_VALID_MEASURED_LUFS = -60.0
         const val MAX_VALID_MEASURED_LUFS = -0.5

@@ -484,6 +484,55 @@ class PlayerLogicTest {
     }
 
     @Test
+    fun `first loud audio is level with sustained playback even after a quiet lead or misleading metadata`() {
+        val processor = VolumeEqualizerAudioProcessor()
+        processor.enabled = true
+        processor.configure(AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
+        processor.flush(StreamMetadata.DEFAULT)
+        val input = ByteBuffer.allocateDirect(960 * 4).order(ByteOrder.nativeOrder())
+
+        fun play(amplitude: Double): Double {
+            input.clear()
+            repeat(960) { frame ->
+                val sample = (sin(2.0 * Math.PI * frame / 48.0) * amplitude * 32767).toInt().toShort()
+                input.putShort(sample).putShort(sample)
+            }
+            input.flip()
+            processor.queueInput(input)
+            val output = processor.output
+            assertEquals(input.capacity(), output.remaining())
+            var energy = 0.0
+            while (output.hasRemaining()) {
+                val sample = output.short / 32768.0
+                energy += sample * sample
+            }
+            return sqrt(energy / 1920)
+        }
+
+        fun verifyOpening(lead: Double?, metadata: PlaybackLoudness? = null) {
+            processor.resetForNewVideo(metadata)
+            if (lead != null) repeat(16) { play(lead) }
+            val opening = List(25) { play(0.85) }
+            repeat(125) { play(0.85) }
+            val steady = play(0.85)
+            assertTrue("Opening was muted", opening.first() > 0.09)
+            assertTrue("Opening $opening exceeded steady RMS $steady", opening.max() <= steady * 1.06)
+            assertTrue("Loud opening escaped normalization", opening.max() < 0.13)
+        }
+
+        verifyOpening(null)
+        verifyOpening(0.0)
+        verifyOpening(0.018)
+        verifyOpening(null, PlaybackLoudness(-24.0, -1.0))
+
+        processor.resetForNewVideo()
+        val inputRms = 0.05 / sqrt(2.0)
+        assertTrue(play(0.05) in inputRms * 0.24..inputRms * 0.26)
+        repeat(9) { play(0.05) }
+        assertTrue("Quiet opening stayed attenuated", play(0.05) > inputRms * 2.5)
+    }
+
+    @Test
     fun `k-weighted loudness estimator computes peak-safe static gain db for libmpv`() {
         val loudEstimator = LoudnessEstimator()
         loudEstimator.configure(48_000, 2)
@@ -509,7 +558,6 @@ class PlayerLogicTest {
     fun `loudness estimator provides pre-gain metadata seeding and 40ms bootstrap`() {
         val estimator = LoudnessEstimator()
         estimator.configure(48_000, 2)
-        // 默认未预置时提供 -3 dB 安全预增益，防止无元数据高响度视频起播炸耳
         assertEquals(LoudnessEstimator.DEFAULT_PRE_GAIN, estimator.targetGain, 0.001f)
         assertFalse(estimator.isSeededByMetadata)
 
@@ -528,12 +576,12 @@ class PlayerLogicTest {
         estimator.reset()
         assertEquals(LoudnessEstimator.DEFAULT_PRE_GAIN, estimator.targetGain, 0.001f)
         repeat(2_000) { i -> // ~41.7ms @ 48kHz stereo
-            val s = sin(2.0 * Math.PI * 1000.0 * i / 48_000.0) * 0.85
+            val s = sin(2.0 * Math.PI * 1000.0 * i / 48_000.0) * 0.40
             estimator.observeInterleavedSample(s)
             estimator.observeInterleavedSample(s)
         }
         assertEquals(0, estimator.activeBlocks)
-        assertTrue("40ms bootstrap should immediately attenuate loud audio", estimator.targetGain < 0.6f)
+        assertTrue("40ms bootstrap should replace the fallback with the measured gain", estimator.targetGain in 0.37f..0.42f)
     }
 
     @Test
@@ -563,7 +611,7 @@ class PlayerLogicTest {
         feed20ms(amplitude = 0.05f, blocks = 15)
         assertTrue(processor.currentGain >= 1f + (processor.targetGain - 1f) * 0.90f)
 
-        // 2. 跨视频流边界切换：A（轻声 +8 dB）-> 预缓冲 B（响亮 -7 dB）-> 无元数据 C（-3 dB 预增益）
+        // 2. 跨视频流边界切换：A（轻声 +8 dB）-> 预缓冲 B（响亮 -7 dB）-> 无元数据 C
         val keyA = Any()
         val keyB = Any()
         val keyC = Any()
@@ -589,11 +637,12 @@ class PlayerLogicTest {
         feed20ms(amplitude = 0.30f)
         assertEquals(gainB, processor.currentGain, 0.02f)
 
-        // 切至无元数据流 C -> 第 0 块（20ms < 40ms 首测窗）先落位 -3 dB 默认预增益
         processor.onStreamInputChanged(keyC, null)
         processor.onProcessedStreamChange()
-        feed20ms(amplitude = 0.25f)
-        assertEquals(LoudnessEstimator.DEFAULT_PRE_GAIN, processor.currentGain, 0.02f)
+        feed20ms(amplitude = 0.85f)
+        val openingGain = processor.currentGain
+        feed20ms(amplitude = 0.85f, blocks = 50)
+        assertEquals(processor.currentGain, openingGain, 0.01f)
     }
 
     @Test
