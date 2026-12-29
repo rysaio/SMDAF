@@ -1,4 +1,7 @@
 #include "segment_writer.h"
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 extern "C" {
 #include <libavutil/frame.h>
 #include <libavutil/imgutils.h>
@@ -46,6 +49,8 @@ SegmentWriter::SegmentWriter(int64_t epoch, int w, int h, OutputCadence rate, in
             ends.push_back(resume_frame() + length);
             ++number;
         }
+        committedFrames.store(resume_frame(), std::memory_order_release);
+        encodedFrames.store(resume_frame(), std::memory_order_release);
     }
     if (parallel) {
         for (auto& slot : queue) slot.pixels.resize((size_t)w * h * 3);
@@ -142,8 +147,10 @@ int SegmentWriter::drain(int64_t timeout)
         auto *data = AMediaCodec_getOutputBuffer(encoder, i, &size);
         if (track < 0 || !data || AMediaMuxer_writeSampleData(muxer, track, data, &info))
             status = AVERROR_EXTERNAL;
-        else
+        else {
             ++written;
+            encodedFrames.fetch_add(1, std::memory_order_relaxed);
+        }
     }
     AMediaCodec_releaseOutputBuffer(encoder, i, false);
     if (status) return status;
@@ -161,7 +168,13 @@ int SegmentWriter::send(const uint8_t *rgb, int64_t pts)
         i = AMediaCodec_dequeueInputBuffer(encoder, 10000);
         if (i >= 0) break;
         if (i != AMEDIACODEC_INFO_TRY_AGAIN_LATER) return AVERROR_EXTERNAL;
-        if (av_gettime_relative() - lastOutput >= 30000000) return AVERROR(ETIMEDOUT);
+        if (av_gettime_relative() - lastOutput >= 30000000) {
+#ifdef __ANDROID__
+            __android_log_print(ANDROID_LOG_WARN, "RifeVfi", "encoder send timeout count=%d written=%d committed=%lld",
+                                count, written, (long long)committed_frames());
+#endif
+            return AVERROR(ETIMEDOUT);
+        }
     }
     size_t bytes = 0;
     if (rgb) {
@@ -199,11 +212,18 @@ int SegmentWriter::write(const uint8_t *rgb, int64_t pts)
         int ret = open();
         if (ret) return ret;
         start = pts;
+        segmentStartUs = av_gettime_relative();
     }
     int ret = send(rgb, pts - start);
     if (ret) return ret;
     ++count;
-    return count == segment_frames() ? seal() : 0;
+    const bool full = count == segment_frames();
+    const bool interval = output && count >= cadence.frames &&
+        av_gettime_relative() - segmentStartUs >= COMMIT_INTERVAL_US;
+    if (!full && !interval) return 0;
+    ret = seal();
+    if (ret) return ret;
+    return full ? 0 : checkpoint();
 }
 
 int SegmentWriter::append(std::vector<uint8_t>& rgb, int64_t pts, bool generated)
@@ -264,7 +284,13 @@ int SegmentWriter::seal()
         ret = drain(100000);
         if (ret == 0) lastOutput = av_gettime_relative();
         else if (ret != AVERROR(EAGAIN)) break;
-        else if (av_gettime_relative() - lastOutput >= 30000000) return AVERROR(ETIMEDOUT);
+        else if (av_gettime_relative() - lastOutput >= 30000000) {
+#ifdef __ANDROID__
+            __android_log_print(ANDROID_LOG_WARN, "RifeVfi", "encoder seal timeout count=%d written=%d committed=%lld",
+                                count, written, (long long)committed_frames());
+#endif
+            return AVERROR(ETIMEDOUT);
+        }
     }
     if (ret != AVERROR_EOF || written != count || AMediaMuxer_stop(muxer)) return AVERROR_EXTERNAL;
     close();
@@ -298,6 +324,11 @@ int SegmentWriter::checkpoint()
     } else unlink(cut.c_str());
     if (rename(pending.c_str(), part.c_str())) return AVERROR(errno);
     ends.push_back(resume_frame() + count);
+    committedFrames.store(ends.back(), std::memory_order_release);
+#ifdef __ANDROID__
+    __android_log_print(ANDROID_LOG_INFO, "RifeVfi", "checkpoint part=%d frames=%d committed=%lld encoded=%lld",
+                        number, count, (long long)ends.back(), (long long)encoded_frames());
+#endif
     ++number;
     count = 0;
     return 0;
@@ -341,7 +372,7 @@ int SegmentWriter::assemble(int64_t frames, const RifeProgress& progress)
             if (track < 0 || AMediaMuxer_start(muxer)) return AVERROR_EXTERNAL;
         }
         do {
-            if (index % 30 == 0 && !progress(-1, 0, index)) return AVERROR_EXIT;
+            if (index % 30 == 0 && !progress(-1, 0, index, (int)committed_frames(), RIFE_STAGE_ASSEMBLING)) return AVERROR_EXIT;
             ssize_t bytes = AMediaExtractor_readSampleData(reader.get(), sample.data(), sample.size());
             if (bytes <= 0) return AVERROR_INVALIDDATA;
             AMediaCodecBufferInfo buffer{};

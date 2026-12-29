@@ -245,10 +245,35 @@ enum class VideoCodecPreference(
     AVC("AVC / H.264", "AVC"),
 }
 
-enum class RifeModel(val version: String, val label: String) {
-    V4_6("4.6", "4.6"),
-    V4_25_LITE("4.25-lite", "4.25 Lite"),
-    V4_25_LITE_QNN("4.25-lite-qnn", "4.25 Lite QNN"),
+enum class RifeBackend(val label: String) {
+    VULKAN("Vulkan"),
+    QNN("QNN"),
+}
+
+enum class RifeModel(
+    val version: String,
+    val label: String,
+    val family: String,
+    val backend: RifeBackend,
+) {
+    V4_6("4.6", "4.6", "4.6", RifeBackend.VULKAN),
+    V4_25_LITE("4.25-lite", "4.25 Lite", "4.25 Lite", RifeBackend.VULKAN),
+    V4_25_LITE_QNN("4.25-lite-qnn", "4.25 Lite QNN", "4.25 Lite", RifeBackend.QNN);
+
+    val displayLabel: String get() = "$family · ${backend.label}"
+
+    val preferredGenerationQuality: String?
+        get() = if (backend == RifeBackend.QNN) "720P" else null
+
+    fun supportsGenerationSize(width: Int, height: Int): Boolean = when (backend) {
+        RifeBackend.QNN -> height in 1..768 && width in height..1280
+        RifeBackend.VULKAN -> minOf(width, height) in 1..1080 && maxOf(width, height) <= 1920
+    }
+
+    companion object {
+        fun fromStorage(raw: String?): RifeModel? =
+            entries.firstOrNull { it.name == raw || it.version == raw }
+    }
 }
 
 enum class PlayerEngineType(

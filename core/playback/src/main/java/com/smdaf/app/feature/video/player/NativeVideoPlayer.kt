@@ -365,14 +365,20 @@ fun NativeVideoPlayer(
 
     val ownsSource = activePlayback?.ownsSource(videoBvid) ?: (loadedLocalVideo == resetPositionKey)
     val ownsCurrentPart = activePlayback?.ownsSource(videoBvid, videoCid) ?: ownsSource
-    val rifeAction = if (rifeEngine != null && ownsCurrentPart && playerSettingsVisible) {
-        rifeEngine.rifeAction.collectAsStateWithLifecycle().value
+    val videoCache = if (rifeEngine != null && ownsCurrentPart && playerSettingsVisible) {
+        rifeEngine.videoCacheAction.collectAsStateWithLifecycle().value
     } else {
         null
     }
-    val onToggleRife = remember(rifeEngine, videoBvid, videoCid) { rifeEngine?.let { it::toggleRife } }
+    val rifeSession = if (rifeEngine != null && ownsCurrentPart && playerSettingsVisible) {
+        rifeEngine.rifeSession.collectAsStateWithLifecycle().value
+    } else {
+        null
+    }
+    val onSelectRifeVersion = remember(rifeEngine, videoBvid, videoCid) { rifeEngine?.let { it::selectRifeVersion } }
+    val onGenerateRife = remember(rifeEngine, videoBvid, videoCid) { rifeEngine?.let { it::generateRife } }
     val rifeComparison = rememberRifeComparison(rifeEngine?.takeIf { ownsCurrentPart }, videoBvid, videoCid)
-    val onCompareRife = { rifeComparison.open { onPlayerSettingsVisibleChange(false) } }
+    val onCompareRife: (String) -> Unit = { key -> rifeComparison.open(key) { onPlayerSettingsVisibleChange(false) } }
     RifeComparison(rifeComparison)
     val effectiveSource = source ?: if (ownsCurrentPart) activePlayback?.currentSourceFor(videoBvid) else null
     val displayPlayer = playRequested && ownsSource && ownsDisplay && !blockedByMiniPlayer && surfaceReady
@@ -705,9 +711,11 @@ fun NativeVideoPlayer(
                 showSleepTimer = activePlayback != null,
                 onSelectQuality = engine::selectQuality,
                 callbacks = effectivePlayerSettingsCallbacks,
-                rifeAction = rifeAction,
+                rifeSession = rifeSession,
+                videoCache = videoCache,
                 rifeControls = rifeEngine?.rifeControls,
-                onToggleRife = onToggleRife,
+                onSelectRifeVersion = onSelectRifeVersion,
+                onGenerateRife = onGenerateRife,
                 onCompareRife = onCompareRife,
                 onDismiss = { onPlayerSettingsVisibleChange(false) },
             )
@@ -784,9 +792,11 @@ fun NativeVideoPlayer(
                     onSelectQuality = engine::selectQuality,
                     onSelectSpeed = engine::selectPlaybackSpeed,
                     callbacks = effectivePlayerSettingsCallbacks,
-                    rifeAction = rifeAction,
+                    rifeSession = rifeSession,
+                    videoCache = videoCache,
                     rifeControls = rifeEngine?.rifeControls,
-                    onToggleRife = onToggleRife,
+                    onSelectRifeVersion = onSelectRifeVersion,
+                    onGenerateRife = onGenerateRife,
                     onCompareRife = onCompareRife,
                     onDismiss = { onPlayerSettingsVisibleChange(false) },
                     anchorTopPx = if (isPortraitFullscreen) null else settingsAnchorTopPx,
@@ -870,9 +880,11 @@ fun NativeVideoPlayer(
                 onSelectQuality = engine::selectQuality,
                 onSelectSpeed = engine::selectPlaybackSpeed,
                 callbacks = effectivePlayerSettingsCallbacks,
-                rifeAction = rifeAction,
+                rifeSession = rifeSession,
+                videoCache = videoCache,
                 rifeControls = rifeEngine?.rifeControls,
-                onToggleRife = onToggleRife,
+                onSelectRifeVersion = onSelectRifeVersion,
+                onGenerateRife = onGenerateRife,
                 onCompareRife = onCompareRife,
                 onDismiss = { onPlayerSettingsVisibleChange(false) },
                 anchorTopPx = if (isPortraitFullscreen) null else settingsAnchorTopPx,

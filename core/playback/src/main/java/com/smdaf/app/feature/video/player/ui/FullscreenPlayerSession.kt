@@ -79,14 +79,15 @@ fun FullscreenPlayerSession(
     var playerSettingsVisible by remember { mutableStateOf(false) }
     val rifeEngine = engine as? RifeCapable
     val videoCache = if (playerSettingsVisible) rifeEngine?.videoCacheAction?.collectAsStateWithLifecycle()?.value else null
-    val rifeAction = if (rifeEngine != null && playerSettingsVisible) {
-        rifeEngine.rifeAction.collectAsStateWithLifecycle().value
+    val rifeSession = if (rifeEngine != null && playerSettingsVisible) {
+        rifeEngine.rifeSession.collectAsStateWithLifecycle().value
     } else {
         null
     }
-    val onToggleRife = remember(rifeEngine, snapshot.bvid, snapshot.cid) { rifeEngine?.let { it::toggleRife } }
+    val onSelectRifeVersion = remember(rifeEngine, snapshot.bvid, snapshot.cid) { rifeEngine?.let { it::selectRifeVersion } }
+    val onGenerateRife = remember(rifeEngine, snapshot.bvid, snapshot.cid) { rifeEngine?.let { it::generateRife } }
     val rifeComparison = rememberRifeComparison(rifeEngine, snapshot.bvid, snapshot.cid)
-    val onCompareRife = { rifeComparison.open { playerSettingsVisible = false } }
+    val onCompareRife: (String) -> Unit = { key -> rifeComparison.open(key) { playerSettingsVisible = false } }
     RifeComparison(rifeComparison)
     var playbackQueueVisible by remember { mutableStateOf(false) }
     var pagesVisible by remember { mutableStateOf(false) }
@@ -329,10 +330,11 @@ fun FullscreenPlayerSession(
                 showSleepTimer = true,
                 onSelectQuality = engine::selectQuality,
                 callbacks = effectiveSettingsCallbacks,
-                rifeAction = rifeAction,
+                rifeSession = rifeSession,
                 videoCache = videoCache,
                 rifeControls = rifeEngine?.rifeControls,
-                onToggleRife = onToggleRife,
+                onSelectRifeVersion = onSelectRifeVersion,
+                onGenerateRife = onGenerateRife,
                 onCompareRife = onCompareRife,
                 onDismiss = { playerSettingsVisible = false },
             )
@@ -407,10 +409,11 @@ fun FullscreenPlayerSession(
             onSelectQuality = engine::selectQuality,
             onSelectSpeed = engine::selectPlaybackSpeed,
             callbacks = effectiveSettingsCallbacks,
-            rifeAction = rifeAction,
+            rifeSession = rifeSession,
             videoCache = videoCache,
             rifeControls = rifeEngine?.rifeControls,
-            onToggleRife = onToggleRife,
+            onSelectRifeVersion = onSelectRifeVersion,
+            onGenerateRife = onGenerateRife,
             onCompareRife = onCompareRife,
             onDismiss = { playerSettingsVisible = false },
             anchorTopPx = null,

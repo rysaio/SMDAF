@@ -16,12 +16,18 @@ data class VideoCacheState(
 interface RifeTaskState {
     val key: String
     val sourceKey: String
+    val partKey: String
     val canRetry: Boolean
     val title: String
     val quality: String
     val model: RifeModel
     val progress: Int?
     val paused: Boolean
+    val computing: Boolean
+    val pinned: Boolean
+    val queueOrder: Long
+    val committedFrames: Int
+    val failedStage: String?
     val ready: Boolean
     val error: String?
     val bytes: Long
@@ -34,6 +40,8 @@ interface RifeTaskState {
 interface RifeTaskControls {
     fun pause(key: String, paused: Boolean)
     fun cancel(key: String)
+    fun retry(key: String)
+    fun pin(key: String)
 }
 
 interface RifeStorage : RifeTaskControls {
@@ -41,7 +49,6 @@ interface RifeStorage : RifeTaskControls {
     val path: String
     val entries: StateFlow<Map<String, RifeTaskState>>
     val sources: StateFlow<Map<String, VideoCacheState>>
-    fun retry(key: String)
     fun removeSource(key: String)
     fun remove(key: String, includeSource: Boolean = false)
     suspend fun playbackCacheBytes(): Long

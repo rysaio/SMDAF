@@ -2,6 +2,7 @@ package com.smdaf.app.vfi
 
 import android.app.Service
 import android.content.Intent
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Message
@@ -31,29 +32,52 @@ class RifeWorker : Service() {
                         withContext(Dispatchers.IO) {
                             val fallbackUs = args.getLong("duration") * 1000L
                             var lastReport = 0L
+                            var lastCommitted = -1
+                            var lastStage = -1
                             var finishing = false
                             val directory = args.getString("directory")!!
-                            val predictor = if (args.getBoolean("qnn")) {
-                                QnnRife.open(directory, applicationInfo.nativeLibraryDir).also {
-                                    if (it == 0L) return@withContext -1
+                            val qnn = args.getBoolean("qnn")
+                            val predictor = if (qnn) {
+                                client.send(Message.obtain(null, STAGE, NATIVE_STAGE_MODEL_INIT, 0))
+                                val initStart = SystemClock.elapsedRealtime()
+                                val handle = QnnRife.open(directory, applicationInfo.nativeLibraryDir)
+                                val elapsed = SystemClock.elapsedRealtime() - initStart
+                                if (handle == 0L) {
+                                    Log.e("RifeWorker", "QNN 模型初始化失败 (${elapsed}ms)")
+                                    return@withContext QNN_INIT_FAILED
                                 }
+                                Log.i("RifeWorker", "QNN 模型初始化完成 (${elapsed}ms)")
+                                client.send(Message.obtain(null, STAGE, NATIVE_STAGE_INFERENCING, 0))
+                                handle
                             } else 0L
                             NativeRife.prepare(
                                 args.getString("input")!!, args.getString("output")!!,
                                 directory, args.getString("model")!!, args.getInt("divisor"), predictor,
-                                Progress { positionUs, durationUs, frames ->
+                                Progress { positionUs, durationUs, frames, committedFrames, stage ->
                                     if (paused) return@Progress false
                                     val now = SystemClock.elapsedRealtime()
-                                    if (frames <= 1 || now - lastReport >= 500 || positionUs < 0 && !finishing) {
-                                        finishing = positionUs < 0
+                                    val stageChanged = stage != lastStage
+                                    val committedChanged = committedFrames > lastCommitted
+                                    if (frames <= 1 || stageChanged || committedChanged ||
+                                        now - lastReport >= 500 || positionUs < 0 && !finishing
+                                    ) {
+                                        finishing = positionUs < 0 || stage == NATIVE_STAGE_ASSEMBLING
                                         val total = durationUs.takeIf { it > 0 } ?: fallbackUs
                                         val percent = when {
                                             finishing -> 100
                                             total > 0 -> (100 * positionUs / total).coerceAtMost(99).toInt()
                                             else -> 0
                                         }
-                                        client.send(Message.obtain(null, PROGRESS, percent, frames))
+                                        val report = Message.obtain(null, PROGRESS, percent, frames).apply {
+                                            data = Bundle(2).apply {
+                                                putInt(KEY_COMMITTED, committedFrames)
+                                                putInt(KEY_STAGE, stage)
+                                            }
+                                        }
+                                        client.send(report)
                                         lastReport = now
+                                        lastCommitted = committedFrames
+                                        lastStage = stage
                                     }
                                     true
                                 },
@@ -85,6 +109,13 @@ class RifeWorker : Service() {
         const val PAUSE = 2
         const val PROGRESS = 3
         const val FINISH = 4
+        const val STAGE = 5
         const val YIELDED = 1
+        const val QNN_INIT_FAILED = -2
+        const val NATIVE_STAGE_MODEL_INIT = 1
+        const val NATIVE_STAGE_INFERENCING = 2
+        const val NATIVE_STAGE_ASSEMBLING = 3
+        const val KEY_COMMITTED = "committed"
+        const val KEY_STAGE = "stage"
     }
 }

@@ -3,6 +3,9 @@
 #include "rife_frames.h"
 #include "rife_predictor.h"
 #include "segment_writer.h"
+#ifdef __ANDROID__
+#include <android/log.h>
+#endif
 extern "C" {
 #include "h264_file.h"
 #include <libavutil/imgutils.h>
@@ -34,6 +37,8 @@ struct Sequence {
     Pixels previous, current, result;
     int64_t last_inferred = -1, pair_id = 0;
 
+    int committed_frames() const { return cache ? (int)cache->committed_frames() : 0; }
+
     void resize(int w, int h) {
         width = w;
         height = h;
@@ -43,7 +48,7 @@ struct Sequence {
         result.resize(bytes);
     }
 
-    int emit(int64_t pts, float t) {
+    int emit(int64_t pts, float t, const RifeProgress *progress = nullptr, int64_t duration_us = 0) {
         int64_t begin = av_gettime_relative();
         if (t > 0 && t < 1) {
             if (predictor) {
@@ -52,8 +57,20 @@ struct Sequence {
                     return AVERROR_EXTERNAL;
             } else {
                 if (!engine) {
+                    if (progress && *progress &&
+                        !(*progress)(pts - start, duration_us, (int)index, committed_frames(), RIFE_STAGE_MODEL_INIT))
+                        return AVERROR_EXIT;
+                    int64_t initStart = av_gettime_relative();
                     engine.reset(rife_open_video(directory, model, divisor, previous.data(), current.data(), width, height));
                     if (!engine) return AVERROR_EXTERNAL;
+#ifdef __ANDROID__
+                    __android_log_print(ANDROID_LOG_INFO, "RifeVfi", "vulkan model=%s %dx%d init=%lldms",
+                                        model ? model : "", width, height,
+                                        (long long)((av_gettime_relative() - initStart) / 1000));
+#endif
+                    if (progress && *progress &&
+                        !(*progress)(pts - start, duration_us, (int)index, committed_frames(), RIFE_STAGE_INFERENCING))
+                        return AVERROR_EXIT;
                 }
                 if (rife_step(engine.get(), previous.data(), current.data(), width, height, t, result.data(),
                               pair_id && last_inferred == pair_id - 1))
@@ -122,7 +139,9 @@ static int accept_frame(AVFrame *frame, void *opaque)
     }
     if (s.previous_pts == AV_NOPTS_VALUE && frame->pts > s.start + s.cadence.timestamp(s.index))
         return AVERROR_INVALIDDATA;
-    if (video.progress && !video.progress(s.cadence.timestamp(s.index), video.timing.duration_us, s.index))
+    const int stage = (s.predictor || s.engine) ? RIFE_STAGE_INFERENCING : RIFE_STAGE_MODEL_INIT;
+    if (video.progress &&
+        !video.progress(s.cadence.timestamp(s.index), video.timing.duration_us, (int)s.index, s.committed_frames(), stage))
         return AVERROR_EXIT;
     int ret = sws_scale_frame(video.converter, video.rgb, frame);
     if (ret < 0) return ret;
@@ -134,7 +153,7 @@ static int accept_frame(AVFrame *frame, void *opaque)
         int64_t pts = s.start + s.cadence.timestamp(s.index);
         float t = s.cadence.blend(pts, s.previous_pts, frame->pts);
         if (t < 0) break;
-        ret = s.emit(pts, t);
+        ret = s.emit(pts, t, &video.progress, video.timing.duration_us);
         if (ret < 0) return ret;
         ++s.index;
     }
@@ -162,12 +181,13 @@ static int process_video(Sequence& s, const char *input, int fps, bool parallel,
     if (ret || s.out) return ret;
     if (!s.index) return AVERROR_INVALIDDATA;
     while (s.cadence.timestamp(s.index) < video.timing.duration_us - s.cadence.tolerance_us) {
-        if (progress && !progress(s.cadence.timestamp(s.index), video.timing.duration_us, s.index))
+        if (progress &&
+            !progress(s.cadence.timestamp(s.index), video.timing.duration_us, (int)s.index, s.committed_frames(), RIFE_STAGE_INFERENCING))
             return suspend_work();
         ret = s.emit(s.start + s.cadence.timestamp(s.index++), 0);
         if (ret) return ret;
     }
-    if (progress && !progress(-1, 0, s.index)) return suspend_work();
+    if (progress && !progress(-1, 0, (int)s.index, s.committed_frames(), RIFE_STAGE_ASSEMBLING)) return suspend_work();
     ret = s.cache->finish();
     if (ret || !s.output) return ret;
     return s.cache->assemble(s.index, progress);

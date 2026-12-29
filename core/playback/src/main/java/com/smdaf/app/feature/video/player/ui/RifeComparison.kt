@@ -42,9 +42,9 @@ internal class RifeComparisonState(private val engine: RifeCapable?) {
     var session by mutableStateOf<ComparisonSession?>(null)
         private set
 
-    fun open(onDismissSettings: () -> Unit) {
+    fun open(key: String, onDismissSettings: () -> Unit) {
         if (session != null) return
-        session = engine?.beginRifeComparison() ?: return
+        session = engine?.beginRifeComparison(key) ?: return
         onDismissSettings()
     }
 

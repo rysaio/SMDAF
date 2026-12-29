@@ -3,6 +3,7 @@
 #include "output_cadence.h"
 #include "rife_frames.h"
 
+#include <atomic>
 #include <condition_variable>
 #include <cstdint>
 #include <media/NdkMediaCodec.h>
@@ -18,6 +19,8 @@ struct AVFrame;
 // 每段从关键帧开始，完成封装后才对读取端可见。
 class SegmentWriter {
 public:
+    static constexpr int64_t COMMIT_INTERVAL_US = 20000000;
+
     SegmentWriter(int64_t epoch, int width, int height, OutputCadence cadence, int64_t duration,
                   bool parallel, const char *output);
     ~SegmentWriter();
@@ -26,6 +29,8 @@ public:
     int assemble(int64_t frames, const RifeProgress& progress);
     int checkpoint();
     int64_t resume_frame() const { return ends.empty() ? 0 : ends.back(); }
+    int64_t committed_frames() const { return committedFrames.load(std::memory_order_acquire); }
+    int64_t encoded_frames() const { return encodedFrames.load(std::memory_order_acquire); }
     int segment_frames() const { return cadence.frames * (output ? 60 : 1); }
 
 private:
@@ -37,10 +42,11 @@ private:
     int drain(int64_t timeout);
     void close();
 
-    int64_t epoch, start = 0;
+    int64_t epoch, start = 0, segmentStartUs = 0;
     const char *output;
     std::string pending;
     std::vector<int64_t> ends;
+    std::atomic<int64_t> committedFrames{0}, encodedFrames{0};
     int width, height, count = 0, number = 0;
     OutputCadence cadence;
     PreparationClock clock;
