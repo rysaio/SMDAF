@@ -2,12 +2,12 @@ package com.smdaf.app.feature.video.player.engine.media3
 
 import android.content.Context
 import androidx.annotation.OptIn
-import androidx.media3.common.C
 import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.AudioProcessor.StreamMetadata
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.audio.AudioOffloadSupport
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.ForwardingAudioSink
@@ -22,6 +22,7 @@ internal class EqualizingAudioSink(
     private val equalizer: VolumeEqualizerAudioProcessor,
 ) : ForwardingAudioSink(sink) {
     private var processPcm = false
+    private var playerVolume = 1f
     private var pendingOutput: ByteBuffer? = null
 
     override fun supportsFormat(format: Format): Boolean =
@@ -55,18 +56,26 @@ internal class EqualizingAudioSink(
         super.configure(audioSinkConfig)
         pendingOutput = null
         val format = audioSinkConfig.format
-        processPcm = format.sampleMimeType == MimeTypes.AUDIO_RAW && when (format.pcmEncoding) {
-            C.ENCODING_PCM_16BIT, C.ENCODING_PCM_24BIT, C.ENCODING_PCM_32BIT, C.ENCODING_PCM_FLOAT -> true
-            else -> false
-        }
+        processPcm = format.sampleMimeType == MimeTypes.AUDIO_RAW && Util.isEncodingLinearPcm(format.pcmEncoding)
         if (processPcm) {
+            super.setVolume(playerVolume)
             equalizer.configure(AudioFormat(format))
             equalizer.flush(StreamMetadata.DEFAULT)
         }
     }
 
+    override fun setVolume(volume: Float) {
+        playerVolume = volume
+        super.setVolume(if (processPcm) volume else volume * equalizer.currentGain)
+    }
+
     override fun handleBuffer(buffer: ByteBuffer, presentationTimeUs: Long, encodedAccessUnitCount: Int): Boolean {
-        if (!processPcm || (pendingOutput == null && !buffer.hasRemaining())) {
+        if (pendingOutput == null) equalizer.onOutputBuffer(presentationTimeUs)
+        if (!processPcm) {
+            super.setVolume(playerVolume * equalizer.currentGain)
+            return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
+        }
+        if (pendingOutput == null && !buffer.hasRemaining()) {
             return super.handleBuffer(buffer, presentationTimeUs, encodedAccessUnitCount)
         }
         val output = pendingOutput ?: run {

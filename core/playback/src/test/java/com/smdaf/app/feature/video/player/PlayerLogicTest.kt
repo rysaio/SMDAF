@@ -6,6 +6,7 @@ import androidx.media3.common.MimeTypes
 import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor.AudioFormat
 import androidx.media3.common.audio.AudioProcessor.StreamMetadata
+import androidx.media3.exoplayer.audio.PcmAudioUtil
 import com.smdaf.app.data.bilibili.PlaybackLoudness
 import com.smdaf.app.data.bilibili.PlaybackPart
 import com.smdaf.app.data.bilibili.PlaybackSource
@@ -29,7 +30,7 @@ import com.smdaf.app.feature.video.player.engine.resolveLongPressPlaybackSpeed
 import com.smdaf.app.feature.video.player.engine.shouldSelfHealRenderedFirstFrame
 import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
 import com.smdaf.app.feature.video.player.stream.CdnRoutes
-import com.smdaf.app.feature.video.player.stream.LoudnessEstimator
+import com.smdaf.app.feature.video.player.stream.equalizerGainDb
 import com.smdaf.app.feature.video.player.stream.StreamMimeTypes
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import com.smdaf.app.feature.video.player.stream.encodeTrackFormatId
@@ -78,9 +79,7 @@ import com.smdaf.app.feature.video.player.ui.shouldShowResetZoomButton
 import com.smdaf.app.feature.video.player.ui.shouldUsePortraitFullscreenLayout
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.abs
-import kotlin.math.sin
-import kotlin.math.sqrt
+import kotlin.math.log10
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
@@ -402,247 +401,68 @@ class PlayerLogicTest {
     }
 
     @Test
-    fun `volume equalizer normalizes loudness across videos while preserving intra-video dynamics and toggling live`() {
+    fun `missing loudness stays at minus 12 dB through a quiet intro loud cut and replay`() {
         val processor = VolumeEqualizerAudioProcessor()
         processor.configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
         processor.flush(StreamMetadata.DEFAULT)
-        // 始终保持管线就绪（关闭态零改动直通拷贝并后台静默测量），确保播放中途开启时立即对当前视频生效
-        assertTrue(processor.isActive())
-
-        // 每块 2400 采样 = 50ms（48kHz 单声道）
-        fun feedSine(amplitude: Float, blocks: Int = 60): Float {
-            var lastRms = 0f
-            repeat(blocks) {
-                val samples = 2400
-                val input = ByteBuffer.allocateDirect(samples * 2).order(ByteOrder.nativeOrder())
-                for (i in 0 until samples) {
-                    val value = (sin(2.0 * Math.PI * i / 48.0) * amplitude * 32767.0).toInt()
-                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                    input.putShort(value.toShort())
-                }
-                input.flip()
-                processor.queueInput(input)
-                val out = processor.output
-                var sumSq = 0.0
-                var count = 0
-                while (out.remaining() >= 2) {
-                    val s = out.short / 32768f
-                    assertTrue(abs(s) <= 1.0f)
-                    sumSq += s * s
-                    count += 1
-                }
-                lastRms = sqrt(sumSq / count.coerceAtLeast(1)).toFloat()
-            }
-            return lastRms
-        }
-
-        // 0. 关闭态直通零染色，同时后台已记录当前响度；中途开启无需 flush 立即对当前视频生效
-        val quietInputRms = 0.05f / sqrt(2f)
-        val bypassedRms = feedSine(amplitude = 0.05f, blocks = 20)
-        assertEquals(quietInputRms, bypassedRms, 0.002f)
-        assertEquals(1f, processor.currentGain, 0.001f)
         processor.enabled = true
-        val liveToggledOutRms = feedSine(amplitude = 0.05f, blocks = 20)
-        assertTrue("Enabling mid-video should lift immediately without waiting for next video", liveToggledOutRms > quietInputRms * 1.8f)
+        processor.onStreamInputChanged(0L, PlaybackLoudness(-24.0))
+        processor.onOutputBuffer(0L)
+        processor.onStreamInputChanged(500_000L, null)
+        processor.onOutputBuffer(500_000L)
 
-        // 1. 较轻视频整体响度被平滑拉升
-        processor.resetForNewVideo()
-        val quietOutRms = feedSine(amplitude = 0.05f, blocks = 60)
-        assertTrue("Quiet video should be lifted toward target loudness", quietOutRms > quietInputRms * 1.8f)
-
-        // 2. 切换新视频后重置校准，较响视频整体响度被平滑压低
-        processor.resetForNewVideo()
-        val loudInputRms = 0.92f / sqrt(2f)
-        val loudOutRms = feedSine(amplitude = 0.92f, blocks = 60)
-        assertTrue("Loud video should be attenuated without clipping", loudOutRms < loudInputRms * 0.55f)
-
-        // 3. 同一视频内部：先完成 3 秒稳态校准，再穿插轻声、静音、短促重音与进度 seek，增益保持稳定不抽吸
-        processor.resetForNewVideo()
-        feedSine(amplitude = 0.30f, blocks = 60) // ~3s 稳态校准
-        val calibratedGain = processor.currentGain
-        // 片内轻声段（-10 LU 相对门控过滤）与静音段不拉高增益
-        feedSine(amplitude = 0.06f, blocks = 12)
-        feedSine(amplitude = 0.001f, blocks = 12)
-        assertEquals(calibratedGain, processor.currentGain, 0.04f)
-        // 片内短促重音（0.4s）不剧烈压缩增益，保留原声动态
-        feedSine(amplitude = 0.70f, blocks = 8)
-        assertEquals(calibratedGain, processor.currentGain, 0.08f)
-        // 同视频内 seek（onFlush）保留已校准增益
-        processor.flush(StreamMetadata.DEFAULT)
-        assertEquals(calibratedGain, processor.currentGain, 0.08f)
-
-        // 中途关闭无需 flush 即平滑退回 1.0 增益直通
-        processor.enabled = false
-        feedSine(amplitude = 0.30f, blocks = 12)
-        assertEquals(1f, processor.currentGain, 0.01f)
-
-        // 0..0.985 区间 100% 纯线性零失真，仅对极端 >0.985 瞬态做防 DAC 溢出保护
-        assertEquals(0.95f, VolumeEqualizerAudioProcessor.safetyGuardClip(0.95f), 0.0001f)
-        assertTrue(VolumeEqualizerAudioProcessor.safetyGuardClip(1.05f) in 0.985f..1.0f)
-        assertTrue(VolumeEqualizerAudioProcessor.safetyGuardClip(3.5f) <= 1f)
-        assertTrue(VolumeEqualizerAudioProcessor.safetyGuardClip(-3.5f) >= -1f)
-    }
-
-    @Test
-    fun `first loud audio is level with sustained playback even after a quiet lead or misleading metadata`() {
-        val processor = VolumeEqualizerAudioProcessor()
-        processor.enabled = true
-        processor.configure(AudioFormat(48_000, 2, C.ENCODING_PCM_16BIT))
-        processor.flush(StreamMetadata.DEFAULT)
-        val input = ByteBuffer.allocateDirect(960 * 4).order(ByteOrder.nativeOrder())
-
-        fun play(amplitude: Double): Double {
-            input.clear()
-            repeat(960) { frame ->
-                val sample = (sin(2.0 * Math.PI * frame / 48.0) * amplitude * 32767).toInt().toShort()
-                input.putShort(sample).putShort(sample)
-            }
-            input.flip()
-            processor.queueInput(input)
+        fun checkBlock(amplitude: Int) {
+            val pcm = ByteBuffer.allocateDirect(4_800).order(ByteOrder.nativeOrder())
+            repeat(2_400) { pcm.putShort((if (it % 48 < 24) amplitude else -amplitude).toShort()) }
+            pcm.flip()
+            processor.queueInput(pcm)
             val output = processor.output
-            assertEquals(input.capacity(), output.remaining())
-            var energy = 0.0
-            while (output.hasRemaining()) {
-                val sample = output.short / 32768.0
-                energy += sample * sample
-            }
-            return sqrt(energy / 1920)
+            assertEquals(0.2512f, output.getShort(0).toFloat() / amplitude, 0.001f)
+            assertEquals(0.2512f, -output.getShort(output.limit() - 2).toFloat() / amplitude, 0.001f)
         }
 
-        fun verifyOpening(lead: Double?, metadata: PlaybackLoudness? = null) {
-            processor.resetForNewVideo(metadata)
-            if (lead != null) repeat(16) { play(lead) }
-            val opening = List(25) { play(0.85) }
-            repeat(125) { play(0.85) }
-            val steady = play(0.85)
-            assertTrue("Opening was muted", opening.first() > 0.09)
-            assertTrue("Opening $opening exceeded steady RMS $steady", opening.max() <= steady * 1.06)
-            assertTrue("Loud opening escaped normalization", opening.max() < 0.13)
-        }
-
-        verifyOpening(null)
-        verifyOpening(0.0)
-        verifyOpening(0.018)
-        verifyOpening(null, PlaybackLoudness(-24.0, -1.0))
-
-        processor.resetForNewVideo()
-        val inputRms = 0.05 / sqrt(2.0)
-        assertTrue(play(0.05) in inputRms * 0.24..inputRms * 0.26)
-        repeat(9) { play(0.05) }
-        assertTrue("Quiet opening stayed attenuated", play(0.05) > inputRms * 2.5)
+        repeat(40) { checkBlock(1_600) }
+        checkBlock(26_000)
+        processor.onStreamPositionReset()
+        checkBlock(26_000)
     }
 
     @Test
-    fun `k-weighted loudness estimator computes peak-safe static gain db for libmpv`() {
-        val loudEstimator = LoudnessEstimator()
-        loudEstimator.configure(48_000, 2)
-        repeat(48_000 * 2) { i ->
-            val s = sin(2.0 * Math.PI * 1000.0 * i / 48_000.0) * 0.85
-            loudEstimator.observeInterleavedSample(s)
-            loudEstimator.observeInterleavedSample(s)
-        }
-        assertTrue("Loud track should produce negative gain dB", loudEstimator.safeStaticGainDb() < -6.0)
-
-        val quietEstimator = LoudnessEstimator()
-        quietEstimator.configure(48_000, 2)
-        repeat(48_000 * 2) { i ->
-            val s = sin(2.0 * Math.PI * 1000.0 * i / 48_000.0) * 0.05
-            quietEstimator.observeInterleavedSample(s)
-            quietEstimator.observeInterleavedSample(s)
-        }
-        assertTrue("Quiet track should produce positive gain dB", quietEstimator.safeStaticGainDb() > 4.0)
-        assertTrue("Gain dB stays bounded", quietEstimator.safeStaticGainDb() <= LoudnessEstimator.MAX_GAIN_DB)
-    }
-
-    @Test
-    fun `loudness estimator provides pre-gain metadata seeding and 40ms bootstrap`() {
-        val estimator = LoudnessEstimator()
-        estimator.configure(48_000, 2)
-        assertEquals(LoudnessEstimator.DEFAULT_PRE_GAIN, estimator.targetGain, 0.001f)
-        assertFalse(estimator.isSeededByMetadata)
-
-        // 服务端元数据预置立即生效（-10 dBTP 有充足峰值余量时完整应用 +8 dB；-4 dBTP 时自动按 0.96 线性峰值上限钳位至 +3.65 dB）
-        estimator.seedFromMetadata(PlaybackLoudness(measuredLoudnessLufs = -24.0, measuredTruePeakDbtp = -10.0))
-        assertTrue(estimator.isSeededByMetadata)
-        assertEquals(LoudnessEstimator.dbToLinear(8.0), estimator.targetGain, 0.01f)
-        assertEquals(8.0, checkNotNull(LoudnessEstimator.computeStaticGainDbFromMetadata(PlaybackLoudness(-24.0, -10.0))), 0.1)
-        assertEquals(3.65, checkNotNull(LoudnessEstimator.computeStaticGainDbFromMetadata(PlaybackLoudness(-24.0, -4.0))), 0.05)
-
-        // 真峰值保护上限：measured_i = -22 (+6dB)，但 true peak = -0.5 dBTP -> 仅能抬升至 0.96 / 0.944 ≈ +0.14dB -> 死区归零
-        assertEquals(0.0, checkNotNull(LoudnessEstimator.computeStaticGainDbFromMetadata(PlaybackLoudness(-22.0, -0.5))), 0.001)
-        assertNull(LoudnessEstimator.computeStaticGainDbFromMetadata(PlaybackLoudness(0.001)))
-
-        // 40ms 子窗口在 200ms 主窗口完成前即可快速估算出初始增益
-        estimator.reset()
-        assertEquals(LoudnessEstimator.DEFAULT_PRE_GAIN, estimator.targetGain, 0.001f)
-        repeat(2_000) { i -> // ~41.7ms @ 48kHz stereo
-            val s = sin(2.0 * Math.PI * 1000.0 * i / 48_000.0) * 0.40
-            estimator.observeInterleavedSample(s)
-            estimator.observeInterleavedSample(s)
-        }
-        assertEquals(0, estimator.activeBlocks)
-        assertTrue("40ms bootstrap should replace the fallback with the measured gain", estimator.targetGain in 0.37f..0.42f)
-    }
-
-    @Test
-    fun `stream boundary transitions apply new metadata gain on sample zero and mid-video toggle converges fast`() {
+    fun `preloaded gain waits for the next output and seek keeps only the selected part`() {
         val processor = VolumeEqualizerAudioProcessor()
         processor.configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
         processor.flush(StreamMetadata.DEFAULT)
+        processor.enabled = true
 
-        fun feed20ms(amplitude: Float, blocks: Int = 1) {
-            repeat(blocks) {
-                val input = ByteBuffer.allocateDirect(960 * 2).order(ByteOrder.nativeOrder())
-                for (i in 0 until 960) {
-                    val v = (sin(2.0 * Math.PI * i / 48.0) * amplitude * 32767.0).toInt()
-                        .coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())
-                    input.putShort(v.toShort())
-                }
-                input.flip()
-                processor.queueInput(input)
-            }
+        fun gainDb(): Double {
+            val input = ByteBuffer.allocateDirect(2).order(ByteOrder.nativeOrder()).putShort(0, 10_000)
+            processor.queueInput(input)
+            return 20 * log10(processor.output.short / 10_000.0)
         }
 
-        // 1. 中途开启：关闭态后台已测量轻声视频，开启后 15 块（300ms）内须收敛 >90%（避免跌入 6s 稳态）
-        processor.enabled = false
-        feed20ms(amplitude = 0.05f, blocks = 30)
-        assertEquals(1f, processor.currentGain, 0.001f)
-        processor.enabled = true
-        feed20ms(amplitude = 0.05f, blocks = 15)
-        assertTrue(processor.currentGain >= 1f + (processor.targetGain - 1f) * 0.90f)
+        processor.onStreamInputChanged(0L, PlaybackLoudness(-24.0))
+        processor.onStreamInputChanged(1_500_000L, PlaybackLoudness(-9.0))
+        processor.onOutputBuffer(1_456_000L)
+        assertEquals(-4.0, gainDb(), 0.01)
+        processor.onOutputBuffer(1_500_000L)
+        assertEquals(-19.0, gainDb(), 0.01)
 
-        // 2. 跨视频流边界切换：A（轻声 +8 dB）-> 预缓冲 B（响亮 -7 dB）-> 无元数据 C
-        val keyA = Any()
-        val keyB = Any()
-        val keyC = Any()
-        val gainA = LoudnessEstimator.dbToLinear(8.0)
-        val gainB = LoudnessEstimator.dbToLinear(-7.0)
-        processor.onStreamInputChanged(keyA, PlaybackLoudness(-24.0))
-        processor.onProcessedStreamChange()
-        feed20ms(amplitude = 0.08f)
-        assertEquals(gainA, processor.currentGain, 0.02f)
-
-        // 队列预缓冲：B 在输入端入队，但 A 尾帧仍在输出 -> 继续保持 A 增益
-        processor.onStreamInputChanged(keyB, PlaybackLoudness(-9.0))
-        feed20ms(amplitude = 0.08f)
-        assertEquals(gainA, processor.currentGain, 0.02f)
-
-        // A 尾帧结束，onProcessedStreamChange 切入 B -> 第 0 块即命中 -7 dB，无旧增益泄漏与 1.0f 跳变
-        processor.onProcessedStreamChange()
-        feed20ms(amplitude = 0.30f)
-        assertEquals(gainB, processor.currentGain, 0.02f)
-
-        // 同视频 seek（onStreamPositionReset）幂等保留 B 增益
+        processor.onStreamInputChanged(3_000_000L, PlaybackLoudness(-18.0))
+        processor.onStreamInputChanged(4_500_000L, null)
         processor.onStreamPositionReset()
-        feed20ms(amplitude = 0.30f)
-        assertEquals(gainB, processor.currentGain, 0.02f)
+        processor.onOutputBuffer(3_000_000L)
+        assertEquals(-12.0, gainDb(), 0.01)
+        processor.enabled = false
+        assertEquals(0.0, gainDb(), 0.01)
+        processor.enabled = true
+        assertEquals(-12.0, gainDb(), 0.01)
+    }
 
-        processor.onStreamInputChanged(keyC, null)
-        processor.onProcessedStreamChange()
-        feed20ms(amplitude = 0.85f)
-        val openingGain = processor.currentGain
-        feed20ms(amplitude = 0.85f, blocks = 50)
-        assertEquals(processor.currentGain, openingGain, 0.01f)
+    @Test
+    fun `normalization retains headroom for a quiet track with high true peaks`() {
+        assertEquals(-8.0, equalizerGainDb(PlaybackLoudness(-24.0, 7.0)), 0.001)
+        assertEquals(-3.0, equalizerGainDb(PlaybackLoudness(-40.0)), 0.001)
+        assertEquals(-11.7, equalizerGainDb(PlaybackLoudness(-16.3, -0.6)), 0.001)
     }
 
     @Test
@@ -980,42 +800,24 @@ class PlayerLogicTest {
     }
 
     @Test
-    fun `volume equalizer supports 24-bit and 32-bit pcm output from hi-res flac tracks`() {
+    fun `volume equalizer attenuates both channels of 24-bit and 32-bit FLAC output`() {
         val processor = VolumeEqualizerAudioProcessor()
-        // 24-bit / 96kHz Hi-Res FLAC PCM 解码输出：关闭态保持管线激活并做比特级直通，不抛出 UnhandledAudioFormatException
-        val format24 = AudioFormat(96_000, 2, C.ENCODING_PCM_24BIT)
-        assertEquals(format24, processor.configure(format24))
-        processor.flush(StreamMetadata.DEFAULT)
-        assertTrue(processor.isActive())
-
-        // 开启态正常激活并处理 24-bit PCM
         processor.enabled = true
-        assertEquals(format24, processor.configure(format24))
-        processor.flush(StreamMetadata.DEFAULT)
-        assertTrue(processor.isActive())
-
-        val samples = 600
-        val buf24 = ByteBuffer.allocateDirect(samples * 3).order(ByteOrder.LITTLE_ENDIAN)
-        for (i in 0 until samples) {
-            val v = (sin(2.0 * Math.PI * i / 48.0) * 0.25 * 8_388_607.0).toInt()
-            buf24.put((v and 0xFF).toByte())
-            buf24.put(((v shr 8) and 0xFF).toByte())
-            buf24.put(((v shr 16) and 0xFF).toByte())
+        for (encoding in listOf(C.ENCODING_PCM_24BIT, C.ENCODING_PCM_32BIT)) {
+            val format = AudioFormat(96_000, 2, encoding)
+            processor.configure(format)
+            processor.flush(StreamMetadata.DEFAULT)
+            val input = ByteBuffer.allocateDirect(format.bytesPerFrame).order(ByteOrder.nativeOrder())
+            val sample = 1 shl 30
+            PcmAudioUtil.write32BitIntPcm(input, sample, encoding)
+            PcmAudioUtil.write32BitIntPcm(input, -sample, encoding)
+            input.flip()
+            processor.queueInput(input)
+            val output = processor.output
+            assertEquals(0.2512f, PcmAudioUtil.readAs32BitIntPcm(output, encoding).toFloat() / sample, 0.0001f)
+            assertEquals(-0.2512f, PcmAudioUtil.readAs32BitIntPcm(output, encoding).toFloat() / sample, 0.0001f)
+            assertFalse(output.hasRemaining())
         }
-        buf24.flip()
-        processor.queueInput(buf24)
-        assertEquals(samples * 3, processor.output.remaining())
-
-        val format32 = AudioFormat(48_000, 2, C.ENCODING_PCM_32BIT)
-        assertEquals(format32, processor.configure(format32))
-        processor.flush(StreamMetadata.DEFAULT)
-        val buf32 = ByteBuffer.allocateDirect(samples * 4).order(ByteOrder.nativeOrder())
-        for (i in 0 until samples) {
-            buf32.putInt((sin(2.0 * Math.PI * i / 48.0) * 0.25 * 2_147_483_647.0).toInt())
-        }
-        buf32.flip()
-        processor.queueInput(buf32)
-        assertEquals(samples * 4, processor.output.remaining())
     }
 
     @Test

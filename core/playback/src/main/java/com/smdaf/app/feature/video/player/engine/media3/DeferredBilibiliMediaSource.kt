@@ -54,10 +54,10 @@ internal class DeferredBilibiliMediaSource(
         mediaItem.mediaId == bvid
 
     override fun updateMediaItem(mediaItem: MediaItem) {
-        currentMediaItem = mediaItem
+        currentMediaItem = mediaItem.buildUpon().setTag(currentMediaItem.localConfiguration?.tag).build()
         childSource?.let { child ->
-            if (child.canUpdateMediaItem(mediaItem)) {
-                child.updateMediaItem(mediaItem)
+            if (child.canUpdateMediaItem(currentMediaItem)) {
+                child.updateMediaItem(currentMediaItem)
             }
         }
     }
@@ -88,6 +88,7 @@ internal class DeferredBilibiliMediaSource(
                     if (released || childSource != null) return@post
                     currentMediaItem = currentMediaItem.buildUpon()
                         .setMediaMetadata(fullMetadata)
+                        .setTag(source.loudness)
                         .build()
                     childSource = child
                     prepareChildSource(null, child)

@@ -260,13 +260,14 @@ class PlaybackResolver(
         if (shouldTryWebFallback) {
             val cleanBvid = bvid.trim()
             val cachedDetail = detailCache.get(cleanBvid)
-            val resolvedPage = when {
+            val matchedPage = when {
                 cachedDetail != null && cachedDetail.pages.isNotEmpty() ->
                     cachedDetail.pages.firstOrNull { it.cid == cid }?.page
                 cachedDetail != null ->
                     if (cachedDetail.cid == cid || cid <= 0L) 1 else null
-                else -> pageIndexCache.get(cleanBvid to cid) ?: 1
+                else -> pageIndexCache.get(cleanBvid to cid)
             }
+            val resolvedPage = matchedPage ?: if (cachedDetail == null) 1 else null
             val webSource = if (resolvedPage != null) {
                 try {
                     val webData = api.playUrlFromWebPage(bvid, page = resolvedPage)
@@ -280,6 +281,9 @@ class PlaybackResolver(
                 null
             }
             if (webSource != null && (primarySource == null || isHigherQualitySource(webSource, primarySource))) {
+                if (webSource is PlaybackSource.Dash && webSource.loudness == null && matchedPage != null && cid > 0L) {
+                    primarySource?.loudness?.let { return webSource.copy(loudness = it) }
+                }
                 return webSource
             }
         }

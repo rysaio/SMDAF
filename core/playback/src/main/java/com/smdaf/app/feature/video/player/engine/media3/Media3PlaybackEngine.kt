@@ -34,7 +34,6 @@ import androidx.media3.common.Timeline
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
-import androidx.media3.common.util.ExperimentalApi
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
 import androidx.media3.exoplayer.DefaultLoadControl
@@ -100,7 +99,6 @@ import com.smdaf.app.feature.video.player.stream.rankVideoCandidates
 import com.smdaf.app.feature.video.player.stream.selectAutoVideoCandidate
 import com.smdaf.app.feature.video.player.stream.shortVideoCodecLabel
 import com.smdaf.app.feature.video.player.stream.videoMimeType
-import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -112,7 +110,7 @@ import kotlinx.coroutines.flow.asStateFlow
  * - 零拷贝 `SurfaceView` HWC 直出（保留 10-bit HDR/杜比视界与 60fps `Surface.setFrameRate`）+ `TextureView` 小窗平滑移交；
  * - 原生多条目播放列表 + `DeferredBilibiliMediaSource` 后台预缓冲切集；
  * - 结合设备硬解检测支持 `AUTO / AV1 / HEVC / AVC` 编码偏好，并在同一 DASH 清单内即时切换免重载；
- * - 独立 512MB LRU 磁盘缓存、OkHttp 连接池选路与高精度浮点 PCM 响度均衡器。
+ * - 独立 512MB LRU 磁盘缓存、OkHttp 连接池选路与逐条目响度均衡。
  */
 @OptIn(UnstableApi::class)
 internal class Media3PlaybackEngine(
@@ -127,8 +125,6 @@ internal class Media3PlaybackEngine(
 
     private val appContext = context.applicationContext
     private val volumeEqualizer = VolumeEqualizerAudioProcessor()
-    private val streamLoudnessByKey = ConcurrentHashMap<String, Pair<Any, PlaybackLoudness?>>()
-    private val holderToMediaKey = ConcurrentHashMap<Any, String>()
     private val deviceCapabilities: VideoDeviceCapabilities =
         runtime?.deviceCapabilities ?: VideoDeviceCapabilities.detect(appContext)
 
@@ -179,7 +175,6 @@ internal class Media3PlaybackEngine(
                     volumeEqualizer,
                 )
 
-                @OptIn(ExperimentalApi::class)
                 override fun buildAudioRenderers(
                     context: Context,
                     extensionRendererMode: Int,
@@ -205,16 +200,14 @@ internal class Media3PlaybackEngine(
                             offsetUs: Long,
                             mediaPeriodId: MediaSource.MediaPeriodId,
                         ) {
-                            val holder = extractHolderUid(mediaPeriodId.periodUid)
-                            val entry = holder?.let(holderToMediaKey::get)?.let(streamLoudnessByKey::get)
-                                ?: ((holder ?: Any()) to null)
-                            volumeEqualizer.onStreamInputChanged(entry.first, entry.second)
+                            val index = timeline.getIndexOfPeriod(mediaPeriodId.periodUid)
+                            val loudness = if (index == C.INDEX_UNSET) null else {
+                                val period = timeline.getPeriod(index, Timeline.Period())
+                                val item = timeline.getWindow(period.windowIndex, Timeline.Window()).mediaItem
+                                item.localConfiguration?.tag as? PlaybackLoudness
+                            }
+                            volumeEqualizer.onStreamInputChanged(startPositionUs, loudness)
                             super.onStreamChanged(formats, startPositionUs, offsetUs, mediaPeriodId)
-                        }
-
-                        override fun onProcessedStreamChange() {
-                            super.onProcessedStreamChange()
-                            volumeEqualizer.onProcessedStreamChange()
                         }
 
                         override fun onPositionReset(
@@ -225,18 +218,7 @@ internal class Media3PlaybackEngine(
                             super.onPositionReset(positionUs, joining, sampleStreamIsResetToKeyFrame)
                             volumeEqualizer.onStreamPositionReset()
                         }
-
-                        override fun onDisabled() {
-                            volumeEqualizer.onStreamDisabled()
-                            super.onDisabled()
-                        }
-
-                        override fun onReset() {
-                            volumeEqualizer.onStreamDisabled()
-                            super.onReset()
-                        }
                     }
-                    audioRenderer.experimentalEnableProcessedStreamChangedAtStart()
                     out.add(audioRenderer)
                 }
             }.setEnableDecoderFallback(true),
@@ -758,12 +740,6 @@ internal class Media3PlaybackEngine(
         currentMetadata = metadata.toMedia3Metadata()
         val builtMedia = Media3SourceFactory(source, runtime)
         sourceFactory = builtMedia
-        val mediaKey = mediaId.ifBlank { LOCAL_STREAM_KEY }
-        val token = if (resetForNewVideo) Any() else (streamLoudnessByKey[mediaKey]?.first ?: Any())
-        streamLoudnessByKey[mediaKey] = token to source.loudness
-        if (resetForNewVideo) {
-            volumeEqualizer.activateStreamImmediately(token, source.loudness)
-        }
         excludedVideoCodecs.clear()
         excludedAudioCodecs.clear()
         excludedDynamicRanges.clear()
@@ -798,8 +774,6 @@ internal class Media3PlaybackEngine(
         this.source = source
         sourceFactory = deferredSourceFactories[mediaId] ?: Media3SourceFactory(source, runtime)
         applyInitialVideoDimensions(inferInitialVideoDimensions(source))
-        val mediaKey = mediaId.ifBlank { LOCAL_STREAM_KEY }
-        streamLoudnessByKey[mediaKey] = (streamLoudnessByKey[mediaKey]?.first ?: Any()) to source.loudness
         excludedVideoCodecs.clear()
         excludedAudioCodecs.clear()
         excludedDynamicRanges.clear()
@@ -898,11 +872,7 @@ internal class Media3PlaybackEngine(
                 runtime = runtime,
                 codecPreferenceProvider = { codecPreference },
                 resolveScope = scope,
-                resolveMedia = { id ->
-                    resolveMedia(id).also { (_, resolved) ->
-                        streamLoudnessByKey[id] = Any() to resolved.loudness
-                    }
-                },
+                resolveMedia = resolveMedia,
                 onResolved = { id, detail, resolved, factory ->
                     if (deferredRequests[id] === request) {
                         deferredSourceFactories[id] = factory
@@ -937,7 +907,6 @@ internal class Media3PlaybackEngine(
             } finally {
                 isInternalPlaylistMutation = false
             }
-            syncLoudnessTimeline()
         }
 
         val updatedCount = player.mediaItemCount
@@ -1155,7 +1124,6 @@ internal class Media3PlaybackEngine(
     }
 
     override fun setVolumeEqualizerEnabled(enabled: Boolean) {
-        if (volumeEqualizer.enabled == enabled) return
         volumeEqualizer.enabled = enabled
     }
 
@@ -1278,9 +1246,6 @@ internal class Media3PlaybackEngine(
             videoAspectRatio = 0f
             fallbackVideoWidth = 0
             fallbackVideoHeight = 0
-            streamLoudnessByKey.clear()
-            holderToMediaKey.clear()
-            volumeEqualizer.resetForNewVideo()
             memcRenderer?.resetHistory()
             clearVideoTrackOverrides()
             player.stop()
@@ -1307,29 +1272,6 @@ internal class Media3PlaybackEngine(
         player.removeListener(this)
         player.release()
     }
-
-    override fun onTimelineChanged(timeline: Timeline, reason: Int) = inPlayerListener {
-        syncLoudnessTimeline(timeline)
-    }
-
-    private fun syncLoudnessTimeline(timeline: Timeline = player.currentTimeline) {
-        if (timeline.isEmpty) {
-            holderToMediaKey.clear()
-            return
-        }
-        val window = Timeline.Window()
-        val seen = HashSet<Any>(timeline.windowCount)
-        for (i in 0 until timeline.windowCount) {
-            timeline.getWindow(i, window)
-            val holder = extractHolderUid(window.uid) ?: continue
-            seen.add(holder)
-            holderToMediaKey[holder] = window.mediaItem.mediaId.ifBlank { LOCAL_STREAM_KEY }
-        }
-        holderToMediaKey.keys.retainAll(seen)
-    }
-
-    private fun extractHolderUid(uid: Any?): Any? =
-        if (uid is android.util.Pair<*, *>) uid.first ?: uid else uid
 
     override fun onVideoSizeChanged(videoSize: VideoSize) = inPlayerListener {
         val ratio = computeDisplayAspectRatio(videoSize)
@@ -1648,7 +1590,6 @@ internal class Media3PlaybackEngine(
         isInternalPlaylistMutation = true
         try {
             player.setMediaSource(buildCurrentMediaSource(builtMedia), position)
-            syncLoudnessTimeline()
             player.prepare()
         } finally {
             isInternalPlaylistMutation = false
@@ -1671,7 +1612,6 @@ internal class Media3PlaybackEngine(
             } else {
                 player.setMediaSource(replacement, position)
             }
-            syncLoudnessTimeline()
             player.prepare()
         } finally {
             isInternalPlaylistMutation = false
@@ -1920,6 +1860,5 @@ internal class Media3PlaybackEngine(
         private const val BACKGROUND_LIGHTWEIGHT_MAX_HEIGHT = 480
         private const val BACKGROUND_LIGHTWEIGHT_MAX_BITRATE_BPS = 1_500_000
         private const val MAX_DEFERRED_FACTORIES = 8
-        private const val LOCAL_STREAM_KEY = "__local__"
     }
 }

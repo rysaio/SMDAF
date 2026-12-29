@@ -289,6 +289,7 @@ class BilibiliProtocolTest {
         assertEquals("127", wbiCall.queryParameter("qn"))
         assertEquals("4048", wbiCall.queryParameter("fnval"))
         assertEquals("1", wbiCall.queryParameter("fourk"))
+        assertEquals("1", wbiCall.queryParameter("voice_balance"))
         assertEquals("1", wbiCall.queryParameter("try_look"))
         assertFalse(wbiCall.queryParameter("w_rid").isNullOrBlank())
         assertFalse(wbiCall.queryParameter("wts").isNullOrBlank())
@@ -300,6 +301,7 @@ class BilibiliProtocolTest {
         val legacyCall = capturedUrls.last { it.encodedPath.endsWith("/x/player/playurl") }
         assertEquals("127", legacyCall.queryParameter("qn"))
         assertEquals("4048", legacyCall.queryParameter("fnval"))
+        assertEquals("1", legacyCall.queryParameter("voice_balance"))
     }
 
     @Test

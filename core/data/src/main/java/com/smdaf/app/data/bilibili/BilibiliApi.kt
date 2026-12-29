@@ -562,6 +562,7 @@ class BilibiliApi(
             put("fnver", "0")
             put("fnval", "4048")
             put("fourk", "1")
+            put("voice_balance", "1")
             if (!hasSessionCookie()) {
                 // 未登录访客模式允许试看 720P/1080P，避免被默认压低至 360P/480P
                 put("try_look", "1")

@@ -167,7 +167,7 @@ internal class Media3SourceFactory(
     }
 
     fun localVideo(video: File, metadata: MediaMetadata, id: String, audio: Boolean = true): MediaSource {
-        val item = MediaItem.Builder().setUri(video.toUri()).setMediaId(id).setMediaMetadata(metadata).build()
+        val item = mediaItem(video.toUri().toString(), metadata, id)
         val picture = ProgressiveMediaSource.Factory(FileDataSource.Factory()).createMediaSource(item)
         val dash = source as? PlaybackSource.Dash ?: return picture
         val sound = if (audio) rankAudioTracks(dash.audio).firstOrNull() else null
@@ -227,28 +227,22 @@ internal class Media3SourceFactory(
         }
     }
 
-    private fun canonicalMediaItem(mediaId: String, mediaMetadata: MediaMetadata): MediaItem =
+    private fun canonicalMediaItem(mediaId: String, mediaMetadata: MediaMetadata) =
+        mediaItem("$CANONICAL_VIDEO_URI_PREFIX$mediaId", mediaMetadata, mediaId)
+
+    private fun mediaItem(url: String, metadata: MediaMetadata, id: String): MediaItem =
         MediaItem.Builder()
-            .setMediaMetadata(mediaMetadata)
-            .apply {
-                if (mediaId.isNotBlank()) {
-                    setMediaId(mediaId)
-                    setUri("$CANONICAL_VIDEO_URI_PREFIX$mediaId")
-                }
-            }
+            .setUri(url)
+            .setMediaId(id)
+            .setMediaMetadata(metadata)
+            .setTag(source.loudness)
             .build()
 
     private fun file(
         url: String,
         mediaMetadata: MediaMetadata = MediaMetadata.EMPTY,
         mediaId: String = "",
-    ) = progressive.createMediaSource(
-        MediaItem.Builder()
-            .setUri(url)
-            .setMediaMetadata(mediaMetadata)
-            .apply { if (mediaId.isNotBlank()) setMediaId(mediaId) }
-            .build(),
-    )
+    ) = progressive.createMediaSource(mediaItem(url, mediaMetadata, mediaId))
 
     /**
      * 按 `(视频编解码 MIME, 动态范围)` 拆分为独立 `AdaptationSet`，避免 AVC / HEVC / AV1 / HDR / 杜比视界

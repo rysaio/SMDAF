@@ -55,7 +55,6 @@ class MpvEngineLogicTest {
         assertEquals("auto", options["aid"])
         assertEquals("no", options["audio-file-auto"])
         assertEquals("yes", options["audio-normalize-downmix"])
-        assertEquals("yes", options["replaygain-clip"])
         assertEquals("no", options["mute"])
         assertEquals("yes", options["hr-seek"])
         assertTrue(options["stream-lavf-o"].orEmpty().contains("reconnect=1"))
@@ -112,8 +111,6 @@ class MpvEngineLogicTest {
         assertEquals("16:9", MpvConfig.aspectProperties(PlayerAspectMode.RATIO_16_9).videoAspectOverride)
         assertEquals(65, MpvConfig.volumePercent(0.65f))
         assertEquals(65.0, MpvConfig.volumePercentDouble(0.65f), 0.001)
-        assertEquals("track", MpvConfig.replayGainMode(true))
-        assertEquals("no", MpvConfig.replayGainMode(false))
     }
 
     @Test

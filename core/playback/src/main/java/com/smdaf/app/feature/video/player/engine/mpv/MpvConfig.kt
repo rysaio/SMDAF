@@ -60,7 +60,6 @@ internal object MpvConfig {
             "aid" to "auto",
             "audio-file-auto" to "no",
             "audio-normalize-downmix" to "yes",
-            "replaygain-clip" to "yes",
             "mute" to "no",
             "audio-pitch-correction" to "yes",
             "video-sync" to "audio",
@@ -146,9 +145,6 @@ internal object MpvConfig {
 
     fun volumePercent(volume: Float): Int =
         volumePercentDouble(volume).roundToInt()
-
-    fun replayGainMode(equalizerEnabled: Boolean): String =
-        if (equalizerEnabled) "track" else "no"
 
     /**
      * 判定在 `keep-open=yes` 下触发的 `eof-reached` 是否属于中途断流/403 导致的提前结束，

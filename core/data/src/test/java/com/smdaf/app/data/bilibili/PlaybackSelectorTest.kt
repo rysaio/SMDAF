@@ -878,8 +878,10 @@ class PlaybackSelectorTest {
                     url.contains("/x/frontend/finger/spi") -> """{"code":0,"data":{"b_3":"B3"}}"""
                     url.contains("/x/web-interface/nav") ->
                         """{"code":0,"data":{"wbi_img":{"img_url":"https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png","sub_url":"https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"}}}"""
+                    url.contains("/x/web-interface/view/detail") ->
+                        """{"code":0,"data":{"View":{"bvid":"BV1WEB","cid":1,"pages":[{"cid":1,"page":1},{"cid":2,"page":2}]}}}"""
                     url.contains("/x/player/") ->
-                        """{"code":0,"data":{"dash":{"duration":60,"video":[{"id":32,"height":480,"bandwidth":500000,"baseUrl":"https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/480.m4s?deadline=$deadline"}]}}}"""
+                        """{"code":0,"data":{"volume":{"measured_i":-16.3,"measured_tp":-0.6},"dash":{"duration":60,"video":[{"id":32,"height":480,"bandwidth":500000,"baseUrl":"https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/480.m4s?deadline=$deadline"}]}}}"""
                     url.contains("www.bilibili.com/video/BV1WEB") ->
                         """<html><script>window.__playinfo__={"code":0,"data":{"dash":{"duration":60,"video":[{"id":116,"width":1920,"height":1080,"frameRate":"60","bandwidth":6000000,"codecs":"hev1.1.6.L120.90","baseUrl":"https://upos-sz-mirrorcos.bilivideo.com/upgcxcode/1080p60.m4s?deadline=$deadline"}]}}};</script></html>"""
                     else -> """{"code":0,"data":{}}"""
@@ -906,6 +908,12 @@ class PlaybackSelectorTest {
         val upgraded = resolver.resolve("BV1WEB", 1L, forceRefresh = true) as PlaybackSource.Dash
         assertEquals(116, upgraded.video.single().qualityId)
         assertEquals("1080P60", upgraded.video.single().qualityLabel)
+        assertNull(upgraded.loudness)
+
+        resolver.resolveDetail("BV1WEB")
+        val secondPage = resolver.resolve("BV1WEB", 2L) as PlaybackSource.Dash
+        assertEquals(116, secondPage.video.single().qualityId)
+        assertEquals(PlaybackLoudness(-16.3, -0.6), secondPage.loudness)
     }
 
     @Test
