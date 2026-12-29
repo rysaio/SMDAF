@@ -2,16 +2,27 @@ package com.smdaf.app.feature.video.player.engine.media3
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
+import com.smdaf.app.data.bilibili.PlaybackSource
+import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.vfi.RifeProgressUpdate
 import com.smdaf.app.vfi.RifeStage
 import com.smdaf.app.vfi.RifeStalled
 import java.io.File
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Runnable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.Flow
@@ -394,6 +405,408 @@ class RifeTasksTest {
             assertTrue(tasks.entries.value[k1]!!.ready)
         } finally {
             scope.cancel()
+        }
+    }
+
+    @Test
+    fun resumeThenImmediatePauseCommitsLatestPausedStateWhenRunningWriteIsDelayed() = runBlocking {
+        val root = temp.newFolder("rife-delayed-meta")
+        val sourceKey = "BV1dm:1:1280x720"
+        val taskKey = "$sourceKey:${RifeModel.V4_25_LITE.version}"
+        prepareSource(root, sourceKey)
+
+        val holdNext = AtomicBoolean(false)
+        val held = CopyOnWriteArrayList<Runnable>()
+        val heldArrived = CompletableDeferred<Unit>()
+        val controllingIo = object : CoroutineDispatcher() {
+            override fun dispatch(context: CoroutineContext, block: Runnable) {
+                if (holdNext.compareAndSet(true, false)) {
+                    held.add(block)
+                    heldArrived.complete(Unit)
+                } else {
+                    Dispatchers.Default.dispatch(context, block)
+                }
+            }
+        }
+
+        val entered = CompletableDeferred<Unit>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val tasks = RifeTasks(
+                app = app,
+                directory = root,
+                scope = scope,
+                ioDispatcher = controllingIo,
+                supportedModelsOverride = listOf(RifeModel.V4_25_LITE),
+                prepareFn = { req, pausedFlow, _ ->
+                    entered.complete(Unit)
+                    pausedFlow.first { it }
+                    req.output.parentFile!!.resolve("prepared.mp4.0").writeText("short-seg")
+                    req.output.parentFile!!.resolve("prepared.mp4.0.cut").writeText("200 4000\n")
+                    false
+                },
+                requestForegroundFn = { true },
+                delayFn = {},
+                usableSpaceFn = { Long.MAX_VALUE / 2 },
+                autoResumeOnRestore = false,
+            )
+            tasks.restored.join()
+            val folder = File(root, "dm")
+            val entry = RifeEntry(taskKey, "视频 DM", "720P", RifeModel.V4_25_LITE, folder, 60_000L)
+            scope.launch { tasks.runTaskForTest(entry) }
+
+            withTimeout(5_000) { entered.await() }
+            tasks.pause(taskKey, true)
+            withTimeout(5_000) {
+                tasks.entries.first { it[taskKey]?.let { e -> e.paused && !e.computing } == true }
+            }
+
+            // 拦截 pause(false) 派发的 RUNNING 写入，再立即 pause(true)
+            holdNext.set(true)
+            tasks.pause(taskKey, false)
+            withTimeout(5_000) { heldArrived.await() }
+            tasks.pause(taskKey, true)
+
+            withTimeout(5_000) {
+                while (restoreRifeEntry(folder)?.restoredIntent != RifeTaskIntent.PAUSED) {
+                    kotlinx.coroutines.delay(10)
+                }
+            }
+            assertEquals(RifeTaskIntent.PAUSED, restoreRifeEntry(folder)?.restoredIntent)
+
+            // 放行迟到的 RUNNING 写入，磁盘仍必须保持 PAUSED 且不丢失分段
+            held.forEach { it.run() }
+            kotlinx.coroutines.delay(100)
+            val afterDelayed = restoreRifeEntry(folder)
+            assertNotNull(afterDelayed)
+            assertEquals(RifeTaskIntent.PAUSED, afterDelayed!!.restoredIntent)
+            assertTrue(folder.resolve("prepared.mp4.0").isFile)
+
+            // 重启开启 autoResumeOnRestore 时不应自动恢复计算
+            val resumedCount = AtomicInteger(0)
+            val restartScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val restarted = newTasks(
+                    root = root,
+                    scope = restartScope,
+                    autoResumeOnRestore = true,
+                ) { _, _, _ ->
+                    resumedCount.incrementAndGet()
+                    true
+                }
+                restarted.restored.join()
+                kotlinx.coroutines.delay(100)
+                assertTrue(restarted.entries.value[taskKey]!!.paused)
+                assertEquals(0, resumedCount.get())
+            } finally {
+                restartScope.cancel()
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun resumeRejectedByForegroundServiceAllowsRetryAfterReturningForeground() = runBlocking {
+        val root = temp.newFolder("rife-fgs-blocked-retry")
+        val sourceKey = "BV1fg:1:1280x720"
+        val taskKey = "$sourceKey:${RifeModel.V4_25_LITE.version}"
+        prepareSource(root, sourceKey)
+
+        val allowForeground = AtomicBoolean(true)
+        val foregroundCalls = AtomicInteger(0)
+        val entered = CompletableDeferred<Unit>()
+        val runs = AtomicInteger(0)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val tasks = newTasks(
+                root = root,
+                scope = scope,
+                requestForeground = {
+                    foregroundCalls.incrementAndGet()
+                    allowForeground.get()
+                },
+            ) { req, pausedFlow, _ ->
+                if (runs.incrementAndGet() == 1) {
+                    entered.complete(Unit)
+                    pausedFlow.first { it }
+                    req.output.parentFile!!.resolve("prepared.mp4.0").writeText("seg0")
+                    req.output.parentFile!!.resolve("prepared.mp4.0.cut").writeText("200 4000\n")
+                    false
+                } else {
+                    req.output.writeText("done")
+                    true
+                }
+            }
+            tasks.restored.join()
+            val entry = RifeEntry(taskKey, "视频 FG", "720P", RifeModel.V4_25_LITE, File(root, "fg"), 60_000L)
+            scope.launch { tasks.runTaskForTest(entry) }
+
+            withTimeout(5_000) { entered.await() }
+            tasks.pause(taskKey, true)
+            withTimeout(5_000) {
+                tasks.entries.first { it[taskKey]?.let { e -> e.paused && !e.computing } == true }
+            }
+
+            allowForeground.set(false)
+            tasks.pause(taskKey, false)
+            val blocked = tasks.entries.value[taskKey]!!
+            assertEquals(RIFE_FGS_BLOCKED_ERROR, blocked.error)
+            assertTrue(blocked.canRetry)
+
+            val beforeRetryCalls = foregroundCalls.get()
+            allowForeground.set(true)
+            tasks.retry(taskKey)
+            withTimeout(5_000) {
+                tasks.entries.first { it[taskKey]?.ready == true }
+            }
+            assertTrue("回前台点续算应重新申请前台服务并完成", foregroundCalls.get() > beforeRetryCalls)
+            assertTrue(tasks.entries.value[taskKey]!!.ready)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    private fun startStubHttpServer(
+        onRequest: (path: String) -> ByteArray,
+    ): Pair<Int, () -> Unit> {
+        val server = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
+        val pool = Executors.newCachedThreadPool()
+        pool.execute {
+            while (!server.isClosed) {
+                val socket = runCatching { server.accept() }.getOrNull() ?: break
+                pool.execute {
+                    socket.use { s ->
+                        val reader = s.getInputStream().bufferedReader()
+                        val requestLine = reader.readLine().orEmpty()
+                        while (true) {
+                            val header = reader.readLine()
+                            if (header.isNullOrEmpty()) break
+                        }
+                        val path = requestLine.split(' ').getOrNull(1).orEmpty()
+                        val payload = onRequest(path)
+                        val out = s.getOutputStream()
+                        val head = "HTTP/1.1 200 OK\r\nContent-Length: ${payload.size}\r\nConnection: close\r\n\r\n"
+                        out.write(head.toByteArray())
+                        out.write(payload)
+                        out.flush()
+                    }
+                }
+            }
+        }
+        return server.localPort to {
+            runCatching { server.close() }
+            pool.shutdownNow()
+        }
+    }
+
+    @Test
+    fun removingOriginalOfRestoredPausedTaskMarksMissingAndAllowsRecache() = runBlocking {
+        val root = temp.newFolder("rife-del-src-paused")
+        val sourceKey = "BV1ds:1:1280x720"
+        val taskKey = "$sourceKey:${RifeModel.V4_25_LITE.version}"
+        prepareSource(root, sourceKey, "测试视频", "720P")
+
+        val taskFolder = File(root, "paused-task").apply {
+            saveInfo(taskKey, "测试视频", "720P", RifeModel.V4_25_LITE, 60_000L, order = 1L, intent = RifeTaskIntent.PAUSED)
+            resolve("prepared.mp4.0").writeText("seg0")
+            resolve("prepared.mp4.0.cut").writeText("300 6000\n")
+        }
+
+        val (port, stopServer) = startStubHttpServer { ByteArray(2048) { 7 } }
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val tasks = newTasks(root = root, scope = scope) { req, _, _ ->
+                req.output.writeText("completed-after-recache")
+                true
+            }
+            tasks.restored.join()
+            assertTrue(tasks.entries.value[taskKey]!!.paused)
+            assertNull(tasks.entries.value[taskKey]!!.error)
+
+            tasks.removeSource(sourceKey)
+            val missingState = withTimeout(5_000) {
+                tasks.entries.first { it[taskKey]?.error == "原片已移除" }[taskKey]!!
+            }
+            assertFalse(missingState.paused)
+            assertFalse(missingState.canRetry)
+            assertNull(tasks.cachedFile(sourceKey))
+
+            val track = PlaybackTrack(
+                urls = listOf("http://127.0.0.1:$port/video.m4s"),
+                qualityLabel = "720P",
+                codec = "avc1.64001f",
+                bandwidth = 900_000,
+                width = 1280,
+                height = 720,
+                frameRate = 24f,
+                index = null,
+            )
+            val dash = PlaybackSource.Dash(listOf(track), emptyList(), 60_000L, partId = 1L)
+            tasks.cache(sourceKey, "测试视频", track, 60_000L, Media3SourceFactory(dash))
+            withTimeout(5_000) {
+                tasks.entries.first { it[taskKey]?.canRetry == true }
+            }
+            assertTrue("重新缓存原片后应保留已有分段并允许续算", taskFolder.resolve("prepared.mp4.0").isFile)
+
+            tasks.retry(taskKey)
+            withTimeout(5_000) {
+                tasks.entries.first { it[taskKey]?.ready == true }
+            }
+            assertTrue(tasks.entries.value[taskKey]!!.ready)
+        } finally {
+            scope.cancel()
+            stopServer()
+        }
+    }
+
+    @Test
+    fun foregroundTimeoutOnlyAffectsInterruptedWorkAndPreservesPausedTask() = runBlocking {
+        val root = temp.newFolder("rife-timeout-preserves-paused")
+        val sourceA = "BV1pa:1:1280x720"
+        val sourceB = "BV1pb:1:1280x720"
+        val keyA = "$sourceA:${RifeModel.V4_6.version}"
+        val keyB = "$sourceB:${RifeModel.V4_25_LITE.version}"
+        prepareSource(root, sourceA, "视频 A")
+        prepareSource(root, sourceB, "视频 B")
+
+        val aEntered = CompletableDeferred<Unit>()
+        val bEntered = CompletableDeferred<Unit>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val tasks = newTasks(root = root, scope = scope) { req, pausedFlow, _ ->
+                if (req.model == RifeModel.V4_6) {
+                    aEntered.complete(Unit)
+                    pausedFlow.first { it }
+                    req.output.parentFile!!.resolve("prepared.mp4.0").writeText("a-seg")
+                    req.output.parentFile!!.resolve("prepared.mp4.0.cut").writeText("200 4000\n")
+                    false
+                } else {
+                    bEntered.complete(Unit)
+                    CompletableDeferred<Boolean>().await()
+                }
+            }
+            tasks.restored.join()
+            val folderA = File(root, "a")
+            val entryA = RifeEntry(keyA, "视频 A", "720P", RifeModel.V4_6, folderA, 60_000L, queueOrder = 1L)
+            val entryB = RifeEntry(keyB, "视频 B", "720P", RifeModel.V4_25_LITE, File(root, "b"), 60_000L, queueOrder = 2L)
+
+            scope.launch { tasks.runTaskForTest(entryA) }
+            withTimeout(5_000) { aEntered.await() }
+            tasks.pause(keyA, true)
+            withTimeout(5_000) {
+                tasks.entries.first { it[keyA]?.let { e -> e.paused && !e.computing } == true }
+            }
+
+            val jobB = scope.launch { tasks.runTaskForTest(entryB) }
+            withTimeout(5_000) { bEntered.await() }
+
+            tasks.onForegroundTimeout()
+            withTimeout(5_000) { jobB.join() }
+
+            val stateB = tasks.entries.value[keyB]!!
+            assertFalse(stateB.paused)
+            assertTrue(stateB.canRetry)
+            assertEquals(RIFE_FGS_TIMEOUT_ERROR, stateB.error)
+
+            val stateA = tasks.entries.value[keyA]!!
+            assertTrue("系统超时不应覆盖手动暂停任务 A", stateA.paused)
+            assertFalse(stateA.canRetry)
+            assertNull(stateA.error)
+
+            val diskA = restoreRifeEntry(folderA)!!
+            assertTrue("重读磁盘后 A 仍应为暂停态", diskA.paused)
+            assertNull(diskA.error)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun persistsThirdQueuedTaskBeforeDownloadSlotAcquiredAcrossRestart() = runBlocking {
+        val root = temp.newFolder("rife-queue-download-slot")
+        val releaseDownloads = CountDownLatch(1)
+        val startedDownloads = AtomicInteger(0)
+        val twoStarted = CountDownLatch(2)
+
+        val (port, stopServer) = startStubHttpServer { path ->
+            if (path.startsWith("/slow")) {
+                startedDownloads.incrementAndGet()
+                twoStarted.countDown()
+                releaseDownloads.await(10, TimeUnit.SECONDS)
+                ByteArray(1024) { 3 }
+            } else {
+                ByteArray(1024) { 5 }
+            }
+        }
+
+        fun makeTrack(path: String) = PlaybackTrack(
+            urls = listOf("http://127.0.0.1:$port$path"),
+            qualityLabel = "720P",
+            codec = "avc1.64001f",
+            bandwidth = 900_000,
+            width = 1280,
+            height = 720,
+            frameRate = 24f,
+            index = null,
+        )
+
+        val k1 = "BV1q1:1:1280x720:${RifeModel.V4_25_LITE.version}"
+        val k2 = "BV1q2:1:1280x720:${RifeModel.V4_25_LITE.version}"
+        val k3 = "BV1q3:1:1280x720:${RifeModel.V4_25_LITE.version}"
+
+        val scope1 = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val tasks1 = newTasks(root = root, scope = scope1) { req, _, _ ->
+                req.output.writeText("done")
+                true
+            }
+            tasks1.restored.join()
+
+            val t1 = makeTrack("/slow?id=1")
+            val t2 = makeTrack("/slow?id=2")
+            val t3 = makeTrack("/slow?id=3")
+            tasks1.start(k1, "视频 1", t1, 60_000L, RifeModel.V4_25_LITE, Media3SourceFactory(PlaybackSource.Dash(listOf(t1), emptyList(), 60_000L, partId = 1L)))
+            tasks1.start(k2, "视频 2", t2, 60_000L, RifeModel.V4_25_LITE, Media3SourceFactory(PlaybackSource.Dash(listOf(t2), emptyList(), 60_000L, partId = 1L)))
+            tasks1.start(k3, "视频 3", t3, 60_000L, RifeModel.V4_25_LITE, Media3SourceFactory(PlaybackSource.Dash(listOf(t3), emptyList(), 60_000L, partId = 1L)))
+
+            withTimeout(5_000) {
+                tasks1.entries.first { k1 in it && k2 in it && k3 in it }
+            }
+            assertTrue(twoStarted.await(5, TimeUnit.SECONDS))
+            // 仅前两条进入下载，第三条正在等待 downloadSlots
+            assertEquals(2, startedDownloads.get())
+
+            // 在第三条仍阻塞于 downloadSlots 时快照目录，模拟进程异常结束
+            val snapshotDir = temp.newFolder("rife-queue-snapshot")
+            root.copyRecursively(snapshotDir, overwrite = true)
+
+            val scope2 = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val tasks2 = newTasks(root = snapshotDir, scope = scope2) { req, _, _ ->
+                    req.output.writeText("done-after-restart")
+                    true
+                }
+                tasks2.restored.join()
+
+                val restoredEntries = tasks2.entries.value
+                assertTrue("重启后应找到第三条排队任务", k3 in restoredEntries)
+                assertEquals(listOf(k1, k2, k3), restoredEntries.values.sortedWith(RIFE_QUEUE_COMPARATOR).map { it.key })
+
+                val fast3 = makeTrack("/fast?id=3")
+                tasks2.start(k3, "视频 3", fast3, 60_000L, RifeModel.V4_25_LITE, Media3SourceFactory(PlaybackSource.Dash(listOf(fast3), emptyList(), 60_000L, partId = 1L)))
+                withTimeout(5_000) {
+                    tasks2.entries.first { it[k3]?.ready == true }
+                }
+                assertTrue(tasks2.entries.value[k3]!!.ready)
+            } finally {
+                scope2.cancel()
+            }
+        } finally {
+            releaseDownloads.countDown()
+            scope1.cancel()
+            stopServer()
         }
     }
 }
