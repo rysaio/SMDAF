@@ -20,6 +20,7 @@ import kotlinx.coroutines.withContext
 /** 单个绑定对应一次原生计算。控制消息始终由独立进程的主线程接收。 */
 class RifeWorker : Service() {
     @Volatile private var paused = false
+    @Volatile private var dirty = false
     private var computation: Job? = null
     private val commands = Messenger(Handler(Looper.getMainLooper()) { message ->
         when (message.what) {
@@ -37,6 +38,7 @@ class RifeWorker : Service() {
                             var finishing = false
                             val directory = args.getString("directory")!!
                             val qnn = args.getBoolean("qnn")
+                            val softwareEncoder = args.getBoolean("softwareEncoder", false)
                             val predictor = if (qnn) {
                                 client.send(Message.obtain(null, STAGE, NATIVE_STAGE_MODEL_INIT, 0))
                                 val initStart = SystemClock.elapsedRealtime()
@@ -53,6 +55,7 @@ class RifeWorker : Service() {
                             NativeRife.prepare(
                                 args.getString("input")!!, args.getString("output")!!,
                                 directory, args.getString("model")!!, args.getInt("divisor"), predictor,
+                                softwareEncoder,
                                 Progress { positionUs, durationUs, frames, committedFrames, stage ->
                                     if (paused) return@Progress false
                                     val now = SystemClock.elapsedRealtime()
@@ -87,6 +90,7 @@ class RifeWorker : Service() {
                         Log.e("RifeWorker", "无法加载补帧库", error)
                         -1
                     }
+                    if (result < 0) dirty = true
                     computation = null
                     client.send(Message.obtain(null, FINISH, result, 0))
                 }
@@ -99,8 +103,8 @@ class RifeWorker : Service() {
     override fun onBind(intent: Intent) = commands.binder
 
     override fun onUnbind(intent: Intent): Boolean {
-        // Vulkan 可能阻塞在驱动中，不能等下一帧才能取消。
-        if (computation != null) Process.killProcess(Process.myPid())
+        // Vulkan 可能阻塞在驱动中或因设备丢失损坏全局上下文，异常退出时销毁独立进程以重新初始化。
+        if (computation != null || dirty) Process.killProcess(Process.myPid())
         return false
     }
 
@@ -112,6 +116,10 @@ class RifeWorker : Service() {
         const val STAGE = 5
         const val YIELDED = 1
         const val QNN_INIT_FAILED = -2
+        const val ERR_INFERENCE = -1001
+        const val ERR_ENCODER = -1002
+        const val ERR_MODEL_INIT = -1003
+        const val ERR_MUXER = -1004
         const val NATIVE_STAGE_MODEL_INIT = 1
         const val NATIVE_STAGE_INFERENCING = 2
         const val NATIVE_STAGE_ASSEMBLING = 3

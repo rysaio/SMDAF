@@ -204,4 +204,34 @@ class RifeServiceTest {
             controller.destroy()
         }
     }
+
+    @Test
+    fun foregroundNotificationRequestsImmediateDisplayOnApi31Plus() {
+        val running = RifeEntry(
+            key = "BV1i:1:1280x720:4.25-lite",
+            title = "视频 I",
+            quality = "720P",
+            model = RifeModel.V4_25_LITE,
+            folder = File(app.cacheDir, "rife/i"),
+            progress = 12,
+            computing = true,
+        )
+        setRifeState(mapOf(running.key to running), emptyMap())
+
+        val controller = Robolectric.buildService(RifeService::class.java).create()
+        shadowOf(Looper.getMainLooper()).idle()
+        try {
+            val notification = shadowOf(controller.get()).lastForegroundNotification
+            assertNotNull(notification)
+            val behaviorField = android.app.Notification::class.java.getDeclaredField("mFgsDeferBehavior").apply {
+                isAccessible = true
+            }
+            assertEquals(
+                android.app.Notification.FOREGROUND_SERVICE_IMMEDIATE,
+                behaviorField.getInt(notification),
+            )
+        } finally {
+            controller.destroy()
+        }
+    }
 }

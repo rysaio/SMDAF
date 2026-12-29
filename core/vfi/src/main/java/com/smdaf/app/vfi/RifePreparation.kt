@@ -13,6 +13,7 @@ import android.os.Looper
 import android.os.Message
 import android.os.Messenger
 import android.os.Process
+import android.os.RemoteException
 import android.os.SystemClock
 import android.util.Log
 import com.smdaf.app.domain.PlaybackDebugTrace
@@ -54,7 +55,19 @@ class RifeStalled(
     val stageElapsedMs: Long = 0L,
     val lastFrames: Int = 0,
     val committedFrames: Int = 0,
+    val useCurrentStage: Boolean = false,
 ) : IOException(message)
+
+fun mapRifeFinishError(code: Int, qnn: Boolean): Exception? = when (code) {
+    0 -> null
+    RifeWorker.QNN_INIT_FAILED -> IOException("QNN 模型初始化失败")
+    -android.system.OsConstants.ETIMEDOUT -> RifeStalled("编码超时", RifeStage.ENCODING)
+    RifeWorker.ERR_ENCODER -> RifeStalled("编码中断", RifeStage.ENCODING)
+    RifeWorker.ERR_INFERENCE -> RifeStalled(if (qnn) "QNN 推理中断" else "渲染中断", RifeStage.INFERENCING)
+    RifeWorker.ERR_MODEL_INIT -> RifeStalled("模型初始化失败", RifeStage.MODEL_INIT)
+    RifeWorker.ERR_MUXER -> IOException("封装失败")
+    else -> IOException(if (qnn) "QNN 补帧失败" else "RIFE 预处理失败 ($code)")
+}
 
 class RifePreparation(context: Context) {
     private val app = context.applicationContext
@@ -73,7 +86,8 @@ class RifePreparation(context: Context) {
 
     suspend fun prepare(
         input: File, output: File, model: RifeModel, divisor: Int, durationMs: Long,
-        paused: Flow<Boolean>, onProgress: (RifeProgressUpdate) -> Unit,
+        paused: Flow<Boolean>, preferSoftwareEncoder: Boolean = false,
+        onProgress: (RifeProgressUpdate) -> Unit,
     ): Boolean = withContext(Dispatchers.IO) {
         check(supports(model))
         val qnn = model.backend == RifeBackend.QNN
@@ -82,6 +96,7 @@ class RifePreparation(context: Context) {
             putString("output", output.absolutePath)
             putString("model", model.version)
             putBoolean("qnn", qnn)
+            putBoolean("softwareEncoder", preferSoftwareEncoder)
             putString("directory", installModel("rife-v${model.version}", qnn).absolutePath)
             putInt("divisor", divisor)
             putLong("duration", durationMs)
@@ -101,9 +116,7 @@ class RifePreparation(context: Context) {
                 RifeWorker.FINISH -> when (message.arg1) {
                     0 -> events.close()
                     RifeWorker.YIELDED -> events.trySend(WorkerEvent.Yielded)
-                    RifeWorker.QNN_INIT_FAILED -> events.close(IOException("QNN 模型初始化失败"))
-                    -android.system.OsConstants.ETIMEDOUT -> events.close(RifeStalled("编码超时", RifeStage.ENCODING))
-                    else -> events.close(IOException(if (qnn) "QNN 补帧失败" else "RIFE 预处理失败 (${message.arg1})"))
+                    else -> events.close(mapRifeFinishError(message.arg1, qnn))
                 }
             }
             true
@@ -130,7 +143,7 @@ class RifePreparation(context: Context) {
                 connected.complete(Messenger(binder))
             }
             override fun onServiceDisconnected(name: ComponentName) {
-                events.close(RifeStalled("补帧进程已退出"))
+                events.close(RifeStalled("补帧进程已退出", useCurrentStage = true))
             }
         }
         val intent = Intent(app, RifeWorker::class.java)
@@ -144,12 +157,17 @@ class RifePreparation(context: Context) {
             var first = true
             paused.collect { stop ->
                 val command = if (first) RifeWorker.START else RifeWorker.PAUSE
-                worker.send(Message.obtain(null, command, if (stop) 1 else 0, 0).apply {
-                    if (first) {
-                        data = args
-                        replyTo = receiver
-                    }
-                })
+                try {
+                    worker.send(Message.obtain(null, command, if (stop) 1 else 0, 0).apply {
+                        if (first) {
+                            data = args
+                            replyTo = receiver
+                        }
+                    })
+                } catch (_: RemoteException) {
+                    events.close(RifeStalled("补帧进程已退出", useCurrentStage = true))
+                    return@collect
+                }
                 pauseChanges.trySend(stop)
                 first = false
             }
@@ -177,7 +195,7 @@ class RifePreparation(context: Context) {
                                 val enriched = if (cause is RifeStalled) {
                                     RifeStalled(
                                         message = cause.message ?: "补帧超时",
-                                        stage = if (cause.stage == RifeStage.ENCODING) RifeStage.ENCODING else currentStage,
+                                        stage = if (cause.useCurrentStage) currentStage else cause.stage,
                                         stageElapsedMs = elapsed,
                                         lastFrames = lastFrames,
                                         committedFrames = lastCommittedFrames,
@@ -290,7 +308,8 @@ internal object NativeRife {
     }
 
     external fun prepare(
-        input: String, output: String, modelDir: String, model: String, divisor: Int, predictor: Long, callback: Progress,
+        input: String, output: String, modelDir: String, model: String, divisor: Int,
+        predictor: Long, softwareEncoder: Boolean, callback: Progress,
     ): Int
 }
 

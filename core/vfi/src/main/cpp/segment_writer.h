@@ -22,7 +22,7 @@ public:
     static constexpr int64_t COMMIT_INTERVAL_US = 20000000;
 
     SegmentWriter(int64_t epoch, int width, int height, OutputCadence cadence, int64_t duration,
-                  bool parallel, const char *output);
+                  bool parallel, const char *output, bool software_encoder = false);
     ~SegmentWriter();
     int append(std::vector<uint8_t>& rgb, int64_t pts, bool generated);
     int finish();
@@ -48,6 +48,7 @@ private:
     std::vector<int64_t> ends;
     std::atomic<int64_t> committedFrames{0}, encodedFrames{0};
     int width, height, count = 0, number = 0;
+    bool softwareEncoder = false;
     OutputCadence cadence;
     PreparationClock clock;
     int track = -1, written = 0;

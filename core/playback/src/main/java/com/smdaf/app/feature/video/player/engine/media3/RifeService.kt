@@ -113,6 +113,18 @@ internal fun computeRifeServiceSnapshot(
 class RifeService : Service() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val tasks by lazy { RifeTasks.get(this) }
+    private lateinit var notificationBuilder: Notification.Builder
+
+    private fun promoteForeground(notification: Notification) {
+        when {
+            Build.VERSION.SDK_INT >= 35 ->
+                startForeground(314, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
+            Build.VERSION.SDK_INT >= 29 ->
+                startForeground(314, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            else -> startForeground(314, notification)
+        }
+        isActive = true
+    }
 
     override fun onCreate() {
         super.onCreate()
@@ -136,14 +148,14 @@ class RifeService : Service() {
             .setContentTitle("视频缓存与 AI 补帧")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
-            .apply { if (contentIntent != null) setContentIntent(contentIntent) }
-        when {
-            Build.VERSION.SDK_INT >= 35 ->
-                startForeground(314, builder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROCESSING)
-            Build.VERSION.SDK_INT >= 29 ->
-                startForeground(314, builder.build(), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
-            else -> startForeground(314, builder.build())
-        }
+            .apply {
+                if (contentIntent != null) setContentIntent(contentIntent)
+                if (Build.VERSION.SDK_INT >= 31) {
+                    setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+                }
+            }
+        notificationBuilder = builder
+        promoteForeground(builder.build())
         val snapshots = combine(tasks.entries, tasks.sources) { entries, sources ->
             computeRifeServiceSnapshot(entries.values, sources.values) { bytes ->
                 Formatter.formatFileSize(this@RifeService, bytes)
@@ -170,6 +182,7 @@ class RifeService : Service() {
             snapshots.collect { snapshot ->
                 val info = snapshot.notification
                 if (!snapshot.keepServiceAlive || info == null) {
+                    isActive = false
                     stopSelf()
                 } else {
                     notifications.notify(
@@ -184,20 +197,30 @@ class RifeService : Service() {
         }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (!isActive && ::notificationBuilder.isInitialized) {
+            promoteForeground(notificationBuilder.build())
+        }
+        return START_NOT_STICKY
+    }
+
     override fun onBind(intent: Intent?) = null
 
     override fun onTimeout(startId: Int, fgsType: Int) {
+        isActive = false
         tasks.onForegroundTimeout()
         stopSelf()
     }
 
     override fun onDestroy() {
+        isActive = false
         scope.cancel()
         super.onDestroy()
     }
 
     companion object {
         const val EXTRA_OPEN_RIFE_TASKS = "smdaf.open_rife_tasks"
+        @Volatile
+        internal var isActive: Boolean = false
     }
 }

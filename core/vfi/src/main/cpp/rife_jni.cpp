@@ -6,7 +6,7 @@
 
 extern "C" JNIEXPORT jint JNICALL Java_com_smdaf_app_vfi_NativeRife_prepare(
     JNIEnv *env, jobject, jstring input, jstring output, jstring dir, jstring model, jint divisor,
-    jlong predictor, jobject callback)
+    jlong predictor, jboolean softwareEncoder, jobject callback)
 {
     std::unique_ptr<RifePredictor> backend(reinterpret_cast<RifePredictor *>(predictor));
     auto path = [env](jstring value) {
@@ -21,5 +21,5 @@ extern "C" JNIEXPORT jint JNICALL Java_com_smdaf_app_vfi_NativeRife_prepare(
                          divisor, backend.get(), [&](int64_t position, int64_t duration, int frames, int committed, int stage) {
         return env->CallBooleanMethod(callback, update, (jlong)position, (jlong)duration, frames, committed, stage)
             && !env->ExceptionCheck();
-    });
+    }, softwareEncoder != JNI_FALSE);
 }

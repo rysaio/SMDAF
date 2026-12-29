@@ -1,8 +1,15 @@
 package com.smdaf.app.feature.video.player.ui
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.SystemClock
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
 import com.smdaf.app.domain.RifeBackend
 import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.feature.video.player.engine.RifeSessionState
@@ -88,6 +95,27 @@ private val YouTubeDarkPanel = NightSurfaceContainerLow
 private val YouTubeDarkText = Color(0xFFF1F1F1)
 private val YouTubeDarkMuted = Color(0xFFAAAAAA)
 private val YouTubeDarkDivider = Color(0xFF383838)
+private var rifeNotificationPermissionRequested = false
+
+@Composable
+private fun rememberRifeNotificationRequester(): () -> Unit {
+    val context = LocalContext.current
+    val hasRegistry = LocalActivityResultRegistryOwner.current != null
+    val launcher = if (hasRegistry) {
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    } else null
+    return {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !rifeNotificationPermissionRequested &&
+            launcher != null &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            rifeNotificationPermissionRequested = true
+            launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+}
 
 private enum class PlayerSettingsSubPage(val title: String) {
     ASPECT("画面比例"),
@@ -375,6 +403,7 @@ private fun PlayerSettingsMenuContent(
     val primaryText = if (darkSurface) YouTubeDarkText else colors.onSurface
     val mutedText = if (darkSurface) YouTubeDarkMuted else colors.onSurfaceVariant
     val dividerColor = if (darkSurface) YouTubeDarkDivider else colors.outline.copy(alpha = 0.45f)
+    val requestRifeNotification = rememberRifeNotificationRequester()
 
     val canSelectQuality = qualities.size > 1
     val activeQualityDisplay = activeQualityLabel
@@ -422,7 +451,10 @@ private fun PlayerSettingsMenuContent(
                         TextButton(onClick = { rifeControls.pin(progressEntry.key) }) { Text("置顶") }
                     }
                     TextButton(onClick = {
-                        if (progressEntry.paused) rifeControls.pause(progressEntry.key, false)
+                        if (progressEntry.paused) {
+                            requestRifeNotification()
+                            rifeControls.pause(progressEntry.key, false)
+                        }
                         progressTaskKey = null
                     }) { Text(if (progressEntry.paused) "继续" else "关闭") }
                 }
@@ -728,17 +760,26 @@ private fun PlayerSettingsMenuContent(
                                     }
                                 }
                                 isRunning && rifeControls != null -> {
-                                    TextButton(onClick = { rifeControls.pause(item.key, !itemEntry.paused) }) {
+                                    TextButton(onClick = {
+                                        if (itemEntry.paused) requestRifeNotification()
+                                        rifeControls.pause(item.key, !itemEntry.paused)
+                                    }) {
                                         Text(if (itemEntry.paused) "继续" else "暂停", color = primaryText)
                                     }
                                 }
                                 itemEntry.error != null -> {
                                     if (itemEntry.canRetry && rifeControls != null) {
-                                        TextButton(onClick = { rifeControls.retry(item.key) }) {
+                                        TextButton(onClick = {
+                                            requestRifeNotification()
+                                            rifeControls.retry(item.key)
+                                        }) {
                                             Text("续算", color = primaryText)
                                         }
                                     } else if (onGenerateRife != null && state.generateOptions.any { it.key == item.key }) {
-                                        TextButton(onClick = { onGenerateRife(item.model, item.quality) }) {
+                                        TextButton(onClick = {
+                                            requestRifeNotification()
+                                            onGenerateRife(item.model, item.quality)
+                                        }) {
                                             Text("重试", color = primaryText)
                                         }
                                     }
@@ -888,10 +929,12 @@ private fun PlayerSettingsMenuContent(
                                 subPage = PlayerSettingsSubPage.RIFE
                             }) { Text("查看进度", color = primaryText, fontWeight = FontWeight.Bold) }
                             existing?.canRetry == true && rifeControls != null -> TextButton(onClick = {
+                                requestRifeNotification()
                                 rifeControls.retry(chosen.key)
                                 subPage = PlayerSettingsSubPage.RIFE
                             }) { Text("续算", color = primaryText, fontWeight = FontWeight.Bold) }
                             else -> TextButton(onClick = {
+                                requestRifeNotification()
                                 onGenerateRife?.invoke(chosen.model, chosen.quality)
                                 subPage = PlayerSettingsSubPage.RIFE
                             }) { Text(if (existing?.error != null) "重试" else "加入队列", color = primaryText, fontWeight = FontWeight.Bold) }

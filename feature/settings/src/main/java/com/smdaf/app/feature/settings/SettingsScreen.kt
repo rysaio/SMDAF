@@ -1089,10 +1089,27 @@ private fun NotificationSettingsSection(
     }
 }
 
+private var storageRifeNotificationRequested = false
+
 @Composable
 private fun RifeStorageSection(tasks: RifeStorage) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val hasRegistry = androidx.activity.compose.LocalActivityResultRegistryOwner.current != null
+    val notificationLauncher = if (hasRegistry) {
+        rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    } else null
+    fun requestRifeNotification() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            !storageRifeNotificationRequested &&
+            notificationLauncher != null &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) !=
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            storageRifeNotificationRequested = true
+            notificationLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
     val sources by tasks.sources.collectAsStateWithLifecycle()
     val entries by tasks.entries.collectAsStateWithLifecycle()
     var playbackBytes by remember(tasks) { mutableStateOf<Long?>(null) }
@@ -1202,12 +1219,18 @@ private fun RifeStorageSection(tasks: RifeStorage) {
                     status = statusText,
                 ) {
                     if (entry.error != null && entry.canRetry) {
-                        TextButton(onClick = { tasks.retry(entry.key) }) { Text("续算") }
+                        TextButton(onClick = {
+                            requestRifeNotification()
+                            tasks.retry(entry.key)
+                        }) { Text("续算") }
                     } else if (!entry.ready && entry.error == null) {
                         if (!entry.computing && !entry.paused && !entry.pinned && hasMultipleIncomplete) {
                             TextButton(onClick = { tasks.pin(entry.key) }) { Text("置顶") }
                         }
-                        TextButton(onClick = { tasks.pause(entry.key, !entry.paused) }) {
+                        TextButton(onClick = {
+                            if (entry.paused) requestRifeNotification()
+                            tasks.pause(entry.key, !entry.paused)
+                        }) {
                             Text(if (entry.paused) "继续" else "暂停")
                         }
                     }

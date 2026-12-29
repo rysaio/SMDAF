@@ -30,6 +30,7 @@ struct Sequence {
     const char *directory = nullptr, *model = nullptr;
     int divisor = 0;
     RifePredictor *predictor = nullptr;
+    bool software_encoder = false;
     std::unique_ptr<SegmentWriter> cache;
     OutputCadence cadence;
     int width = 0, height = 0;
@@ -53,8 +54,13 @@ struct Sequence {
         if (t > 0 && t < 1) {
             if (predictor) {
                 if (!rife_hold_frame(previous.data(), current.data(), width, height, result.data()) &&
-                    !predictor->interpolate(previous.data(), current.data(), width, height, t, result.data(), pair_id))
-                    return AVERROR_EXTERNAL;
+                    !predictor->interpolate(previous.data(), current.data(), width, height, t, result.data(), pair_id)) {
+#ifdef __ANDROID__
+                    __android_log_print(ANDROID_LOG_WARN, "RifeVfi", "qnn interpolate failed frames=%lld committed=%d",
+                                        (long long)index, committed_frames());
+#endif
+                    return RIFE_ERR_INFERENCE;
+                }
             } else {
                 if (!engine) {
                     if (progress && *progress &&
@@ -62,7 +68,13 @@ struct Sequence {
                         return AVERROR_EXIT;
                     int64_t initStart = av_gettime_relative();
                     engine.reset(rife_open_video(directory, model, divisor, previous.data(), current.data(), width, height));
-                    if (!engine) return AVERROR_EXTERNAL;
+                    if (!engine) {
+#ifdef __ANDROID__
+                        __android_log_print(ANDROID_LOG_WARN, "RifeVfi", "vulkan model=%s %dx%d open failed",
+                                            model ? model : "", width, height);
+#endif
+                        return RIFE_ERR_MODEL_INIT;
+                    }
 #ifdef __ANDROID__
                     __android_log_print(ANDROID_LOG_INFO, "RifeVfi", "vulkan model=%s %dx%d init=%lldms",
                                         model ? model : "", width, height,
@@ -73,8 +85,13 @@ struct Sequence {
                         return AVERROR_EXIT;
                 }
                 if (rife_step(engine.get(), previous.data(), current.data(), width, height, t, result.data(),
-                              pair_id && last_inferred == pair_id - 1))
-                    return AVERROR_EXTERNAL;
+                              pair_id && last_inferred == pair_id - 1)) {
+#ifdef __ANDROID__
+                    __android_log_print(ANDROID_LOG_WARN, "RifeVfi", "vulkan step failed frames=%lld committed=%d",
+                                        (long long)index, committed_frames());
+#endif
+                    return RIFE_ERR_INFERENCE;
+                }
             }
             last_inferred = pair_id;
         }
@@ -119,7 +136,8 @@ static int accept_frame(AVFrame *frame, void *opaque)
         s.cadence.setSourceTick(video.timing.tick_us);
         if (!s.out)
             s.cache = std::make_unique<SegmentWriter>(s.epoch, s.width, s.height,
-                                                      s.cadence, video.timing.duration_us, video.parallel, s.output);
+                                                      s.cadence, video.timing.duration_us, video.parallel,
+                                                      s.output, s.software_encoder);
         video.rgb->width = s.width;
         video.rgb->height = s.height;
         video.rgb->format = AV_PIX_FMT_RGB24;
@@ -194,9 +212,10 @@ static int process_video(Sequence& s, const char *input, int fps, bool parallel,
 }
 
 int prepare_video(const char *input, const char *output, const char *dir, const char *model,
-                  int divisor, RifePredictor *predictor, const RifeProgress& progress)
+                  int divisor, RifePredictor *predictor, const RifeProgress& progress,
+                  bool software_encoder)
 {
-    Sequence sequence{{nullptr, rife_close}, nullptr, av_gettime_relative(), output, dir, model, divisor, predictor};
+    Sequence sequence{{nullptr, rife_close}, nullptr, av_gettime_relative(), output, dir, model, divisor, predictor, software_encoder};
     const int result = process_video(sequence, input, 0, true, progress);
     return result == AVERROR_EXIT ? 1 : result;
 }

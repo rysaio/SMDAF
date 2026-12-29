@@ -12,6 +12,7 @@ import com.smdaf.app.feature.video.player.engine.RifeStorage
 import com.smdaf.app.feature.video.player.engine.RifeTaskState
 import com.smdaf.app.vfi.RifePreparation
 import com.smdaf.app.vfi.RifeProgressUpdate
+import com.smdaf.app.vfi.RifeStage
 import com.smdaf.app.vfi.RifeStalled
 import java.io.File
 import java.io.IOException
@@ -118,6 +119,7 @@ internal data class RifePrepareRequest(
     val model: RifeModel,
     val divisor: Int,
     val durationMs: Long,
+    val preferSoftwareEncoder: Boolean = false,
 )
 
 @androidx.annotation.OptIn(UnstableApi::class)
@@ -254,11 +256,15 @@ internal class RifeTasks internal constructor(
     private fun ensureForeground(): Boolean {
         val custom = requestForegroundFn
         if (custom != null) return custom()
+        if (RifeService.isActive) return true
         return try {
             app.startForegroundService(Intent(app, RifeService::class.java))
             true
         } catch (error: RuntimeException) {
             Log.w("RifeTasks", "无法启动补帧前台服务", error)
+            PlaybackDebugTrace.record("Rife") {
+                "ensureForeground failed: ${error::class.java.simpleName}: ${error.message}"
+            }
             false
         }
     }
@@ -562,6 +568,9 @@ internal class RifeTasks internal constructor(
             if (cause !is Exception && cause !is LinkageError) throw cause
             if (timedOutKeys.remove(key) || cause.message == RIFE_FGS_TIMEOUT_ERROR) timedOut = true
             Log.w("RifeTasks", "补帧失败", cause)
+            PlaybackDebugTrace.record("Rife") {
+                "fail key=$key cause=${cause::class.java.simpleName}: ${cause.message}"
+            }
             if (cause is RifeStalled) failedStage = cause.stage.label
             failure = if (timedOut) {
                 RIFE_FGS_TIMEOUT_ERROR
@@ -571,9 +580,14 @@ internal class RifeTasks internal constructor(
                     "补帧超时",
                     "绑定补帧进程超时",
                     "模型初始化超时",
+                    "模型初始化失败",
                     "暂停保存超时",
                     "封装超时",
+                    "封装失败",
                     "编码超时",
+                    "编码中断",
+                    "渲染中断",
+                    "QNN 推理中断",
                     "补帧进程已退出",
                     "缓存失败",
                     "缓存中断",
@@ -696,6 +710,7 @@ internal class RifeTasks internal constructor(
     private suspend fun compute(entry: RifeEntry, width: Int, height: Int) {
         val key = entry.key
         var consecutiveStalls = 0
+        var preferSoftwareEncoder = false
         var lastCommitted = entry.folder.committedCheckpoint()
         while (!entry.prepared.isFile) {
             if (key in timedOutKeys) throw IOException(RIFE_FGS_TIMEOUT_ERROR)
@@ -715,7 +730,7 @@ internal class RifeTasks internal constructor(
                 if (latest == null || latest.paused || latest.error != null) {
                     false
                 } else {
-                    prepareSegment(entry, width, height)
+                    prepareSegment(entry, width, height, preferSoftwareEncoder)
                 }
             } catch (stalled: RifeStalled) {
                 change(key) { it.copy(computing = false, preempted = false) }
@@ -725,6 +740,9 @@ internal class RifeTasks internal constructor(
                 if (key in timedOutKeys) throw IOException(RIFE_FGS_TIMEOUT_ERROR)
                 items.value[key]?.error?.let { throw IOException(it) }
 
+                if (stalled.stage == RifeStage.ENCODING) {
+                    preferSoftwareEncoder = true
+                }
                 val after = entry.folder.committedCheckpoint()
                 val progressed = after.advancedBeyond(lastCommitted) || after.advancedBeyond(before)
                 if (progressed) {
@@ -735,10 +753,10 @@ internal class RifeTasks internal constructor(
                 }
                 Log.w(
                     "RifeTasks",
-                    "${stalled.message} stage=${stalled.stage.label} progressed=$progressed consecutive=$consecutiveStalls/$RIFE_MAX_STALL_RETRIES frames=${items.value[key]?.frames} committed=${after.segments}段/${after.durationMs}ms",
+                    "${stalled.message} stage=${stalled.stage.label} sw=$preferSoftwareEncoder progressed=$progressed consecutive=$consecutiveStalls/$RIFE_MAX_STALL_RETRIES frames=${items.value[key]?.frames} committed=${after.segments}段/${after.durationMs}ms",
                 )
                 PlaybackDebugTrace.record("Rife") {
-                    "stall key=$key stage=${stalled.stage.label} progressed=$progressed attempt=$consecutiveStalls/$RIFE_MAX_STALL_RETRIES segments=${after.segments}"
+                    "stall key=$key stage=${stalled.stage.label} sw=$preferSoftwareEncoder progressed=$progressed attempt=$consecutiveStalls/$RIFE_MAX_STALL_RETRIES segments=${after.segments}"
                 }
                 if (consecutiveStalls > RIFE_MAX_STALL_RETRIES) {
                     throw stalled
@@ -764,7 +782,12 @@ internal class RifeTasks internal constructor(
         }
     }
 
-    private suspend fun prepareSegment(entry: RifeEntry, width: Int, height: Int): Boolean {
+    private suspend fun prepareSegment(
+        entry: RifeEntry,
+        width: Int,
+        height: Int,
+        preferSoftwareEncoder: Boolean,
+    ): Boolean {
         val key = entry.key
         val folder = entry.folder
         folder.resolve("prepared.mp4.pending").delete()
@@ -780,9 +803,25 @@ internal class RifeTasks internal constructor(
         }.distinctUntilChanged()
         var nextScan = 0L
         var bytes = folder.cacheBytes()
-        val request = RifePrepareRequest(entry.original, entry.prepared, entry.model, divisor, entry.durationMs)
+        val request = RifePrepareRequest(
+            entry.original,
+            entry.prepared,
+            entry.model,
+            divisor,
+            entry.durationMs,
+            preferSoftwareEncoder,
+        )
         val runner = prepareFn ?: { req, paused, onProgress ->
-            preparation.prepare(req.input, req.output, req.model, req.divisor, req.durationMs, paused, onProgress)
+            preparation.prepare(
+                req.input,
+                req.output,
+                req.model,
+                req.divisor,
+                req.durationMs,
+                paused,
+                req.preferSoftwareEncoder,
+                onProgress,
+            )
         }
         return runner(request, shouldYield) { update ->
             if (usableSpaceFn(folder) < RESERVE) throw IOException("空间不足")

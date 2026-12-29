@@ -8,6 +8,7 @@ import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.vfi.RifeProgressUpdate
 import com.smdaf.app.vfi.RifeStage
 import com.smdaf.app.vfi.RifeStalled
+import com.smdaf.app.vfi.mapRifeFinishError
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
@@ -807,6 +808,168 @@ class RifeTasksTest {
             releaseDownloads.countDown()
             scope1.cancel()
             stopServer()
+        }
+    }
+
+    @Test
+    fun backgroundStallRetryDoesNotRestartAlreadyActiveForegroundService() = runBlocking {
+        val root = temp.newFolder("rife-bg-retry-active-fgs")
+        val sourceKey = "BV1bg:1:1280x720"
+        val taskKey = "$sourceKey:${RifeModel.V4_25_LITE.version}"
+        prepareSource(root, sourceKey)
+
+        val allowStartFgs = AtomicBoolean(true)
+        val fgsStartCalls = AtomicInteger(0)
+        val wrappedApp = object : android.content.ContextWrapper(app) {
+            override fun startForegroundService(service: android.content.Intent?): android.content.ComponentName? {
+                fgsStartCalls.incrementAndGet()
+                if (!allowStartFgs.get()) {
+                    throw IllegalStateException("ForegroundServiceStartNotAllowedException")
+                }
+                return super.startForegroundService(service)
+            }
+        }
+
+        val sharedTasks = RifeTasks.get(app)
+        val itemsField = RifeTasks::class.java.getDeclaredField("items").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val sharedItems = itemsField.get(sharedTasks) as kotlinx.coroutines.flow.MutableStateFlow<Map<String, RifeEntry>>
+        val runningMarker = RifeEntry(taskKey, "视频 BG", "720P", RifeModel.V4_25_LITE, File(root, "bg"), 60_000L, computing = true)
+        sharedItems.value = mapOf(taskKey to runningMarker)
+        val controller = org.robolectric.Robolectric.buildService(RifeService::class.java).create()
+        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        val attempts = AtomicInteger(0)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val tasks = RifeTasks(
+                app = wrappedApp,
+                directory = root,
+                scope = scope,
+                ioDispatcher = Dispatchers.Default,
+                supportedModelsOverride = listOf(RifeModel.V4_25_LITE),
+                prepareFn = { req, _, _ ->
+                    if (attempts.incrementAndGet() == 1) {
+                        // 模拟切入后台后前台服务已启动，系统禁止后台再次调用 startForegroundService
+                        allowStartFgs.set(false)
+                        req.output.parentFile!!.resolve("prepared.mp4.0").writeText("seg0")
+                        req.output.parentFile!!.resolve("prepared.mp4.0.cut").writeText("600 10000\n")
+                        throw RifeStalled("渲染中断", RifeStage.INFERENCING)
+                    } else {
+                        req.output.writeText("done-in-bg")
+                        true
+                    }
+                },
+                requestForegroundFn = null,
+                delayFn = {},
+                usableSpaceFn = { Long.MAX_VALUE / 2 },
+                autoResumeOnRestore = false,
+            )
+            tasks.restored.join()
+            val entry = RifeEntry(taskKey, "视频 BG", "720P", RifeModel.V4_25_LITE, File(root, "bg"), 60_000L)
+            tasks.runTaskForTest(entry)
+
+            val result = tasks.entries.value[taskKey]!!
+            assertTrue("前台服务已在运行时，后台停滞重试不应因重复拉起 FGS 而失败: error=${result.error}", result.ready)
+            assertNull(result.error)
+            assertEquals(2, attempts.get())
+            assertEquals("服务已活跃时不应重复调用 startForegroundService", 0, fgsStartCalls.get())
+        } finally {
+            scope.cancel()
+            sharedItems.value = emptyMap()
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            controller.destroy()
+        }
+    }
+
+    @Test
+    fun switchesToSoftwareEncoderAfterEncodingInterruption() = runBlocking {
+        val root = temp.newFolder("rife-sw-fallback")
+        val sourceKey = "BV1sw:1:1280x720"
+        val taskKey = "$sourceKey:${RifeModel.V4_25_LITE.version}"
+        prepareSource(root, sourceKey)
+
+        val encoderModes = CopyOnWriteArrayList<Boolean>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val tasks = newTasks(root = root, scope = scope) { req, _, _ ->
+                encoderModes.add(req.preferSoftwareEncoder)
+                if (!req.preferSoftwareEncoder) {
+                    req.output.parentFile!!.resolve("prepared.mp4.0").writeText("seg0")
+                    req.output.parentFile!!.resolve("prepared.mp4.0.cut").writeText("600 10000\n")
+                    throw RifeStalled("编码中断", RifeStage.ENCODING)
+                } else {
+                    req.output.writeText("done-sw")
+                    true
+                }
+            }
+            tasks.restored.join()
+            val entry = RifeEntry(taskKey, "视频 SW", "720P", RifeModel.V4_25_LITE, File(root, "sw"), 60_000L)
+            tasks.runTaskForTest(entry)
+
+            val result = tasks.entries.value[taskKey]!!
+            assertTrue("编码中断后自动切软编续算应成功完成", result.ready)
+            assertNull(result.error)
+            assertEquals(listOf(false, true), encoderModes)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun mapsNativeFinishCodesToRecoverableOrFatalErrors() {
+        val encoderErr = mapRifeFinishError(-1002, qnn = false) as RifeStalled
+        assertEquals("编码中断", encoderErr.message)
+        assertEquals(RifeStage.ENCODING, encoderErr.stage)
+
+        val vulkanErr = mapRifeFinishError(-1001, qnn = false) as RifeStalled
+        assertEquals("渲染中断", vulkanErr.message)
+        assertEquals(RifeStage.INFERENCING, vulkanErr.stage)
+
+        val qnnErr = mapRifeFinishError(-1001, qnn = true) as RifeStalled
+        assertEquals("QNN 推理中断", qnnErr.message)
+        assertEquals(RifeStage.INFERENCING, qnnErr.stage)
+
+        val initErr = mapRifeFinishError(-1003, qnn = false) as RifeStalled
+        assertEquals("模型初始化失败", initErr.message)
+        assertEquals(RifeStage.MODEL_INIT, initErr.stage)
+
+        val muxerErr = mapRifeFinishError(-1004, qnn = false)
+        assertFalse(muxerErr is RifeStalled)
+        assertEquals("封装失败", muxerErr?.message)
+    }
+
+    @Test
+    fun preservesSpecificEncoderAndInferenceInterruptReasonsWhenRetriesExhausted() = runBlocking {
+        val root = temp.newFolder("rife-specific-errors")
+        val sourceKey = "BV1se:1:1280x720"
+        val encKey = "$sourceKey:${RifeModel.V4_6.version}"
+        val infKey = "$sourceKey:${RifeModel.V4_25_LITE.version}"
+        prepareSource(root, sourceKey)
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val tasks = newTasks(root = root, scope = scope) { req, _, _ ->
+                if (req.model == RifeModel.V4_6) {
+                    throw RifeStalled("编码中断", RifeStage.ENCODING)
+                } else {
+                    throw RifeStalled("渲染中断", RifeStage.INFERENCING)
+                }
+            }
+            tasks.restored.join()
+            tasks.runTaskForTest(RifeEntry(encKey, "编码测试", "720P", RifeModel.V4_6, File(root, "enc"), 60_000L))
+            tasks.runTaskForTest(RifeEntry(infKey, "推理测试", "720P", RifeModel.V4_25_LITE, File(root, "inf"), 60_000L))
+
+            val encState = tasks.entries.value[encKey]!!
+            assertEquals("编码中断", encState.error)
+            assertEquals(RifeStage.ENCODING.label, encState.failedStage)
+            assertTrue(encState.canRetry)
+
+            val infState = tasks.entries.value[infKey]!!
+            assertEquals("渲染中断", infState.error)
+            assertEquals(RifeStage.INFERENCING.label, infState.failedStage)
+            assertTrue(infState.canRetry)
+        } finally {
+            scope.cancel()
         }
     }
 }

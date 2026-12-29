@@ -33,8 +33,9 @@ void SegmentWriter::close()
 }
 
 SegmentWriter::SegmentWriter(int64_t epoch, int w, int h, OutputCadence rate, int64_t duration,
-                             bool parallel, const char *output)
-    : epoch(epoch), output(output), width(w), height(h), cadence(rate), clock(duration, rate.period_us)
+                             bool parallel, const char *output, bool software_encoder)
+    : epoch(epoch), output(output), width(w), height(h), softwareEncoder(software_encoder),
+      cadence(rate), clock(duration, rate.period_us)
 {
     pending = output ? std::string(output) + ".pending" : "cache/pending";
     if (output) {
@@ -78,20 +79,53 @@ int SegmentWriter::open()
     AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_I_FRAME_INTERVAL, 1);
     constexpr int planar = 19, semiPlanar = 21;
     int color = planar;
-    for (int candidate : {planar, semiPlanar}) {
-        encoder = AMediaCodec_createEncoderByType("video/avc");
-        if (!encoder) break;
-        AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_COLOR_FORMAT, candidate);
-        if (!AMediaCodec_configure(encoder, format, nullptr, nullptr, AMEDIACODEC_CONFIGURE_FLAG_ENCODE)
-            && !AMediaCodec_start(encoder)) {
-            color = candidate;
+    auto tryOpen = [&](const char *codecName) {
+        for (int candidate : {planar, semiPlanar}) {
+            encoder = codecName
+                ? AMediaCodec_createCodecByName(codecName)
+                : AMediaCodec_createEncoderByType("video/avc");
+            if (!encoder) break;
+            AMediaFormat_setInt32(format, AMEDIAFORMAT_KEY_COLOR_FORMAT, candidate);
+            if (!AMediaCodec_configure(encoder, format, nullptr, nullptr, AMEDIACODEC_CONFIGURE_FLAG_ENCODE)
+                && !AMediaCodec_start(encoder)) {
+                color = candidate;
+                return true;
+            }
+            AMediaCodec_delete(encoder);
+            encoder = nullptr;
+        }
+        return false;
+    };
+    const char *candidates[3];
+    if (softwareEncoder) {
+        candidates[0] = "c2.android.avc.encoder";
+        candidates[1] = "OMX.google.h264.encoder";
+        candidates[2] = nullptr;
+    } else {
+        candidates[0] = nullptr;
+        candidates[1] = "c2.android.avc.encoder";
+        candidates[2] = "OMX.google.h264.encoder";
+    }
+    for (const char *name : candidates) {
+        if (tryOpen(name)) {
+            if (name && !softwareEncoder) {
+                softwareEncoder = true;
+#ifdef __ANDROID__
+                __android_log_print(ANDROID_LOG_WARN, "RifeVfi", "encoder fallback to %s %dx%d",
+                                    name, width, height);
+#endif
+            }
             break;
         }
-        AMediaCodec_delete(encoder);
-        encoder = nullptr;
     }
     AMediaFormat_delete(format);
-    if (!encoder) return AVERROR_ENCODER_NOT_FOUND;
+    if (!encoder) {
+#ifdef __ANDROID__
+        __android_log_print(ANDROID_LOG_WARN, "RifeVfi", "encoder open failed %dx%d sw=%d",
+                            width, height, softwareEncoder ? 1 : 0);
+#endif
+        return RIFE_ERR_ENCODER;
+    }
 
     stride = width;
     sliceHeight = height;
@@ -125,7 +159,7 @@ int SegmentWriter::open()
     if (fd < 0) return AVERROR(errno);
     muxer = AMediaMuxer_new(fd, AMEDIAMUXER_OUTPUT_FORMAT_MPEG_4);
     ::close(fd);
-    return muxer ? 0 : AVERROR_EXTERNAL;
+    return muxer ? 0 : RIFE_ERR_MUXER;
 }
 
 int SegmentWriter::drain(int64_t timeout)
@@ -136,17 +170,24 @@ int SegmentWriter::drain(int64_t timeout)
         AMediaFormat *format = AMediaCodec_getOutputFormat(encoder);
         track = AMediaMuxer_addTrack(muxer, format);
         AMediaFormat_delete(format);
-        return track < 0 || AMediaMuxer_start(muxer) ? AVERROR_EXTERNAL : 0;
+        return track < 0 || AMediaMuxer_start(muxer) ? RIFE_ERR_MUXER : 0;
     }
     if (i == AMEDIACODEC_INFO_OUTPUT_BUFFERS_CHANGED) return 0;
     if (i == AMEDIACODEC_INFO_TRY_AGAIN_LATER) return AVERROR(EAGAIN);
-    if (i < 0) return AVERROR_EXTERNAL;
+    if (i < 0) {
+#ifdef __ANDROID__
+        __android_log_print(ANDROID_LOG_WARN, "RifeVfi",
+                            "encoder dequeueOutput failed status=%zd count=%d written=%d sw=%d",
+                            i, count, written, softwareEncoder ? 1 : 0);
+#endif
+        return RIFE_ERR_ENCODER;
+    }
     int status = 0;
     if (info.size && !(info.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG)) {
         size_t size;
         auto *data = AMediaCodec_getOutputBuffer(encoder, i, &size);
         if (track < 0 || !data || AMediaMuxer_writeSampleData(muxer, track, data, &info))
-            status = AVERROR_EXTERNAL;
+            status = RIFE_ERR_MUXER;
         else {
             ++written;
             encodedFrames.fetch_add(1, std::memory_order_relaxed);
@@ -167,7 +208,14 @@ int SegmentWriter::send(const uint8_t *rgb, int64_t pts)
         if (ret != AVERROR(EAGAIN)) return ret;
         i = AMediaCodec_dequeueInputBuffer(encoder, 10000);
         if (i >= 0) break;
-        if (i != AMEDIACODEC_INFO_TRY_AGAIN_LATER) return AVERROR_EXTERNAL;
+        if (i != AMEDIACODEC_INFO_TRY_AGAIN_LATER) {
+#ifdef __ANDROID__
+            __android_log_print(ANDROID_LOG_WARN, "RifeVfi",
+                                "encoder dequeueInput failed status=%zd count=%d written=%d sw=%d",
+                                i, count, written, softwareEncoder ? 1 : 0);
+#endif
+            return RIFE_ERR_ENCODER;
+        }
         if (av_gettime_relative() - lastOutput >= 30000000) {
 #ifdef __ANDROID__
             __android_log_print(ANDROID_LOG_WARN, "RifeVfi", "encoder send timeout count=%d written=%d committed=%lld",
@@ -203,7 +251,16 @@ int SegmentWriter::send(const uint8_t *rgb, int64_t pts)
                                 input->linesize[2], chromaWidth, chromaHeight);
     }
     int flags = rgb ? 0 : AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM;
-    return AMediaCodec_queueInputBuffer(encoder, i, 0, bytes, pts, flags) ? AVERROR_EXTERNAL : 0;
+    media_status_t qret = AMediaCodec_queueInputBuffer(encoder, i, 0, bytes, pts, flags);
+    if (qret != AMEDIA_OK) {
+#ifdef __ANDROID__
+        __android_log_print(ANDROID_LOG_WARN, "RifeVfi",
+                            "encoder queueInput failed status=%d count=%d written=%d sw=%d",
+                            (int)qret, count, written, softwareEncoder ? 1 : 0);
+#endif
+        return RIFE_ERR_ENCODER;
+    }
+    return 0;
 }
 
 int SegmentWriter::write(const uint8_t *rgb, int64_t pts)
@@ -292,7 +349,19 @@ int SegmentWriter::seal()
             return AVERROR(ETIMEDOUT);
         }
     }
-    if (ret != AVERROR_EOF || written != count || AMediaMuxer_stop(muxer)) return AVERROR_EXTERNAL;
+    if (ret != AVERROR_EOF || written != count) {
+#ifdef __ANDROID__
+        __android_log_print(ANDROID_LOG_WARN, "RifeVfi", "encoder seal failed ret=%d count=%d written=%d sw=%d",
+                            ret, count, written, softwareEncoder ? 1 : 0);
+#endif
+        return ret < 0 && ret != AVERROR_EOF ? ret : RIFE_ERR_ENCODER;
+    }
+    if (AMediaMuxer_stop(muxer)) {
+#ifdef __ANDROID__
+        __android_log_print(ANDROID_LOG_WARN, "RifeVfi", "muxer stop failed count=%d written=%d", count, written);
+#endif
+        return RIFE_ERR_MUXER;
+    }
     close();
     if (output) {
         if (count < segment_frames()) return 0;
@@ -353,7 +422,7 @@ int SegmentWriter::assemble(int64_t frames, const RifeProgress& progress)
     if (fd < 0) return AVERROR(errno);
     muxer = AMediaMuxer_new(fd, AMEDIAMUXER_OUTPUT_FORMAT_MPEG_4);
     ::close(fd);
-    if (!muxer) return AVERROR_EXTERNAL;
+    if (!muxer) return RIFE_ERR_MUXER;
     std::vector<uint8_t> sample(size_t(width) * height * 3);
     int64_t index = 0;
     for (int part = 0; part < parts; ++part) {
@@ -369,7 +438,7 @@ int SegmentWriter::assemble(int64_t frames, const RifeProgress& progress)
             auto *format = AMediaExtractor_getTrackFormat(reader.get(), 0);
             track = AMediaMuxer_addTrack(muxer, format);
             AMediaFormat_delete(format);
-            if (track < 0 || AMediaMuxer_start(muxer)) return AVERROR_EXTERNAL;
+            if (track < 0 || AMediaMuxer_start(muxer)) return RIFE_ERR_MUXER;
         }
         do {
             if (index % 30 == 0 && !progress(-1, 0, index, (int)committed_frames(), RIFE_STAGE_ASSEMBLING)) return AVERROR_EXIT;
@@ -379,11 +448,11 @@ int SegmentWriter::assemble(int64_t frames, const RifeProgress& progress)
             buffer.size = bytes;
             buffer.presentationTimeUs = cadence.timestamp(index++);
             buffer.flags = AMediaExtractor_getSampleFlags(reader.get()) & AMEDIAEXTRACTOR_SAMPLE_FLAG_SYNC;
-            if (AMediaMuxer_writeSampleData(muxer, track, sample.data(), &buffer)) return AVERROR_EXTERNAL;
+            if (AMediaMuxer_writeSampleData(muxer, track, sample.data(), &buffer)) return RIFE_ERR_MUXER;
         } while (AMediaExtractor_advance(reader.get()));
         if (part < number && index != ends[part]) return AVERROR_INVALIDDATA;
     }
-    if ((frames >= 0 && index != frames) || AMediaMuxer_stop(muxer)) return AVERROR_EXTERNAL;
+    if ((frames >= 0 && index != frames) || AMediaMuxer_stop(muxer)) return RIFE_ERR_MUXER;
     close();
     if (rename(merging.c_str(), output)) return AVERROR(errno);
     for (int part = 0; part < parts; ++part) {
