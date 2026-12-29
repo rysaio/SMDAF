@@ -69,6 +69,7 @@ import com.smdaf.app.core.settings.SettingsStore
 import com.smdaf.app.domain.MiniPlayerMode
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
+import com.smdaf.app.domain.RifeBackend
 import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.VideoCodecPreference
@@ -793,7 +794,7 @@ private fun PlaybackSettingsSection(
                 title = "RIFE 补帧（实验性）",
                 subtitle = rifeReason ?: when {
                     settings.rifeEnabled && settings.rifeModel !in rifeModels -> "${settings.rifeModel.label} 不可用，请选择其他模型"
-                    settings.rifeEnabled && settings.rifeModel == RifeModel.V4_25_LITE_QNN ->
+                    settings.rifeEnabled && settings.rifeModel.backend == RifeBackend.QNN ->
                         "优先使用 720P，仅支持 1280×768 以内的横屏或方形 H.264 SDR 片源"
                     else -> "在播放器中为单个视频生成补帧版"
                 },
@@ -1134,6 +1135,12 @@ private fun RifeStorageSection(tasks: RifeStorage) {
         }
     }
 
+    val entryGroups = remember(entries) {
+        entries.values.groupBy { it.partKey }.values.toList()
+    }
+    val hasMultipleIncomplete = remember(entries) {
+        entries.values.count { !it.ready && it.error == null && !it.paused } > 1
+    }
     SettingsGroupCard(title = "AI 补帧 · ${size(entries.values.sumOf { it.bytes })}") {
         Text(
             text = tasks.path,
@@ -1141,21 +1148,71 @@ private fun RifeStorageSection(tasks: RifeStorage) {
             fontSize = 13.sp,
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
         )
-        entries.values.forEach { entry ->
-            SettingsCardDivider()
-            StorageRow(
-                title = entry.title,
-                detail = "${entry.quality} · RIFE ${entry.model.label} · ${size(entry.bytes)}",
-                status = entry.progressLabel.takeIf { !entry.ready || entry.inUse || entry.error != null },
-            ) {
-                if (entry.error != null && entry.canRetry) {
-                    TextButton(onClick = { tasks.retry(entry.key) }) { Text("续算") }
-                } else if (!entry.ready && entry.error == null) {
-                    TextButton(onClick = { tasks.pause(entry.key, !entry.paused) }) {
-                        Text(if (entry.paused) "继续" else "暂停")
+        entryGroups.forEach { group ->
+            val groupSources = group.map { it.sourceKey }.distinct().mapNotNull { sources[it] }
+            val sourceSummary = if (groupSources.isNotEmpty()) {
+                val totalSourceBytes = groupSources.sumOf { it.bytes }
+                "原片 ${size(totalSourceBytes)}"
+            } else {
+                null
+            }
+            if (group.size > 1) {
+                SettingsCardDivider()
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(
+                        text = group.first().title,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (sourceSummary != null) {
+                        Text(
+                            text = sourceSummary,
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
                     }
                 }
-                TextButton(enabled = !entry.inUse, onClick = { deleteKey = entry.key }) { Text("删除") }
+            }
+            group.forEach { entry ->
+                SettingsCardDivider()
+                val statusText = when {
+                    entry.error != null -> entry.failedStage
+                        ?.takeIf { it.isNotBlank() && !entry.error.orEmpty().contains(it) }
+                        ?.let { "$it · ${entry.error}" }
+                        ?: entry.error
+                    !entry.ready || entry.inUse -> entry.progressLabel
+                    else -> null
+                }
+                StorageRow(
+                    title = if (group.size > 1) "${entry.quality} · RIFE ${entry.model.displayLabel}" else entry.title,
+                    detail = if (group.size > 1) {
+                        size(entry.bytes)
+                    } else {
+                        "${entry.quality} · RIFE ${entry.model.displayLabel} · ${size(entry.bytes)}"
+                    },
+                    status = statusText,
+                ) {
+                    if (entry.error != null && entry.canRetry) {
+                        TextButton(onClick = { tasks.retry(entry.key) }) { Text("续算") }
+                    } else if (!entry.ready && entry.error == null) {
+                        if (!entry.computing && !entry.paused && !entry.pinned && hasMultipleIncomplete) {
+                            TextButton(onClick = { tasks.pin(entry.key) }) { Text("置顶") }
+                        }
+                        TextButton(onClick = { tasks.pause(entry.key, !entry.paused) }) {
+                            Text(if (entry.paused) "继续" else "暂停")
+                        }
+                    }
+                    TextButton(enabled = !entry.inUse, onClick = { deleteKey = entry.key }) { Text("删除") }
+                }
             }
         }
     }

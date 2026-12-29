@@ -5,7 +5,9 @@ import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.feature.video.player.engine.VideoCacheState
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -18,23 +20,30 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+
+private const val MAX_CONCURRENT_DOWNLOADS = 2
 
 @androidx.annotation.OptIn(UnstableApi::class)
 internal class VideoSources(
     private val root: File,
     private val scope: CoroutineScope,
-    private val foreground: () -> Unit,
+    private val foreground: () -> Boolean,
     private val changed: (String) -> Unit,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val items = MutableStateFlow<Map<String, VideoCacheState>>(emptyMap())
     val states = items.asStateFlow()
     private val downloads = mutableMapOf<String, Job>()
     private val standalone = mutableSetOf<String>()
     private val removing = mutableMapOf<String, Job>()
+    private val downloadSlots = Semaphore(MAX_CONCURRENT_DOWNLOADS)
+    private val stopReason = AtomicReference<String?>(null)
 
     suspend fun restore() {
-        items.value = withContext(Dispatchers.IO) {
+        items.value = withContext(ioDispatcher) {
             root.resolve("sources").listFiles().orEmpty().mapNotNull(::restoreVideoSource).associateBy { it.key }
         }
     }
@@ -55,6 +64,7 @@ internal class VideoSources(
         removing[key]?.join()
         if (file(key) != null) return
         if (independent) standalone.add(key)
+        stopReason.set(null)
         val task = downloads[key] ?: scope.launch {
             downloads[key] = currentCoroutineContext().job
             val folder = root.sourceFolder(key)
@@ -63,23 +73,33 @@ internal class VideoSources(
             changed(key)
             var failure = "缓存中断"
             try {
-                if (independent) foreground()
-                withContext(Dispatchers.IO) {
-                    folder.mkdirs()
-                    if (folder.usableSpace < video.bandwidth / 8 * durationMs / 1000 + RESERVE) throw IOException("空间不足")
-                    val pending = folder.resolve("source.mp4.pending")
-                    download(factory, video, pending) { bytes ->
-                        items.update { map -> map[key]?.let { map + (key to it.copy(bytes = bytes)) } ?: map }
+                if (independent && !foreground()) {
+                    throw IOException("需回到前台继续")
+                }
+                downloadSlots.withPermit {
+                    withContext(ioDispatcher) {
+                        folder.mkdirs()
+                        if (folder.usableSpace < video.bandwidth / 8 * durationMs / 1000 + RESERVE) {
+                            throw IOException("空间不足")
+                        }
+                        val pending = folder.resolve("source.mp4.pending")
+                        download(factory, video, pending) { bytes ->
+                            items.update { map -> map[key]?.let { map + (key to it.copy(bytes = bytes)) } ?: map }
+                        }
+                        folder.saveInfo(key, title, source.quality)
+                        if (!pending.renameTo(folder.resolve("source.mp4"))) throw IOException("保存失败")
                     }
-                    folder.saveInfo(key, title, source.quality)
-                    if (!pending.renameTo(folder.resolve("source.mp4"))) throw IOException("保存失败")
                 }
             } catch (cancel: CancellationException) {
+                stopReason.get()?.let { failure = it }
                 throw cancel
             } catch (cause: Exception) {
-                failure = if (cause.message == "空间不足") "空间不足" else "缓存失败"
+                failure = when (cause.message) {
+                    "空间不足", "需回到前台继续" -> cause.message!!
+                    else -> "缓存失败"
+                }
             } finally {
-                val saved = withContext(NonCancellable) { withContext(Dispatchers.IO) { restoreVideoSource(folder) } }
+                val saved = withContext(NonCancellable) { withContext(ioDispatcher) { restoreVideoSource(folder) } }
                 downloads.remove(key)
                 standalone.remove(key)
                 if (key !in removing) {
@@ -99,12 +119,15 @@ internal class VideoSources(
             items.update { it - key }
             changed(key)
             downloads[key]?.cancelAndJoin()
-            withContext(Dispatchers.IO) { root.sourceFolder(key).deleteRecursively() }
+            withContext(ioDispatcher) { root.sourceFolder(key).deleteRecursively() }
             removing.remove(key)
         }
     }
 
-    fun stopAll() = downloads.values.toList().forEach { it.cancel() }
+    fun stopAll(reason: String = "缓存中断") {
+        stopReason.set(reason)
+        downloads.values.toList().forEach { it.cancel() }
+    }
 
     private suspend fun download(
         factory: Media3SourceFactory, video: PlaybackTrack, pending: File, progress: (Long) -> Unit,

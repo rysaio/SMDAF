@@ -8,10 +8,49 @@ import java.net.URLEncoder
 import java.util.Properties
 
 private const val SEGMENT_MS = 60_000L
+private val RESOLUTION_SEGMENT = Regex(":\\d+x\\d+(?::|\$)")
+
+internal enum class RifeTaskIntent {
+    RUNNING,
+    PAUSED,
+    READY,
+    FAILED,
+}
+
+internal data class CommittedCheckpoint(
+    val segments: Int = 0,
+    val hasTail: Boolean = false,
+    val cutFrames: Int = 0,
+    val durationMs: Long = 0L,
+    val bytes: Long = 0L,
+) {
+    fun advancedBeyond(previous: CommittedCheckpoint): Boolean =
+        segments > previous.segments ||
+            (!previous.hasTail && hasTail) ||
+            durationMs > previous.durationMs ||
+            cutFrames > previous.cutFrames
+}
+
+internal fun extractPartKey(sourceKey: String): String {
+    val match = RESOLUTION_SEGMENT.find(sourceKey)
+    return if (match != null) sourceKey.substring(0, match.range.first) else sourceKey.substringBeforeLast(':')
+}
 
 internal fun File.sourceFolder(key: String) = resolve("sources/v-${URLEncoder.encode(key, "UTF-8")}")
 
-internal fun File.saveInfo(key: String, title: String, quality: String, model: RifeModel? = null, durationMs: Long = 0) {
+internal fun File.saveInfo(
+    key: String,
+    title: String,
+    quality: String,
+    model: RifeModel? = null,
+    durationMs: Long = 0,
+    order: Long = 0,
+    pinned: Boolean = false,
+    pinOrder: Long = 0,
+    intent: RifeTaskIntent? = null,
+    failedStage: String? = null,
+    lastError: String? = null,
+) {
     mkdirs()
     val meta = Properties().apply {
         setProperty("key", key)
@@ -20,14 +59,49 @@ internal fun File.saveInfo(key: String, title: String, quality: String, model: R
         if (model != null) {
             setProperty("model", model.name)
             setProperty("durationMs", durationMs.toString())
+            if (order > 0L) setProperty("order", order.toString())
+            if (pinned) setProperty("pinned", "true")
+            if (pinOrder > 0L) setProperty("pinOrder", pinOrder.toString())
+            if (intent != null) setProperty("intent", intent.name)
+            if (!failedStage.isNullOrBlank()) setProperty("failedStage", failedStage)
+            if (!lastError.isNullOrBlank()) setProperty("lastError", lastError)
         }
     }
     val pending = resolve("pending")
     pending.outputStream().use { meta.store(it, null) }
-    if (!pending.renameTo(resolve("info"))) throw IOException("保存失败")
+    val target = resolve("info")
+    if (!pending.renameTo(target)) {
+        if (target.exists()) target.delete()
+        if (!pending.renameTo(target)) throw IOException("保存失败")
+    }
 }
 
 private fun File.readInfo() = Properties().apply { resolve("info").inputStream().use { load(it) } }
+
+internal fun File.committedCheckpoint(): CommittedCheckpoint {
+    var segments = 0
+    var cutFrames = 0
+    var durationMs = 0L
+    var bytes = 0L
+    while (true) {
+        val part = resolve("prepared.mp4.$segments")
+        if (!part.isFile || part.length() <= 0L) break
+        bytes += part.length()
+        val cut = resolve("prepared.mp4.$segments.cut")
+        if (cut.isFile) {
+            val tokens = runCatching { cut.readText().trim().split(Regex("\\s+")) }.getOrDefault(emptyList())
+            cutFrames += tokens.getOrNull(0)?.toIntOrNull() ?: 0
+            durationMs += tokens.getOrNull(1)?.toLongOrNull() ?: SEGMENT_MS
+        } else {
+            durationMs += SEGMENT_MS
+        }
+        segments++
+    }
+    val tail = resolve("prepared.mp4.tail")
+    val hasTail = tail.isFile && tail.length() > 0L
+    if (hasTail) bytes += tail.length()
+    return CommittedCheckpoint(segments, hasTail, cutFrames, durationMs, bytes)
+}
 
 internal fun restoreVideoSource(folder: File): VideoCacheState? {
     if (!folder.resolve("info").isFile || folder.resolve("source.mp4").length() == 0L) {
@@ -50,11 +124,46 @@ internal fun restoreRifeEntry(folder: File, interruption: String = "补帧中断
     folder.resolve("prepared.mp4.pending").delete()
     folder.resolve("prepared.mp4.merging").delete()
     val meta = folder.readInfo()
+    val model = RifeModel.fromStorage(meta.getProperty("model")) ?: return null
+    val key = meta.getProperty("key") ?: return null
+    val title = meta.getProperty("title").orEmpty()
+    val quality = meta.getProperty("quality").orEmpty()
+    val durationMs = meta.getProperty("durationMs", "0").toLongOrNull() ?: 0L
+    val order = meta.getProperty("order", "0").toLongOrNull() ?: 0L
+    val pinned = meta.getProperty("pinned") == "true"
+    val pinOrder = meta.getProperty("pinOrder", "0").toLongOrNull() ?: 0L
+    val intent = meta.getProperty("intent")?.let { runCatching { RifeTaskIntent.valueOf(it) }.getOrNull() }
+    val failedStage = meta.getProperty("failedStage")?.takeIf { it.isNotBlank() }
+    val lastError = meta.getProperty("lastError")?.takeIf { it.isNotBlank() }
     val ready = folder.resolve("prepared.mp4").length() > 0
+    val checkpoint = folder.committedCheckpoint()
+    val restoredProgress = if (ready) 100
+    else if (checkpoint.hasTail) 99
+    else if (durationMs > 0L && checkpoint.durationMs > 0L) {
+        ((checkpoint.durationMs * 100L) / durationMs).toInt().coerceIn(1, 99)
+    } else null
+
     val entry = RifeEntry(
-        meta.getProperty("key"), meta.getProperty("title"), meta.getProperty("quality"),
-        RifeModel.valueOf(meta.getProperty("model")), folder, ready = ready,
-        durationMs = meta.getProperty("durationMs", "0").toLong(), error = if (ready) null else interruption,
+        key = key,
+        title = title,
+        quality = quality,
+        model = model,
+        folder = folder,
+        durationMs = durationMs,
+        progress = restoredProgress,
+        paused = !ready && intent == RifeTaskIntent.PAUSED,
+        pinned = !ready && pinned,
+        pinOrder = if (ready) 0L else pinOrder,
+        queueOrder = order,
+        committedFrames = checkpoint.cutFrames,
+        failedStage = if (ready) null else failedStage,
+        restoredIntent = intent,
+        ready = ready,
+        error = when {
+            ready -> null
+            intent == RifeTaskIntent.PAUSED -> null
+            else -> lastError ?: interruption
+        },
     )
     val legacy = folder.resolve("source.mp4")
     if (legacy.length() > 0) {
@@ -64,7 +173,14 @@ internal fun restoreRifeEntry(folder: File, interruption: String = "补帧中断
             legacy.renameTo(entry.original)
         }
     }
-    return entry.copy(bytes = folder.cacheBytes(), canRetry = !ready && entry.original.length() > 0)
+    val hasOriginal = entry.original.length() > 0
+    val pausedWithMissingSource = entry.paused && !hasOriginal
+    return entry.copy(
+        bytes = folder.cacheBytes(),
+        paused = entry.paused && hasOriginal,
+        error = if (pausedWithMissingSource) "原片已移除" else entry.error,
+        canRetry = !ready && !entry.paused && hasOriginal,
+    )
 }
 
 internal fun File.cacheBytes() = listFiles().orEmpty().sumOf { it.length() }
@@ -79,7 +195,9 @@ internal fun RifeEntry.requiredBytes(pixels: Long): Long {
         if (suffix == "tail") remainingMs = 0
         else if (suffix.toIntOrNull() != null) {
             val cut = folder.resolve("${file.name}.cut")
-            remainingMs -= if (cut.isFile) cut.readText().trim().substringAfter(' ').toLong() else SEGMENT_MS
+            remainingMs -= if (cut.isFile) {
+                cut.readText().trim().substringAfter(' ').toLongOrNull() ?: SEGMENT_MS
+            } else SEGMENT_MS
         }
         else continue
         completed += file.length()

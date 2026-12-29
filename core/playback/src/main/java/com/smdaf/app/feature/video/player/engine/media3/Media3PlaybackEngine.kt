@@ -66,6 +66,7 @@ import com.smdaf.app.domain.PlaybackDebugTrace
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.memc.MEMC_TARGET_OUTPUT_FPS
@@ -355,14 +356,14 @@ internal class Media3PlaybackEngine(
         rife.cache(sourceFactory ?: return, currentMetadata.title?.toString().orEmpty())
     }
     override val rifeControls: RifeTaskControls get() = rife.tasks
-    override val rifeAction get() = rife.action
+    override val rifeSession get() = rife.session
     private var comparison: ComparisonSession? = null
     private var resumeAfterComparison: String? = null
 
-    override fun beginRifeComparison(): ComparisonSession? {
+    override fun beginRifeComparison(key: String): ComparisonSession? {
         if (comparison != null) return null
         val factory = sourceFactory ?: return null
-        val entry = rife.beginComparison() ?: return null
+        val entry = rife.beginComparison(key) ?: return null
         resumeAfterComparison = activeMediaId.takeIf { player.playWhenReady }
         player.pause()
         return Media3Comparison(
@@ -381,13 +382,18 @@ internal class Media3PlaybackEngine(
         resumeAfterComparison = null
     }
 
-    override fun toggleRife() {
+    override fun selectRifeVersion(key: String?) {
         val factory = sourceFactory ?: return
-        rife.toggle(factory, currentMetadata.title?.toString().orEmpty()) {
+        rife.selectVersion(key) {
             reconcileVideoSurfaceBinding()
             reloadCurrentSource(factory)
             publishState()
         }
+    }
+
+    override fun generateRife(model: RifeModel, quality: String) {
+        val factory = sourceFactory ?: return
+        rife.generate(model, quality, factory, currentMetadata.title?.toString().orEmpty())
     }
     private var pendingTransitionToken: Long = 0L
     private val progress = PlaybackProgress()
@@ -1055,7 +1061,7 @@ internal class Media3PlaybackEngine(
         preferredQuality = label
         rife.bind(source, activeMediaId, label)
         if (rife.active) {
-            toggleRife()
+            selectRifeVersion(null)
             return
         }
         if (isDirectDashMergeSource()) {
@@ -1518,7 +1524,7 @@ internal class Media3PlaybackEngine(
     override fun onPlayerError(error: PlaybackException) = inPlayerListener {
         if (rife.active) {
             appHandler.post {
-                if (rife.active && player.playerError === error) toggleRife()
+                if (rife.active && player.playerError === error) selectRifeVersion(null)
             }
             return@inPlayerListener
         }

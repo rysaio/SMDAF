@@ -3,9 +3,11 @@ package com.smdaf.app.feature.video.player.ui
 import android.os.SystemClock
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.platform.LocalContext
-import com.smdaf.app.feature.video.player.engine.RifeAction
-import com.smdaf.app.feature.video.player.engine.VideoCacheAction
+import com.smdaf.app.domain.RifeBackend
+import com.smdaf.app.domain.RifeModel
+import com.smdaf.app.feature.video.player.engine.RifeSessionState
 import com.smdaf.app.feature.video.player.engine.RifeTaskControls
+import com.smdaf.app.feature.video.player.engine.VideoCacheAction
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -90,6 +92,8 @@ private val YouTubeDarkDivider = Color(0xFF383838)
 private enum class PlayerSettingsSubPage(val title: String) {
     ASPECT("画面比例"),
     QUALITY("画质"),
+    RIFE("AI 补帧"),
+    RIFE_GENERATE("生成新版本"),
     SPEED("播放速度"),
     SLEEP_TIMER("定时关闭"),
 }
@@ -136,11 +140,12 @@ fun PlayerSettingsSheet(
     onDismiss: () -> Unit,
     anchorTopPx: Int? = null,
     heightFraction: Float? = null,
-    rifeAction: RifeAction? = null,
+    rifeSession: RifeSessionState? = null,
     videoCache: VideoCacheAction? = null,
     rifeControls: RifeTaskControls? = null,
-    onToggleRife: (() -> Unit)? = null,
-    onCompareRife: (() -> Unit)? = null,
+    onSelectRifeVersion: ((String?) -> Unit)? = null,
+    onGenerateRife: ((RifeModel, String) -> Unit)? = null,
+    onCompareRife: ((String) -> Unit)? = null,
 ) {
     SmdafBottomSheet(
         onDismissRequest = onDismiss,
@@ -169,10 +174,11 @@ fun PlayerSettingsSheet(
             onSelectSpeed = onSelectSpeed,
             callbacks = callbacks,
             onDismiss = onDismiss,
-            rifeAction = rifeAction,
+            rifeSession = rifeSession,
             videoCache = videoCache,
             rifeControls = rifeControls,
-            onToggleRife = onToggleRife,
+            onSelectRifeVersion = onSelectRifeVersion,
+            onGenerateRife = onGenerateRife,
             onCompareRife = onCompareRife,
             modifier = Modifier
                 .fillMaxWidth()
@@ -264,11 +270,12 @@ internal fun PlayerSettingsSidebar(
     activeVideoFrameRate: Float = 0f,
     sleepTimerState: SleepTimerState = SleepTimerState.Off,
     showSleepTimer: Boolean = false,
-    rifeAction: RifeAction? = null,
+    rifeSession: RifeSessionState? = null,
     videoCache: VideoCacheAction? = null,
     rifeControls: RifeTaskControls? = null,
-    onToggleRife: (() -> Unit)? = null,
-    onCompareRife: (() -> Unit)? = null,
+    onSelectRifeVersion: ((String?) -> Unit)? = null,
+    onGenerateRife: ((RifeModel, String) -> Unit)? = null,
+    onCompareRife: ((String) -> Unit)? = null,
 ) {
     PlayerOverlaySidebar(
         visible = visible,
@@ -297,10 +304,11 @@ internal fun PlayerSettingsSidebar(
             onSelectSpeed = {},
             callbacks = callbacks,
             onDismiss = onDismiss,
-            rifeAction = rifeAction,
+            rifeSession = rifeSession,
             videoCache = videoCache,
             rifeControls = rifeControls,
-            onToggleRife = onToggleRife,
+            onSelectRifeVersion = onSelectRifeVersion,
+            onGenerateRife = onGenerateRife,
             onCompareRife = onCompareRife,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -327,22 +335,26 @@ private fun PlayerSettingsMenuContent(
     onSelectSpeed: (Float) -> Unit,
     callbacks: PlayerSettingsCallbacks,
     onDismiss: () -> Unit,
-    rifeAction: RifeAction?,
+    rifeSession: RifeSessionState?,
     videoCache: VideoCacheAction?,
     rifeControls: RifeTaskControls?,
-    onToggleRife: (() -> Unit)?,
-    onCompareRife: (() -> Unit)?,
+    onSelectRifeVersion: ((String?) -> Unit)?,
+    onGenerateRife: ((RifeModel, String) -> Unit)?,
+    onCompareRife: ((String) -> Unit)?,
     modifier: Modifier = Modifier,
     activeVideoFrameRate: Float = 0f,
 ) {
     var subPage by remember { mutableStateOf<PlayerSettingsSubPage?>(null) }
-    var showRifeProgress by remember(rifeAction?.key, onToggleRife) { mutableStateOf(false) }
+    var progressTaskKey by remember { mutableStateOf<String?>(null) }
     var nowElapsedMs by remember { mutableLongStateOf(SystemClock.elapsedRealtime()) }
-    LaunchedEffect(showAspectMode, showSleepTimer) {
+    LaunchedEffect(showAspectMode, showSleepTimer, rifeSession?.visible) {
         if (!showAspectMode && subPage == PlayerSettingsSubPage.ASPECT) {
             subPage = null
         }
         if (!showSleepTimer && subPage == PlayerSettingsSubPage.SLEEP_TIMER) {
+            subPage = null
+        }
+        if (rifeSession?.visible != true && (subPage == PlayerSettingsSubPage.RIFE || subPage == PlayerSettingsSubPage.RIFE_GENERATE)) {
             subPage = null
         }
     }
@@ -355,7 +367,9 @@ private fun PlayerSettingsMenuContent(
             }
         }
     }
-    BackHandler(enabled = subPage != null) { subPage = null }
+    BackHandler(enabled = subPage != null) {
+        subPage = if (subPage == PlayerSettingsSubPage.RIFE_GENERATE) PlayerSettingsSubPage.RIFE else null
+    }
 
     val colors = MaterialTheme.colorScheme
     val primaryText = if (darkSurface) YouTubeDarkText else colors.onSurface
@@ -376,46 +390,59 @@ private fun PlayerSettingsMenuContent(
     }
     val speedValue = formatSpeedDisplay(playbackSpeed)
 
-    val entry = rifeAction?.entry
-    val running = entry != null && !entry.ready && entry.error == null
-    if (showRifeProgress && running && rifeControls != null) {
+    val progressItem = progressTaskKey?.let { key ->
+        rifeSession?.versions?.firstOrNull { it.key == key }
+    }
+    val progressEntry = progressItem?.entry
+    val progressRunning = progressEntry != null && !progressEntry.ready && progressEntry.error == null
+    if (progressRunning && rifeControls != null) {
         AlertDialog(
-            onDismissRequest = { showRifeProgress = false },
+            onDismissRequest = { progressTaskKey = null },
             title = { Text("AI 补帧") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text("${entry.quality} · RIFE ${entry.model.label}")
-                    val sourceBytes = videoCache?.entry?.takeIf { it.key == entry.sourceKey }?.bytes ?: 0L
+                    Text("${progressEntry.quality} · RIFE ${progressEntry.model.displayLabel}")
+                    val sourceBytes = videoCache?.entry?.takeIf { it.key == progressEntry.sourceKey }?.bytes ?: 0L
                     val downloaded = android.text.format.Formatter.formatFileSize(LocalContext.current, sourceBytes)
-                    Text(if (entry.progress == null && sourceBytes > 0) "${entry.status} · $downloaded" else entry.progressLabel)
-                    val percent = entry.progress?.takeIf { it in 1..99 }
+                    Text(
+                        if (progressEntry.progress == null && sourceBytes > 0) "${progressEntry.status} · $downloaded"
+                        else progressEntry.progressLabel,
+                    )
+                    val percent = progressEntry.progress?.takeIf { it in 1..99 }
                     if (percent != null) {
                         LinearProgressIndicator(progress = { percent / 100f }, modifier = Modifier.fillMaxWidth())
-                    } else if (!entry.paused) {
+                    } else if (!progressEntry.paused || progressEntry.computing) {
                         LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = {
-                    rifeControls.pause(entry.key, false)
-                    showRifeProgress = false
-                }) { Text("继续") }
+                Row {
+                    if (!progressEntry.computing && !progressEntry.paused && !progressEntry.pinned) {
+                        TextButton(onClick = { rifeControls.pin(progressEntry.key) }) { Text("置顶") }
+                    }
+                    TextButton(onClick = {
+                        if (progressEntry.paused) rifeControls.pause(progressEntry.key, false)
+                        progressTaskKey = null
+                    }) { Text(if (progressEntry.paused) "继续" else "关闭") }
+                }
             },
             dismissButton = {
                 Row {
                     TextButton(onClick = {
-                        showRifeProgress = false
-                        rifeControls.cancel(entry.key)
+                        progressTaskKey = null
+                        rifeControls.cancel(progressEntry.key)
                     }) { Text("放弃") }
-                    TextButton(enabled = !entry.paused, onClick = { rifeControls.pause(entry.key, true) }) {
-                        Text("暂停")
+                    if (!progressEntry.paused) {
+                        TextButton(onClick = { rifeControls.pause(progressEntry.key, true) }) {
+                            Text("暂停")
+                        }
                     }
                 }
             },
         )
     }
-    LaunchedEffect(running) { if (!running) showRifeProgress = false }
+    LaunchedEffect(progressRunning) { if (!progressRunning) progressTaskKey = null }
 
     AnimatedContent(
         targetState = subPage,
@@ -474,39 +501,27 @@ private fun PlayerSettingsMenuContent(
                         onClick = videoCache.cache,
                     )
                 }
-                if (rifeAction != null && onToggleRife != null) {
+                if (rifeSession?.visible == true) {
+                    val active = rifeSession.activeVersion
+                    val runningVersion = rifeSession.versions.firstOrNull { !it.entry.ready && it.entry.error == null }
+                    val readyVersions = rifeSession.versions.filter { it.entry.ready }
+                    val trailing = when {
+                        active != null -> "${active.quality} · ${active.model.displayLabel}"
+                        runningVersion != null -> "${runningVersion.quality} · ${runningVersion.entry.progressLabel}"
+                        readyVersions.size == 1 -> "${readyVersions.first().quality} · ${readyVersions.first().model.displayLabel}"
+                        readyVersions.size > 1 -> "${readyVersions.size} 个版本"
+                        rifeSession.defaultGenerate != null ->
+                            "${rifeSession.defaultGenerate.quality} · ${rifeSession.defaultGenerate.model.displayLabel}"
+                        else -> null
+                    }
                     YouTubeActionRow(
                         icon = SmdafIcons.Sparkles,
-                        title = when {
-                            rifeAction.playing -> "恢复原片"
-                            entry?.ready == true -> "播放 ${rifeAction.quality} 补帧版"
-                            running -> "${rifeAction.quality} 补帧进度"
-                            else -> "生成 ${rifeAction.quality} 补帧版"
-                        },
-                        trailingValue = when {
-                            running -> entry.progressLabel
-                            entry?.canRetry == true -> "${entry.error} · 续算"
-                            entry?.error != null -> "${entry.error} · 重试"
-                            rifeAction.playing -> "${rifeAction.quality} · ${rifeAction.model.label}"
-                            else -> rifeAction.model.label
-                        },
-                        showChevron = false,
-                        primaryText = primaryText,
-                        mutedText = mutedText,
-                        onClick = {
-                            if (running) showRifeProgress = true else onToggleRife()
-                        },
-                    )
-                }
-                if (onCompareRife != null && entry?.ready == true && rifeAction.canCompare) {
-                    YouTubeActionRow(
-                        icon = SmdafIcons.Sparkles,
-                        title = "双窗对比",
-                        trailingValue = null,
+                        title = "AI 补帧",
+                        trailingValue = trailing,
                         showChevron = true,
                         primaryText = primaryText,
                         mutedText = mutedText,
-                        onClick = onCompareRife,
+                        onClick = { subPage = PlayerSettingsSubPage.RIFE },
                     )
                 }
                 // 3. 播放速度（仅非全屏展示）
@@ -627,6 +642,261 @@ private fun PlayerSettingsMenuContent(
                             subPage = null
                         },
                     )
+                }
+            }
+
+            PlayerSettingsSubPage.RIFE -> SubPageContainer(
+                title = page.title,
+                headerColor = mutedText,
+                dividerColor = dividerColor,
+                onBack = { subPage = null },
+            ) {
+                val state = rifeSession
+                if (state != null) {
+                    YouTubeRadioOptionRow(
+                        label = "原片",
+                        selected = state.playingKey == null,
+                        primaryText = primaryText,
+                        onClick = { onSelectRifeVersion?.invoke(null) },
+                    )
+                    state.versions.forEach { item ->
+                        val itemEntry = item.entry
+                        val isRunning = !itemEntry.ready && itemEntry.error == null
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = itemEntry.ready || isRunning) {
+                                    when {
+                                        itemEntry.ready && !item.playing -> onSelectRifeVersion?.invoke(item.key)
+                                        isRunning -> progressTaskKey = item.key
+                                    }
+                                }
+                                .padding(horizontal = 20.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier.size(22.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (item.playing) {
+                                    Icon(
+                                        imageVector = SmdafIcons.Check,
+                                        contentDescription = "已选",
+                                        tint = primaryText,
+                                        modifier = Modifier.size(19.dp),
+                                    )
+                                }
+                            }
+                            Spacer(Modifier.width(16.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "${item.quality} · ${item.model.displayLabel}",
+                                    fontSize = 15.5.sp,
+                                    color = primaryText,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                                when {
+                                    itemEntry.error != null -> {
+                                        val detail = itemEntry.failedStage
+                                            ?.takeIf { it.isNotBlank() && !itemEntry.error.orEmpty().contains(it) }
+                                            ?.let { "$it · ${itemEntry.error}" }
+                                            ?: itemEntry.error.orEmpty()
+                                        Text(detail, fontSize = 13.sp, color = mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    isRunning -> {
+                                        val label = itemEntry.progress
+                                            ?.takeIf { it in 1..99 && itemEntry.computing && !itemEntry.paused }
+                                            ?.let { "$it%" }
+                                            ?: itemEntry.progressLabel
+                                        Text(label, fontSize = 13.sp, color = mutedText, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                            when {
+                                itemEntry.ready -> {
+                                    if (!item.playing && onSelectRifeVersion != null) {
+                                        TextButton(onClick = { onSelectRifeVersion(item.key) }) {
+                                            Text("播放", color = primaryText)
+                                        }
+                                    }
+                                    if (item.canCompare && onCompareRife != null) {
+                                        TextButton(onClick = { onCompareRife(item.key) }) {
+                                            Text("对比", color = mutedText)
+                                        }
+                                    }
+                                }
+                                isRunning && rifeControls != null -> {
+                                    TextButton(onClick = { rifeControls.pause(item.key, !itemEntry.paused) }) {
+                                        Text(if (itemEntry.paused) "继续" else "暂停", color = primaryText)
+                                    }
+                                }
+                                itemEntry.error != null -> {
+                                    if (itemEntry.canRetry && rifeControls != null) {
+                                        TextButton(onClick = { rifeControls.retry(item.key) }) {
+                                            Text("续算", color = primaryText)
+                                        }
+                                    } else if (onGenerateRife != null && state.generateOptions.any { it.key == item.key }) {
+                                        TextButton(onClick = { onGenerateRife(item.model, item.quality) }) {
+                                            Text("重试", color = primaryText)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (state.canGenerate) {
+                        HorizontalDivider(
+                            modifier = Modifier.padding(vertical = 4.dp),
+                            thickness = 0.5.dp,
+                            color = dividerColor,
+                        )
+                        YouTubeActionRow(
+                            icon = SmdafIcons.Plus,
+                            title = "生成新版本",
+                            trailingValue = null,
+                            showChevron = true,
+                            primaryText = primaryText,
+                            mutedText = mutedText,
+                            onClick = { subPage = PlayerSettingsSubPage.RIFE_GENERATE },
+                        )
+                    }
+                }
+            }
+
+            PlayerSettingsSubPage.RIFE_GENERATE -> SubPageContainer(
+                title = page.title,
+                headerColor = mutedText,
+                dividerColor = dividerColor,
+                onBack = { subPage = PlayerSettingsSubPage.RIFE },
+            ) {
+                val options = rifeSession?.generateOptions.orEmpty()
+                if (options.isNotEmpty()) {
+                    val initial = rifeSession?.defaultGenerate ?: options.first()
+                    val families = remember(options) { options.map { it.model.family }.distinct() }
+                    var selectedFamily by remember(initial.key) { mutableStateOf(initial.model.family) }
+                    if (selectedFamily !in families) selectedFamily = families.first()
+
+                    val backends = remember(options, selectedFamily) {
+                        options.filter { it.model.family == selectedFamily }.map { it.model.backend }.distinct()
+                    }
+                    var selectedBackend by remember(initial.key) { mutableStateOf(initial.model.backend) }
+                    if (selectedBackend !in backends) selectedBackend = backends.first()
+
+                    val qualityOptions = remember(options, selectedFamily, selectedBackend) {
+                        options.filter { it.model.family == selectedFamily && it.model.backend == selectedBackend }
+                    }
+                    var selectedQuality by remember(initial.key) { mutableStateOf(initial.quality) }
+                    val chosen = qualityOptions.firstOrNull { it.quality == selectedQuality } ?: qualityOptions.first()
+                    if (selectedQuality != chosen.quality) selectedQuality = chosen.quality
+
+                    var expandedField by remember { mutableStateOf<String?>(null) }
+
+                    YouTubeActionRow(
+                        icon = SmdafIcons.Sparkles,
+                        title = "模型",
+                        trailingValue = "RIFE $selectedFamily",
+                        showChevron = families.size > 1,
+                        enabled = families.size > 1,
+                        primaryText = primaryText,
+                        mutedText = mutedText,
+                        onClick = { expandedField = if (expandedField == "model") null else "model" },
+                    )
+                    if (expandedField == "model" && families.size > 1) {
+                        families.forEach { family ->
+                            YouTubeRadioOptionRow(
+                                label = "RIFE $family",
+                                selected = family == selectedFamily,
+                                primaryText = primaryText,
+                                onClick = {
+                                    selectedFamily = family
+                                    expandedField = null
+                                },
+                            )
+                        }
+                    }
+
+                    YouTubeActionRow(
+                        icon = SmdafIcons.Sliders,
+                        title = "计算后端",
+                        trailingValue = selectedBackend.label,
+                        showChevron = backends.size > 1,
+                        enabled = backends.size > 1,
+                        primaryText = primaryText,
+                        mutedText = mutedText,
+                        onClick = { expandedField = if (expandedField == "backend") null else "backend" },
+                    )
+                    if (expandedField == "backend" && backends.size > 1) {
+                        backends.forEach { backend ->
+                            YouTubeRadioOptionRow(
+                                label = backend.label,
+                                selected = backend == selectedBackend,
+                                primaryText = primaryText,
+                                onClick = {
+                                    selectedBackend = backend
+                                    expandedField = null
+                                },
+                            )
+                        }
+                    }
+
+                    YouTubeActionRow(
+                        icon = SmdafIcons.Settings,
+                        title = "输入画质",
+                        trailingValue = "${chosen.quality} · H.264 SDR",
+                        showChevron = qualityOptions.size > 1,
+                        enabled = qualityOptions.size > 1,
+                        primaryText = primaryText,
+                        mutedText = mutedText,
+                        onClick = { expandedField = if (expandedField == "quality") null else "quality" },
+                    )
+                    if (expandedField == "quality" && qualityOptions.size > 1) {
+                        qualityOptions.forEach { opt ->
+                            YouTubeRadioOptionRow(
+                                label = "${opt.quality} · H.264 SDR",
+                                selected = opt.quality == chosen.quality,
+                                primaryText = primaryText,
+                                onClick = {
+                                    selectedQuality = opt.quality
+                                    expandedField = null
+                                },
+                            )
+                        }
+                    }
+
+                    HorizontalDivider(
+                        modifier = Modifier.padding(vertical = 4.dp),
+                        thickness = 0.5.dp,
+                        color = dividerColor,
+                    )
+                    val existing = chosen.existing
+                    val existingRunning = existing != null && !existing.ready && existing.error == null
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.End,
+                    ) {
+                        when {
+                            existing?.ready == true -> TextButton(onClick = {
+                                onSelectRifeVersion?.invoke(chosen.key)
+                                subPage = PlayerSettingsSubPage.RIFE
+                            }) { Text("播放", color = primaryText, fontWeight = FontWeight.Bold) }
+                            existingRunning -> TextButton(onClick = {
+                                progressTaskKey = chosen.key
+                                subPage = PlayerSettingsSubPage.RIFE
+                            }) { Text("查看进度", color = primaryText, fontWeight = FontWeight.Bold) }
+                            existing?.canRetry == true && rifeControls != null -> TextButton(onClick = {
+                                rifeControls.retry(chosen.key)
+                                subPage = PlayerSettingsSubPage.RIFE
+                            }) { Text("续算", color = primaryText, fontWeight = FontWeight.Bold) }
+                            else -> TextButton(onClick = {
+                                onGenerateRife?.invoke(chosen.model, chosen.quality)
+                                subPage = PlayerSettingsSubPage.RIFE
+                            }) { Text("加入队列", color = primaryText, fontWeight = FontWeight.Bold) }
+                        }
+                    }
                 }
             }
 

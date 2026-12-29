@@ -109,6 +109,7 @@ fun SmdafApp(
     container: AppContainer,
     homeTopBarActions: (@Composable () -> Unit)? = null,
     onReturnHome: () -> Unit = {},
+    openRifeTasksNonce: Int = 0,
 ) {
     val pages = remember(container) { PageViewModels(container) }
     val rootOwner = checkNotNull(LocalViewModelStoreOwner.current)
@@ -137,6 +138,14 @@ fun SmdafApp(
 
     LaunchedEffect(settingsState.settings.autoCollapseBars) {
         feedChromeState.updateAutoCollapseBars(settingsState.settings.autoCollapseBars)
+    }
+    LaunchedEffect(openRifeTasksNonce) {
+        if (openRifeTasksNonce > 0) {
+            val target = AppRoute.SettingsPage(SettingsCategory.STORAGE)
+            if (latestCurrent != target) {
+                navigator.push(target)
+            }
+        }
     }
 
     fun syncPendingVideoRoute(): Boolean {
