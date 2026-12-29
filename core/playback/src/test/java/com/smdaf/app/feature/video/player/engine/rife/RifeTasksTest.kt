@@ -859,36 +859,19 @@ class RifeTasksTest {
         val taskKey = "$sourceKey:${RifeModel.V4_25_LITE.version}"
         prepareSource(root, sourceKey)
 
-        val allowStartFgs = AtomicBoolean(true)
         val fgsStartCalls = AtomicInteger(0)
         val wrappedApp = object : android.content.ContextWrapper(app) {
             override fun startForegroundService(service: android.content.Intent?): android.content.ComponentName? {
                 fgsStartCalls.incrementAndGet()
-                if (!allowStartFgs.get()) {
-                    throw IllegalStateException("ForegroundServiceStartNotAllowedException")
-                }
-                return super.startForegroundService(service)
+                throw IllegalStateException("ForegroundServiceStartNotAllowedException")
             }
         }
 
-        val sharedTasks = RifeTasks.get(app)
-        val mainLooper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
-        withTimeout(5_000) {
-            while (!sharedTasks.restored.isCompleted) {
-                mainLooper.idle()
-                kotlinx.coroutines.delay(1)
-            }
-        }
-        val itemsField = RifeTasks::class.java.getDeclaredField("items").apply { isAccessible = true }
-        @Suppress("UNCHECKED_CAST")
-        val sharedItems = itemsField.get(sharedTasks) as kotlinx.coroutines.flow.MutableStateFlow<Map<String, RifeEntry>>
-        val runningMarker = RifeEntry(taskKey, "视频 BG", "720P", RifeModel.V4_25_LITE, File(root, "bg"), 60_000L, computing = true)
-        sharedItems.value = mapOf(taskKey to runningMarker)
-        val controller = org.robolectric.Robolectric.buildService(RifeService::class.java).create()
-        mainLooper.idle()
+        val previousActive = RifeService.isActive
         val attempts = AtomicInteger(0)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
+            RifeService.isActive = true
             val tasks = RifeTasks(
                 app = wrappedApp,
                 directory = root,
@@ -897,8 +880,6 @@ class RifeTasksTest {
                 supportedModelsOverride = listOf(RifeModel.V4_25_LITE),
                 prepareFn = { req, _, _ ->
                     if (attempts.incrementAndGet() == 1) {
-                        // 模拟切入后台后前台服务已启动，系统禁止后台再次调用 startForegroundService
-                        allowStartFgs.set(false)
                         req.output.parentFile!!.resolve("prepared.mp4.0").writeText("seg0")
                         req.output.parentFile!!.resolve("prepared.mp4.0.cut").writeText("600 10000\n")
                         throw RifeStalled("渲染中断", RifeStage.INFERENCING)
@@ -923,9 +904,7 @@ class RifeTasksTest {
             assertEquals("服务已活跃时不应重复调用 startForegroundService", 0, fgsStartCalls.get())
         } finally {
             scope.cancel()
-            sharedItems.value = emptyMap()
-            mainLooper.idle()
-            controller.destroy()
+            RifeService.isActive = previousActive
         }
     }
 

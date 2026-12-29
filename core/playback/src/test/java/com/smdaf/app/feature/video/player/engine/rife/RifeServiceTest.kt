@@ -172,11 +172,13 @@ class RifeServiceTest {
             val wakeLock = ShadowPowerManager.getLatestWakeLock()
             assertTrue(wakeLock != null && wakeLock.isHeld)
             assertFalse(shadowOf(controller.get()).isStoppedBySelf)
+            assertTrue(RifeService.isActive)
 
             // 短段提交结束后 computing 变为 false，应释放唤醒锁并退出前台服务
             setRifeState(mapOf(finalizingA.key to finalizingA.copy(computing = false)), emptyMap())
             assertFalse(wakeLock!!.isHeld)
             assertTrue(shadowOf(controller.get()).isStoppedBySelf)
+            assertFalse(RifeService.isActive)
         } finally {
             controller.destroy()
         }
