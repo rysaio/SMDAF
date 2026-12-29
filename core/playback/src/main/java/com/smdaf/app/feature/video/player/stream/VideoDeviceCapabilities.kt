@@ -76,7 +76,9 @@ data class VideoDeviceCapabilities(
         if (supportsHardwareDecode(StreamMimeTypes.VIDEO_H265)) add("hevc")
         if (supportsHardwareDecode(StreamMimeTypes.VIDEO_AV1)) add("av1")
         if (supportsHardwareDecode(StreamMimeTypes.VIDEO_VP9)) add("vp9")
-    }.ifEmpty { listOf("h264", "hevc") }.joinToString(",")
+    }.ifEmpty { listOf("h264", "hevc") }
+        .filterNot { it == "h264" && codecSupports[VideoCodecPreference.AVC]?.hardwareDecoderName == "c2.goldfish.h264.decoder" }
+        .joinToString(",")
 
     /** 导出供设置页消费的纯 Kotlin 设备解码能力报告（保持 `:feature:settings` 不依赖 `:core:playback`）。 */
     fun toDeviceCodecReport(): DeviceCodecReport = DeviceCodecReport(

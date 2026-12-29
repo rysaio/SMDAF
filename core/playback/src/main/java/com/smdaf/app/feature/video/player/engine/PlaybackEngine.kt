@@ -251,7 +251,15 @@ internal interface FrameInterpolationCapable {
     fun setFrameInterpolationEnabled(enabled: Boolean)
 }
 
+internal data class PlaybackSelection(
+    val quality: String? = null,
+    val audioQualityId: Int? = null,
+    val rifeKey: String? = null,
+)
+
 internal interface PlaybackEngine {
+    val rife: RifeCapable? get() = null
+    val selection: PlaybackSelection
     val engineType: PlayerEngineType
     val state: StateFlow<EnginePlaybackState>
     val currentSource: PlaybackSource?
@@ -267,6 +275,7 @@ internal interface PlaybackEngine {
         metadata: EngineMediaMetadata = EngineMediaMetadata.EMPTY,
         resetForNewVideo: Boolean = false,
         mediaId: String = "",
+        selection: PlaybackSelection? = null,
     )
 
     fun attachResolvedSource(mediaId: String, source: PlaybackSource)

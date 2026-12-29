@@ -65,7 +65,6 @@ import com.smdaf.app.domain.PlaybackDebugTrace
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
-import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.memc.MEMC_TARGET_OUTPUT_FPS
@@ -77,10 +76,8 @@ import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.feature.video.player.engine.EngineTransitionReason
 import com.smdaf.app.feature.video.player.engine.FrameInterpolationCapable
-import com.smdaf.app.feature.video.player.engine.ComparisonSession
-import com.smdaf.app.feature.video.player.engine.RifeCapable
-import com.smdaf.app.feature.video.player.engine.RifeTaskControls
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
+import com.smdaf.app.feature.video.player.engine.PlaybackSelection
 import com.smdaf.app.feature.video.player.engine.VideoFrameReading
 import com.smdaf.app.feature.video.player.engine.VideoFrameSource
 import com.smdaf.app.feature.video.player.engine.PlaybackProgress
@@ -88,12 +85,14 @@ import com.smdaf.app.feature.video.player.engine.StreamRecoveryPolicy
 import com.smdaf.app.feature.video.player.engine.computeVideoSurfaceSize
 import com.smdaf.app.feature.video.player.engine.inferInitialVideoDimensions
 import com.smdaf.app.feature.video.player.engine.resolveLongPressPlaybackSpeed
+import com.smdaf.app.feature.video.player.engine.rife.RifeSession
 import com.smdaf.app.feature.video.player.engine.shouldSelfHealRenderedFirstFrame
 import com.smdaf.app.feature.video.player.host.SurfaceFrameCapture
 import com.smdaf.app.feature.video.player.stream.PREFERRED_AUDIO_MIME_TYPES
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import com.smdaf.app.feature.video.player.stream.VideoTrackCandidate
 import com.smdaf.app.feature.video.player.stream.audioMimeType
+import com.smdaf.app.feature.video.player.stream.parseTrackFormatMeta
 import com.smdaf.app.feature.video.player.stream.preferredVideoMimeTypes
 import com.smdaf.app.feature.video.player.stream.rankVideoCandidates
 import com.smdaf.app.feature.video.player.stream.selectAutoVideoCandidate
@@ -118,7 +117,7 @@ internal class Media3PlaybackEngine(
     private val runtime: PlaybackRuntime? = null,
     private val resolveScope: CoroutineScope? = null,
     exoPlayerBuilderCustomizer: ((ExoPlayer.Builder) -> Unit)? = null,
-) : PlaybackEngine, Player.Listener, FrameInterpolationCapable, RifeCapable, VideoFrameSource {
+) : PlaybackEngine, Player.Listener, FrameInterpolationCapable, VideoFrameSource {
 
     override val engineType: PlayerEngineType = PlayerEngineType.MEDIA3
     override val callbacks = EngineCallbacks()
@@ -331,52 +330,17 @@ internal class Media3PlaybackEngine(
     )
 
     private val appHandler = Handler(player.applicationLooper)
-    private val rife = RifeSession(appContext, ::cacheVideo)
-    override val videoCacheAction get() = rife.cacheAction
-
-    private fun cacheVideo() {
-        rife.cache(sourceFactory ?: return, currentMetadata.title?.toString().orEmpty())
-    }
-    override val rifeControls: RifeTaskControls get() = rife.tasks
-    override val rifeSession get() = rife.session
-    private var comparison: ComparisonSession? = null
-    private var resumeAfterComparison: String? = null
-
-    override fun beginRifeComparison(key: String): ComparisonSession? {
-        if (comparison != null) return null
-        val factory = sourceFactory ?: return null
-        val entry = rife.beginComparison(key) ?: return null
-        resumeAfterComparison = activeMediaId.takeIf { player.playWhenReady }
-        player.pause()
-        return Media3Comparison(
-            appContext,
-            factory.localVideo(entry.original, currentMetadata, activeMediaId),
-            factory.localVideo(entry.prepared, currentMetadata, activeMediaId, audio = false),
-            player.currentPosition.coerceAtLeast(0L),
-        ).also { comparison = it }
-    }
-
-    override fun endRifeComparison() {
-        comparison?.release()
-        rife.endComparison()
-        comparison = null
-        if (resumeAfterComparison == activeMediaId) player.play()
-        resumeAfterComparison = null
-    }
-
-    override fun selectRifeVersion(key: String?) {
-        val factory = sourceFactory ?: return
-        rife.selectVersion(key) {
+    private var audioQualityId: Int? = null
+    override val selection get() = PlaybackSelection(preferredQuality, audioQualityId, rife.playingKey)
+    override val rife: RifeSession = RifeSession(
+        appContext, runtime,
+        title = { currentMetadata.title?.toString().orEmpty() },
+        reload = {
             reconcileVideoSurfaceBinding()
-            reloadCurrentSource(factory)
+            sourceFactory?.let(::reloadCurrentSource)
             publishState()
-        }
-    }
-
-    override fun generateRife(model: RifeModel, quality: String) {
-        val factory = sourceFactory ?: return
-        rife.generate(model, quality, factory, currentMetadata.title?.toString().orEmpty())
-    }
+        },
+    )
     private var pendingTransitionToken: Long = 0L
     private val progress = PlaybackProgress()
     private val checkProgress = object : Runnable {
@@ -718,6 +682,7 @@ internal class Media3PlaybackEngine(
         metadata: EngineMediaMetadata,
         resetForNewVideo: Boolean,
         mediaId: String,
+        selection: PlaybackSelection?,
     ) {
         if (resetForNewVideo) {
             memcDecoderFallback = false
@@ -728,13 +693,17 @@ internal class Media3PlaybackEngine(
             streamRecoveryPolicy.reset()
             qualities = emptyList()
             preferredQuality = null
+            audioQualityId = null
             hasStartedPlayback = false
             applyInitialVideoDimensions(inferInitialVideoDimensions(source))
             clearVideoTrackOverrides()
         }
+        if (selection != null) {
+            preferredQuality = selection.quality
+            audioQualityId = selection.audioQualityId
+        }
         val wasStarted = hasStartedPlayback
-        rife.clear()
-        rife.bind(source, mediaId, preferredQuality)
+        rife.bind(source, mediaId, preferredQuality, selection?.rifeKey)
         this.source = source
         activeMediaId = mediaId
         currentMetadata = metadata.toMedia3Metadata()
@@ -769,7 +738,7 @@ internal class Media3PlaybackEngine(
 
     override fun attachResolvedSource(mediaId: String, source: PlaybackSource) {
         if (activeMediaId.isNotEmpty() && activeMediaId != mediaId) return
-        if (this.source == null) rife.bind(source, mediaId, preferredQuality)
+        rife.bind(source, mediaId, preferredQuality)
         activeMediaId = mediaId
         this.source = source
         sourceFactory = deferredSourceFactories[mediaId] ?: Media3SourceFactory(source, runtime)
@@ -786,6 +755,7 @@ internal class Media3PlaybackEngine(
         val factory = sourceFactory ?: deferredSourceFactories[mediaId] ?: return false
         if (!factory.hotSwapUrls(source)) return false
         this.source = source
+        rife.bind(source, mediaId, preferredQuality)
         return true
     }
 
@@ -1030,7 +1000,7 @@ internal class Media3PlaybackEngine(
         preferredQuality = label
         rife.bind(source, activeMediaId, label)
         if (rife.active) {
-            selectRifeVersion(null)
+            rife.selectRifeVersion(null)
             return
         }
         if (isDirectDashMergeSource()) {
@@ -1213,8 +1183,7 @@ internal class Media3PlaybackEngine(
     }
 
     override fun stopAndReset() {
-        resumeAfterComparison = null
-        endRifeComparison()
+        audioQualityId = null
         rife.clear()
         deferredRequests.clear()
         clearPendingMutations()
@@ -1258,9 +1227,6 @@ internal class Media3PlaybackEngine(
     }
 
     override fun release() {
-        resumeAfterComparison = null
-        endRifeComparison()
-        rife.release()
         pendingTransitionToken += 1
         clearPendingMutations()
         appHandler.removeCallbacksAndMessages(null)
@@ -1271,6 +1237,7 @@ internal class Media3PlaybackEngine(
         attachedTexture = null
         player.removeListener(this)
         player.release()
+        rife.release()
     }
 
     override fun onVideoSizeChanged(videoSize: VideoSize) = inPlayerListener {
@@ -1326,6 +1293,7 @@ internal class Media3PlaybackEngine(
             }
         }
         rife.clear()
+        audioQualityId = null
         memcDecoderFallback = false
         memcFailedForCurrentVideo = false
         appHandler.removeCallbacks(checkProgress)
@@ -1441,8 +1409,9 @@ internal class Media3PlaybackEngine(
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) = inPlayerListener {
-        if (playbackState == Player.STATE_READY && player.volume != desiredPlayerVolume) {
-            player.volume = desiredPlayerVolume
+        if (playbackState == Player.STATE_READY) {
+            rife.loaded()
+            if (player.volume != desiredPlayerVolume) player.volume = desiredPlayerVolume
         }
         if (playbackState == Player.STATE_ENDED &&
             !isInternalPlaylistMutation && player.playWhenReady &&
@@ -1465,8 +1434,15 @@ internal class Media3PlaybackEngine(
 
     override fun onPlayerError(error: PlaybackException) = inPlayerListener {
         if (rife.active) {
+            val refresh = callbacks.onExpiredUrlRefresh
+            if (error.isExpiredMediaUrlError && refresh != null &&
+                streamRecoveryPolicy.tryConsumeAttempt(System.currentTimeMillis())
+            ) {
+                refresh()
+                return@inPlayerListener
+            }
             appHandler.post {
-                if (rife.active && player.playerError === error) selectRifeVersion(null)
+                if (rife.active && player.playerError === error) rife.selectRifeVersion(null)
             }
             return@inPlayerListener
         }
@@ -1539,9 +1515,14 @@ internal class Media3PlaybackEngine(
     }
 
     override fun onTracksChanged(tracks: Tracks) = inPlayerListener {
+        player.setSeekParameters(if (rife.active) SeekParameters.EXACT else SeekParameters.CLOSEST_SYNC)
         if (rife.active) {
             publishState()
             return@inPlayerListener
+        }
+        tracks.groups.firstOrNull { it.type == C.TRACK_TYPE_AUDIO && it.isSelected }?.let { group ->
+            val index = (0 until group.length).first { group.isTrackSelected(it) }
+            audioQualityId = parseTrackFormatMeta(group.getTrackFormat(index).id).qualityId.takeIf { it > 0 }
         }
         val video = tracks.groups.filter { it.type == C.TRACK_TYPE_VIDEO }
         if (!videoTrackDisabledForBackground && video.isNotEmpty() && video.none { it.isSupported(true) }) {
@@ -1586,10 +1567,15 @@ internal class Media3PlaybackEngine(
             mediaId = activeMediaId,
         )
 
+    private fun selectedMediaSource(factory: Media3SourceFactory): MediaSource =
+        rife.prepared?.let {
+            factory.localVideo(it, currentMetadata, activeMediaId, audioQualityId = audioQualityId)
+        } ?: buildCurrentMediaSource(factory)
+
     private fun prepareSingleSourceAt(builtMedia: Media3SourceFactory, position: Long) {
         isInternalPlaylistMutation = true
         try {
-            player.setMediaSource(buildCurrentMediaSource(builtMedia), position)
+            player.setMediaSource(selectedMediaSource(builtMedia), position)
             player.prepare()
         } finally {
             isInternalPlaylistMutation = false
@@ -1602,9 +1588,7 @@ internal class Media3PlaybackEngine(
         isInternalPlaylistMutation = true
         try {
             clearVideoTrackOverrides()
-            val replacement = if (rife.active) {
-                builtMedia.localVideo(checkNotNull(rife.prepared), currentMetadata, activeMediaId)
-            } else buildCurrentMediaSource(builtMedia)
+            val replacement = selectedMediaSource(builtMedia)
             if (idx in 0 until player.mediaItemCount && player.mediaItemCount > 1) {
                 player.removeMediaItem(idx)
                 player.addMediaSource(idx, replacement)

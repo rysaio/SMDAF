@@ -9,12 +9,9 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DataSourceInputStream
 import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.FileDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.HttpDataSource
-import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.dash.DashMediaSource
 import androidx.media3.exoplayer.dash.manifest.AdaptationSet
 import androidx.media3.exoplayer.dash.manifest.BaseUrl
@@ -37,6 +34,7 @@ import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.feature.video.player.engine.inferInitialVideoDimensions
+import com.smdaf.app.feature.video.player.engine.rife.cacheKey
 import com.smdaf.app.feature.video.player.stream.CdnRoutes
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import com.smdaf.app.feature.video.player.stream.audioMimeType
@@ -105,24 +103,7 @@ internal class Media3SourceFactory(
             }
         }
     }
-    private val http: DataSource.Factory = if (runtime != null) {
-        OkHttpMediaDataSource.Factory(
-            callFactory = runtime.mediaHttpClient,
-            onHostSuccess = runtime.cdnHealth::recordSuccess,
-            onHostFailure = runtime.cdnHealth::recordFailure,
-        ).setDefaultRequestProperties(source.headers)
-    } else {
-        DefaultHttpDataSource.Factory()
-            .setDefaultRequestProperties(source.headers)
-            .setConnectTimeoutMs(5_000)
-            .setReadTimeoutMs(12_000)
-    }
-    private val resolving: DataSource.Factory = ResolvingDataSource.Factory(http) { spec ->
-        val primary = spec.uri.toString()
-        val current = routes.current(primary)
-        if (current == primary) spec else spec.withUri(current.toUri())
-    }
-    private val data: DataSource.Factory = runtime?.mediaCache?.wrapUpstream(resolving) ?: resolving
+    private val data = TrackDataSource(source, runtime, routes).data()
     private val policy = object : DefaultLoadErrorHandlingPolicy(
         maxOf(DEFAULT_MIN_LOADABLE_RETRY_COUNT, (urlGroups.maxOfOrNull { it.size } ?: 1) + 1),
     ) {
@@ -151,26 +132,41 @@ internal class Media3SourceFactory(
     }
     private val progressive = ProgressiveMediaSource.Factory(data).setLoadErrorHandlingPolicy(policy)
 
-    fun openTrack(url: String): DataSourceInputStream {
-        val input = runtime?.mediaCache?.wrapUpstream(resolving, write = false) ?: resolving
-        return DataSourceInputStream(input.createDataSource(), DataSpec(url.toUri()))
-    }
-
     private fun videoData(dash: PlaybackSource.Dash, mediaId: String): DataSource.Factory {
         val runtime = runtime ?: return data
         val keys = dash.video.associate { it.urls.firstOrNull() to it.cacheKey("$mediaId:${dash.partId}") }
-        return ResolvingDataSource.Factory(runtime.mediaCache.withLocalFiles(data)) { spec ->
-            val key = keys[spec.uri.toString()]
-            val local = key?.let(runtime.rifeTasks::cachedFile)
-            if (local == null) spec else spec.withUri(local.toUri())
+        val upstream = runtime.mediaCache.withLocalFiles(data)
+        return DataSource.Factory {
+            val input = upstream.createDataSource()
+            object : DataSource by input {
+                private var reading: String? = null
+
+                override fun open(dataSpec: DataSpec): Long {
+                    val key = keys[dataSpec.uri.toString()] ?: return input.open(dataSpec)
+                    val file = runtime.rifeTasks.acquireSource(key) ?: return input.open(dataSpec)
+                    reading = key
+                    return input.open(dataSpec.withUri(file.toUri()))
+                }
+
+                override fun close() {
+                    try {
+                        input.close()
+                    } finally {
+                        reading?.let(runtime.rifeTasks::releaseSource)
+                        reading = null
+                    }
+                }
+            }
         }
     }
 
-    fun localVideo(video: File, metadata: MediaMetadata, id: String, audio: Boolean = true): MediaSource {
+    fun localVideo(
+        video: File, metadata: MediaMetadata, id: String, audioQualityId: Int?,
+    ): MediaSource {
         val item = mediaItem(video.toUri().toString(), metadata, id)
         val picture = ProgressiveMediaSource.Factory(FileDataSource.Factory()).createMediaSource(item)
         val dash = source as? PlaybackSource.Dash ?: return picture
-        val sound = if (audio) rankAudioTracks(dash.audio).firstOrNull() else null
+        val sound = dash.audio.firstOrNull { it.qualityId == audioQualityId } ?: rankAudioTracks(dash.audio).firstOrNull()
         return if (sound == null) picture else MergingMediaSource(true, picture, file(sound.urls.first()))
     }
 
@@ -218,9 +214,9 @@ internal class Media3SourceFactory(
                     codecPreference = codecPreference,
                     selector = PlaybackTrack::toVideoCandidate,
                 ) ?: rankedVideos.compatibleVideo(deviceCapabilities, codecPreference)
-                val cached = runtime?.rifeTasks?.cachedFile(chosenVideo.cacheKey("$mediaId:${source.partId}"))
-                val video = cached?.let { localVideo(it, mediaMetadata, mediaId, audio = false) }
-                    ?: file(chosenVideo.urls.first(), mediaMetadata, mediaId)
+                val video = ProgressiveMediaSource.Factory(videoData(source, mediaId))
+                    .setLoadErrorHandlingPolicy(policy)
+                    .createMediaSource(mediaItem(chosenVideo.urls.first(), mediaMetadata, mediaId))
                 val audio = playableAudio.firstOrNull()
                 if (audio == null) video else MergingMediaSource(video, file(audio.urls.first()))
             }

@@ -452,6 +452,7 @@ class ActivePlaybackHost(
         val previous = engineInstance ?: return
         val currentBvid = previous.currentMediaId.takeIf(::ownsSource).orEmpty()
         val currentSource = previous.currentSource ?: loadedSource
+        val selection = previous.selection
         val prevState = previous.refreshPositionSnapshot()
         val savedPosition = prevState.positionMs.coerceAtLeast(0L)
         val shouldResume = prevState.playWhenReady && !prevState.isEnded && (!inBackground || backgroundPlaybackEnabled)
@@ -475,6 +476,7 @@ class ActivePlaybackHost(
             val meta = mutableSnapshot.value.takeIf { it.bvid == currentBvid }?.toEngineMetadata()
                 ?: EngineMediaMetadata.EMPTY
             applyAudioPreferences(next)
+            next.selectPlaybackSpeed(prevState.playbackSpeed)
             next.open(
                 source = currentSource,
                 startPositionMs = savedPosition,
@@ -482,6 +484,7 @@ class ActivePlaybackHost(
                 metadata = meta,
                 resetForNewVideo = false,
                 mediaId = currentBvid,
+                selection = selection,
             )
             if (inBackground) next.background()
             syncQueueToEngine()

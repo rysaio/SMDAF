@@ -1,10 +1,11 @@
-package com.smdaf.app.feature.video.player.engine.media3
+package com.smdaf.app.feature.video.player.engine.rife
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.domain.RifeModel
+import com.smdaf.app.feature.video.player.engine.media3.TrackDataSource
 import com.smdaf.app.vfi.RifeProgressUpdate
 import com.smdaf.app.vfi.RifeStage
 import com.smdaf.app.vfi.RifeStalled
@@ -77,6 +78,27 @@ class RifeTasksTest {
         usableSpaceFn = { Long.MAX_VALUE / 2 },
         autoResumeOnRestore = autoResumeOnRestore,
     )
+
+    @Test
+    fun cachedOriginalStaysProtectedUntilLastReaderCloses() = runBlocking {
+        val root = temp.newFolder()
+        val source = "video:1:1280x720"
+        prepareSource(root, source)
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        try {
+            val tasks = newTasks(root, scope) { _, _, _ -> error("unexpected generation") }
+            tasks.restored.join()
+            assertNotNull(tasks.acquireSource(source))
+            assertNotNull(tasks.acquireSource(source))
+            tasks.releaseSource(source)
+            tasks.removeSource(source)
+            assertNotNull(tasks.cachedFile(source))
+            tasks.releaseSource(source)
+            assertFalse(tasks.sources.value.getValue(source).inUse)
+        } finally {
+            scope.cancel()
+        }
+    }
 
     @Test
     fun resetsConsecutiveStallCountAfterCommittedSegmentProgress() = runBlocking {
@@ -664,7 +686,7 @@ class RifeTasksTest {
                 index = null,
             )
             val dash = PlaybackSource.Dash(listOf(track), emptyList(), 60_000L, partId = 1L)
-            tasks.cache(sourceKey, "测试视频", track, 60_000L, Media3SourceFactory(dash))
+            tasks.cache(sourceKey, "测试视频", track, 60_000L, TrackDataSource(dash))
             withTimeout(5_000) {
                 tasks.entries.first { it[taskKey]?.canRetry == true }
             }
@@ -787,9 +809,9 @@ class RifeTasksTest {
             val t1 = makeTrack("/slow?id=1")
             val t2 = makeTrack("/slow?id=2")
             val t3 = makeTrack("/slow?id=3")
-            tasks1.start(k1, "视频 1", t1, 60_000L, RifeModel.V4_25_LITE, Media3SourceFactory(PlaybackSource.Dash(listOf(t1), emptyList(), 60_000L, partId = 1L)))
-            tasks1.start(k2, "视频 2", t2, 60_000L, RifeModel.V4_25_LITE, Media3SourceFactory(PlaybackSource.Dash(listOf(t2), emptyList(), 60_000L, partId = 1L)))
-            tasks1.start(k3, "视频 3", t3, 60_000L, RifeModel.V4_25_LITE, Media3SourceFactory(PlaybackSource.Dash(listOf(t3), emptyList(), 60_000L, partId = 1L)))
+            tasks1.start(k1, "视频 1", t1, 60_000L, RifeModel.V4_25_LITE, TrackDataSource(PlaybackSource.Dash(listOf(t1), emptyList(), 60_000L, partId = 1L)))
+            tasks1.start(k2, "视频 2", t2, 60_000L, RifeModel.V4_25_LITE, TrackDataSource(PlaybackSource.Dash(listOf(t2), emptyList(), 60_000L, partId = 1L)))
+            tasks1.start(k3, "视频 3", t3, 60_000L, RifeModel.V4_25_LITE, TrackDataSource(PlaybackSource.Dash(listOf(t3), emptyList(), 60_000L, partId = 1L)))
 
             withTimeout(5_000) {
                 tasks1.entries.first { k1 in it && k2 in it && k3 in it }
@@ -815,7 +837,7 @@ class RifeTasksTest {
                 assertEquals(listOf(k1, k2, k3), restoredEntries.values.sortedWith(RIFE_QUEUE_COMPARATOR).map { it.key })
 
                 val fast3 = makeTrack("/fast?id=3")
-                tasks2.start(k3, "视频 3", fast3, 60_000L, RifeModel.V4_25_LITE, Media3SourceFactory(PlaybackSource.Dash(listOf(fast3), emptyList(), 60_000L, partId = 1L)))
+                tasks2.start(k3, "视频 3", fast3, 60_000L, RifeModel.V4_25_LITE, TrackDataSource(PlaybackSource.Dash(listOf(fast3), emptyList(), 60_000L, partId = 1L)))
                 withTimeout(5_000) {
                     tasks2.entries.first { it[k3]?.ready == true }
                 }

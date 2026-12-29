@@ -26,6 +26,7 @@ import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.feature.video.player.engine.FrameInterpolationCapable
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
+import com.smdaf.app.feature.video.player.engine.PlaybackSelection
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -55,6 +56,35 @@ import org.robolectric.annotation.Config
 @Config(sdk = [34])
 class ActivePlaybackHostRuntimeTest {
     private val context: Context get() = ApplicationProvider.getApplicationContext()
+
+    @Test
+    fun switchingEnginesResumesTheSelectedVersionAndOriginalAtTheirCurrentPositions() {
+        val media3 = FakePlaybackEngine(PlayerEngineType.MEDIA3)
+        val host = createHost(TestScope(StandardTestDispatcher()), media3)
+        val mpv = FakePlaybackEngine(PlayerEngineType.LIBMPV)
+        host.testEngineFactory = { if (it == PlayerEngineType.MEDIA3) media3 else mpv }
+        val source = PlaybackSource.Dash(emptyList(), emptyList(), 300_000L, partId = 7L)
+        host.ensureSourceLoaded("BV1TEST", 7L, 0L, source, 1, true)
+        media3.selection = PlaybackSelection("1080P", 30280, "BV1TEST:7:1280x720:4.25-lite")
+        media3.seekTo(27_500L)
+        media3.selectPlaybackSpeed(1.25f)
+        media3.pause()
+
+        host.setPlayerEngine(PlayerEngineType.LIBMPV)
+        assertEquals(media3.selection, mpv.selection)
+        assertEquals(source, mpv.currentSource)
+        assertEquals(27_500L, mpv.lastOpenStartPositionMs)
+        assertFalse(mpv.state.value.playWhenReady)
+        assertEquals(1.25f, mpv.state.value.playbackSpeed)
+
+        mpv.selection = mpv.selection.copy(rifeKey = null)
+        mpv.seekTo(42_000L)
+        mpv.play()
+        host.setPlayerEngine(PlayerEngineType.MEDIA3)
+        assertEquals(mpv.selection, media3.selection)
+        assertEquals(42_000L, media3.lastOpenStartPositionMs)
+        assertTrue(media3.state.value.playWhenReady)
+    }
 
     @Test
     fun `countdown sleep timer pauses playback on expiry and clears timer state`() {
@@ -669,6 +699,7 @@ class ActivePlaybackHostRuntimeTest {
         override var allowBackgroundPlayback: Boolean = false
         override var backgroundKeepVideoStream: Boolean = false
         override val callbacks: EngineCallbacks = EngineCallbacks()
+        override var selection = PlaybackSelection()
 
         var singleLoop: Boolean = false
             private set
@@ -696,7 +727,9 @@ class ActivePlaybackHostRuntimeTest {
             metadata: EngineMediaMetadata,
             resetForNewVideo: Boolean,
             mediaId: String,
+            selection: PlaybackSelection?,
         ) {
+            if (selection != null) this.selection = selection
             currentSource = source
             currentMediaId = mediaId
             lastOpenStartPositionMs = startPositionMs
@@ -766,7 +799,9 @@ class ActivePlaybackHostRuntimeTest {
             interpolationEnabled = enabled
         }
         override fun setDefaultPlaybackSpeed(speed: Float, applyImmediately: Boolean) = Unit
-        override fun selectPlaybackSpeed(speed: Float) = Unit
+        override fun selectPlaybackSpeed(speed: Float) {
+            mutableState.value = mutableState.value.copy(playbackSpeed = speed)
+        }
         override fun setLongPressBoost(active: Boolean) = Unit
         override fun setLoopMode(singleLoop: Boolean, listLoop: Boolean) {
             this.singleLoop = singleLoop

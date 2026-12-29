@@ -17,6 +17,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 /** libmpv 独立高画质内核纯逻辑测试：初始化参数、请求头拆分、DASH 选流与 CDN/编码容错回退。 */
 class MpvEngineLogicTest {
@@ -233,9 +234,8 @@ class MpvEngineLogicTest {
         assertEquals("https://upos-sz-mirrorhw.bilivideo.com/hevc-1080p60.m4s", afterCodecFail.videoUrl)
     }
 
-    @Test
-    fun `mpv planner advances backup audio cdn then falls back to aac when external audio is missing`() {
-        val dash = PlaybackSource.Dash(
+    private fun dashWithExternalAudio(): PlaybackSource.Dash {
+        return PlaybackSource.Dash(
             video = listOf(
                 PlaybackTrack(
                     urls = listOf("https://upos-sz-mirrorcos.bilivideo.com/v.m4s"),
@@ -278,6 +278,46 @@ class MpvEngineLogicTest {
             ),
             durationMs = 90_000L,
         )
+    }
+
+    @Test
+    fun `switching to prepared video retains DASH audio and refreshed URLs without reselecting a failed track`() {
+        val source = dashWithExternalAudio()
+        val capabilities = VideoDeviceCapabilities.conservativeFallback()
+        val planner = MpvTrackPlanner(source, capabilities)
+        val original = checkNotNull(planner.plan(null, VideoCodecPreference.AUTO))
+        val file = File("interpolated.mp4")
+        val local = planner.withLocalVideo(original, file, "720P") { error("unrelated original") }
+        assertEquals(file.absolutePath, local.videoUrl)
+        assertEquals("720P", local.selectedQualityLabel)
+        assertEquals(original.audioUrl, local.audioUrl)
+        assertEquals(source.headers, local.headers)
+        assertTrue(local.localVideo)
+
+        planner.advanceAudioOnMissingOrFailedTrack(403)
+        val aac = checkNotNull(planner.advanceAudioOnMissingOrFailedTrack(403))
+        assertNull(planner.advanceAudioOnMissingOrFailedTrack(403))
+        assertEquals(aac, planner.plan(null, VideoCodecPreference.AUTO)?.audioUrl)
+        val refreshed = source.copy(
+            audio = source.audio.map { it.copy(urls = listOf(it.urls.first() + "?fresh")) },
+            headers = mapOf("Referer" to "https://www.bilibili.com/video/"),
+        )
+        val next = MpvTrackPlanner(refreshed, capabilities, planner.activeAudioTrack?.qualityId)
+        val remote = checkNotNull(next.plan(null, VideoCodecPreference.AUTO))
+        val resumed = next.withLocalVideo(remote, file, "720P") { null }
+        assertEquals(local.videoUrl, resumed.videoUrl)
+        assertEquals("$aac?fresh", resumed.audioUrl)
+        assertEquals(refreshed.headers, resumed.headers)
+        val cached = File("original.m4s")
+        val restored = next.withLocalVideo(remote, null, null) { if (it == source.video.single()) cached else null }
+        assertEquals(cached.absolutePath, restored.videoUrl)
+        assertEquals(resumed.audioUrl, restored.audioUrl)
+        assertEquals(remote, next.withLocalVideo(remote, null, null) { null })
+    }
+
+    @Test
+    fun `mpv planner advances backup audio cdn then falls back to aac when external audio is missing`() {
+        val dash = dashWithExternalAudio()
         val planner = MpvTrackPlanner(dash, VideoDeviceCapabilities.conservativeFallback())
         val initial = checkNotNull(planner.plan(preferredQuality = null, codecPreference = VideoCodecPreference.AUTO))
         assertEquals("https://upos-sz-mirrorcos.bilivideo.com/flac.m4s", initial.audioUrl)

@@ -17,7 +17,7 @@ import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.feature.update.AppUpdateButton
 import com.smdaf.app.feature.update.AppUpdateHost
 import com.smdaf.app.feature.update.rememberAppUpdateChecker
-import com.smdaf.app.feature.video.player.engine.media3.RifeService
+import com.smdaf.app.feature.video.player.engine.rife.RifeService
 import com.smdaf.app.ui.ShaderPrewarmer
 import com.smdaf.app.ui.applyPreferredHighRefreshRate
 import com.smdaf.app.ui.theme.LocalAppBrightness

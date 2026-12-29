@@ -12,7 +12,7 @@ import com.smdaf.app.data.bilibili.buildBilibiliDns
 import com.smdaf.app.domain.DeviceCodecReport
 import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.feature.video.player.engine.RifeStorage
-import com.smdaf.app.feature.video.player.engine.media3.RifeTasks
+import com.smdaf.app.feature.video.player.engine.rife.RifeTasks
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers

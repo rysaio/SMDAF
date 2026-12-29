@@ -1,15 +1,15 @@
-package com.smdaf.app.feature.video.player.engine.media3
+package com.smdaf.app.feature.video.player.engine.rife
 
 import android.content.Context
 import android.content.Intent
 import android.os.SystemClock
 import android.util.Log
-import androidx.media3.common.util.UnstableApi
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.domain.PlaybackDebugTrace
 import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.feature.video.player.engine.RifeStorage
 import com.smdaf.app.feature.video.player.engine.RifeTaskState
+import com.smdaf.app.feature.video.player.engine.media3.VideoMediaCache
 import com.smdaf.app.vfi.RifePreparation
 import com.smdaf.app.vfi.RifeProgressUpdate
 import com.smdaf.app.vfi.RifeStage
@@ -122,7 +122,6 @@ internal data class RifePrepareRequest(
     val preferSoftwareEncoder: Boolean = false,
 )
 
-@androidx.annotation.OptIn(UnstableApi::class)
 internal class RifeTasks internal constructor(
     private val app: Context,
     private val directory: File = File(app.cacheDir, "rife"),
@@ -157,7 +156,7 @@ internal class RifeTasks internal constructor(
         val video: PlaybackTrack,
         val durationMs: Long,
         val selected: RifeModel,
-        val factory: Media3SourceFactory,
+        val factory: TrackInput,
     )
 
     private val jobs = ConcurrentHashMap<String, Job>()
@@ -172,6 +171,7 @@ internal class RifeTasks internal constructor(
 
     private fun metaLock(key: String) = metaLocks.computeIfAbsent(key) { Mutex() }
 
+    private val sourceReaders = mutableMapOf<String, Int>()
     private val videos = VideoSources(directory, scope, ::ensureForeground, ::syncSource, ioDispatcher)
     override val sources = videos.states
 
@@ -271,7 +271,17 @@ internal class RifeTasks internal constructor(
 
     internal fun cachedFile(key: String): File? = videos.file(key)
 
-    internal fun cache(key: String, title: String, video: PlaybackTrack, durationMs: Long, factory: Media3SourceFactory) {
+    internal fun acquireSource(key: String): File? {
+        if (sources.value[key]?.ready != true) return null
+        updateSourceUsage(key, 1)
+        val file = cachedFile(key)
+        if (file == null) releaseSource(key)
+        return file
+    }
+
+    internal fun releaseSource(key: String) = updateSourceUsage(key, -1)
+
+    internal fun cache(key: String, title: String, video: PlaybackTrack, durationMs: Long, factory: TrackInput) {
         scope.launch {
             restored.join()
             videos.obtain(key, title, video, durationMs, factory, independent = true)
@@ -302,10 +312,16 @@ internal class RifeTasks internal constructor(
             }
         }
         affected.forEach(::persistEntryMeta)
+        updateSourceUsage(key)
+    }
+
+    private fun updateSourceUsage(key: String, delta: Int = 0) = synchronized(sourceReaders) {
+        val readers = (sourceReaders[key] ?: 0) + delta
+        if (readers > 0) sourceReaders[key] = readers else sourceReaders.remove(key)
         videos.markInUse(
             key,
-            items.value.values.any {
-                it.sourceKey == key && (it.inUse || (jobs[it.key]?.isActive == true && (!it.paused || it.computing)))
+            readers > 0 || items.value.values.any {
+                it.sourceKey == key && jobs[it.key]?.isActive == true && (!it.paused || it.computing)
             },
         )
     }
@@ -359,7 +375,6 @@ internal class RifeTasks internal constructor(
 
     internal fun markInUse(key: String, used: Boolean) {
         change(key) { it.copy(inUse = used) }
-        items.value[key]?.let { syncSource(it.sourceKey) }
     }
 
     override fun pause(key: String, paused: Boolean) {
@@ -487,7 +502,7 @@ internal class RifeTasks internal constructor(
 
     internal fun start(
         key: String, title: String, video: PlaybackTrack, durationMs: Long,
-        selected: RifeModel, factory: Media3SourceFactory,
+        selected: RifeModel, factory: TrackInput,
     ) {
         timedOutKeys.remove(key)
         startRequests.trySend(StartRequest(key, title, video, durationMs, selected, factory))

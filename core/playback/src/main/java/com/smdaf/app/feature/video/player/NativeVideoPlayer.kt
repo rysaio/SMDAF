@@ -64,7 +64,6 @@ import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.feature.video.player.engine.FrameInterpolationCapable
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
 import com.smdaf.app.feature.video.player.engine.media3.Media3PlaybackEngine
-import com.smdaf.app.feature.video.player.engine.RifeCapable
 import com.smdaf.app.feature.video.player.engine.mpv.MpvPlaybackEngine
 import com.smdaf.app.feature.video.player.engine.playOnSourceLoad
 import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
@@ -77,8 +76,6 @@ import com.smdaf.app.feature.video.player.ui.PlayerErrorOverlay
 import com.smdaf.app.feature.video.player.ui.PlayerSettingsCallbacks
 import com.smdaf.app.feature.video.player.ui.PlayerSettingsSheet
 import com.smdaf.app.feature.video.player.ui.PlayerSettingsSidebar
-import com.smdaf.app.feature.video.player.ui.RifeComparison
-import com.smdaf.app.feature.video.player.ui.rememberRifeComparison
 import com.smdaf.app.feature.video.player.ui.PlayerZoomState
 import com.smdaf.app.feature.video.player.ui.computePortraitTheaterVideoTopPx
 import com.smdaf.app.feature.video.player.ui.portraitFullscreenButtonExits
@@ -198,7 +195,7 @@ fun NativeVideoPlayer(
         activePlayback?.obtainEngine() ?: checkNotNull(ownedEngine)
     }
     val engineState by engine.state.collectAsStateWithLifecycle()
-    val rifeEngine = engine as? RifeCapable
+    val rifeEngine = engine.rife
     val sleepTimerState = activePlayback?.sleepTimer?.collectAsStateWithLifecycle()?.value ?: SleepTimerState.Off
     val activeChapters = activePlayback?.chapters?.collectAsStateWithLifecycle()?.value.orEmpty()
     val activeSponsorBlock = activePlayback?.sponsorBlockState?.collectAsStateWithLifecycle()?.value ?: SponsorBlockUiState()
@@ -377,9 +374,6 @@ fun NativeVideoPlayer(
     }
     val onSelectRifeVersion = remember(rifeEngine, videoBvid, videoCid) { rifeEngine?.let { it::selectRifeVersion } }
     val onGenerateRife = remember(rifeEngine, videoBvid, videoCid) { rifeEngine?.let { it::generateRife } }
-    val rifeComparison = rememberRifeComparison(rifeEngine?.takeIf { ownsCurrentPart }, videoBvid, videoCid)
-    val onCompareRife: (String) -> Unit = { key -> rifeComparison.open(key) { onPlayerSettingsVisibleChange(false) } }
-    RifeComparison(rifeComparison)
     val effectiveSource = source ?: if (ownsCurrentPart) activePlayback?.currentSourceFor(videoBvid) else null
     val displayPlayer = playRequested && ownsSource && ownsDisplay && !blockedByMiniPlayer && surfaceReady
     val hostSnapshot = activePlayback?.snapshot?.collectAsStateWithLifecycle()?.value
@@ -716,7 +710,6 @@ fun NativeVideoPlayer(
                 rifeControls = rifeEngine?.rifeControls,
                 onSelectRifeVersion = onSelectRifeVersion,
                 onGenerateRife = onGenerateRife,
-                onCompareRife = onCompareRife,
                 onDismiss = { onPlayerSettingsVisibleChange(false) },
             )
             fullscreenSidebarOverlay?.invoke(this)
@@ -797,7 +790,6 @@ fun NativeVideoPlayer(
                     rifeControls = rifeEngine?.rifeControls,
                     onSelectRifeVersion = onSelectRifeVersion,
                     onGenerateRife = onGenerateRife,
-                    onCompareRife = onCompareRife,
                     onDismiss = { onPlayerSettingsVisibleChange(false) },
                     anchorTopPx = if (isPortraitFullscreen) null else settingsAnchorTopPx,
                     heightFraction = if (isPortraitFullscreen) 0.5f else null,
@@ -885,7 +877,6 @@ fun NativeVideoPlayer(
                 rifeControls = rifeEngine?.rifeControls,
                 onSelectRifeVersion = onSelectRifeVersion,
                 onGenerateRife = onGenerateRife,
-                onCompareRife = onCompareRife,
                 onDismiss = { onPlayerSettingsVisibleChange(false) },
                 anchorTopPx = if (isPortraitFullscreen) null else settingsAnchorTopPx,
                 heightFraction = if (isPortraitFullscreen) 0.5f else null,

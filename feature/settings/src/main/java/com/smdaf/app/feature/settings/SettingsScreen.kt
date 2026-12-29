@@ -615,16 +615,12 @@ private fun PlaybackSettingsSection(
     }
     val unsupportedReason by viewModel.frameInterpolationUnsupported.collectAsStateWithLifecycle()
     val memcDisabledReason = if (settings.playerEngine == PlayerEngineType.LIBMPV) {
-        "补帧仅支持 Media3 内核"
+        "实时补帧仅支持 Media3 内核"
     } else {
         unsupportedReason
     }
     val rifeModels = viewModel.rifeStorage?.supportedModels.orEmpty()
-    val rifeReason = when {
-        settings.playerEngine != PlayerEngineType.MEDIA3 -> "仅支持 Media3 内核"
-        rifeModels.isEmpty() -> "此设备不支持 RIFE 补帧"
-        else -> null
-    }
+    val rifeReason = if (rifeModels.isEmpty()) "此设备不支持 RIFE 补帧" else null
 
     Column(modifier = Modifier.fillMaxWidth()) {
         SettingsGroupCard(title = "常规") {
@@ -796,13 +792,13 @@ private fun PlaybackSettingsSection(
                     settings.rifeEnabled && settings.rifeModel !in rifeModels -> "${settings.rifeModel.label} 不可用，请选择其他模型"
                     settings.rifeEnabled && settings.rifeModel.backend == RifeBackend.QNN ->
                         "优先使用 720P，仅支持 1280×768 以内的横屏或方形 H.264 SDR 片源"
-                    else -> "在播放器中为单个视频生成补帧版"
+                    else -> "使用 H.264 SDR 片源生成补帧版，可用当前内核播放"
                 },
                 enabled = rifeReason == null,
                 checked = settings.rifeEnabled && rifeReason == null,
                 onCheckedChange = viewModel::setRifeEnabled,
             )
-            AnimatedVisibility(visible = settings.rifeEnabled && rifeReason == null && rifeModels.isNotEmpty()) {
+            AnimatedVisibility(visible = settings.rifeEnabled && rifeReason == null) {
                 Column(modifier = Modifier.fillMaxWidth()) {
                     SettingsCardDivider()
                     SettingsCardValueRow(

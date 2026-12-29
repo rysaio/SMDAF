@@ -1,4 +1,4 @@
-package com.smdaf.app.feature.video.player.engine.media3
+package com.smdaf.app.feature.video.player.engine.rife
 
 import android.app.Application
 import android.os.Looper

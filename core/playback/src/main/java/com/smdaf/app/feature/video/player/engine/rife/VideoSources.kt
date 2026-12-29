@@ -1,10 +1,10 @@
-package com.smdaf.app.feature.video.player.engine.media3
+package com.smdaf.app.feature.video.player.engine.rife
 
-import androidx.media3.common.util.UnstableApi
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.feature.video.player.engine.VideoCacheState
 import java.io.File
 import java.io.IOException
+import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
@@ -27,7 +27,10 @@ import kotlinx.coroutines.withContext
 
 private const val MAX_CONCURRENT_DOWNLOADS = 2
 
-@androidx.annotation.OptIn(UnstableApi::class)
+internal fun interface TrackInput {
+    fun openTrack(url: String): InputStream
+}
+
 internal class VideoSources(
     private val root: File,
     private val scope: CoroutineScope,
@@ -68,7 +71,7 @@ internal class VideoSources(
     }
 
     suspend fun obtain(
-        key: String, title: String, video: PlaybackTrack, durationMs: Long, factory: Media3SourceFactory,
+        key: String, title: String, video: PlaybackTrack, durationMs: Long, factory: TrackInput,
         independent: Boolean,
     ) {
         removing[key]?.join()
@@ -132,7 +135,13 @@ internal class VideoSources(
         if (onlyAutomatic && (!downloads.containsKey(key) || key in standalone)) return
         scope.launch {
             removing[key] = currentCoroutineContext().job
-            items.update { it - key }
+            items.update { map ->
+                if (map[key]?.inUse != false) {
+                    removing.remove(key)
+                    return@launch
+                }
+                map - key
+            }
             changed(key)
             downloads[key]?.cancelAndJoin()
             withContext(ioDispatcher) { root.sourceFolder(key).deleteRecursively() }
@@ -146,7 +155,7 @@ internal class VideoSources(
     }
 
     private suspend fun download(
-        factory: Media3SourceFactory, video: PlaybackTrack, pending: File, progress: (Long) -> Unit,
+        factory: TrackInput, video: PlaybackTrack, pending: File, progress: (Long) -> Unit,
     ) {
         val buffer = ByteArray(128 * 1024)
         for (url in video.urls) {

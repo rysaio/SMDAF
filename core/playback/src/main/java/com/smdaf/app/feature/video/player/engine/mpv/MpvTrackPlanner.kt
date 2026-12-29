@@ -5,6 +5,7 @@ import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.feature.video.player.stream.CdnRoutes
+import com.smdaf.app.feature.video.player.stream.StreamMimeTypes
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import com.smdaf.app.feature.video.player.stream.audioMimeType
 import com.smdaf.app.feature.video.player.stream.filterPlayableVideoTracks
@@ -14,6 +15,7 @@ import com.smdaf.app.feature.video.player.stream.selectAutoVideoCandidate
 import com.smdaf.app.feature.video.player.stream.shortVideoCodecLabel
 import com.smdaf.app.feature.video.player.stream.toVideoCandidate
 import com.smdaf.app.feature.video.player.stream.videoMimeType
+import java.io.File
 
 internal data class MpvPlaybackPlan(
     val videoUrl: String,
@@ -28,6 +30,7 @@ internal data class MpvPlaybackPlan(
     val selectedDynamicRange: VideoDynamicRange,
     val selectedFrameRate: Float,
     val durationMs: Long,
+    val localVideo: Boolean = false,
 )
 
 /**
@@ -39,6 +42,7 @@ internal data class MpvPlaybackPlan(
 internal class MpvTrackPlanner(
     private val source: PlaybackSource,
     private val capabilities: VideoDeviceCapabilities,
+    private val preferredAudioId: Int? = null,
     private val onHostFailed: (host: String, statusCode: Int?) -> Unit = { _, _ -> },
 ) {
     private val routes = CdnRoutes(
@@ -56,7 +60,8 @@ internal class MpvTrackPlanner(
     private var activeVideoPrimaryUrl: String? = null
     private var activeAudioPrimaryUrl: String? = null
     private var activeVideoTrack: PlaybackTrack? = null
-    private var activeAudioTrack: PlaybackTrack? = null
+    var activeAudioTrack: PlaybackTrack? = null
+        private set
 
     fun plan(
         preferredQuality: String?,
@@ -64,6 +69,26 @@ internal class MpvTrackPlanner(
     ): MpvPlaybackPlan? = when (source) {
         is PlaybackSource.Progressive -> planProgressive(source)
         is PlaybackSource.Dash -> planDash(source, preferredQuality, codecPreference)
+    }
+
+    fun withLocalVideo(
+        dash: MpvPlaybackPlan,
+        prepared: File?,
+        preparedQuality: String?,
+        cachedOriginal: (PlaybackTrack?) -> File?,
+    ): MpvPlaybackPlan {
+        if (source !is PlaybackSource.Dash) return dash
+        if (prepared != null) return dash.copy(
+            videoUrl = prepared.absolutePath,
+            localVideo = true,
+            selectedQualityLabel = preparedQuality ?: dash.selectedQualityLabel,
+            selectedVideoCodecLabel = shortVideoCodecLabel(StreamMimeTypes.VIDEO_H264),
+            selectedVideoMimeType = StreamMimeTypes.VIDEO_H264,
+            selectedDynamicRange = VideoDynamicRange.SDR,
+            selectedFrameRate = 0f,
+        )
+        val cached = cachedOriginal(activeVideoTrack) ?: return dash
+        return dash.copy(videoUrl = cached.absolutePath, localVideo = true)
     }
 
     /** 尝试将当前失败的视频或音频轨道切换至下一个可用 CDN 备用镜像。 */
@@ -137,9 +162,8 @@ internal class MpvTrackPlanner(
         }
         val dash = source as? PlaybackSource.Dash ?: return null
         val currentMime = activeAudioTrack?.audioMimeType ?: return null
-        if (!excludedAudioMimes.add(currentMime) || dash.audio.none { it.audioMimeType !in excludedAudioMimes }) {
-            return null
-        }
+        if (dash.audio.none { it.audioMimeType != currentMime && it.audioMimeType !in excludedAudioMimes }) return null
+        excludedAudioMimes.add(currentMime)
         val nextAudio = rankAudioTracks(dash.audio, excludedAudioMimes).firstOrNull() ?: return null
         val nextPrimary = nextAudio.urls.firstOrNull() ?: return null
         activeAudioTrack = nextAudio
@@ -209,7 +233,8 @@ internal class MpvTrackPlanner(
             selector = PlaybackTrack::toVideoCandidate,
         ) ?: rankedVideos.first()
 
-        val chosenAudio = rankAudioTracks(dash.audio, excludedAudioMimes).firstOrNull()
+        val audio = rankAudioTracks(dash.audio, excludedAudioMimes)
+        val chosenAudio = audio.firstOrNull { it.qualityId == preferredAudioId } ?: audio.firstOrNull()
         val videoPrimary = chosenVideo.urls.firstOrNull() ?: return null
         val audioPrimary = chosenAudio?.urls?.firstOrNull()
 

@@ -1,4 +1,4 @@
-package com.smdaf.app.feature.video.player.engine.media3
+package com.smdaf.app.feature.video.player.engine.rife
 
 import android.app.Application
 import androidx.test.core.app.ApplicationProvider
@@ -16,7 +16,6 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
@@ -33,6 +32,10 @@ class RifeSessionTest {
 
     private val app: Application
         get() = ApplicationProvider.getApplicationContext()
+
+    private fun newSession(tasks: RifeTasks, reload: () -> Unit = {}) = RifeSession(
+        tasks, { TrackInput { error("应复用原片") } }, { "测试视频" }, reload, CoroutineScope(Dispatchers.Unconfined),
+    )
 
     private val track1080 = PlaybackTrack(
         listOf("https://example.org/1080.m4s"), "1080P", "avc1.640028",
@@ -87,13 +90,13 @@ class RifeSessionTest {
             autoResumeOnRestore = false,
         )
         tasks.restored.join()
-        val session = RifeSession(tasks, {}, scope)
+        val session = newSession(tasks)
         try {
             tasks.configure(enabled = true, selected = RifeModel.V4_25_LITE)
             val dashBoth = PlaybackSource.Dash(listOf(track1080, track720), emptyList(), 60_000L, partId = 7L)
             session.bind(dashBoth, "video", "1080P")
 
-            val state1 = session.session.first { it != null }!!
+            val state1 = session.rifeSession.first { it != null }!!
             assertEquals(setOf(key46, key425, keyQnn), state1.versions.map { it.key }.toSet())
             assertFalse("跨分P video:70 不应串入 video:7", state1.versions.any { it.key == otherPartKey })
             assertFalse(state1.generateOptions.any { it.key == key46 })
@@ -102,15 +105,29 @@ class RifeSessionTest {
             // 切换默认模型到 QNN 且仅提供 1080P 轨（无合格 QNN 生成轨）：全部已有版本仍可选播
             tasks.configure(enabled = true, selected = RifeModel.V4_25_LITE_QNN)
             session.bind(PlaybackSource.Dash(listOf(track1080), emptyList(), 60_000L, partId = 7L), "video", "1080P")
-            val state2 = session.session.value!!
+            val state2 = session.rifeSession.value!!
             assertEquals(setOf(key46, key425, keyQnn), state2.versions.map { it.key }.toSet())
             assertNull(state2.defaultGenerate)
 
             // 仅有 60fps 轨（无任何合格生成轨）：隐藏生成入口但保留已有成片
             session.bind(PlaybackSource.Dash(listOf(track60fps), emptyList(), 60_000L, partId = 7L), "video", "1080P60")
-            val state3 = session.session.value!!
+            val state3 = session.rifeSession.value!!
             assertFalse(state3.canGenerate)
             assertEquals(setOf(key46, key425, keyQnn), state3.versions.map { it.key }.toSet())
+
+            val hevc = track720.copy(codec = "hev1.1.6.L120", urls = listOf("https://example.org/hevc.m4s"))
+            session.bind(dashBoth.copy(video = listOf(hevc)), "video", "720P")
+            assertNull(session.cachedOriginal(hevc))
+            assertFalse(session.rifeSession.value!!.canGenerate)
+            session.selectRifeVersion(keyQnn)
+            session.bind(dashBoth, "video", null)
+            assertEquals(keyQnn, session.playingKey)
+            session.bind(dashBoth.copy(partId = 70), "video", null)
+            session.loaded()
+            assertNull(session.playingKey)
+            assertFalse(tasks.entries.value.getValue(keyQnn).inUse)
+            session.selectRifeVersion(keyQnn)
+            assertNull(session.playingKey)
         } finally {
             session.release()
             scope.cancel()
@@ -118,8 +135,8 @@ class RifeSessionTest {
     }
 
     @Test
-    fun missingOriginalDisablesOnlyItsComparisonAndSwitchesProtectActiveFiles() = runBlocking {
-        val root = temp.newFolder("rife-session-compare")
+    fun preparedVideoPlaysWithoutOriginalAndStaysProtectedUntilReplacementLoads() = runBlocking {
+        val root = temp.newFolder("rife-session-switch")
         val src1080 = "video:7:1920x1080"
         val src720 = "video:7:1280x720"
         val keyVulkan = "$src1080:${RifeModel.V4_25_LITE.version}"
@@ -141,42 +158,25 @@ class RifeSessionTest {
             autoResumeOnRestore = false,
         )
         tasks.restored.join()
-        val session = RifeSession(tasks, {}, scope)
+        var reloads = 0
+        val session = newSession(tasks) { reloads++ }
         try {
             tasks.configure(enabled = true, selected = RifeModel.V4_25_LITE)
             session.bind(PlaybackSource.Dash(listOf(track1080, track720), emptyList(), 60_000L, partId = 7L), "video", "1080P")
-            val state = session.session.value!!
-
-            val itemVulkan = state.versions.first { it.key == keyVulkan }
-            val itemQnn = state.versions.first { it.key == keyQnn }
-            assertFalse("1080P 原片已清理，应仅禁用 Vulkan 对比", itemVulkan.canCompare)
-            assertTrue("720P 原片存在，QNN 对比应保持可用", itemQnn.canCompare)
-
-            // 1080P 原片已清理，仍允许选播 Vulkan 成片，并锁定文件保护
-            var reloads = 0
-            session.selectVersion(keyVulkan) { reloads++ }
+            session.selectRifeVersion(keyVulkan)
+            session.selectRifeVersion(keyVulkan)
             assertEquals(1, reloads)
-            assertEquals(keyVulkan, session.session.value!!.playingKey)
-            assertTrue(tasks.entries.value[keyVulkan]!!.inUse)
-            assertNull(session.beginComparison(keyVulkan))
-
-            // 播放 Vulkan 期间打开 QNN 对比，关闭对比后仅释放 QNN 的 inUse，不影响正在播放的 Vulkan
-            val compared = session.beginComparison(keyQnn)
-            assertNotNull(compared)
-            assertTrue(tasks.entries.value[keyQnn]!!.inUse)
-            assertTrue(tasks.entries.value[keyVulkan]!!.inUse)
-            session.endComparison()
-            assertFalse(tasks.entries.value[keyQnn]!!.inUse)
-            assertTrue(tasks.entries.value[keyVulkan]!!.inUse)
-
-            // 从 Vulkan 切到 QNN，再切回原片
-            session.selectVersion(keyQnn) { reloads++ }
-            assertEquals(2, reloads)
+            assertEquals(keyVulkan, session.rifeSession.value!!.playingKey)
+            session.selectRifeVersion(keyQnn)
+            tasks.remove(keyVulkan)
+            assertTrue(tasks.entries.value.getValue(keyVulkan).inUse)
+            session.loaded()
             assertFalse(tasks.entries.value[keyVulkan]!!.inUse)
             assertTrue(tasks.entries.value[keyQnn]!!.inUse)
-            session.selectVersion(null) { reloads++ }
-            assertEquals(3, reloads)
-            assertNull(session.session.value!!.playingKey)
+            session.selectRifeVersion(null)
+            assertEquals("src-720P", session.cachedOriginal(track720)?.readText())
+            session.loaded()
+            assertNull(session.rifeSession.value!!.playingKey)
             assertFalse(tasks.entries.value[keyQnn]!!.inUse)
         } finally {
             session.release()
@@ -213,13 +213,14 @@ class RifeSessionTest {
             },
         )
         tasks.restored.join()
-        val session = RifeSession(tasks, {}, scope)
+        val session = newSession(tasks)
+        val next = newSession(tasks)
         try {
             val dash = PlaybackSource.Dash(listOf(track720), emptyList(), 60_000L, partId = 7L)
             tasks.configure(enabled = true, selected = RifeModel.V4_25_LITE)
             session.bind(dash, "video", "720P")
 
-            session.generate(RifeModel.V4_25_LITE, "720P", Media3SourceFactory(dash), "测试视频")
+            session.generateRife(RifeModel.V4_25_LITE, "720P")
             val runningModel = withTimeout(5_000) { started.await() }
             assertEquals(RifeModel.V4_25_LITE, runningModel)
 
@@ -227,16 +228,23 @@ class RifeSessionTest {
             tasks.configure(enabled = true, selected = RifeModel.V4_25_LITE_QNN)
             assertEquals(RifeModel.V4_25_LITE, tasks.entries.value[key425]!!.model)
 
-            session.selectVersion(keyQnn) {}
-            assertEquals(keyQnn, session.session.first { it?.playingKey == keyQnn }!!.playingKey)
+            session.selectRifeVersion(keyQnn)
+            val selected = session.playingKey
 
+            session.release()
+            next.bind(dash, "video", null, selected)
+            assertEquals(keyQnn, next.playingKey)
+            assertTrue(next.rifeSession.value!!.versions.any { it.key == key425 && !it.entry.ready })
             releaseJob.complete(Unit)
             withTimeout(5_000) {
-                tasks.entries.first { it[key425]?.ready == true }
+                next.rifeSession.first { state -> state?.versions?.any { it.key == key425 && it.entry.ready } == true }
             }
+            next.selectRifeVersion(key425)
+            assertEquals("done-425", next.prepared?.readText())
             assertEquals(RifeModel.V4_25_LITE, tasks.entries.value[key425]!!.model)
         } finally {
             releaseJob.complete(Unit)
+            next.release()
             session.release()
             scope.cancel()
         }

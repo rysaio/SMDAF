@@ -173,7 +173,6 @@ fun PlayerSettingsSheet(
     rifeControls: RifeTaskControls? = null,
     onSelectRifeVersion: ((String?) -> Unit)? = null,
     onGenerateRife: ((RifeModel, String) -> Unit)? = null,
-    onCompareRife: ((String) -> Unit)? = null,
 ) {
     SmdafBottomSheet(
         onDismissRequest = onDismiss,
@@ -207,7 +206,6 @@ fun PlayerSettingsSheet(
             rifeControls = rifeControls,
             onSelectRifeVersion = onSelectRifeVersion,
             onGenerateRife = onGenerateRife,
-            onCompareRife = onCompareRife,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(bottom = 10.dp),
@@ -303,7 +301,6 @@ internal fun PlayerSettingsSidebar(
     rifeControls: RifeTaskControls? = null,
     onSelectRifeVersion: ((String?) -> Unit)? = null,
     onGenerateRife: ((RifeModel, String) -> Unit)? = null,
-    onCompareRife: ((String) -> Unit)? = null,
 ) {
     PlayerOverlaySidebar(
         visible = visible,
@@ -337,7 +334,6 @@ internal fun PlayerSettingsSidebar(
             rifeControls = rifeControls,
             onSelectRifeVersion = onSelectRifeVersion,
             onGenerateRife = onGenerateRife,
-            onCompareRife = onCompareRife,
             modifier = Modifier.fillMaxWidth(),
         )
     }
@@ -368,7 +364,6 @@ private fun PlayerSettingsMenuContent(
     rifeControls: RifeTaskControls?,
     onSelectRifeVersion: ((String?) -> Unit)?,
     onGenerateRife: ((RifeModel, String) -> Unit)?,
-    onCompareRife: ((String) -> Unit)?,
     modifier: Modifier = Modifier,
     activeVideoFrameRate: Float = 0f,
 ) {
@@ -747,16 +742,9 @@ private fun PlayerSettingsMenuContent(
                                 }
                             }
                             when {
-                                itemEntry.ready -> {
-                                    if (!item.playing && onSelectRifeVersion != null) {
-                                        TextButton(onClick = { onSelectRifeVersion(item.key) }) {
-                                            Text("播放", color = primaryText)
-                                        }
-                                    }
-                                    if (item.canCompare && onCompareRife != null) {
-                                        TextButton(onClick = { onCompareRife(item.key) }) {
-                                            Text("对比", color = mutedText)
-                                        }
+                                itemEntry.ready && !item.playing && onSelectRifeVersion != null -> {
+                                    TextButton(onClick = { onSelectRifeVersion(item.key) }) {
+                                        Text("播放", color = primaryText)
                                     }
                                 }
                                 isRunning && rifeControls != null -> {

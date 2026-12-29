@@ -36,7 +36,6 @@ import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
-import com.smdaf.app.feature.video.player.engine.RifeCapable
 import com.smdaf.app.feature.video.player.engine.shouldShowPlayerControls
 import com.smdaf.app.ui.applyPlaybackRefreshRate
 import com.smdaf.app.ui.applyPreferredHighRefreshRate
@@ -77,7 +76,7 @@ fun FullscreenPlayerSession(
     val engineState by engine.state.collectAsStateWithLifecycle()
 
     var playerSettingsVisible by remember { mutableStateOf(false) }
-    val rifeEngine = engine as? RifeCapable
+    val rifeEngine = engine.rife
     val videoCache = if (playerSettingsVisible) rifeEngine?.videoCacheAction?.collectAsStateWithLifecycle()?.value else null
     val rifeSession = if (rifeEngine != null && playerSettingsVisible) {
         rifeEngine.rifeSession.collectAsStateWithLifecycle().value
@@ -86,9 +85,6 @@ fun FullscreenPlayerSession(
     }
     val onSelectRifeVersion = remember(rifeEngine, snapshot.bvid, snapshot.cid) { rifeEngine?.let { it::selectRifeVersion } }
     val onGenerateRife = remember(rifeEngine, snapshot.bvid, snapshot.cid) { rifeEngine?.let { it::generateRife } }
-    val rifeComparison = rememberRifeComparison(rifeEngine, snapshot.bvid, snapshot.cid)
-    val onCompareRife: (String) -> Unit = { key -> rifeComparison.open(key) { playerSettingsVisible = false } }
-    RifeComparison(rifeComparison)
     var playbackQueueVisible by remember { mutableStateOf(false) }
     var pagesVisible by remember { mutableStateOf(false) }
     val activeBvid = snapshot.bvid.ifBlank { fallbackItem?.bvid.orEmpty() }
@@ -335,7 +331,6 @@ fun FullscreenPlayerSession(
                 rifeControls = rifeEngine?.rifeControls,
                 onSelectRifeVersion = onSelectRifeVersion,
                 onGenerateRife = onGenerateRife,
-                onCompareRife = onCompareRife,
                 onDismiss = { playerSettingsVisible = false },
             )
             queueSidebarOverlay(playbackQueueVisible) { playbackQueueVisible = false }
@@ -414,7 +409,6 @@ fun FullscreenPlayerSession(
             rifeControls = rifeEngine?.rifeControls,
             onSelectRifeVersion = onSelectRifeVersion,
             onGenerateRife = onGenerateRife,
-            onCompareRife = onCompareRife,
             onDismiss = { playerSettingsVisible = false },
             anchorTopPx = null,
             heightFraction = 0.5f,

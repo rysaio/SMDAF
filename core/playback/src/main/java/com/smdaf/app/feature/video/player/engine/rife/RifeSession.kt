@@ -1,18 +1,22 @@
-package com.smdaf.app.feature.video.player.engine.media3
+package com.smdaf.app.feature.video.player.engine.rife
 
 import android.content.Context
-import androidx.media3.common.util.UnstableApi
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.RifeBackend
 import com.smdaf.app.domain.RifeModel
+import com.smdaf.app.feature.video.player.PlaybackRuntime
+import com.smdaf.app.feature.video.player.engine.RifeCapable
 import com.smdaf.app.feature.video.player.engine.RifeGenerateOption
 import com.smdaf.app.feature.video.player.engine.RifeSessionState
+import com.smdaf.app.feature.video.player.engine.RifeTaskControls
 import com.smdaf.app.feature.video.player.engine.RifeVersionItem
 import com.smdaf.app.feature.video.player.engine.VideoCacheAction
+import com.smdaf.app.feature.video.player.engine.media3.TrackDataSource
 import com.smdaf.app.feature.video.player.stream.StreamMimeTypes
 import com.smdaf.app.feature.video.player.stream.videoMimeType
+import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -67,33 +71,40 @@ internal fun PlaybackTrack.cacheKey(id: String): String {
     ) base else "$base:$codec:$qualityId:$bandwidth"
 }
 
-@androidx.annotation.OptIn(UnstableApi::class)
-internal class RifeSession internal constructor(
-    val tasks: RifeTasks,
-    private val cacheVideo: () -> Unit,
+/** 任务与文件归应用持有，内核只绑定当前分 P 和正在播放的版本。 */
+internal class RifeSession(
+    private val tasks: RifeTasks,
+    private val input: (PlaybackSource.Dash) -> TrackInput,
+    private val title: () -> String,
+    private val reload: () -> Unit,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
-) {
-    constructor(context: Context, cacheVideo: () -> Unit) : this(RifeTasks.get(context), cacheVideo)
+) : RifeCapable {
+    constructor(context: Context, runtime: PlaybackRuntime?, title: () -> String, reload: () -> Unit) :
+        this(runtime?.rifeTasks ?: RifeTasks.get(context), { TrackDataSource(it, runtime) }, title, reload)
+
+    override val rifeControls: RifeTaskControls get() = tasks
 
     private data class Video(val id: String, val dash: PlaybackSource.Dash, val quality: String?) {
         val cacheTrack = dash.cacheTrack(quality)
     }
 
     private val video = MutableStateFlow<Video?>(null)
-    val cacheAction = combine(video, tasks.sources) { current, sources ->
+    override val videoCacheAction = combine(video, tasks.sources) { current, sources ->
         val track = current?.cacheTrack ?: return@combine null
-        VideoCacheAction(track.qualityLabel, sources[track.cacheKey(current.id)], cacheVideo)
+        VideoCacheAction(track.qualityLabel, sources[track.cacheKey(current.id)], ::cacheVideo)
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
     private val playing = MutableStateFlow<RifeEntry?>(null)
-    private var comparing: RifeEntry? = null
+    private val heldVersions = mutableSetOf<String>()
+    private val heldSources = mutableSetOf<String>()
+    private var originalKey: String? = null
 
     private val config = combine(tasks.enabled, tasks.defaultModel) { on, model -> on to model }
 
-    val session = combine(video, config, tasks.entries, playing, tasks.sources) { current, (enabled, defaultModel), entries, active, sources ->
-        val partId = current?.id ?: active?.partKey ?: return@combine null
+    override val rifeSession = combine(video, config, tasks.entries, playing) { current, (enabled, defaultModel), entries, active ->
+        val partId = current?.id ?: return@combine null
         val matchedEntries = entries.values
-            .filter { it.belongsToPart(partId) || it.key == active?.key }
+            .filter { it.belongsToPart(partId) }
             .sortedWith(
                 compareByDescending<RifeEntry> { it.key == active?.key }
                     .thenByDescending { it.ready }
@@ -109,10 +120,9 @@ internal class RifeSession internal constructor(
                 quality = entry.quality,
                 entry = entry,
                 playing = active?.key == entry.key,
-                canCompare = entry.ready && sources[entry.sourceKey]?.ready == true,
             )
         }
-        val generateOptions = if (enabled && current != null) {
+        val generateOptions = if (enabled) {
             tasks.supportedModels.flatMap { model ->
                 current.dash.rifeTracks(model).map { track ->
                     val sourceKey = track.cacheKey(current.id)
@@ -132,7 +142,7 @@ internal class RifeSession internal constructor(
             emptyList()
         }
         val effectiveDefaultModel = defaultModel.takeIf { it in tasks.supportedModels }
-        val defaultGenerate = if (enabled && current != null && effectiveDefaultModel != null) {
+        val defaultGenerate = if (enabled && effectiveDefaultModel != null) {
             current.dash.rifeTrack(current.quality, effectiveDefaultModel)?.let { track ->
                 val targetKey = "${track.cacheKey(current.id)}:${effectiveDefaultModel.version}"
                 generateOptions.firstOrNull { it.key == targetKey }
@@ -152,68 +162,71 @@ internal class RifeSession internal constructor(
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
     val active get() = playing.value != null
+    val playingKey get() = playing.value?.key
+    private val partKey get() = video.value?.id
     val prepared get() = playing.value?.prepared
     val quality get() = playing.value?.quality
 
-    fun bind(source: PlaybackSource?, id: String, quality: String?) {
+    fun bind(source: PlaybackSource?, id: String, quality: String?, version: String? = null) {
         val next = (source as? PlaybackSource.Dash)?.let { Video("$id:${it.partId}", it, quality) }
-        val prevId = video.value?.id
-        if (prevId != null && prevId != next?.id) {
-            playing.value?.let { current ->
-                if (comparing?.key != current.key) tasks.markInUse(current.key, false)
-            }
+        if (partKey != next?.id) {
             playing.value = null
-            endComparison()
+            originalKey = null
         }
         video.value = next
+        if (version != null) selectVersion(version)
     }
 
-    fun cache(factory: Media3SourceFactory, title: String) {
+    private fun cacheVideo() {
         val current = video.value ?: return
         val track = current.cacheTrack ?: return
-        tasks.cache(track.cacheKey(current.id), title.ifBlank { current.id }, track, current.dash.durationMs, factory)
+        tasks.cache(track.cacheKey(current.id), title().ifBlank { current.id }, track, current.dash.durationMs, input(current.dash))
     }
 
-    fun beginComparison(key: String): RifeEntry? {
-        val entry = tasks.entries.value[key]?.takeIf { it.ready } ?: return null
-        val currentPart = video.value?.id
-        if (currentPart != null && !entry.belongsToPart(currentPart)) return null
-        if (tasks.cachedFile(entry.sourceKey) == null) return null
-        comparing?.let { prev ->
-            if (prev.key != entry.key && playing.value?.key != prev.key) tasks.markInUse(prev.key, false)
-        }
-        comparing = entry
-        tasks.markInUse(entry.key, true)
-        return entry
+    private fun readyVersion(key: String): RifeEntry? {
+        val part = partKey ?: return null
+        return tasks.entries.value[key]?.takeIf { it.ready && it.belongsToPart(part) && it.prepared.isFile }
     }
 
-    fun endComparison() {
-        comparing?.let { prev ->
-            if (playing.value?.key != prev.key) tasks.markInUse(prev.key, false)
-        }
-        comparing = null
+    override fun selectRifeVersion(key: String?) {
+        if (selectVersion(key)) reload()
     }
 
-    fun selectVersion(key: String?, reload: () -> Unit) {
-        if (key == null) {
-            val prev = playing.value ?: return
-            playing.value = null
-            if (comparing?.key != prev.key) tasks.markInUse(prev.key, false)
-            reload()
-            return
-        }
-        val target = tasks.entries.value[key]?.takeIf { it.ready } ?: return
-        val currentPart = video.value?.id
-        if (currentPart != null && !target.belongsToPart(currentPart)) return
-        val prev = playing.value
-        if (prev?.key == target.key) return
-        tasks.markInUse(target.key, true)
+    private fun selectVersion(key: String?): Boolean {
+        if (key == playingKey) return false
+        val target = key?.let { readyVersion(it) ?: return false }
+        if (key != null && heldVersions.add(key)) tasks.markInUse(key, true)
+        originalKey = null
         playing.value = target
-        if (prev != null && comparing?.key != prev.key) tasks.markInUse(prev.key, false)
-        reload()
+        return true
     }
 
-    fun generate(model: RifeModel, quality: String, factory: Media3SourceFactory, title: String) {
+    fun cachedOriginal(track: PlaybackTrack?): File? {
+        originalKey = null
+        val key = track?.cacheKey(partKey ?: return null) ?: return null
+        val file = if (key in heldSources) tasks.cachedFile(key) else tasks.acquireSource(key)
+        if (file != null) {
+            heldSources.add(key)
+            originalKey = key
+        }
+        return file
+    }
+
+    /** 换源是异步操作，收到新文件就绪事件后才可释放上一版。 */
+    fun loaded() {
+        for (key in heldVersions.toList()) {
+            if (key == playingKey) continue
+            heldVersions.remove(key)
+            tasks.markInUse(key, false)
+        }
+        for (key in heldSources.toList()) {
+            if (key == originalKey) continue
+            heldSources.remove(key)
+            tasks.releaseSource(key)
+        }
+    }
+
+    override fun generateRife(model: RifeModel, quality: String) {
         val current = video.value ?: return
         if (model !in tasks.supportedModels) return
         val track = current.dash.rifeTracks(model).firstOrNull { it.qualityLabel == quality }
@@ -228,22 +241,20 @@ internal class RifeSession internal constructor(
             existing?.canRetry == true -> tasks.retry(key)
             else -> tasks.start(
                 key = key,
-                title = title.ifBlank { current.id },
+                title = title().ifBlank { current.id },
                 video = track,
                 durationMs = current.dash.durationMs,
                 selected = model,
-                factory = factory,
+                factory = input(current.dash),
             )
         }
     }
 
     fun clear() {
         video.value = null
-        playing.value?.let { current ->
-            if (comparing?.key != current.key) tasks.markInUse(current.key, false)
-        }
         playing.value = null
-        endComparison()
+        originalKey = null
+        loaded()
     }
 
     fun release() {

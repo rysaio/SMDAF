@@ -30,6 +30,7 @@ import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.feature.video.player.engine.EngineTransitionReason
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
+import com.smdaf.app.feature.video.player.engine.PlaybackSelection
 import com.smdaf.app.feature.video.player.engine.VideoFrameReading
 import com.smdaf.app.feature.video.player.engine.VideoFrameSource
 import com.smdaf.app.feature.video.player.engine.PlaybackProgress
@@ -39,7 +40,9 @@ import com.smdaf.app.feature.video.player.engine.inferInitialVideoDimensions
 import com.smdaf.app.feature.video.player.engine.isRecoverableStreamHttpStatus
 import com.smdaf.app.feature.video.player.engine.resolveLongPressPlaybackSpeed
 import com.smdaf.app.feature.video.player.engine.shouldSelfHealRenderedFirstFrame
+import com.smdaf.app.feature.video.player.engine.rife.RifeSession
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
+import com.smdaf.app.feature.video.player.stream.audioMimeType
 import com.smdaf.app.feature.video.player.stream.equalizerGainDb
 import com.smdaf.app.feature.video.player.stream.shortVideoCodecLabel
 import dev.jdtech.mpv.MPVLib
@@ -106,6 +109,9 @@ internal class MpvPlaybackEngine(
     private var currentMetadata: EngineMediaMetadata = EngineMediaMetadata.EMPTY
     private var queueItems: List<PlaylistItem> = emptyList()
 
+    override val selection get() = PlaybackSelection(preferredQuality, planner?.activeAudioTrack?.qualityId, rife.playingKey)
+    override val rife = RifeSession(appContext, runtime, { currentMetadata.title }, ::reloadCurrentPlanIfChanged)
+
     private var positionMs: Long = 0L
     private var durationMs: Long = 0L
     private var bufferedMs: Long = 0L
@@ -137,6 +143,8 @@ internal class MpvPlaybackEngine(
     @Volatile private var pendingLoadToken: Long = 0L
     private var eventLoadToken: Long = 0L
     private var audioFallbackAttempts: Int = 0
+    private var refreshingAudio = false
+    private var pendingSeekMs: Long? = null
 
     private var hasAudioFocus = false
     private var ducked = false
@@ -246,6 +254,7 @@ internal class MpvPlaybackEngine(
         metadata: EngineMediaMetadata,
         resetForNewVideo: Boolean,
         mediaId: String,
+        selection: PlaybackSelection?,
     ) {
         if (resetForNewVideo) {
             setLongPressBoost(false)
@@ -268,9 +277,12 @@ internal class MpvPlaybackEngine(
         this.source = source
         activeMediaId = mediaId
         currentMetadata = metadata
+        if (selection != null) preferredQuality = selection.quality
+        rife.bind(source, mediaId, preferredQuality, selection?.rifeKey)
         planner = MpvTrackPlanner(
             source = source,
             capabilities = deviceCapabilities,
+            preferredAudioId = selection?.audioQualityId ?: if (resetForNewVideo) null else planner?.activeAudioTrack?.qualityId,
             onHostFailed = { host, status -> runtime?.cdnHealth?.recordFailure(host, status) },
         )
         failure = null
@@ -282,8 +294,8 @@ internal class MpvPlaybackEngine(
         fileLoadedForCurrentPlan = false
         positionMs = startPositionMs.coerceAtLeast(0L)
         bufferedMs = positionMs
-        playWhenReady = autoPlay
-        hasStartedPlayback = hasStartedPlayback || autoPlay
+        playWhenReady = autoPlay && (resetForNewVideo || !refreshingAudio || playWhenReady)
+        hasStartedPlayback = hasStartedPlayback || playWhenReady
 
         val engine = ensureInitialized()
         if (engine == null) {
@@ -297,7 +309,7 @@ internal class MpvPlaybackEngine(
             publishState()
             return
         }
-        loadPlan(engine, plan, startPositionMs.coerceAtLeast(0L), autoPlay)
+        loadPlan(engine, localPlan(plan), positionMs, playWhenReady)
         if (!wasStarted && hasStartedPlayback) {
             callbacks.onPlaybackStarted?.invoke()
         }
@@ -307,6 +319,7 @@ internal class MpvPlaybackEngine(
         if (activeMediaId.isNotEmpty() && activeMediaId != mediaId) return
         activeMediaId = mediaId
         this.source = source
+        rife.bind(source, mediaId, preferredQuality)
         planner = MpvTrackPlanner(
             source = source,
             capabilities = deviceCapabilities,
@@ -345,7 +358,7 @@ internal class MpvPlaybackEngine(
         hasStartedPlayback = true
         pausedForTransientAudioFocus = false
         requestAudioFocus()
-        engine.setPropertyBoolean("pause", false)
+        if (!refreshingAudio) engine.setPropertyBoolean("pause", false)
         publishState()
         if (!wasStarted) {
             callbacks.onPlaybackStarted?.invoke()
@@ -386,13 +399,20 @@ internal class MpvPlaybackEngine(
             clamped
         }
         this.positionMs = effectiveTarget
+        if (!fileLoadedForCurrentPlan && activePlan != null) {
+            pendingSeekMs = effectiveTarget
+            publishState()
+            return
+        }
         if (isEnded && effectiveTarget < durationMs) {
             isEnded = false
             endedNotified = false
             mpv?.setPropertyBoolean("eof-reached", false)
         }
         val seconds = effectiveTarget / 1_000.0
-        mpv?.command(arrayOf("seek", seconds.toString(), "absolute+keyframes"))
+        playbackRestarted = false
+        val mode = if (activePlan?.localVideo == true) "absolute+exact" else "absolute+keyframes"
+        mpv?.command(arrayOf("seek", seconds.toString(), mode))
         publishState()
         callbacks.onSavePositionRequested?.invoke()
     }
@@ -404,7 +424,7 @@ internal class MpvPlaybackEngine(
 
     private fun syncLivePositionFromMpv() {
         val engine = mpv ?: return
-        if (!fileLoadedForCurrentPlan) return
+        if (!fileLoadedForCurrentPlan || !playbackRestarted || refreshingAudio) return
         engine.getPropertyDouble("time-pos")?.takeIf { it.isFinite() && it >= 0.0 }?.let { sec ->
             positionMs = (sec * 1_000.0).roundToLong()
         }
@@ -414,15 +434,16 @@ internal class MpvPlaybackEngine(
     }
 
     override fun selectQuality(label: String?) {
-        if (preferredQuality == label) return
+        if (preferredQuality == label && !rife.active) return
         preferredQuality = label
-        reloadCurrentPlanIfChanged()
+        rife.bind(source, activeMediaId, label)
+        if (rife.active) rife.selectRifeVersion(null) else reloadCurrentPlanIfChanged()
     }
 
     override fun setVideoCodecPreference(preference: VideoCodecPreference) {
         if (codecPreference == preference) return
         codecPreference = preference
-        reloadCurrentPlanIfChanged()
+        if (!rife.active) reloadCurrentPlanIfChanged()
     }
 
     override fun setDefaultPlaybackSpeed(speed: Float, applyImmediately: Boolean) {
@@ -552,6 +573,7 @@ internal class MpvPlaybackEngine(
         hasRenderedFirstFrame = false
         hasStartedPlayback = false
         fileLoadedForCurrentPlan = false
+        refreshingAudio = false
         videoWidth = 0
         videoHeight = 0
         detectedFps = 0f
@@ -567,6 +589,7 @@ internal class MpvPlaybackEngine(
             runCatching { engine.command(arrayOf("stop")) }
             runCatching { engine.command(arrayOf("change-list", "audio-files", "clr", "")) }
         }
+        rife.clear()
         publishState()
     }
 
@@ -585,6 +608,7 @@ internal class MpvPlaybackEngine(
             runCatching { engine.destroy() }
         }
         mpv = null
+        rife.release()
     }
 
     private fun ensureInitialized(): MPVLib? {
@@ -626,6 +650,9 @@ internal class MpvPlaybackEngine(
         instance.observeProperty("vo-configured", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
     }
 
+    private fun localPlan(plan: MpvPlaybackPlan): MpvPlaybackPlan =
+        planner?.withLocalVideo(plan, rife.prepared, rife.quality, rife::cachedOriginal) ?: plan
+
     private fun loadPlan(
         engine: MPVLib,
         plan: MpvPlaybackPlan,
@@ -633,6 +660,10 @@ internal class MpvPlaybackEngine(
         autoPlay: Boolean,
     ) {
         activePlan = plan
+        pendingSeekMs = null
+        refreshingAudio = false
+        positionMs = startPositionMs
+        bufferedMs = startPositionMs
         qualities = plan.qualities
         durationMs = plan.durationMs.coerceAtLeast(0L)
         detectedFps = plan.selectedFrameRate
@@ -680,7 +711,7 @@ internal class MpvPlaybackEngine(
         val currentPlanner = planner ?: return
         val nextPlan = currentPlanner.plan(preferredQuality, codecPreference) ?: return
         val current = activePlan
-        if (current != null &&
+        if (!rife.active && current != null &&
             current.videoUrl == nextPlan.videoUrl &&
             current.audioUrl == nextPlan.audioUrl
         ) {
@@ -689,7 +720,7 @@ internal class MpvPlaybackEngine(
             return
         }
         val resumeMs = refreshPositionSnapshot().positionMs
-        loadPlan(engine, nextPlan, resumeMs, playWhenReady)
+        loadPlan(engine, localPlan(nextPlan), resumeMs, playWhenReady)
     }
 
     private fun handleSurfaceAttached(surface: Surface, width: Int, height: Int) {
@@ -754,7 +785,7 @@ internal class MpvPlaybackEngine(
             if (!value.isFinite()) return@postForLoad
             when (property) {
                 "time-pos" -> {
-                    if (!fileLoadedForCurrentPlan || !playbackRestarted) return@postForLoad
+                    if (!fileLoadedForCurrentPlan || !playbackRestarted || refreshingAudio) return@postForLoad
                     if (value >= 0.0) {
                         positionMs = (value * 1_000.0).roundToLong()
                         selfHealFirstFrameIfNeeded()
@@ -857,7 +888,12 @@ internal class MpvPlaybackEngine(
                     publishState()
                 }
                 MPVLib.MpvEvent.MPV_EVENT_FILE_LOADED -> {
+                    val plan = activePlan ?: return@postForLoad
+                    val path = mpv?.getPropertyString("path")
+                    if (plan.localVideo && path != plan.videoUrl) return@postForLoad
+                    if (!plan.localVideo && path?.startsWith("/") == true) return@postForLoad
                     fileLoadedForCurrentPlan = true
+                    rife.loaded()
                     pausedByMpv = mpv?.getPropertyBoolean("pause") ?: !playWhenReady
                     isBuffering = false
                     isSeekable = mpv?.getPropertyBoolean("seekable") ?: true
@@ -865,6 +901,10 @@ internal class MpvPlaybackEngine(
                         durationMs = (sec * 1_000.0).roundToLong()
                     }
                     applyAspectMode()
+                    pendingSeekMs?.let {
+                        pendingSeekMs = null
+                        mpv?.command(arrayOf("seek", (it / 1_000.0).toString(), "absolute+exact"))
+                    }
                     ensureExternalAudioAttachedIfMissing()
                     publishState()
                 }
@@ -879,6 +919,17 @@ internal class MpvPlaybackEngine(
                         if (eventId == MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART) {
                             playbackRestarted = true
                             progress.observe(0L, playing = false)
+                            if (activePlan?.localVideo == true && !videoTrackDisabledForBackground &&
+                                mpv?.getPropertyString("current-tracks/video/type") != "video" &&
+                                mpv?.getPropertyString("video-codec").isNullOrBlank()
+                            ) {
+                                handleLoadFailure()
+                                return@postForLoad
+                            }
+                            if (activePlan?.localVideo == true && activePlan?.audioUrl != null && !hasAudio()) {
+                                recoverLocalAudio()
+                                return@postForLoad
+                            }
                         }
                         syncLivePositionFromMpv()
                         isBuffering = false
@@ -901,15 +952,17 @@ internal class MpvPlaybackEngine(
     }
 
     override fun logMessage(prefix: String, level: Int, text: String) {
-        if (level > MPVLib.MpvLogLevel.MPV_LOG_LEVEL_ERROR) return
+        if (level > MPVLib.MpvLogLevel.MPV_LOG_LEVEL_ERROR && !text.contains("HTTP error ")) return
         val cleaned = text.trim()
         if (cleaned.isEmpty()) return
-        mainHandler.post {
-            if (released) return@post
+        postForLoad {
             Log.w(TAG, "$prefix: $cleaned")
             lastErrorLog = "$prefix: $cleaned"
             HTTP_STATUS_REGEX.find(cleaned)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { code ->
                 lastHttpErrorCode = code
+                if (fileLoadedForCurrentPlan && activePlan?.localVideo == true && activePlan?.audioUrl != null) {
+                    recoverLocalAudio()
+                }
             }
             if (prefix.contains("vo", ignoreCase = true) && activeVo == MpvConfig.PRIMARY_VO) {
                 activeVo = MpvConfig.FALLBACK_VO
@@ -920,18 +973,48 @@ internal class MpvPlaybackEngine(
         }
     }
 
+    private fun hasAudio(): Boolean = mpv?.getPropertyString("current-tracks/audio/type") == "audio" ||
+        !mpv?.getPropertyString("audio-codec-name").isNullOrBlank()
+
     private fun ensureExternalAudioAttachedIfMissing() {
         val engine = mpv ?: return
         val expectedAudioUrl = activePlan?.audioUrl?.takeIf { it.isNotBlank() } ?: return
-        val hasActiveAudio = engine.getPropertyString("current-tracks/audio/type") == "audio" ||
-            !engine.getPropertyString("audio-codec-name").isNullOrBlank()
-        if (hasActiveAudio || audioFallbackAttempts >= MAX_AUDIO_FALLBACK_ATTEMPTS) return
+        if (hasAudio() || audioFallbackAttempts >= MAX_AUDIO_FALLBACK_ATTEMPTS) return
+        if (activePlan?.localVideo == true) return recoverLocalAudio()
         audioFallbackAttempts += 1
         val nextUrl = planner?.advanceAudioOnMissingOrFailedTrack(lastHttpErrorCode)
             ?: if (audioFallbackAttempts == 1) expectedAudioUrl else null
         if (nextUrl != null) {
             Log.w(TAG, "External audio missing after file load; attaching fallback audio stream (attempt=$audioFallbackAttempts)")
             engine.command(arrayOf("audio-add", nextUrl, "select"))
+            activePlan = activePlan?.copy(audioUrl = nextUrl, selectedAudioMimeType = planner?.activeAudioTrack?.audioMimeType)
+        }
+    }
+
+    private fun recoverLocalAudio() {
+        if (refreshingAudio || failure != null) return
+        val engine = mpv ?: return
+        val plan = activePlan ?: return
+        syncLivePositionFromMpv()
+        val refresh = callbacks.onExpiredUrlRefresh
+        val expired = lastHttpErrorCode in EXPIRED_HTTP_STATUSES
+        if (expired && refresh != null && streamRecoveryPolicy.tryConsumeAttempt(System.currentTimeMillis())) {
+            refreshingAudio = true
+            engine.setPropertyBoolean("pause", true)
+            publishState()
+            refresh()
+            return
+        }
+        val next = planner?.advanceAudioOnMissingOrFailedTrack(lastHttpErrorCode)
+        if (next != null) {
+            val retry = plan.copy(audioUrl = next, selectedAudioMimeType = planner?.activeAudioTrack?.audioMimeType)
+            loadPlan(engine, retry, positionMs, playWhenReady)
+        } else if (rife.active) {
+            rife.selectRifeVersion(null)
+        } else {
+            engine.setPropertyBoolean("pause", true)
+            failure = MpvConfig.formatFailureMessage(lastHttpErrorCode, lastErrorLog)
+            publishState()
         }
     }
 
@@ -939,6 +1022,15 @@ internal class MpvPlaybackEngine(
         val engine = mpv ?: return
         val currentPlanner = planner
         val statusCode = lastHttpErrorCode
+        if (activePlan?.localVideo == true) {
+            if (statusCode != null && activePlan?.audioUrl != null) return recoverLocalAudio()
+            if (rife.active) return rife.selectRifeVersion(null)
+            currentPlanner?.plan(preferredQuality, codecPreference)?.let { remote ->
+                rife.cachedOriginal(null)
+                loadPlan(engine, remote, positionMs, playWhenReady)
+                return
+            }
+        }
         val fallbackByCdn = currentPlanner?.advanceCdnOnLoadFailure(
             statusCode = statusCode,
             preferredQuality = preferredQuality,
@@ -1025,7 +1117,7 @@ internal class MpvPlaybackEngine(
 
     private fun publishState(): EnginePlaybackState {
         val plan = activePlan
-        val isPlayingNow = playWhenReady && !pausedByMpv && !isBuffering && !isEnded && failure == null
+        val isPlayingNow = playWhenReady && !pausedByMpv && !isBuffering && !refreshingAudio && !isEnded && failure == null
         if (isPlayingNow) {
             streamRecoveryPolicy.onPlaybackHealthy(System.currentTimeMillis())
         }
@@ -1037,7 +1129,7 @@ internal class MpvPlaybackEngine(
             bufferedMs = bufferedMs.coerceAtLeast(positionMs),
             isPlaying = isPlayingNow,
             playWhenReady = playWhenReady && !isEnded,
-            isBuffering = isBuffering,
+            isBuffering = isBuffering || refreshingAudio,
             isEnded = isEnded,
             isSeekable = isSeekable,
             playbackSpeed = preferredPlaybackSpeed,
@@ -1047,7 +1139,7 @@ internal class MpvPlaybackEngine(
             isTransitioningMediaItem = false,
             hasStartedPlayback = hasStartedPlayback,
             qualities = qualities,
-            preferredQuality = preferredQuality,
+            preferredQuality = if (rife.active) rife.quality else preferredQuality,
             currentQualityLabel = plan?.selectedQualityLabel,
             activeVideoCodecLabel = detectedCodecLabel ?: plan?.selectedVideoCodecLabel,
             activeVideoDynamicRange = plan?.selectedDynamicRange ?: VideoDynamicRange.SDR,
@@ -1068,6 +1160,7 @@ internal class MpvPlaybackEngine(
         private const val MAX_AUDIO_FALLBACK_ATTEMPTS = 3
         private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1_000L
         private const val WAKE_LOCK_RENEW_INTERVAL_MS = 2 * 60 * 60 * 1_000L
-        private val HTTP_STATUS_REGEX = Regex("\\b(403|404|410|429|50[0-4])\\b")
+        private val EXPIRED_HTTP_STATUSES = setOf(401, 403, 404, 410)
+        private val HTTP_STATUS_REGEX = Regex("\\b(401|403|404|410|429|50[0-4])\\b")
     }
 }
