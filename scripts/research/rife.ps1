@@ -9,7 +9,7 @@ param(
     [Parameter(ParameterSetName='Pair', Mandatory)][ValidateRange(1,8192)][int] $Height,
     [Parameter(ParameterSetName='Pair')][double[]] $Time = @(0.5),
     [Parameter(ParameterSetName='Build', Mandatory)][switch] $BuildOnly,
-    [ValidateSet('4.6','4.25','4.25-lite')][string[]] $Model = @('4.6'),
+    [ValidateSet('4.25','4.25-lite')][string[]] $Model = @('4.25-lite'),
     [ValidateSet('cpu','vulkan')][string[]] $Backend = @('vulkan'),
     [ValidateRange(0,4)][int[]] $MotionDivisor = @(0),
     [ValidateSet('arm64-v8a','armeabi-v7a','x86_64')][string] $Abi,

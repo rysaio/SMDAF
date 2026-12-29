@@ -2,15 +2,10 @@
 #include "rife.h"
 #include "rife_motion.h"
 #include <pipelinecache.h>
-#include <algorithm>
-#include <array>
-#include <chrono>
-#include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <memory>
-#include <cstdlib>
 #include <string>
-#include <vector>
 
 struct RifeV4 {
     std::unique_ptr<ncnn::PipelineCache> pipelines;
@@ -23,22 +18,11 @@ struct RifeV4 {
         : network(gpu, false, false, false, 3, false, true, graph.padding), layout(graph) {}
 };
 
-// 4.6 末级的八层 64 通道卷积。ncnn 的第 6 位仅禁用这些层的 Winograd。
-static void use_tail_gemm(ncnn::Net& net)
-{
-    for (auto *layer : net.mutable_layers()) {
-        const auto& name = layer->name;
-        if (name.size() == 7 && name.compare(0, 6, "conv_5") == 0 && name[6] >= '2' && name[6] <= '9')
-            layer->featmask |= 1 << 6;
-    }
-}
-
-static RifeV4 *open_model(const char *directory, const char *model, int gpu, bool gemm)
+RifeV4 *rife_open(const char *directory, const char *model, int gpu)
 {
     // 固定模型中最终双向位移和 sigmoid 后遮罩的输出名。
     MotionLayout layout;
-    if (!strcmp(model, "4.6")) layout = {32, "327", "332"};
-    else if (!strcmp(model, "4.25")) layout = {64, "460", "464"};
+    if (!strcmp(model, "4.25")) layout = {64, "460", "464"};
     else if (!strcmp(model, "4.25-lite")) layout = {128, "714", "727"};
     else return nullptr;
 
@@ -50,8 +34,7 @@ static RifeV4 *open_model(const char *directory, const char *model, int gpu, boo
         // Adreno 840 在创建协作矩阵管线时会卡在 load_model。
         if (device->info.vendor_id() == 0x5143 && std::strstr(device->info.device_name(), "840"))
             opt.use_cooperative_matrix = false;
-        if (gemm) engine->network.configure_flownet = use_tail_gemm;
-        const std::string path = std::string(directory) + (gemm ? "/vulkan-gemm.cache" : "/vulkan.cache");
+        const std::string path = std::string(directory) + "/vulkan.cache";
         engine->pipelines = std::make_unique<ncnn::PipelineCache>(device);
         if (engine->pipelines->load_cache(path.c_str()) != 0) engine->pendingCache = path;
         opt.pipeline_cache = engine->pipelines.get();
@@ -61,11 +44,6 @@ static RifeV4 *open_model(const char *directory, const char *model, int gpu, boo
         return nullptr;
     }
     return engine;
-}
-
-RifeV4 *rife_open(const char *directory, const char *model, int gpu)
-{
-    return open_model(directory, model, gpu, false);
 }
 
 int rife_enable_guided(RifeV4 *engine, int divisor)
@@ -85,83 +63,11 @@ void rife_close(RifeV4 *engine)
     delete engine;
 }
 
-// 同一帧对交替测量，两条路径分别预热。结果接近时保留 ncnn 默认卷积。
-static bool faster_tail(RifeMotion& normal, RifeMotion& gemm, const unsigned char *a,
-                        const unsigned char *b, int w, int h)
+RifeV4 *rife_open_video(const char *directory, const char *model, int divisor)
 {
-    using namespace std::chrono;
-    const size_t bytes = (size_t)w * h * 3;
-    std::vector<unsigned char> image[2] = {std::vector<unsigned char>(bytes), std::vector<unsigned char>(bytes)};
-    std::array<int64_t, 4> times[2];
-    int wins = 0;
-    for (int round = -1; round < 4; ++round) {
-        const bool reverse = (round + 1) % 2;
-        for (int j = 0; j < 2; ++j) {
-            int i = j ^ reverse;
-            auto start = steady_clock::now();
-            if ((i ? gemm : normal).interpolate(reverse ? b : a, reverse ? a : b, w, h, .5f,
-                                                image[i].data(), round >= 0)) return false;
-            if (round >= 0)
-                times[i][round] = duration_cast<microseconds>(steady_clock::now() - start).count();
-        }
-        if (round < 0) {
-            int64_t error = 0;
-            size_t outliers = 0;
-            for (size_t i = 0; i < bytes; ++i) {
-                int delta = std::abs(image[0][i] - image[1][i]);
-                error += delta;
-                outliers += delta > 8;
-            }
-            if (error > (int64_t)bytes || outliers > bytes / 100) return false;
-        } else if (times[1][round] < times[0][round]) {
-            ++wins;
-        }
-    }
-    for (auto& t : times) std::sort(t.begin(), t.end());
-    const auto base = times[0][1] + times[0][2];
-    const auto trial = times[1][1] + times[1][2];
-    const bool selected = wins >= 3 && trial * 100 <= base * 95;
-    fprintf(stderr, "RIFE %dx%d: default=%lldus GEMM=%lldus selected=%s\n", w, h,
-            (long long)base / 2, (long long)trial / 2, selected ? "GEMM" : "default");
-    return selected;
-}
-
-RifeV4 *rife_open_video(const char *directory, const char *model, int divisor,
-                        const unsigned char *first, const unsigned char *second, int width, int height)
-{
-    auto open = [&](bool gemm) {
-        // 仅在正式任务结束后保存胜出路径的 Vulkan 缓存。
-        std::unique_ptr<RifeV4> engine(open_model(directory, model, 0, gemm));
-        if (engine && rife_enable_guided(engine.get(), divisor)) engine.reset();
-        return engine;
-    };
-    if (!ncnn::get_gpu_count()) return nullptr;
-    const auto& gpu = ncnn::get_gpu_device(0)->info;
-    if (gpu.vendor_id() != 0x5143 || strcmp(model, "4.6")) return open(false).release();
-
-    const std::string profile = std::string(directory) + "/adreno-" NCNN_VERSION_STRING "-" +
-        std::to_string(gpu.device_id()) + "-" + std::to_string(gpu.driver_version()) + "-" +
-        std::to_string(width) + "x" + std::to_string(height) + "-" + std::to_string(divisor);
-    if (FILE *file = fopen(profile.c_str(), "rb")) {
-        int choice = fgetc(file);
-        fclose(file);
-        if (choice == '0') return open(false).release();
-        if (choice == '1') {
-            auto cached = open(true);
-            if (cached) return cached.release();
-        }
-    }
-
-    auto normal = open(false);
-    if (!normal) return nullptr;
-    auto gemm = open(true);
-    const bool selected = gemm && faster_tail(*normal->motion, *gemm->motion, first, second, width, height);
-    (selected ? gemm : normal)->motion->reset();
-    if (FILE *file = fopen(profile.c_str(), "wb")) {
-        fputc(selected ? '1' : '0', file);
-        fclose(file);
-    }
-    return selected ? gemm.release() : normal.release();
+    std::unique_ptr<RifeV4> engine(rife_open(directory, model, 0));
+    if (!engine || rife_enable_guided(engine.get(), divisor)) return nullptr;
+    return engine.release();
 }
 
 int rife_interpolate(RifeV4 *engine, const unsigned char *first, const unsigned char *second,

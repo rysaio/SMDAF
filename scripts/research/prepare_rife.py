@@ -47,7 +47,7 @@ def prepare(abi, *versions):
     dest = WORK / "rife" / abi
     dest.mkdir(parents=True, exist_ok=True)
     with ThreadPoolExecutor(6) as pool:
-        models = [pool.submit(upstream, NIHUI if version == "4.6" else K4Y,
+        models = [pool.submit(upstream, K4Y,
                               f"models/rife-v{version}/flownet.{ext}")
                   for version in versions for ext in ("param", "bin")]
         shaders = []

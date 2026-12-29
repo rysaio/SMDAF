@@ -250,16 +250,13 @@ enum class RifeBackend(val label: String) {
     QNN("QNN"),
 }
 
-enum class RifeModel(
+class RifeModel private constructor(
+    val name: String,
     val version: String,
-    val label: String,
     val family: String,
     val backend: RifeBackend,
 ) {
-    V4_6("4.6", "4.6", "4.6", RifeBackend.VULKAN),
-    V4_25_LITE("4.25-lite", "4.25 Lite", "4.25 Lite", RifeBackend.VULKAN),
-    V4_25_LITE_QNN("4.25-lite-qnn", "4.25 Lite QNN", "4.25 Lite", RifeBackend.QNN);
-
+    val label: String get() = if (backend == RifeBackend.QNN) "$family QNN" else family
     val displayLabel: String get() = "$family · ${backend.label}"
 
     val preferredGenerationQuality: String?
@@ -271,8 +268,13 @@ enum class RifeModel(
     }
 
     companion object {
+        val V4_25_LITE = RifeModel("V4_25_LITE", "4.25-lite", "4.25 Lite", RifeBackend.VULKAN)
+        val V4_25_LITE_QNN = RifeModel("V4_25_LITE_QNN", "4.25-lite-qnn", "4.25 Lite", RifeBackend.QNN)
+        val generationModels = listOf(V4_25_LITE, V4_25_LITE_QNN)
+        private val storedModels = generationModels + RifeModel("V4_6", "4.6", "4.6", RifeBackend.VULKAN)
+
         fun fromStorage(raw: String?): RifeModel? =
-            entries.firstOrNull { it.name == raw || it.version == raw }
+            storedModels.firstOrNull { it.name == raw || it.version == raw }
     }
 }
 

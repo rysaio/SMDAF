@@ -1,13 +1,12 @@
 --- a/rife.h
 +++ b/rife.h
-@@ -12,5 +12,7 @@
+@@ -12,5 +12,6 @@
  {
  public:
 -    RIFE(int gpuid, bool tta_mode = false, bool tta_temporal_mode = false, bool uhd_mode = false, int num_threads = 1, bool rife_v2 = false, bool rife_v4 = false);
 +    RIFE(int gpuid, bool tta_mode = false, bool tta_temporal_mode = false, bool uhd_mode = false, int num_threads = 1, bool rife_v2 = false, bool rife_v4 = false, int padding = 32);
      ~RIFE();
 +    ncnn::Net& motion_network() { return flownet; }
-+    void (*configure_flownet)(ncnn::Net&) = nullptr;
 
 @@ -50,4 +50,5 @@
      bool rife_v2;
@@ -26,11 +25,11 @@
 +    padding = _padding;
      vkdev = gpuid == -1 ? 0 : ncnn::get_gpu_device(gpuid);
 
-@@ -110,13 +111,10 @@
+@@ -110,13 +111,9 @@
  }
  #else
 -static void load_param_model(ncnn::Net& net, const std::string& modeldir, const char* name)
-+static int load_param_model(ncnn::Net& net, const std::string& modeldir, const char* name, void (*configure)(ncnn::Net&) = nullptr)
++static int load_param_model(ncnn::Net& net, const std::string& modeldir, const char* name)
  {
 -    char parampath[256];
 -    char modelpath[256];
@@ -41,7 +40,6 @@
 -    net.load_model(modelpath);
 +    const std::string prefix = modeldir + "/" + name;
 +    if (net.load_param((prefix + ".param").c_str())) return -1;
-+    if (configure) configure(net);
 +    return net.load_model((prefix + ".bin").c_str());
  }
  #endif
@@ -79,7 +77,7 @@
      }
  #else
 -    load_param_model(flownet, modeldir, "flownet");
-+    if (load_param_model(flownet, modeldir, "flownet", configure_flownet)) return -1;
++    if (load_param_model(flownet, modeldir, "flownet")) return -1;
      if (!rife_v4)
      {
 @@ -2490,4 +2487,13 @@

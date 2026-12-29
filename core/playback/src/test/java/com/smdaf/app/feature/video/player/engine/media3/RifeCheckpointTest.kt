@@ -17,7 +17,7 @@ import org.junit.rules.TemporaryFolder
 class RifeCheckpointTest {
     @get:Rule val temp = TemporaryFolder()
 
-    private fun task(model: RifeModel = RifeModel.V4_6) = RifeEntry(
+    private fun task(model: RifeModel = RifeModel.V4_25_LITE) = RifeEntry(
         "video:part:1280x720:${model.version}", "视频", "720P", model, temp.newFolder(), 135_000,
     )
 
@@ -69,7 +69,7 @@ class RifeCheckpointTest {
 
     @Test
     fun migratesSharedLegacySourcesAndKeepsResultsAndSegmentsWhenSourceIsRemoved() {
-        val entry = task()
+        val entry = task(RifeModel.fromStorage("4.6")!!)
         entry.folder.resolve("info").writeText("key=${entry.key}\ntitle=video\nquality=720P\nmodel=V4_6\n")
         entry.folder.resolve("source.mp4").writeText("source")
         entry.prepared.writeText("published")
@@ -90,6 +90,18 @@ class RifeCheckpointTest {
         other.original.parentFile!!.saveInfo(other.sourceKey, other.title, other.quality)
         other.original.writeText("downloaded")
         assertTrue(restoreRifeEntry(other.folder)!!.canRetry)
+    }
+
+    @Test
+    fun retiredModelKeepsOriginalWithoutResumingItsSegments() {
+        val entry = task(RifeModel.fromStorage("V4_6")!!)
+        entry.folder.saveInfo(entry.key, entry.title, entry.quality, entry.model, intent = RifeTaskIntent.PAUSED)
+        entry.folder.resolve("source.mp4").writeText("source")
+        entry.folder.resolve("prepared.mp4.0").writeText("part")
+        val restored = restoreRifeEntry(entry.folder)!!
+        assertFalse(restored.paused)
+        assertFalse(restored.canRetry)
+        assertEquals("source", restored.original.readText())
     }
 
     @Test

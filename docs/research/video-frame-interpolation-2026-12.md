@@ -34,14 +34,14 @@ SMDAF 面向 Snapdragon 8 Elite Gen 5（SM8850）及性能更高的 Android 设�
 
 ## 首选神经网络路线
 
-以 **nihui RIFE 4.6 + ncnn Vulkan** 为复现基准，优先用 4.25 Lite 测量分段预处理。
+分段预处理使用 **RIFE 4.25 Lite**，支持 ncnn Vulkan 和 QNN。
 默认按片源选择 24→48、23.976→47.952、30→60fps。模型只需要图像和时间，
 后续可以沿用 H.264 软解，也可以接入其他能提供画面的解码器。
 
-主推理流程、着色器和 4.6 权重取自 [nihui 原版 20221029](https://github.com/nihui/rife-ncnn-vulkan/tree/a7532fc3f9f8f008cd6eecd6f2ffe2a9698e0cf7)。
+ncnn 主推理流程和着色器取自 [nihui 原版 20221029](https://github.com/nihui/rife-ncnn-vulkan/tree/a7532fc3f9f8f008cd6eecd6f2ffe2a9698e0cf7)。
 参考 [k4yt3x 分支](https://github.com/k4yt3x/librife-ncnn-vulkan/tree/f1de3a97c49e1bed4a625aa8eef92586a4871e74)
 处理对齐，复用其 Warp 兼容实现和两个 4.25 模型，链接 [ncnn Android Vulkan 20261020](https://github.com/Tencent/ncnn/releases/tag/20261020)。
-4.6、4.25、4.25 Lite 分别按 32、64、128 补齐宽高，输出裁回原始尺寸。
+4.25、4.25 Lite 分别按 64、128 补齐宽高，输出裁回原始尺寸。
 目标时刻在两帧间的相对位置为 `(目标 PTS - 前帧 PTS) / (后帧 PTS - 前帧 PTS)`。
 
 ### Android 连续视频复现
@@ -67,7 +67,7 @@ RIFE 插帧和 RGB24 输出。按首帧 PTS 加输出序号计算时刻，重合
 ```powershell
 python scripts/research/verify_rife.py --abi x86_64 --fps 24
 python scripts/research/verify_rife.py --abi arm64-v8a --fps 30
-./scripts/research/rife.ps1 -Video ./tmp/sample.mp4 -Model 4.6,4.25,4.25-lite -Backend vulkan
+./scripts/research/rife.ps1 -Video ./tmp/sample.mp4 -Model 4.25,4.25-lite -Backend vulkan
 ```
 
 输出位于 `tmp/vfi/rife/<ABI>/`。CSV 记录微秒 PTS、尺寸、相对时刻和推理调用耗时，`t=1` 表示复用原帧。

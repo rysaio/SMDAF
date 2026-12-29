@@ -59,9 +59,9 @@ if __name__ == "__main__":
                    input=b"".join(map(sample, range(frames))), check=True)
     subprocess.run(["pwsh", "-NoProfile", "-Command",
                     f"./scripts/research/rife.ps1 -Video tmp/vfi/rife/{video.name} -Abi {args.abi} "
-                    "-Model 4.6,4.25,4.25-lite -Backend cpu,vulkan"], cwd=ROOT, check=True)
+                    "-Model 4.25,4.25-lite -Backend cpu,vulkan"], cwd=ROOT, check=True)
     report = []
-    for model in ("4.6", "4.25", "4.25-lite"):
+    for model in ("4.25", "4.25-lite"):
         for backend in ("cpu", "vulkan"):
             path = WORK / args.abi / f"{video.stem}-{model}-{backend}.csv"
             report.append(check(path, args.fps))

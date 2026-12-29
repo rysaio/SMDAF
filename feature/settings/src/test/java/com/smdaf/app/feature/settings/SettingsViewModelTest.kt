@@ -396,12 +396,12 @@ class SettingsViewModelTest {
         val viewModel = viewModel(gateway)
         advanceUntilIdle()
         viewModel.setRifeEnabled(true)
-        viewModel.setRifeModel(RifeModel.V4_6)
+        viewModel.setRifeModel(RifeModel.V4_25_LITE_QNN)
         advanceUntilIdle()
         assertTrue(viewModel.state.value.settings.rifeEnabled)
         viewModel.setRifeEnabled(false)
         advanceUntilIdle()
-        assertEquals(RifeModel.V4_6, gateway.settings.value.rifeModel)
+        assertEquals(RifeModel.V4_25_LITE_QNN, gateway.settings.value.rifeModel)
         assertFalse(gateway.settings.value.frameInterpolationEnabled)
     }
 

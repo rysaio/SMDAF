@@ -13,7 +13,7 @@ from prepare_rife import K4Y, NCNN, NCNN_VERSION, NIHUI, ROOT, WORK, fetch, prep
 
 FFMPEG = "ffmpeg-8.1"
 FFMPEG_LIBS = ("avformat", "avcodec", "avutil", "swresample", "swscale")
-RIFE_VERSIONS = ("4.6", "4.25-lite")
+RIFE_VERSION = "4.25-lite"
 TARGETS = {
     "arm64-v8a": "aarch64-linux-android26",
     "x86_64": "x86_64-linux-android26",
@@ -51,7 +51,7 @@ def build(abi, ndk, aar, headers, jni, assets):
     source = ROOT / "core/vfi/src/main/cpp"
     generated = WORK / "rife" / abi
     ncnn = WORK / "rife" / NCNN / abi
-    models = prepare(abi, *RIFE_VERSIONS)
+    model, = prepare(abi, RIFE_VERSION)
     with zipfile.ZipFile(aar) as package:
         libs = WORK / "jni" / abi
         libs.mkdir(parents=True, exist_ok=True)
@@ -87,11 +87,10 @@ def build(abi, ndk, aar, headers, jni, assets):
                     "-lncnn", "-lc++_shared", *("-l" + name for name in FFMPEG_LIBS),
                     "-lmediandk", "-landroid", "-llog", "-ldl", "-lm", "-o", str(output / "libsmdaf_vfi.so")], check=True)
     shutil.copyfile(ncnn / "lib/libncnn.so", output / "libncnn.so")
-    for model in models:
-        packaged_model = assets / model.name
-        packaged_model.mkdir(parents=True, exist_ok=True)
-        for name in ("flownet.param", "flownet.bin"):
-            shutil.copyfile(model / name, packaged_model / name)
+    packaged_model = assets / model.name
+    packaged_model.mkdir(parents=True, exist_ok=True)
+    for name in ("flownet.param", "flownet.bin"):
+        shutil.copyfile(model / name, packaged_model / name)
 
 
 def main(ndk, aar, jni, assets, *abis):
@@ -99,6 +98,9 @@ def main(ndk, aar, jni, assets, *abis):
     for old in jni.iterdir() if jni.exists() else ():
         if old.name not in abis:
             shutil.rmtree(old)
+    for weight in assets.glob("rife-v*/flownet.*"):
+        if weight.parent.name != f"rife-v{RIFE_VERSION}":
+            weight.unlink()
     headers = ffmpeg_headers()
     for abi in abis:
         build(abi, ndk, aar, headers, jni, assets)
@@ -112,7 +114,7 @@ def main(ndk, aar, jni, assets, *abis):
 if __name__ == "__main__":
     if sys.argv[1:] == ["--prepare"]:
         ffmpeg_archive()
-        prepare("arm64-v8a", *RIFE_VERSIONS)
+        prepare("arm64-v8a", RIFE_VERSION)
         ncnn_license()
     elif sys.argv[1:] == ["--headers"]:
         print(ffmpeg_headers())

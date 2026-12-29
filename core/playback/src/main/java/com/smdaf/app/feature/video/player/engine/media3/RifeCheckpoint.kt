@@ -153,6 +153,7 @@ internal fun restoreRifeEntry(folder: File, interruption: String = "补帧中断
     val failedStage = meta.getProperty("failedStage")?.takeIf { it.isNotBlank() }
     val lastError = meta.getProperty("lastError")?.takeIf { it.isNotBlank() }
     val ready = folder.resolve("prepared.mp4").length() > 0
+    val retired = model !in RifeModel.generationModels
     val checkpoint = folder.committedCheckpoint()
     val restoredProgress = if (ready) 100
     else if (checkpoint.hasTail) 99
@@ -168,7 +169,7 @@ internal fun restoreRifeEntry(folder: File, interruption: String = "补帧中断
         folder = folder,
         durationMs = durationMs,
         progress = restoredProgress,
-        paused = !ready && intent == RifeTaskIntent.PAUSED,
+        paused = !ready && !retired && intent == RifeTaskIntent.PAUSED,
         pinned = !ready && pinned,
         pinOrder = if (ready) 0L else pinOrder,
         queueOrder = order,
@@ -178,6 +179,7 @@ internal fun restoreRifeEntry(folder: File, interruption: String = "补帧中断
         ready = ready,
         error = when {
             ready -> null
+            retired -> "补帧模型已移除"
             intent == RifeTaskIntent.PAUSED -> null
             else -> lastError ?: interruption
         },
@@ -196,7 +198,7 @@ internal fun restoreRifeEntry(folder: File, interruption: String = "补帧中断
         bytes = folder.cacheBytes(),
         paused = entry.paused && hasOriginal,
         error = if (pausedWithMissingSource) "原片已移除" else entry.error,
-        canRetry = !ready && !entry.paused && hasOriginal,
+        canRetry = !ready && !retired && !entry.paused && hasOriginal,
     )
 }
 

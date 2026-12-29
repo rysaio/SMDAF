@@ -98,7 +98,7 @@ internal class RifeSession internal constructor(
                 compareByDescending<RifeEntry> { it.key == active?.key }
                     .thenByDescending { it.ready }
                     .thenByDescending { resolutionPixels(it.sourceKey) }
-                    .thenBy { it.model.ordinal }
+                    .thenBy { it.model.backend.ordinal }
                     .then(RIFE_QUEUE_COMPARATOR),
             )
         val versions = matchedEntries.map { entry ->

@@ -60,7 +60,7 @@ class RifeTasksTest {
     private fun newTasks(
         root: File,
         scope: CoroutineScope,
-        supported: List<RifeModel> = listOf(RifeModel.V4_6, RifeModel.V4_25_LITE, RifeModel.V4_25_LITE_QNN),
+        supported: List<RifeModel> = RifeModel.generationModels,
         requestForeground: () -> Boolean = { true },
         autoResumeOnRestore: Boolean = false,
         delayFn: suspend (Long) -> Unit = {},
@@ -132,7 +132,7 @@ class RifeTasksTest {
         val root = temp.newFolder("rife-exhaust")
         val sourceA = "BV1a:1:1280x720"
         val sourceB = "BV1b:1:1280x720"
-        val keyA = "$sourceA:${RifeModel.V4_6.version}"
+        val keyA = "$sourceA:${RifeModel.V4_25_LITE_QNN.version}"
         val keyB = "$sourceB:${RifeModel.V4_25_LITE.version}"
         prepareSource(root, sourceA, "视频 A")
         prepareSource(root, sourceB, "视频 B")
@@ -142,7 +142,7 @@ class RifeTasksTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val tasks = newTasks(root = root, scope = scope) { req, _, onProgress ->
-                if (req.model == RifeModel.V4_6) {
+                if (req.model == RifeModel.V4_25_LITE_QNN) {
                     val n = attemptsA.incrementAndGet()
                     // 仅发心跳，不提交新段 -> 不应重置失败计数
                     onProgress(RifeProgressUpdate(n * 5, n * 50, 0, RifeStage.INFERENCING))
@@ -154,7 +154,7 @@ class RifeTasksTest {
                 }
             }
             tasks.restored.join()
-            val entryA = RifeEntry(keyA, "视频 A", "720P", RifeModel.V4_6, File(root, "a"), 60_000L, queueOrder = 1L)
+            val entryA = RifeEntry(keyA, "视频 A", "720P", RifeModel.V4_25_LITE_QNN, File(root, "a"), 60_000L, queueOrder = 1L)
             val entryB = RifeEntry(keyB, "视频 B", "720P", RifeModel.V4_25_LITE, File(root, "b"), 60_000L, queueOrder = 2L)
 
             val jobA = scope.launch { tasks.runTaskForTest(entryA) }
@@ -249,7 +249,7 @@ class RifeTasksTest {
         val root = temp.newFolder("rife-pin")
         val sourceA = "BV1a:1:1280x720"
         val sourceB = "BV1b:1:1280x720"
-        val keyA = "$sourceA:${RifeModel.V4_6.version}"
+        val keyA = "$sourceA:${RifeModel.V4_25_LITE_QNN.version}"
         val keyB = "$sourceB:${RifeModel.V4_25_LITE.version}"
         prepareSource(root, sourceA, "视频 A")
         prepareSource(root, sourceB, "视频 B")
@@ -260,7 +260,7 @@ class RifeTasksTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val tasks = newTasks(root = root, scope = scope) { req, pausedFlow, _ ->
-                if (req.model == RifeModel.V4_6) {
+                if (req.model == RifeModel.V4_25_LITE_QNN) {
                     val call = aCalls.incrementAndGet()
                     events.add("A-start-$call")
                     if (call == 1) {
@@ -283,7 +283,7 @@ class RifeTasksTest {
                 }
             }
             tasks.restored.join()
-            val entryA = RifeEntry(keyA, "视频 A", "720P", RifeModel.V4_6, File(root, "a"), 60_000L, queueOrder = 1L)
+            val entryA = RifeEntry(keyA, "视频 A", "720P", RifeModel.V4_25_LITE_QNN, File(root, "a"), 60_000L, queueOrder = 1L)
             val entryB = RifeEntry(keyB, "视频 B", "720P", RifeModel.V4_25_LITE, File(root, "b"), 60_000L, queueOrder = 2L)
 
             val jobA = scope.launch { tasks.runTaskForTest(entryA) }
@@ -362,15 +362,15 @@ class RifeTasksTest {
         prepareSource(root, s2, "普通队列任务")
         prepareSource(root, s3, "置顶任务")
 
-        val k1 = "$s1:${RifeModel.V4_6.version}"
-        val k2 = "$s2:${RifeModel.V4_6.version}"
+        val k1 = "$s1:${RifeModel.V4_25_LITE_QNN.version}"
+        val k2 = "$s2:${RifeModel.V4_25_LITE_QNN.version}"
         val k3 = "$s3:${RifeModel.V4_25_LITE.version}"
         File(root, "f1").apply {
-            saveInfo(k1, "暂停任务", "720P", RifeModel.V4_6, 60_000L, order = 1L, intent = RifeTaskIntent.PAUSED)
+            saveInfo(k1, "暂停任务", "720P", RifeModel.V4_25_LITE_QNN, 60_000L, order = 1L, intent = RifeTaskIntent.PAUSED)
             resolve("prepared.mp4.0").writeText("seg")
             resolve("prepared.mp4.0.cut").writeText("200 4000\n")
         }
-        File(root, "f2").saveInfo(k2, "普通队列任务", "720P", RifeModel.V4_6, 60_000L, order = 2L, intent = RifeTaskIntent.RUNNING)
+        File(root, "f2").saveInfo(k2, "普通队列任务", "720P", RifeModel.V4_25_LITE_QNN, 60_000L, order = 2L, intent = RifeTaskIntent.RUNNING)
         File(root, "f3").saveInfo(
             k3, "置顶任务", "720P", RifeModel.V4_25_LITE, 60_000L,
             order = 3L, pinned = true, pinOrder = 1L, intent = RifeTaskIntent.RUNNING,
@@ -416,17 +416,28 @@ class RifeTasksTest {
         val taskKey = "$sourceKey:${RifeModel.V4_25_LITE.version}"
         prepareSource(root, sourceKey)
 
-        val holdNext = AtomicBoolean(false)
-        val held = CopyOnWriteArrayList<Runnable>()
-        val heldArrived = CompletableDeferred<Unit>()
+        val holdAll = AtomicBoolean(false)
+        val inflight = AtomicInteger(0)
+        val queued = java.util.concurrent.ConcurrentLinkedQueue<Pair<CoroutineContext, Runnable>>()
+        fun forward(dispatch: Pair<CoroutineContext, Runnable>) {
+            inflight.incrementAndGet()
+            Dispatchers.Default.dispatch(dispatch.first, Runnable {
+                try {
+                    dispatch.second.run()
+                } finally {
+                    inflight.decrementAndGet()
+                }
+            })
+        }
         val controllingIo = object : CoroutineDispatcher() {
             override fun dispatch(context: CoroutineContext, block: Runnable) {
-                if (holdNext.compareAndSet(true, false)) {
-                    held.add(block)
-                    heldArrived.complete(Unit)
-                } else {
-                    Dispatchers.Default.dispatch(context, block)
-                }
+                val dispatch = context to block
+                if (holdAll.get()) queued.add(dispatch) else forward(dispatch)
+            }
+        }
+        suspend fun awaitIdle() {
+            withTimeout(5_000) {
+                while (inflight.get() != 0) kotlinx.coroutines.delay(5)
             }
         }
 
@@ -461,27 +472,35 @@ class RifeTasksTest {
             withTimeout(5_000) {
                 tasks.entries.first { it[taskKey]?.let { e -> e.paused && !e.computing } == true }
             }
-
-            // 拦截 pause(false) 派发的 RUNNING 写入，再立即 pause(true)
-            holdNext.set(true)
-            tasks.pause(taskKey, false)
-            withTimeout(5_000) { heldArrived.await() }
-            tasks.pause(taskKey, true)
-
-            withTimeout(5_000) {
-                while (restoreRifeEntry(folder)?.restoredIntent != RifeTaskIntent.PAUSED) {
-                    kotlinx.coroutines.delay(10)
-                }
-            }
+            awaitIdle()
             assertEquals(RifeTaskIntent.PAUSED, restoreRifeEntry(folder)?.restoredIntent)
 
-            // 放行迟到的 RUNNING 写入，磁盘仍必须保持 PAUSED 且不丢失分段
-            held.forEach { it.run() }
-            kotlinx.coroutines.delay(100)
-            val afterDelayed = restoreRifeEntry(folder)
-            assertNotNull(afterDelayed)
-            assertEquals(RifeTaskIntent.PAUSED, afterDelayed!!.restoredIntent)
-            assertTrue(folder.resolve("prepared.mp4.0").isFile)
+            // 多轮快切：偶数额先压住全部 IO 派发，再倒序释放让旧写入最后落地；
+            // 奇数额先放行恢复让补帧重新进入一瞬，再立即暂停并乱序释放其余派发
+            repeat(6) { round ->
+                holdAll.set(true)
+                tasks.pause(taskKey, false)
+                if (round % 2 == 0) {
+                    tasks.pause(taskKey, true)
+                    val batch = queued.toList()
+                    queued.clear()
+                    holdAll.set(false)
+                    batch.reversed().forEach(::forward)
+                } else {
+                    queued.poll()?.let(::forward)
+                    awaitIdle()
+                    tasks.pause(taskKey, true)
+                    val batch = queued.toList()
+                    queued.clear()
+                    holdAll.set(false)
+                    batch.shuffled(java.util.Random(round.toLong())).forEach(::forward)
+                }
+                awaitIdle()
+                val restored = restoreRifeEntry(folder)
+                assertNotNull("round $round 恢复不应为空", restored)
+                assertEquals("round $round 最新意图应为暂停", RifeTaskIntent.PAUSED, restored!!.restoredIntent)
+                assertTrue("round $round 分段不应丢失", folder.resolve("prepared.mp4.0").isFile)
+            }
 
             // 重启开启 autoResumeOnRestore 时不应自动恢复计算
             val resumedCount = AtomicInteger(0)
@@ -667,7 +686,7 @@ class RifeTasksTest {
         val root = temp.newFolder("rife-timeout-preserves-paused")
         val sourceA = "BV1pa:1:1280x720"
         val sourceB = "BV1pb:1:1280x720"
-        val keyA = "$sourceA:${RifeModel.V4_6.version}"
+        val keyA = "$sourceA:${RifeModel.V4_25_LITE_QNN.version}"
         val keyB = "$sourceB:${RifeModel.V4_25_LITE.version}"
         prepareSource(root, sourceA, "视频 A")
         prepareSource(root, sourceB, "视频 B")
@@ -677,7 +696,7 @@ class RifeTasksTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val tasks = newTasks(root = root, scope = scope) { req, pausedFlow, _ ->
-                if (req.model == RifeModel.V4_6) {
+                if (req.model == RifeModel.V4_25_LITE_QNN) {
                     aEntered.complete(Unit)
                     pausedFlow.first { it }
                     req.output.parentFile!!.resolve("prepared.mp4.0").writeText("a-seg")
@@ -690,7 +709,7 @@ class RifeTasksTest {
             }
             tasks.restored.join()
             val folderA = File(root, "a")
-            val entryA = RifeEntry(keyA, "视频 A", "720P", RifeModel.V4_6, folderA, 60_000L, queueOrder = 1L)
+            val entryA = RifeEntry(keyA, "视频 A", "720P", RifeModel.V4_25_LITE_QNN, folderA, 60_000L, queueOrder = 1L)
             val entryB = RifeEntry(keyB, "视频 B", "720P", RifeModel.V4_25_LITE, File(root, "b"), 60_000L, queueOrder = 2L)
 
             scope.launch { tasks.runTaskForTest(entryA) }
@@ -831,13 +850,20 @@ class RifeTasksTest {
         }
 
         val sharedTasks = RifeTasks.get(app)
+        val mainLooper = org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper())
+        withTimeout(5_000) {
+            while (!sharedTasks.restored.isCompleted) {
+                mainLooper.idle()
+                kotlinx.coroutines.delay(1)
+            }
+        }
         val itemsField = RifeTasks::class.java.getDeclaredField("items").apply { isAccessible = true }
         @Suppress("UNCHECKED_CAST")
         val sharedItems = itemsField.get(sharedTasks) as kotlinx.coroutines.flow.MutableStateFlow<Map<String, RifeEntry>>
         val runningMarker = RifeEntry(taskKey, "视频 BG", "720P", RifeModel.V4_25_LITE, File(root, "bg"), 60_000L, computing = true)
         sharedItems.value = mapOf(taskKey to runningMarker)
         val controller = org.robolectric.Robolectric.buildService(RifeService::class.java).create()
-        org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+        mainLooper.idle()
         val attempts = AtomicInteger(0)
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
@@ -876,7 +902,7 @@ class RifeTasksTest {
         } finally {
             scope.cancel()
             sharedItems.value = emptyMap()
-            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            mainLooper.idle()
             controller.destroy()
         }
     }
@@ -942,21 +968,21 @@ class RifeTasksTest {
     fun preservesSpecificEncoderAndInferenceInterruptReasonsWhenRetriesExhausted() = runBlocking {
         val root = temp.newFolder("rife-specific-errors")
         val sourceKey = "BV1se:1:1280x720"
-        val encKey = "$sourceKey:${RifeModel.V4_6.version}"
+        val encKey = "$sourceKey:${RifeModel.V4_25_LITE_QNN.version}"
         val infKey = "$sourceKey:${RifeModel.V4_25_LITE.version}"
         prepareSource(root, sourceKey)
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val tasks = newTasks(root = root, scope = scope) { req, _, _ ->
-                if (req.model == RifeModel.V4_6) {
+                if (req.model == RifeModel.V4_25_LITE_QNN) {
                     throw RifeStalled("编码中断", RifeStage.ENCODING)
                 } else {
                     throw RifeStalled("渲染中断", RifeStage.INFERENCING)
                 }
             }
             tasks.restored.join()
-            tasks.runTaskForTest(RifeEntry(encKey, "编码测试", "720P", RifeModel.V4_6, File(root, "enc"), 60_000L))
+            tasks.runTaskForTest(RifeEntry(encKey, "编码测试", "720P", RifeModel.V4_25_LITE_QNN, File(root, "enc"), 60_000L))
             tasks.runTaskForTest(RifeEntry(infKey, "推理测试", "720P", RifeModel.V4_25_LITE, File(root, "inf"), 60_000L))
 
             val encState = tasks.entries.value[encKey]!!

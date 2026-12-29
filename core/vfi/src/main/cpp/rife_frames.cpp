@@ -67,7 +67,7 @@ struct Sequence {
                         !(*progress)(pts - start, duration_us, (int)index, committed_frames(), RIFE_STAGE_MODEL_INIT))
                         return AVERROR_EXIT;
                     int64_t initStart = av_gettime_relative();
-                    engine.reset(rife_open_video(directory, model, divisor, previous.data(), current.data(), width, height));
+                    engine.reset(rife_open_video(directory, model, divisor));
                     if (!engine) {
 #ifdef __ANDROID__
                         __android_log_print(ANDROID_LOG_WARN, "RifeVfi", "vulkan model=%s %dx%d open failed",

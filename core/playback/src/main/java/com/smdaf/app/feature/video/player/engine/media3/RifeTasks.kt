@@ -141,7 +141,7 @@ internal class RifeTasks internal constructor(
 
     private val preparation by lazy { RifePreparation(app) }
     override val supportedModels: List<RifeModel> =
-        supportedModelsOverride ?: RifeModel.entries.filter(preparation::supports)
+        supportedModelsOverride ?: RifeModel.generationModels.filter(preparation::supports)
     override val path get() = directory.path
     private val items = MutableStateFlow<Map<String, RifeEntry>>(emptyMap())
     override val entries = items.asStateFlow()

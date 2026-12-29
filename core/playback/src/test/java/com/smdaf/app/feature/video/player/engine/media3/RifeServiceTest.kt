@@ -106,7 +106,7 @@ class RifeServiceTest {
         assertNull(allPausedSnap.notification)
 
         val computingA = recoveringA.copy(computing = true, queued = false, recovering = false, progress = 63, frames = 1200)
-        val queuedB = recoveringA.copy(key = "BV1b:1:1280x720:4.6", title = "视频 B", queued = true, recovering = false)
+        val queuedB = recoveringA.copy(key = "BV1b:1:1280x720:4.25-lite", title = "视频 B", queued = true, recovering = false)
         val computingWithQueue = computeRifeServiceSnapshot(listOf(computingA, queuedB), emptyList())
         assertTrue(computingWithQueue.keepServiceAlive)
         assertTrue(computingWithQueue.holdWakeLock)
