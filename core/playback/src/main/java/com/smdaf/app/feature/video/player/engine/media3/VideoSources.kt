@@ -5,6 +5,7 @@ import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.feature.video.player.engine.VideoCacheState
 import java.io.File
 import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -36,9 +37,10 @@ internal class VideoSources(
 ) {
     private val items = MutableStateFlow<Map<String, VideoCacheState>>(emptyMap())
     val states = items.asStateFlow()
-    private val downloads = mutableMapOf<String, Job>()
-    private val standalone = mutableSetOf<String>()
-    private val removing = mutableMapOf<String, Job>()
+    private val downloads = ConcurrentHashMap<String, Job>()
+    private val standalone: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val removing = ConcurrentHashMap<String, Job>()
+    private val lock = Any()
     private val downloadSlots = Semaphore(MAX_CONCURRENT_DOWNLOADS)
     private val stopReason = AtomicReference<String?>(null)
 
@@ -57,6 +59,14 @@ internal class VideoSources(
         items.update { map -> map[key]?.let { map + (key to it.copy(inUse = used)) } ?: map }
     }
 
+    fun invalidateIfMissing(key: String) {
+        val current = items.value[key] ?: return
+        if (current.ready && root.sourceFolder(key).resolve("source.mp4").length() == 0L) {
+            items.update { map -> if (map[key]?.ready == true) map - key else map }
+            changed(key)
+        }
+    }
+
     suspend fun obtain(
         key: String, title: String, video: PlaybackTrack, durationMs: Long, factory: Media3SourceFactory,
         independent: Boolean,
@@ -65,55 +75,61 @@ internal class VideoSources(
         if (file(key) != null) return
         if (independent) standalone.add(key)
         stopReason.set(null)
-        val task = downloads[key] ?: scope.launch {
-            downloads[key] = currentCoroutineContext().job
-            val folder = root.sourceFolder(key)
-            val source = VideoCacheState(key, title, video.qualityLabel)
-            items.update { it + (key to source) }
-            changed(key)
-            var failure = "缓存中断"
-            try {
-                if (independent && !foreground()) {
-                    throw IOException("需回到前台继续")
-                }
-                downloadSlots.withPermit {
-                    withContext(ioDispatcher) {
-                        folder.mkdirs()
-                        if (folder.usableSpace < video.bandwidth / 8 * durationMs / 1000 + RESERVE) {
-                            throw IOException("空间不足")
-                        }
-                        val pending = folder.resolve("source.mp4.pending")
-                        download(factory, video, pending) { bytes ->
-                            items.update { map -> map[key]?.let { map + (key to it.copy(bytes = bytes)) } ?: map }
-                        }
-                        folder.saveInfo(key, title, source.quality)
-                        if (!pending.renameTo(folder.resolve("source.mp4"))) throw IOException("保存失败")
-                    }
-                }
-            } catch (cancel: CancellationException) {
-                stopReason.get()?.let { failure = it }
-                throw cancel
-            } catch (cause: Exception) {
-                failure = when (cause.message) {
-                    "空间不足", "需回到前台继续" -> cause.message!!
-                    else -> "缓存失败"
-                }
-            } finally {
-                val saved = withContext(NonCancellable) { withContext(ioDispatcher) { restoreVideoSource(folder) } }
-                downloads.remove(key)
-                standalone.remove(key)
-                if (key !in removing) {
-                    items.update { it + (key to (saved ?: source.copy(error = failure))) }
+        val task = synchronized(lock) {
+            downloads[key]?.takeIf { it.isActive } ?: run {
+                val source = VideoCacheState(key, title, video.qualityLabel)
+                items.update { it + (key to source) }
+                scope.launch {
+                    val folder = root.sourceFolder(key)
                     changed(key)
-                }
+                    var failure = "缓存中断"
+                    try {
+                        if (independent && !foreground()) {
+                            throw IOException("需回到前台继续")
+                        }
+                        downloadSlots.withPermit {
+                            withContext(ioDispatcher) {
+                                folder.mkdirs()
+                                if (folder.usableSpace < video.bandwidth / 8 * durationMs / 1000 + RESERVE) {
+                                    throw IOException("空间不足")
+                                }
+                                val pending = folder.resolve("source.mp4.pending")
+                                download(factory, video, pending) { bytes ->
+                                    items.update { map -> map[key]?.let { map + (key to it.copy(bytes = bytes)) } ?: map }
+                                }
+                                folder.saveInfo(key, title, source.quality)
+                                if (!pending.renameTo(folder.resolve("source.mp4"))) throw IOException("保存失败")
+                            }
+                        }
+                    } catch (cancel: CancellationException) {
+                        stopReason.get()?.let { failure = it }
+                        throw cancel
+                    } catch (cause: Exception) {
+                        failure = when (cause.message) {
+                            "空间不足", "需回到前台继续" -> cause.message!!
+                            else -> "缓存失败"
+                        }
+                    } finally {
+                        val saved = withContext(NonCancellable) { withContext(ioDispatcher) { restoreVideoSource(folder) } }
+                        val selfJob = currentCoroutineContext().job
+                        synchronized(lock) {
+                            downloads.remove(key, selfJob)
+                        }
+                        standalone.remove(key)
+                        if (!removing.containsKey(key)) {
+                            items.update { it + (key to (saved ?: source.copy(error = failure))) }
+                            changed(key)
+                        }
+                    }
+                }.also { downloads[key] = it }
             }
         }
         task.join()
     }
 
     fun remove(key: String, onlyAutomatic: Boolean = false) {
-        if (key in removing || items.value[key]?.inUse != false) return
-        if (onlyAutomatic && (key !in downloads || key in standalone)) return
+        if (removing.containsKey(key) || items.value[key]?.inUse != false) return
+        if (onlyAutomatic && (!downloads.containsKey(key) || key in standalone)) return
         scope.launch {
             removing[key] = currentCoroutineContext().job
             items.update { it - key }

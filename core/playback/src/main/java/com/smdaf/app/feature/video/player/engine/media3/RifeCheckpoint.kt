@@ -5,10 +5,23 @@ import com.smdaf.app.feature.video.player.engine.VideoCacheState
 import java.io.File
 import java.io.IOException
 import java.net.URLEncoder
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.Properties
+import java.util.concurrent.ConcurrentHashMap
 
 private const val SEGMENT_MS = 60_000L
 private val RESOLUTION_SEGMENT = Regex(":\\d+x\\d+(?::|\$)")
+private val infoLocks = ConcurrentHashMap<String, Any>()
+
+private fun File.cleanPendingInfo() {
+    resolve("pending").delete()
+    listFiles()?.forEach { file ->
+        if (file.name.startsWith("info-") && file.name.endsWith(".pending")) {
+            file.delete()
+        }
+    }
+}
 
 internal enum class RifeTaskIntent {
     RUNNING,
@@ -50,7 +63,7 @@ internal fun File.saveInfo(
     intent: RifeTaskIntent? = null,
     failedStage: String? = null,
     lastError: String? = null,
-) {
+) = synchronized(infoLocks.computeIfAbsent(canonicalPath) { Any() }) {
     mkdirs()
     val meta = Properties().apply {
         setProperty("key", key)
@@ -67,16 +80,18 @@ internal fun File.saveInfo(
             if (!lastError.isNullOrBlank()) setProperty("lastError", lastError)
         }
     }
-    val pending = resolve("pending")
-    pending.outputStream().use { meta.store(it, null) }
-    val target = resolve("info")
-    if (!pending.renameTo(target)) {
-        if (target.exists()) target.delete()
-        if (!pending.renameTo(target)) throw IOException("保存失败")
+    val pending = File.createTempFile("info-", ".pending", this)
+    try {
+        pending.outputStream().use { meta.store(it, null) }
+        Files.move(pending.toPath(), resolve("info").toPath(), StandardCopyOption.REPLACE_EXISTING)
+    } finally {
+        pending.delete()
     }
 }
 
-private fun File.readInfo() = Properties().apply { resolve("info").inputStream().use { load(it) } }
+private fun File.readInfo() = synchronized(infoLocks.computeIfAbsent(canonicalPath) { Any() }) {
+    Properties().apply { resolve("info").inputStream().use { load(it) } }
+}
 
 internal fun File.committedCheckpoint(): CommittedCheckpoint {
     var segments = 0
@@ -108,6 +123,7 @@ internal fun restoreVideoSource(folder: File): VideoCacheState? {
         folder.deleteRecursively()
         return null
     }
+    folder.cleanPendingInfo()
     folder.resolve("source.mp4.pending").delete()
     val meta = folder.readInfo()
     return VideoCacheState(
@@ -121,6 +137,7 @@ internal fun restoreRifeEntry(folder: File, interruption: String = "补帧中断
         folder.deleteRecursively()
         return null
     }
+    folder.cleanPendingInfo()
     folder.resolve("prepared.mp4.pending").delete()
     folder.resolve("prepared.mp4.merging").delete()
     val meta = folder.readInfo()

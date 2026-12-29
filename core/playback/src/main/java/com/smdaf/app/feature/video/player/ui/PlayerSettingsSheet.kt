@@ -894,7 +894,7 @@ private fun PlayerSettingsMenuContent(
                             else -> TextButton(onClick = {
                                 onGenerateRife?.invoke(chosen.model, chosen.quality)
                                 subPage = PlayerSettingsSubPage.RIFE
-                            }) { Text("加入队列", color = primaryText, fontWeight = FontWeight.Bold) }
+                            }) { Text(if (existing?.error != null) "重试" else "加入队列", color = primaryText, fontWeight = FontWeight.Bold) }
                         }
                     }
                 }

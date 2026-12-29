@@ -16,9 +16,10 @@ import com.smdaf.app.vfi.RifeStalled
 import java.io.File
 import java.io.IOException
 import java.util.UUID
-import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +27,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
@@ -147,13 +149,26 @@ internal class RifeTasks internal constructor(
         selected.takeIf { on && it in supportedModels }
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
-    private val jobs = mutableMapOf<String, Job>()
+    private data class StartRequest(
+        val key: String,
+        val title: String,
+        val video: PlaybackTrack,
+        val durationMs: Long,
+        val selected: RifeModel,
+        val factory: Media3SourceFactory,
+    )
+
+    private val jobs = ConcurrentHashMap<String, Job>()
+    private val metaLocks = ConcurrentHashMap<String, Mutex>()
     private val schedulerMutex = Mutex()
     private val activeComputeKey = MutableStateFlow<String?>(null)
     private val computeWaiters = MutableStateFlow<Set<String>>(emptySet())
     private val nextQueueOrder = AtomicLong(0L)
     private val nextPinOrder = AtomicLong(0L)
-    private val foregroundTimedOut = AtomicBoolean(false)
+    private val timedOutKeys: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val startRequests = Channel<StartRequest>(Channel.UNLIMITED)
+
+    private fun metaLock(key: String) = metaLocks.computeIfAbsent(key) { Mutex() }
 
     private val videos = VideoSources(directory, scope, ::ensureForeground, ::syncSource, ioDispatcher)
     override val sources = videos.states
@@ -198,6 +213,44 @@ internal class RifeTasks internal constructor(
         }
     }
 
+    init {
+        scope.launch {
+            restored.join()
+            for (req in startRequests) {
+                val existing = items.value[req.key]
+                if (existing?.ready == true) continue
+                if (existing?.error != null) jobs[req.key]?.join()
+                val latestExisting = items.value[req.key]
+                if (latestExisting?.ready == true || jobs[req.key]?.isActive == true) continue
+                val folder = latestExisting?.folder ?: directory.resolve(UUID.randomUUID().toString())
+                val order = latestExisting?.queueOrder?.takeIf { it > 0L } ?: nextQueueOrder.incrementAndGet()
+                val entry = RifeEntry(
+                    key = req.key,
+                    title = req.title,
+                    quality = req.video.qualityLabel,
+                    model = req.selected,
+                    folder = folder,
+                    durationMs = req.durationMs,
+                    queueOrder = order,
+                    pinned = latestExisting?.pinned == true,
+                    pinOrder = latestExisting?.pinOrder ?: 0L,
+                    committedFrames = latestExisting?.committedFrames ?: 0,
+                )
+                val registered = CompletableDeferred<Unit>()
+                scope.launch {
+                    try {
+                        runTask(entry, preRegistered = registered) {
+                            videos.obtain(entry.sourceKey, req.title, req.video, req.durationMs, req.factory, independent = false)
+                        }
+                    } finally {
+                        registered.complete(Unit)
+                    }
+                }
+                registered.await()
+            }
+        }
+    }
+
     private fun ensureForeground(): Boolean {
         val custom = requestForegroundFn
         if (custom != null) return custom()
@@ -220,15 +273,35 @@ internal class RifeTasks internal constructor(
     }
 
     private fun syncSource(key: String) {
-        val available = sources.value[key]?.ready == true
+        val source = sources.value[key]
+        val available = source?.ready == true
+        val missing = source == null || source.error != null
+        val affected = mutableListOf<String>()
         items.update { map ->
             map.mapValues { (_, entry) ->
-                if (entry.sourceKey == key && entry.error != null && !entry.ready) {
-                    entry.copy(canRetry = available && entry.model in supportedModels)
-                } else entry
+                val activeUnpaused = jobs[entry.key]?.isActive == true && (!entry.paused || entry.computing)
+                when {
+                    entry.sourceKey != key || entry.ready -> entry
+                    missing && !activeUnpaused && (entry.paused || entry.error == null) -> {
+                        affected += entry.key
+                        entry.copy(
+                            paused = false,
+                            canRetry = false,
+                            error = source?.error ?: "原片已移除",
+                        )
+                    }
+                    entry.error != null -> entry.copy(canRetry = available && entry.model in supportedModels)
+                    else -> entry
+                }
             }
         }
-        videos.markInUse(key, items.value.values.any { it.sourceKey == key && (it.inUse || it.key in jobs) })
+        affected.forEach(::persistEntryMeta)
+        videos.markInUse(
+            key,
+            items.value.values.any {
+                it.sourceKey == key && (it.inUse || (jobs[it.key]?.isActive == true && (!it.paused || it.computing)))
+            },
+        )
     }
 
     fun configure(enabled: Boolean, selected: RifeModel) {
@@ -240,25 +313,42 @@ internal class RifeTasks internal constructor(
         items.update { map -> map[key]?.let { map + (key to transform(it)) } ?: map }
     }
 
-    private fun persistEntryMeta(entry: RifeEntry, intent: RifeTaskIntent, error: String? = entry.error) {
-        scope.launch(ioDispatcher) {
-            if (entry.key !in items.value && intent != RifeTaskIntent.READY) return@launch
+    private fun intentOf(entry: RifeEntry): RifeTaskIntent = when {
+        entry.ready || entry.prepared.length() > 0L -> RifeTaskIntent.READY
+        entry.paused && entry.error == null -> RifeTaskIntent.PAUSED
+        entry.error != null -> RifeTaskIntent.FAILED
+        else -> RifeTaskIntent.RUNNING
+    }
+
+    private suspend fun writeLatestEntryMeta(key: String) {
+        metaLock(key).withLock {
+            val current = items.value[key] ?: return@withLock
+            val intent = intentOf(current)
+            val failed = intent == RifeTaskIntent.FAILED
             runCatching {
-                entry.folder.saveInfo(
-                    key = entry.key,
-                    title = entry.title,
-                    quality = entry.quality,
-                    model = entry.model,
-                    durationMs = entry.durationMs,
-                    order = entry.queueOrder,
-                    pinned = entry.pinned,
-                    pinOrder = entry.pinOrder,
+                current.folder.saveInfo(
+                    key = current.key,
+                    title = current.title,
+                    quality = current.quality,
+                    model = current.model,
+                    durationMs = current.durationMs,
+                    order = current.queueOrder,
+                    pinned = current.pinned,
+                    pinOrder = current.pinOrder,
                     intent = intent,
-                    failedStage = entry.failedStage,
-                    lastError = error,
+                    failedStage = if (failed) current.failedStage else null,
+                    lastError = if (failed) current.error else null,
                 )
             }
         }
+    }
+
+    private suspend fun saveLatestEntryMeta(key: String) {
+        withContext(ioDispatcher) { writeLatestEntryMeta(key) }
+    }
+
+    private fun persistEntryMeta(key: String) {
+        scope.launch(ioDispatcher) { writeLatestEntryMeta(key) }
     }
 
     internal fun markInUse(key: String, used: Boolean) {
@@ -272,23 +362,35 @@ internal class RifeTasks internal constructor(
         if (paused) {
             if (jobs[key]?.isActive != true) return
             change(key) { it.copy(paused = true, recovering = false) }
-            items.value[key]?.let { persistEntryMeta(it, RifeTaskIntent.PAUSED, error = null) }
+            persistEntryMeta(key)
             return
         }
-        foregroundTimedOut.set(false)
+        timedOutKeys.remove(key)
+        if (cachedFile(current.sourceKey) == null) {
+            videos.invalidateIfMissing(current.sourceKey)
+            if (current.paused || current.error == null) {
+                change(key) { it.copy(paused = false, canRetry = false, error = "原片已移除") }
+                persistEntryMeta(key)
+            }
+            return
+        }
         if (!ensureForeground()) {
-            change(key) { it.copy(paused = false, error = RIFE_FGS_BLOCKED_ERROR, canRetry = cachedFile(it.sourceKey) != null) }
-            items.value[key]?.let { persistEntryMeta(it, RifeTaskIntent.FAILED, RIFE_FGS_BLOCKED_ERROR) }
+            change(key) { it.copy(paused = false, error = RIFE_FGS_BLOCKED_ERROR, canRetry = true) }
+            persistEntryMeta(key)
             return
         }
-        if (jobs[key]?.isActive == true) {
+        if (jobs[key]?.isActive == true && current.error == null) {
             change(key) { it.copy(paused = false, error = null) }
-            items.value[key]?.let { persistEntryMeta(it, RifeTaskIntent.RUNNING, error = null) }
-        } else if (current.paused && current.model in supportedModels && cachedFile(current.sourceKey) != null) {
+            persistEntryMeta(key)
+        } else if ((current.paused || current.canRetry) && current.model in supportedModels) {
             scope.launch {
                 restored.join()
-                val latest = items.value[key] ?: return@launch
-                runTask(latest.copy(paused = false, error = null, canRetry = false, failedStage = null))
+                if (items.value[key]?.error != null) jobs[key]?.join()
+                val latest = items.value[key]?.takeIf { !it.ready && (it.paused || it.canRetry) } ?: return@launch
+                runTask(
+                    latest.copy(paused = false, error = null, canRetry = false, failedStage = null),
+                    alreadyEnsuredForeground = true,
+                )
             }
         }
     }
@@ -298,9 +400,7 @@ internal class RifeTasks internal constructor(
         if (target.ready || target.error != null) return
         val order = nextPinOrder.incrementAndGet()
         change(key) { it.copy(pinned = true, pinOrder = order) }
-        items.value[key]?.let {
-            persistEntryMeta(it, if (it.paused) RifeTaskIntent.PAUSED else RifeTaskIntent.RUNNING, error = null)
-        }
+        persistEntryMeta(key)
         if (!target.paused && key in computeWaiters.value) {
             requestPreemptionIfNeeded(key)
         }
@@ -318,7 +418,7 @@ internal class RifeTasks internal constructor(
 
     override fun cancel(key: String) {
         val entry = items.value[key] ?: return
-        if (key in jobs || (!entry.ready && !entry.inUse)) {
+        if (jobs.containsKey(key) || (!entry.ready && !entry.inUse)) {
             removeTask(key, includeSource = false, cancelDownload = true)
         }
     }
@@ -331,11 +431,20 @@ internal class RifeTasks internal constructor(
         val entry = items.value[key] ?: return
         if (entry.inUse) return
         val task = jobs[key]
+        timedOutKeys.remove(key)
         items.update { it - key }
         scope.launch {
-            if (task != null) task.cancelAndJoin()
-            else if (!withContext(ioDispatcher) { entry.folder.deleteRecursively() }) {
-                items.update { mapOf(key to entry.copy(error = "删除失败")) + it }
+            if (task != null) {
+                task.cancelAndJoin()
+            } else {
+                val deleted = withContext(ioDispatcher) {
+                    metaLock(key).withLock { entry.folder.deleteRecursively() }
+                }
+                if (!deleted) {
+                    items.update { mapOf(key to entry.copy(error = "删除失败")) + it }
+                } else {
+                    metaLocks.remove(key)
+                }
             }
             syncSource(entry.sourceKey)
             if (includeSource && items.value.values.none { it.sourceKey == entry.sourceKey }) {
@@ -345,14 +454,27 @@ internal class RifeTasks internal constructor(
     }
 
     internal fun onForegroundTimeout() {
-        foregroundTimedOut.set(true)
-        PlaybackDebugTrace.record("Rife") { "onForegroundTimeout activeJobs=${jobs.size}" }
+        val activeJobs = jobs.entries.filter { it.value.isActive }
+        val interrupted = activeJobs.filter { (key, _) -> items.value[key]?.paused != true }
+        val finalizingPaused = activeJobs.filter { (key, _) ->
+            items.value[key]?.let { it.paused && it.computing } == true
+        }
+        PlaybackDebugTrace.record("Rife") {
+            "onForegroundTimeout interrupted=${interrupted.size} finalizingPaused=${finalizingPaused.size}"
+        }
         Log.w("RifeTasks", "收到系统前台服务时长限制回调，停止运行中任务")
-        jobs.values.toList().forEach { it.cancel() }
+        interrupted.forEach { (key, job) ->
+            timedOutKeys.add(key)
+            job.cancel()
+        }
+        finalizingPaused.forEach { (_, job) ->
+            job.cancel()
+        }
         videos.stopAll(RIFE_FGS_TIMEOUT_ERROR)
     }
 
     internal fun stopAll() {
+        timedOutKeys.clear()
         jobs.values.toList().forEach { it.cancel() }
         videos.stopAll()
     }
@@ -361,158 +483,163 @@ internal class RifeTasks internal constructor(
         key: String, title: String, video: PlaybackTrack, durationMs: Long,
         selected: RifeModel, factory: Media3SourceFactory,
     ) {
-        foregroundTimedOut.set(false)
-        scope.launch {
-            restored.join()
-            val existing = items.value[key]
-            if (existing?.ready == true || key in jobs) return@launch
-            val folder = existing?.folder ?: directory.resolve(UUID.randomUUID().toString())
-            val order = existing?.queueOrder?.takeIf { it > 0L } ?: nextQueueOrder.incrementAndGet()
-            val entry = RifeEntry(
-                key = key,
-                title = title,
-                quality = video.qualityLabel,
-                model = selected,
-                folder = folder,
-                durationMs = durationMs,
-                queueOrder = order,
-                pinned = existing?.pinned == true,
-                pinOrder = existing?.pinOrder ?: 0L,
-            )
-            runTask(entry) {
-                videos.obtain(entry.sourceKey, title, video, durationMs, factory, independent = false)
-            }
-        }
+        timedOutKeys.remove(key)
+        startRequests.trySend(StartRequest(key, title, video, durationMs, selected, factory))
     }
 
     override fun retry(key: String) {
-        foregroundTimedOut.set(false)
+        timedOutKeys.remove(key)
         scope.launch {
             restored.join()
+            if (items.value[key]?.error != null) jobs[key]?.join()
             val saved = items.value[key]?.takeIf { it.canRetry && !it.ready } ?: return@launch
             runTask(saved.copy(error = null, canRetry = false, failedStage = null, paused = false))
         }
     }
 
     internal suspend fun runTaskForTest(entry: RifeEntry, obtain: suspend () -> Unit = {}) {
-        runTask(entry, obtain)
+        runTask(entry, obtain = obtain)
     }
 
-    private suspend fun runTask(entry: RifeEntry, obtain: suspend () -> Unit = {}) {
+    private suspend fun runTask(
+        entry: RifeEntry,
+        alreadyEnsuredForeground: Boolean = false,
+        preRegistered: CompletableDeferred<Unit>? = null,
+        obtain: suspend () -> Unit = {},
+    ) {
         val key = entry.key
         val folder = entry.folder
-        if (key in jobs || items.value[key]?.ready == true) return
+        if (jobs[key]?.isActive == true || items.value[key]?.ready == true) {
+            preRegistered?.complete(Unit)
+            return
+        }
+        timedOutKeys.remove(key)
         val ordered = if (entry.queueOrder > 0L) entry else entry.copy(queueOrder = nextQueueOrder.incrementAndGet())
         jobs[key] = currentCoroutineContext().job
         items.update { it + (key to ordered) }
         syncSource(ordered.sourceKey)
         var failure = "补帧中断"
         var failedStage: String? = null
+        var timedOut = false
         try {
-            if (!ensureForeground()) throw IOException(RIFE_FGS_BLOCKED_ERROR)
+            saveLatestEntryMeta(key)
+            preRegistered?.complete(Unit)
+            if (!alreadyEnsuredForeground && !ensureForeground()) throw IOException(RIFE_FGS_BLOCKED_ERROR)
             obtain()
+            items.value[key]?.error?.let { throw IOException(it) }
             if (cachedFile(ordered.sourceKey) == null) {
                 throw IOException(sources.value[ordered.sourceKey]?.error ?: "原片已移除")
             }
+            saveLatestEntryMeta(key)
             withContext(ioDispatcher) {
-                val latest = items.value[key] ?: ordered
-                folder.saveInfo(
-                    key = key,
-                    title = latest.title,
-                    quality = latest.quality,
-                    model = latest.model,
-                    durationMs = latest.durationMs,
-                    order = latest.queueOrder,
-                    pinned = latest.pinned,
-                    pinOrder = latest.pinOrder,
-                    intent = if (latest.paused) RifeTaskIntent.PAUSED else RifeTaskIntent.RUNNING,
-                )
                 val dims = ordered.sourceKey.substringAfter("${ordered.partKey}:").substringBefore(':')
                 val (width, height) = dims.split('x').map { it.toInt() }
                 compute(ordered, width, height)
                 if (ordered.prepared.length() == 0L) throw IOException("补帧失败")
-                folder.saveInfo(
-                    key = key,
-                    title = latest.title,
-                    quality = latest.quality,
-                    model = latest.model,
-                    durationMs = latest.durationMs,
-                    order = latest.queueOrder,
-                    intent = RifeTaskIntent.READY,
-                )
+            }
+            withContext(ioDispatcher) {
+                metaLock(key).withLock {
+                    val latest = items.value[key] ?: ordered
+                    folder.saveInfo(
+                        key = key,
+                        title = latest.title,
+                        quality = latest.quality,
+                        model = latest.model,
+                        durationMs = latest.durationMs,
+                        order = latest.queueOrder,
+                        intent = RifeTaskIntent.READY,
+                    )
+                    change(key) { it.copy(ready = true, paused = false, error = null, progress = 100) }
+                }
             }
         } catch (cancel: CancellationException) {
-            if (foregroundTimedOut.get()) failure = RIFE_FGS_TIMEOUT_ERROR
+            if (timedOutKeys.remove(key)) {
+                timedOut = true
+                failure = RIFE_FGS_TIMEOUT_ERROR
+            }
             throw cancel
         } catch (cause: Throwable) {
             if (cause !is Exception && cause !is LinkageError) throw cause
+            if (timedOutKeys.remove(key) || cause.message == RIFE_FGS_TIMEOUT_ERROR) timedOut = true
             Log.w("RifeTasks", "补帧失败", cause)
             if (cause is RifeStalled) failedStage = cause.stage.label
-            failure = when (val message = cause.message.orEmpty()) {
-                "空间不足",
-                "补帧超时",
-                "绑定补帧进程超时",
-                "模型初始化超时",
-                "暂停保存超时",
-                "封装超时",
-                "编码超时",
-                "补帧进程已退出",
-                "缓存失败",
-                "原片已移除",
-                "QNN 模型初始化失败",
-                "QNN 补帧失败",
-                RIFE_FGS_TIMEOUT_ERROR,
-                RIFE_FGS_BLOCKED_ERROR -> message
-                else -> "补帧失败"
+            failure = if (timedOut) {
+                RIFE_FGS_TIMEOUT_ERROR
+            } else {
+                when (val message = cause.message.orEmpty()) {
+                    "空间不足",
+                    "补帧超时",
+                    "绑定补帧进程超时",
+                    "模型初始化超时",
+                    "暂停保存超时",
+                    "封装超时",
+                    "编码超时",
+                    "补帧进程已退出",
+                    "缓存失败",
+                    "缓存中断",
+                    "原片已移除",
+                    "QNN 模型初始化失败",
+                    "QNN 补帧失败",
+                    RIFE_FGS_TIMEOUT_ERROR,
+                    RIFE_FGS_BLOCKED_ERROR -> message
+                    else -> "补帧失败"
+                }
             }
         } finally {
+            preRegistered?.complete(Unit)
+            if (timedOutKeys.remove(key)) {
+                timedOut = true
+                failure = RIFE_FGS_TIMEOUT_ERROR
+            }
             withContext(NonCancellable) {
                 computeWaiters.update { it - key }
                 releaseComputeSlot(key)
-                if (key !in items.value) {
-                    withContext(ioDispatcher) { folder.deleteRecursively() }
-                } else {
-                    val latest = items.value[key] ?: ordered
-                    val finished = withContext(ioDispatcher) { ordered.prepared.length() > 0L }
-                    if (!finished && folder.resolve("info").isFile) {
-                        val intent = if (latest.paused && !foregroundTimedOut.get()) {
-                            RifeTaskIntent.PAUSED
+                withContext(ioDispatcher) {
+                    metaLock(key).withLock {
+                        val latest = items.value[key]
+                        if (latest == null) {
+                            folder.deleteRecursively()
                         } else {
-                            RifeTaskIntent.FAILED
-                        }
-                        withContext(ioDispatcher) {
-                            runCatching {
-                                folder.saveInfo(
-                                    key = key,
-                                    title = latest.title,
-                                    quality = latest.quality,
-                                    model = latest.model,
-                                    durationMs = latest.durationMs,
-                                    order = latest.queueOrder,
-                                    pinned = latest.pinned,
-                                    pinOrder = latest.pinOrder,
-                                    intent = intent,
-                                    failedStage = failedStage,
-                                    lastError = if (intent == RifeTaskIntent.PAUSED) null else failure,
+                            val finished = ordered.prepared.length() > 0L
+                            if (!finished && folder.resolve("info").isFile) {
+                                val keepPaused = latest.paused && latest.error == null && !timedOut
+                                val intent = if (keepPaused) RifeTaskIntent.PAUSED else RifeTaskIntent.FAILED
+                                val finalError = if (keepPaused) null else (latest.error ?: failure)
+                                runCatching {
+                                    folder.saveInfo(
+                                        key = key,
+                                        title = latest.title,
+                                        quality = latest.quality,
+                                        model = latest.model,
+                                        durationMs = latest.durationMs,
+                                        order = latest.queueOrder,
+                                        pinned = latest.pinned,
+                                        pinOrder = latest.pinOrder,
+                                        intent = intent,
+                                        failedStage = failedStage,
+                                        lastError = finalError,
+                                    )
+                                }
+                            }
+                            val saved = restoreRifeEntry(folder, latest.error ?: failure)
+                            val hasSource = cachedFile(ordered.sourceKey) != null
+                            change(key) {
+                                (saved ?: latest.copy(error = latest.error ?: failure, failedStage = failedStage)).copy(
+                                    computing = false,
+                                    queued = false,
+                                    recovering = false,
+                                    preempted = false,
+                                    canRetry = (saved?.ready != true) &&
+                                        !(saved?.paused == true) &&
+                                        ordered.model in supportedModels &&
+                                        hasSource,
                                 )
                             }
                         }
                     }
-                    val saved = withContext(ioDispatcher) { restoreRifeEntry(folder, failure) }
-                    change(key) {
-                        (saved ?: latest.copy(error = failure, failedStage = failedStage)).copy(
-                            computing = false,
-                            queued = false,
-                            recovering = false,
-                            preempted = false,
-                            canRetry = (saved?.ready != true) &&
-                                !(saved?.paused == true) &&
-                                ordered.model in supportedModels &&
-                                cachedFile(ordered.sourceKey) != null,
-                        )
-                    }
                 }
-                jobs.remove(key)
+                if (key !in items.value) metaLocks.remove(key)
+                jobs.remove(key, currentCoroutineContext().job)
                 syncSource(ordered.sourceKey)
             }
         }
@@ -533,12 +660,13 @@ internal class RifeTasks internal constructor(
             while (true) {
                 currentCoroutineContext().ensureActive()
                 val current = items.value[key] ?: return false
-                if (current.paused) return false
+                if (current.paused || current.error != null) return false
                 val acquired = schedulerMutex.withLock {
                     val latest = items.value[key]
                     if (activeComputeKey.value == null &&
                         latest != null &&
                         !latest.paused &&
+                        latest.error == null &&
                         isHighestPriorityWaiter(key)
                     ) {
                         activeComputeKey.value = key
@@ -550,7 +678,8 @@ internal class RifeTasks internal constructor(
                 if (acquired) return true
                 combine(activeComputeKey, items, computeWaiters) { active, map, waiters ->
                     val entry = map[key]
-                    entry == null || entry.paused || (active == null && key in waiters && isHighestPriorityWaiter(key))
+                    entry == null || entry.paused || entry.error != null ||
+                        (active == null && key in waiters && isHighestPriorityWaiter(key))
                 }.first { it }
             }
         } finally {
@@ -569,11 +698,12 @@ internal class RifeTasks internal constructor(
         var consecutiveStalls = 0
         var lastCommitted = entry.folder.committedCheckpoint()
         while (!entry.prepared.isFile) {
-            if (foregroundTimedOut.get()) throw IOException(RIFE_FGS_TIMEOUT_ERROR)
+            if (key in timedOutKeys) throw IOException(RIFE_FGS_TIMEOUT_ERROR)
+            items.value[key]?.error?.let { throw IOException(it) }
             val bytes = entry.folder.cacheBytes()
             change(key) { it.copy(queued = true, recovering = false, computing = false, preempted = false, bytes = bytes) }
             awaitRunning(key)
-            if (foregroundTimedOut.get()) throw IOException(RIFE_FGS_TIMEOUT_ERROR)
+            if (key in timedOutKeys) throw IOException(RIFE_FGS_TIMEOUT_ERROR)
             if (!acquireComputeSlot(key)) continue
             val before = entry.folder.committedCheckpoint()
             if (before.advancedBeyond(lastCommitted)) {
@@ -581,7 +711,8 @@ internal class RifeTasks internal constructor(
                 consecutiveStalls = 0
             }
             val finished = try {
-                if (items.value[key]?.paused != false) {
+                val latest = items.value[key]
+                if (latest == null || latest.paused || latest.error != null) {
                     false
                 } else {
                     prepareSegment(entry, width, height)
@@ -591,7 +722,8 @@ internal class RifeTasks internal constructor(
                 releaseComputeSlot(key)
                 if (entry.prepared.isFile) return
                 if (items.value[key]?.paused == true) continue
-                if (foregroundTimedOut.get()) throw IOException(RIFE_FGS_TIMEOUT_ERROR)
+                if (key in timedOutKeys) throw IOException(RIFE_FGS_TIMEOUT_ERROR)
+                items.value[key]?.error?.let { throw IOException(it) }
 
                 val after = entry.folder.committedCheckpoint()
                 val progressed = after.advancedBeyond(lastCommitted) || after.advancedBeyond(before)
@@ -615,7 +747,8 @@ internal class RifeTasks internal constructor(
                 change(key) { it.copy(queued = true, recovering = true, computing = false, bytes = entry.folder.cacheBytes()) }
                 delayFn(backoffMs)
                 if (items.value[key]?.paused == true) continue
-                if (foregroundTimedOut.get()) throw IOException(RIFE_FGS_TIMEOUT_ERROR)
+                if (key in timedOutKeys) throw IOException(RIFE_FGS_TIMEOUT_ERROR)
+                items.value[key]?.error?.let { throw IOException(it) }
                 if (!ensureForeground()) throw IOException(RIFE_FGS_BLOCKED_ERROR)
                 continue
             } finally {
@@ -643,7 +776,7 @@ internal class RifeTasks internal constructor(
         val divisor = if (maxOf(width, height) <= 1280) 3 else 4
         val shouldYield = entries.map { map ->
             val current = map[key]
-            current?.paused == true || current?.preempted == true
+            current?.paused == true || current?.preempted == true || current?.error != null
         }.distinctUntilChanged()
         var nextScan = 0L
         var bytes = folder.cacheBytes()
@@ -671,7 +804,10 @@ internal class RifeTasks internal constructor(
 
     private suspend fun awaitRunning(key: String) {
         currentCoroutineContext().ensureActive()
-        if (items.value[key]?.paused == true) items.first { it[key]?.paused != true }
+        if (items.value[key]?.let { it.paused && it.error == null } == true) {
+            items.first { it[key]?.let { e -> !e.paused || e.error != null } ?: true }
+        }
+        items.value[key]?.error?.let { throw IOException(it) }
     }
 
     companion object {

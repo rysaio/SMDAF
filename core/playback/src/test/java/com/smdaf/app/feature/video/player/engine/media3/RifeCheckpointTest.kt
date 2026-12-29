@@ -1,6 +1,10 @@
 package com.smdaf.app.feature.video.player.engine.media3
 
 import com.smdaf.app.domain.RifeModel
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -110,5 +114,46 @@ class RifeCheckpointTest {
         assertEquals(18_000L, entry.requiredBytes(100))
         entry.folder.resolve("prepared.mp4.0").writeBytes(ByteArray(5_000))
         assertEquals(11_000L, entry.requiredBytes(100))
+    }
+
+    @Test
+    fun concurrentSaveInfoPreservesMetadataAndExistingSegments() {
+        val entry = task()
+        entry.original.parentFile!!.mkdirs()
+        entry.original.writeText("source")
+        entry.folder.resolve("prepared.mp4.0").writeText("seg0")
+        entry.folder.saveInfo(entry.key, entry.title, entry.quality, entry.model, entry.durationMs, intent = RifeTaskIntent.RUNNING)
+
+        val threads = 4
+        val iterations = 40
+        val pool = Executors.newFixedThreadPool(threads)
+        val start = CountDownLatch(1)
+        try {
+            val futures = (0 until threads).map { worker ->
+                pool.submit(Callable {
+                    start.await(5, TimeUnit.SECONDS)
+                    repeat(iterations) { idx ->
+                        val intent = if ((worker + idx) % 2 == 0) RifeTaskIntent.PAUSED else RifeTaskIntent.RUNNING
+                        entry.folder.saveInfo(
+                            entry.key, entry.title, entry.quality, entry.model, entry.durationMs,
+                            order = 1L, intent = intent,
+                        )
+                    }
+                })
+            }
+            start.countDown()
+            futures.forEach { it.get(15, TimeUnit.SECONDS) }
+        } finally {
+            pool.shutdownNow()
+        }
+
+        assertTrue("并发写入后 info 元数据不应丢失", entry.folder.resolve("info").isFile)
+        val restored = restoreRifeEntry(entry.folder)
+        assertNotNull("恢复不应因缺少 info 删除目录", restored)
+        assertTrue("已有分段文件应保留", entry.folder.resolve("prepared.mp4.0").isFile)
+        assertTrue(
+            "不应残留临时 pending 文件",
+            entry.folder.listFiles().orEmpty().none { it.name == "pending" || it.name.endsWith(".pending") },
+        )
     }
 }
