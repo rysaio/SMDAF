@@ -136,6 +136,7 @@ jobs:
             exit 1
           fi
           echo "ANDROID_SDK_DIR=$SDK_ROOT" >> "$GITHUB_ENV"
+          echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
           if [ -f "${SDK_ROOT}/ndk/28.2.13676358/source.properties" ]; then
             echo "ndk_preinstalled=true" >> "$GITHUB_OUTPUT"
           else
@@ -180,8 +181,16 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
         with:
-          cache-read-only: true
-          gradle-home-cache-excludes: caches/build-cache-*
+          cache-provider: external
+
+      - name: Restore Gradle dependencies
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2/files-2.1
+            ~/.gradle/caches/modules-2/metadata-*
+          key: gradle-deps-${{ runner.os }}-${{ runner.arch }}-jdk17-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', 'settings.gradle.kts', '**/build.gradle.kts') }}
 
       - name: Decode and verify release keystore
         shell: bash

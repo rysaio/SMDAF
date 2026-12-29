@@ -84,8 +84,11 @@ jobs:
           if [ ! -d "${SDK_ROOT}/build-tools/36.0.0" ]; then
             PACKAGES+=("build-tools;36.0.0")
           fi
-          if [ "$SKIP_VFI_NATIVE" != "true" ] && [ ! -f "${SDK_ROOT}/ndk/28.2.13676358/source.properties" ]; then
-            PACKAGES+=("ndk;28.2.13676358")
+          if [ "$SKIP_VFI_NATIVE" != "true" ]; then
+            echo "ANDROID_NDK_HOME=$SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+            if [ ! -f "${SDK_ROOT}/ndk/28.2.13676358/source.properties" ]; then
+              PACKAGES+=("ndk;28.2.13676358")
+            fi
           fi
           if [ "${#PACKAGES[@]}" -gt 0 ]; then
             SDKMANAGER="$(find "${SDK_ROOT}/cmdline-tools" -maxdepth 3 -name sdkmanager -type f 2>/dev/null | sort -V | tail -n 1)"
@@ -103,6 +106,18 @@ jobs:
 
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
+        with:
+          cache-provider: external
+
+      - name: Restore Gradle dependencies
+        id: dependencies
+        uses: actions/cache/restore@v5
+        with: &gradle-dependencies
+          path: |
+            ~/.gradle/wrapper/dists
+            ~/.gradle/caches/modules-2/files-2.1
+            ~/.gradle/caches/modules-2/metadata-*
+          key: gradle-deps-${{ runner.os }}-${{ runner.arch }}-jdk17-${{ hashFiles('gradle/wrapper/gradle-wrapper.properties', 'gradle/libs.versions.toml', 'settings.gradle.kts', '**/build.gradle.kts') }}
 
       - name: Run Debug unit tests, Lint, and packaging checks
         shell: bash
@@ -132,4 +147,10 @@ jobs:
           ./gradlew "${GRADLE_ARGS[@]}" \
             "-Dorg.gradle.jvmargs=${GRADLE_JVMARGS}" \
             "-Pkotlin.daemon.jvmargs=${KOTLIN_JVMARGS}" \
+            --no-build-cache \
             --console=plain
+
+      - name: Save Gradle dependencies
+        if: github.ref == 'refs/heads/main' && !inputs.ref && steps.dependencies.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with: *gradle-dependencies

@@ -17,7 +17,7 @@ runs:
         with open('gradle/libs.versions.toml', 'rb') as catalog:
             versions = tomllib.load(catalog)['versions']
         onnx = '1.20.1'
-        print(f"packages=onnx=={onnx} onnxruntime=={versions['onnxruntime']} onnxruntime-qnn=={versions['qnnEp']}")
+        print(f"packages=numpy==2.4.6 onnx=={onnx} onnxruntime=={versions['onnxruntime']} onnxruntime-qnn=={versions['qnnEp']}")
         print(f"model={K4Y}-{onnx}-{versions['onnxruntime']}-{versions['qnnEp']}-{versions['qnnRuntime']}")
         print(f"upstream={NIHUI}-{K4Y}-{'-'.join(RIFE_VERSIONS)}-{FFMPEG}-{NCNN}")
         print(f'ffmpeg={FFMPEG}')
@@ -30,7 +30,7 @@ runs:
       with:
         lookup-only: ${{ inputs.cache-only == 'true' }}
         path: tmp/vfi/onnx/rife-4.25-lite-full-1280x768.sm8850.onnx
-        key: vfi-sm8850-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.model }}-${{ hashFiles('scripts/research/rife_onnx.py') }}
+        key: vfi-sm8850-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.model }}-${{ hashFiles('scripts/research/rife_onnx.py', 'scripts/research/prepare_rife.py', '.github/actions/prepare-vfi/action.yml') }}
 
     - name: Cache VFI upstream sources and prebuilts
       id: upstream
@@ -39,7 +39,7 @@ runs:
         lookup-only: ${{ inputs.cache-only == 'true' && steps.model.outputs.cache-hit == 'true' }}
         path: |
           tmp/vfi/sources
-          tmp/vfi/${{ steps.versions.outputs.ffmpeg }}
+          tmp/vfi/${{ steps.versions.outputs.ffmpeg }}.tar.xz
           tmp/vfi/rife/${{ steps.versions.outputs.ncnn }}/arm64-v8a
         key: vfi-upstream-${{ runner.os }}-arm64-${{ steps.versions.outputs.upstream }}
 

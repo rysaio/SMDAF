@@ -32,18 +32,7 @@ $entries = $files | ForEach-Object { "jni/$Abi/$_" }
 tar.exe xf $aar.FullName -C $work @entries
 
 # AAR 仅提供共享库。按其中的 FFmpeg 版本准备公开头文件。
-$headers = "$work/ffmpeg-8.1"
-if (!(Test-Path "$headers/libavutil/avconfig.h")) {
-    $archive = "$headers.tar.xz"
-    if (!(Test-Path $archive)) {
-        curl.exe -fsSL https://ffmpeg.org/releases/ffmpeg-8.1.tar.xz -o $archive
-    }
-    tar.exe xf $archive -C $work --include 'ffmpeg-8.1/libav*/*.h'
-    Set-Content "$headers/libavutil/avconfig.h" @(
-        '#define AV_HAVE_BIGENDIAN 0'
-        '#define AV_HAVE_FAST_UNALIGNED 1'
-    )
-}
+$headers = python -B "$PSScriptRoot/build_vfi.py" --headers
 $flags = @("--target=$target", '-std=c11', '-O2', '-Wall', '-Wextra', "-I$source/main/cpp", "-I$headers", "-L$libs")
 $decoder = 'libsmdaf_h264.so'
 & "$bin/clang.exe" @flags -shared -fPIC "-Wl,-soname,$decoder,-z,defs,-z,max-page-size=16384" `

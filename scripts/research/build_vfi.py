@@ -20,21 +20,23 @@ TARGETS = {
 }
 
 
+def ffmpeg_archive():
+    return fetch(f"https://ffmpeg.org/releases/{FFMPEG}.tar.xz", WORK / f"{FFMPEG}.tar.xz")
+
+
 def ffmpeg_headers():
+    """Use public headers matching libmpv's shared libraries; generate the Android config locally."""
     root = WORK / FFMPEG
-    if not (root / "libswscale/swscale.h").is_file() or not (root / "libavutil/avconfig.h").is_file():
-        archive = fetch(f"https://ffmpeg.org/releases/{FFMPEG}.tar.xz", WORK / f"{FFMPEG}.tar.xz")
-        with tarfile.open(archive) as package:
-            for entry in package:
-                if entry.isfile() and entry.name.endswith(".h") and entry.name.split("/")[1] in {
-                    "lib" + name for name in FFMPEG_LIBS
-                }:
-                    out = WORK / entry.name
-                    out.parent.mkdir(parents=True, exist_ok=True)
-                    with package.extractfile(entry) as data, out.open("wb") as target:
-                        shutil.copyfileobj(data, target)
-        (root / "libavutil/avconfig.h").write_text(
-            "#define AV_HAVE_BIGENDIAN 0\n#define AV_HAVE_FAST_UNALIGNED 1\n", encoding="ascii")
+    libraries = {"lib" + name for name in FFMPEG_LIBS}
+    with tarfile.open(ffmpeg_archive()) as package:
+        for entry in package:
+            if entry.isfile() and entry.name.endswith(".h") and entry.name.split("/")[1] in libraries:
+                out = WORK / entry.name
+                out.parent.mkdir(parents=True, exist_ok=True)
+                with package.extractfile(entry) as data, out.open("wb") as target:
+                    shutil.copyfileobj(data, target)
+    (root / "libavutil/avconfig.h").write_text(
+        "#define AV_HAVE_BIGENDIAN 0\n#define AV_HAVE_FAST_UNALIGNED 1\n", encoding="ascii")
     return root
 
 
@@ -109,8 +111,10 @@ def main(ndk, aar, jni, assets, *abis):
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["--prepare"]:
-        ffmpeg_headers()
+        ffmpeg_archive()
         prepare("arm64-v8a", *RIFE_VERSIONS)
         ncnn_license()
+    elif sys.argv[1:] == ["--headers"]:
+        print(ffmpeg_headers())
     else:
         main(*sys.argv[1:])
