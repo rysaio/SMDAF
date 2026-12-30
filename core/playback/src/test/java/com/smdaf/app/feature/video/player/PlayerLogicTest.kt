@@ -833,6 +833,18 @@ class PlayerLogicTest {
     }
 
     @Test
+    fun mpvKeepsOneSurfaceThroughMiniTransitionsAndPendingEpisodeHandoff() {
+        fun useTexture(detail: Boolean?, visible: Boolean = true, zoom: Boolean = false) =
+            resolveStageUseTextureView(visible, detail, zoomActive = zoom, keepSurfaceView = true)
+
+        assertFalse(useTexture(detail = false))
+        assertFalse(useTexture(detail = true))
+        assertFalse(useTexture(detail = null))
+        assertFalse(useTexture(detail = null, visible = false))
+        assertTrue(useTexture(detail = false, zoom = true))
+    }
+
+    @Test
     fun `dual engine preload gating shared stage surface policy and handover latch stay glitch free`() {
         // Media3 展开期间始终允许后台预热流；libmpv 在展开动画期或未点播时推迟初始化，防主线程加载 libmpv.so 掉帧
         assertTrue(shouldLoadPlaybackSource(PlayerEngineType.MEDIA3, playRequested = false, hasStartedThis = false, surfaceReady = false))

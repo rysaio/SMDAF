@@ -27,6 +27,7 @@ import com.smdaf.app.feature.video.player.engine.EnginePlaybackState
 import com.smdaf.app.feature.video.player.engine.FrameInterpolationCapable
 import com.smdaf.app.feature.video.player.engine.PlaybackEngine
 import com.smdaf.app.feature.video.player.engine.PlaybackSelection
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -554,6 +555,57 @@ class ActivePlaybackHostRuntimeTest {
         assertEquals("BV1NEXT", host.snapshot.value.bvid)
         assertTrue(fakeEngine.state.value.isPlaying)
         assertTrue(host.shouldKeepAliveOnTaskRemoved())
+    }
+
+    @Test
+    fun miniAdvanceReusesReadyAndInFlightPrefetch() {
+        for (ready in listOf(true, false)) {
+            val dispatcher = StandardTestDispatcher()
+            val scope = TestScope(dispatcher)
+            val engine = FakePlaybackEngine(PlayerEngineType.LIBMPV)
+            val next = playlistItem("BV1B")
+            val resolved = CompletableDeferred<Unit>()
+            val requests = mutableListOf<String>()
+            lateinit var host: ActivePlaybackHost
+            host = ActivePlaybackHost(
+                context, PlaybackRuntime(context), FakeProgressDao(), scope,
+                loadMiniMedia = { id, refresh ->
+                    requests += if (refresh) "refresh" else "mini"
+                    makeDetail(id, 2L) to makeSource(id)
+                },
+                onVideoEnded = { host.openMiniItem(next, autoPlay = true) },
+                prefetchMedia = { id ->
+                    requests += "prefetch"
+                    resolved.await()
+                    makeDetail(id, 2L) to makeSource(id)
+                },
+            ).apply {
+                ioDispatcher = dispatcher
+                serviceConnector = { null }
+                testEngineFactory = { engine }
+                setPlayerEngine(PlayerEngineType.LIBMPV)
+            }
+            host.syncPlaybackQueue(listOf(playlistItem("BV1A"), next))
+            loadVideo(host, "BV1A", cid = 1L)
+            host.pinMiniPlayer("BV1A")
+            if (ready) resolved.complete(Unit)
+            scope.advanceTimeBy(1_500L)
+            engine.emitEnded()
+            scope.runCurrent()
+            if (!ready) {
+                assertFalse(host.ownsSource(next.bvid))
+                host.togglePlayPause()
+                resolved.complete(Unit)
+                scope.runCurrent()
+            }
+            assertEquals(listOf("prefetch"), requests)
+            assertEquals(next.bvid, engine.currentMediaId)
+            assertEquals(ready, engine.state.value.playWhenReady)
+
+            host.retryActiveVideo()
+            scope.runCurrent()
+            assertEquals(listOf("prefetch", "refresh"), requests)
+        }
     }
 
     @Test

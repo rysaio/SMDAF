@@ -148,10 +148,7 @@ internal class MpvTrackPlanner(
         return null
     }
 
-    /**
-     * 当视频流已正常加载但外部 DASH 音轨缺失或加载失败时，在不重载视频的前提下切换下一条备用音频 CDN，
-     * 线路耗尽则降级音频编码（如 Hi-Res FLAC / 杜比全景声 -> AAC）并返回新的外部音轨 URL。
-     */
+    /** 外部音轨缺失时先切备用 CDN，线路耗尽再降级音频编码。 */
     fun advanceAudioOnMissingOrFailedTrack(statusCode: Int? = null): String? {
         val audioPrimary = activeAudioPrimaryUrl
         if (audioPrimary != null && routes.hasBackup(audioPrimary)) {

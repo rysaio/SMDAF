@@ -23,6 +23,7 @@ import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.PlayerAspectMode
+import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.ui.theme.brightnessDimOverlay
 import kotlinx.coroutines.delay
@@ -117,7 +118,7 @@ internal fun shouldMountSharedPlayerSurface(
 ): Boolean = snapshotActive && (hasStartedVideo || detailAllowsMount || hasMiniSlot || keepMountedForDetailTransition)
 
 /**
- * 决策根舞台渲染表面类型：隐藏/三指缩放走 TextureView；
+ * 隐藏和三指缩放走 TextureView。mpv 在小窗往返时沿用原 SurfaceView，避免重建视频输出。
  * 同视频暂停态已在 TextureView（如暂停时从小窗展开回详情页）时延迟回切 SurfaceView 直至恢复播放，避免暂停多推 1 帧。
  */
 internal fun resolveStageUseTextureView(
@@ -127,9 +128,12 @@ internal fun resolveStageUseTextureView(
     zoomActive: Boolean = false,
     previousUseTextureView: Boolean? = null,
     keepTextureWhilePaused: Boolean = false,
+    keepSurfaceView: Boolean = false,
 ): Boolean = when {
-    !hasVisibleSurface || zoomActive -> true
+    zoomActive -> true
     keepTextureWhilePaused && previousUseTextureView == true -> true
+    keepSurfaceView -> false
+    !hasVisibleSurface -> true
     detailUseTextureView != null -> detailUseTextureView
     handoverUseTextureView != null -> handoverUseTextureView
     else -> true
@@ -180,11 +184,16 @@ fun SharedPlayerSurfaceHost(
     val detail = if (effectiveDetailVisible) activeDetailSlot else null
     val mini = if (effectiveMiniVisible && detail == null) stage.miniSlot else null
     val hasStartedCurrent = snapshot.active && activePlayback.hasStartedVideo(snapshot.bvid)
+    val engineType = activePlayback.selectedEngineType
+    val mpvOnStage = engineType == PlayerEngineType.LIBMPV && (effectiveDetailVisible || effectiveMiniVisible)
 
     var mountedOnce by remember { mutableStateOf(false) }
+    // 续播解析期间小窗和详情槽可能同时为空，沿用屏外视口承接原表面。
+    val keepForSwitch = mountedOnce && snapshot.playWhenReady &&
+        (activeDetailSlot != null || (mpvOnStage && activePlayback.canShowMini(snapshot.bvid)))
     val shouldMountSurface = shouldMountSharedPlayerSurface(
         snapshot.active, hasStartedCurrent, activeDetailSlot?.allowSurfaceMount == true,
-        stage.miniSlot != null, mountedOnce && activeDetailSlot != null && snapshot.playWhenReady,
+        stage.miniSlot != null, keepForSwitch,
     )
     mountedOnce = shouldMountSurface || (mountedOnce && snapshot.active)
 
@@ -194,8 +203,8 @@ fun SharedPlayerSurfaceHost(
         handoverLatch.clear()
     }
     val handoverEligible = hasStartedCurrent && detail == null && mini == null && (effectiveDetailVisible || effectiveMiniVisible)
-    val bridgeTracker = remember { SurfaceBridgeTracker() }
-    var bridgeFrame by remember { mutableStateOf<ImageBitmap?>(null) }
+    val bridgeTracker = remember(engineType) { SurfaceBridgeTracker() }
+    var bridgeFrame by remember(engineType) { mutableStateOf<ImageBitmap?>(null) }
     var bridgeStartEpoch by remember { mutableIntStateOf(0) }
     val currentSurfaceEpoch = activePlayback.surfaceRenderEpoch
 
@@ -217,9 +226,14 @@ fun SharedPlayerSurfaceHost(
         zoomActive = zoomState.isZoomed,
         previousUseTextureView = bridgeTracker.lastUseTextureView,
         keepTextureWhilePaused = keepTextureWhilePaused,
+        keepSurfaceView = mpvOnStage,
     )
 
-    if (shouldCaptureSurfaceSwitchBridge(shouldMountSurface && hasVisibleSurface, bridgeTracker.lastUseTextureView, resolvedUseTextureView, bridgeTracker.lastBvid, snapshot.bvid)) {
+    if (engineType != PlayerEngineType.LIBMPV && shouldCaptureSurfaceSwitchBridge(
+            shouldMountSurface && hasVisibleSurface, bridgeTracker.lastUseTextureView,
+            resolvedUseTextureView, bridgeTracker.lastBvid, snapshot.bvid,
+        )
+    ) {
         activePlayback.captureCurrentFrame(snapshot.bvid)?.let {
             bridgeFrame = it
             bridgeStartEpoch = currentSurfaceEpoch
@@ -265,8 +279,9 @@ fun SharedPlayerSurfaceHost(
         if (mini != null) MiniPlayerDropShadow(mini)
 
         if (shouldMountSurface) {
-            // SurfaceView、全屏与竖屏下拉用 layout 精准定尺寸；小窗与暂停态保活 TextureView 维持 GPU 变换零切换。
-            val useDirectLayout = surfaceVisibleForDetail && (!resolvedUseTextureView || isFullscreen || dimVideoOnly)
+            // 小窗往返只变换视口，避免动画每帧重设输出尺寸。
+            val useDirectLayout = surfaceVisibleForDetail &&
+                ((!detail.useTextureView && !resolvedUseTextureView) || isFullscreen || dimVideoOnly)
             val surfaceMod = if (useDirectLayout) {
                 Modifier
                     .layout { measurable, c ->
@@ -279,7 +294,7 @@ fun SharedPlayerSurfaceHost(
             } else {
                 Modifier.viewportGraphicsLayer(maxWidth, baseHDp, screenW, baseHPx, screenW * 2f, zoomState.isZoomed, cornerCache) {
                     val raw = if (surfaceVisibleForDetail) detail.resolveFrame(screenW, screenH) else mini?.readFrame()
-                    if (raw != null && raw.isVisible) raw.also { handoverLatch.record(snapshot.bvid, it, useTextureView = true) }
+                    if (raw != null && raw.isVisible) raw.also { handoverLatch.record(snapshot.bvid, it, resolvedUseTextureView) }
                     else handoverFallbackFrame
                 }
             }

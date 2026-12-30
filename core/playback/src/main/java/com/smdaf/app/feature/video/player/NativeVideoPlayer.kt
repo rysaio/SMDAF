@@ -107,7 +107,7 @@ internal fun shouldLoadPlaybackSource(
 /**
  * 决策详情槽位底层渲染表面类型：
  * - 稳态详情页与全屏统一走 `SurfaceView`（HWC 硬件合成直出，保留原始色彩、10-bit/HDR 链路与系统画质增强）；
- * - 仅在小窗往返过渡动画期间（`useTextureSurface == true`）使用 `TextureView` 承接缩放与圆角动画。
+ * - 小窗往返请求视口变换，根舞台为 mpv 保留原 `SurfaceView`。
  */
 internal fun resolveDetailUseTextureView(
     useTextureSurface: Boolean,
@@ -396,7 +396,6 @@ fun NativeVideoPlayer(
         zoomState = PlayerZoomState.Identity
     }
 
-    // 稳态详情页、竖屏下拉/上滑过渡与全屏统一保持 SurfaceView 硬件直出，避免切换表面触发暂停解码多推 1 帧；仅小窗往返与三指放大态切 TextureView
     val effectiveUseTextureSurface = resolveDetailUseTextureView(useTextureSurface) || zoomState.isZoomed
 
     // 仅在 SurfaceView 实际播放 HDR / 杜比视界流时动态开启窗口 HDR 色彩模式，SDR 内容保持默认避免压暗界面
