@@ -2,6 +2,8 @@ package com.smdaf.app.feature.video.player.engine.mpv
 
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
+import com.smdaf.app.feature.video.player.stream.MPV_GAIN
+import com.smdaf.app.feature.video.player.stream.resampledCeiling
 import kotlin.math.cbrt
 
 internal data class MpvHeaderProperties(
@@ -33,6 +35,9 @@ internal object MpvConfig {
     fun buildInitOptions(capabilities: VideoDeviceCapabilities, volume: Float = 1f): LinkedHashMap<String, String> =
         linkedMapOf(
             "volume" to volumeForGain(volume).toString(),
+            "volume-max" to "100",
+            "replaygain" to "no",
+            "af" to audioFilters(MPV_GAIN.toFloat(), false),
             // 初始无表面时先挂 null，待 SurfaceView/TextureView 就绪后再切换至 gpu-next
             "vo" to "null",
             "force-window" to "no",
@@ -54,8 +59,7 @@ internal object MpvConfig {
             "tone-mapping" to "bt.2446a",
             "gamut-mapping-mode" to "perceptual",
             "dither-depth" to "auto",
-            // 音频管线：dev.jdtech.mpv:libmpv 编译了 audiotrack 与 aaudio（未编译 opensles），
-            // 优先使用兼容性最稳的 Android AudioTrack（规避部分机型 AAudio seek 卡顿），异常时自动回退 aaudio
+            // 优先使用 Android AudioTrack，规避部分机型 AAudio seek 卡顿。
             "ao" to "audiotrack,aaudio",
             "aid" to "auto",
             "audio-file-auto" to "no",
@@ -141,6 +145,14 @@ internal object MpvConfig {
 
     /** mpv 的实际增益为 (volume / 100)³，应用音量与 Media3 使用线性增益。 */
     fun volumeForGain(gain: Float): Double = 100.0 * cbrt(gain.toDouble().coerceIn(0.0, 1.0))
+
+    /** 先完成声道混合，增益在四倍采样限幅之前生效。滑杆和焦点只在后级衰减。 */
+    fun audioFilters(gain: Float, measure: Boolean): String = buildString {
+        append("format=srate=48000:channels=stereo,")
+        if (measure) append("@meter:lavfi=[ebur128=metadata=1:framelog=quiet],")
+        append("@ceiling:lavfi=[aresample=192000,")
+        append("alimiter=level_in=$gain:limit=$resampledCeiling:level=0:latency=1,aresample=48000]")
+    }
 
     /**
      * 判定在 `keep-open=yes` 下触发的 `eof-reached` 是否属于中途断流/403 导致的提前结束，

@@ -6,7 +6,6 @@ import androidx.media3.common.Format
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.audio.AudioSink
-import androidx.test.core.app.ApplicationProvider
 import com.smdaf.app.data.bilibili.PlaybackLoudness
 import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
@@ -34,7 +33,7 @@ class EqualizingAudioSinkTest {
         !buffer.hasRemaining()
     } as AudioSink
     private val equalizer = VolumeEqualizerAudioProcessor()
-    private val sink = EqualizingAudioSink(ApplicationProvider.getApplicationContext(), delegate, equalizer)
+    private val sink = EqualizingAudioSink(delegate, equalizer)
 
     @Test
     fun `float retry writes the original gain once even across a stream change`() {
@@ -49,29 +48,28 @@ class EqualizingAudioSinkTest {
         equalizer.onStreamInputChanged(1L, PlaybackLoudness(-9.0))
         assertTrue(sink.handleBuffer(input, 0, 1))
         assertFalse(input.hasRemaining())
-        assertEquals(0.00631f, written.getFloat(0), 0.00001f)
-        assertEquals(-0.00631f, written.getFloat(4), 0.00001f)
+        assertEquals(0.01397f, written.getFloat(0), 0.00001f)
+        assertEquals(-0.01397f, written.getFloat(4), 0.00001f)
         val next = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).putFloat(0, 0.8f)
         assertTrue(sink.handleBuffer(next, 1, 1))
-        assertEquals(0.08976f, written.getFloat(8), 0.00001f)
+        assertEquals(0.22547f, written.getFloat(8), 0.00001f)
     }
 
     @Test
-    fun `direct audio respects player volume and returning to PCM applies attenuation once`() {
+    fun `encoded audio needs decoding and player volume stays independent of PCM gain`() {
         val encoded = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_E_AC3).build()
         equalizer.enabled = true
         sink.setVolume(0.5f)
-        sink.configure(AudioSink.AudioSinkConfig.Builder(encoded).build())
-        sink.handleBuffer(ByteBuffer.allocateDirect(4), 0, 1)
-        assertEquals(0.1256f, outputVolume, 0.0001f)
+        assertFalse(sink.supportsFormat(encoded))
+        assertFalse(sink.getFormatOffloadSupport(encoded).isFormatSupported)
         configure(C.ENCODING_PCM_FLOAT)
         sink.handleBuffer(ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).putFloat(0, 0.8f), 0, 1)
         assertEquals(0.5f, outputVolume, 0f)
-        assertEquals(0.201f, written.getFloat(4), 0.0001f)
+        assertEquals(0.28066f, written.getFloat(0), 0.0001f)
     }
 
     @Test
-    fun `flush discards pending float and disabled PCM16 passes through unchanged`() {
+    fun `flush discards pending float and disabled PCM16 retains base attenuation`() {
         configure(C.ENCODING_PCM_FLOAT)
         val input = ByteBuffer.allocateDirect(8).order(ByteOrder.nativeOrder())
         assertFalse(sink.handleBuffer(input, 0, 1))
@@ -79,7 +77,8 @@ class EqualizingAudioSinkTest {
         configure(C.ENCODING_PCM_16BIT)
         val pcm = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).putInt(0, 0x7fff8000)
         assertTrue(sink.handleBuffer(pcm, 0, 1))
-        assertEquals(0x7fff8000, written.getInt(4))
+        assertEquals(-0.7f, written.getShort(4) / 32768f, 0.0001f)
+        assertEquals(0.7f, written.getShort(6) / 32768f, 0.0001f)
     }
 
     private fun configure(encoding: Int) {

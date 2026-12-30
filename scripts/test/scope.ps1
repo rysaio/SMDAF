@@ -46,7 +46,7 @@ $scopeMap = [ordered]@{
         Summary = '独立 GPU 实时 60fps 补帧策略、多方案注册与帧步进'
     }
     video = @{
-        Area    = 'feature/video + core/playback + core/memc + core/vfi + core/vfi-qnn'
+        Area    = 'feature/video + core/playback + core/mpv + core/memc + core/vfi + core/vfi-qnn'
         Tests   = [ordered]@{ 'feature:video' = 'com.smdaf.app.feature.video.*'; 'core:playback' = 'com.smdaf.app.feature.video.*'; 'core:memc' = 'com.smdaf.app.memc.*' }
         Summary = '视频详情、评论AI入口、播放器手势/双内核控制、实时补帧与 RIFE'
     }
@@ -118,7 +118,7 @@ function Resolve-ChangedScopes([string]$root) {
         elseif ($file -like 'core/memc/*') { $detected.Add('memc'); $detected.Add('video') }
         elseif ($file -like 'core/vfi/*' -or $file -like 'core/vfi-qnn/*' -or
                 $file -in 'scripts/research/rife_onnx.py', 'scripts/research/prepare_rife.py', 'scripts/research/build_vfi.py') { $detected.Add('video') }
-        elseif ($file -like 'feature/video/*' -or $file -like 'core/playback/*') { $detected.Add('video') }
+        elseif ($file -like 'feature/video/*' -or $file -like 'core/playback/*' -or $file -like 'core/mpv/*') { $detected.Add('video') }
         elseif ($file -like 'feature/settings/*') { $detected.Add('settings') }
         elseif ($file -like 'feature/login/*') { $detected.Add('login') }
         elseif ($file -like 'feature/update/*') { $detected.Add('update') }

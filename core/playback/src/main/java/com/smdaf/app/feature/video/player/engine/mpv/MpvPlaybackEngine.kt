@@ -44,6 +44,10 @@ import com.smdaf.app.feature.video.player.engine.rife.RifeSession
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import com.smdaf.app.feature.video.player.stream.audioMimeType
 import com.smdaf.app.feature.video.player.stream.equalizerGainDb
+import com.smdaf.app.feature.video.player.stream.LiveGain
+import com.smdaf.app.feature.video.player.stream.MPV_GAIN
+import com.smdaf.app.feature.video.player.stream.linearGain
+import com.smdaf.app.feature.video.player.stream.measuredLufs
 import com.smdaf.app.feature.video.player.stream.shortVideoCodecLabel
 import dev.jdtech.mpv.MPVLib
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -99,6 +103,8 @@ internal class MpvPlaybackEngine(
     private var isLongPressBoosting: Boolean = false
     private var playerVolume: Float = 1f
     private var volumeEqualizerEnabled: Boolean = false
+    private var liveGain: LiveGain? = null
+    private var lastMeterMs = -100L
     private var singleLoop: Boolean = false
     private var listLoop: Boolean = false
 
@@ -497,13 +503,26 @@ internal class MpvPlaybackEngine(
     }
 
     override fun setVolumeEqualizerEnabled(enabled: Boolean) {
+        if (enabled == volumeEqualizerEnabled) return
         volumeEqualizerEnabled = enabled
         applyVolumeEqualizerGain()
     }
 
     private fun applyVolumeEqualizerGain() {
-        val gainDb = if (volumeEqualizerEnabled) equalizerGainDb(source?.loudness) else 0.0
-        mpv?.setPropertyDouble("volume-gain", gainDb)
+        val loudness = source?.loudness
+        val gain = if (volumeEqualizerEnabled) linearGain(equalizerGainDb(loudness, MPV_GAIN)) else MPV_GAIN.toFloat()
+        liveGain = if (volumeEqualizerEnabled && loudness.measuredLufs == null) LiveGain(MPV_GAIN) else null
+        lastMeterMs = -100L
+        mpv?.setPropertyString("af", MpvConfig.audioFilters(gain, liveGain != null))
+    }
+
+    private fun updateLiveGain() {
+        val meter = liveGain ?: return
+        if (positionMs - lastMeterMs in 0L..99L) return
+        lastMeterMs = positionMs
+        val engine = mpv ?: return
+        val lufs = engine.getPropertyString("af-metadata/meter/by-key/lavfi.r128.M")?.toDoubleOrNull() ?: return
+        engine.command(arrayOf("af-command", "ceiling", "level_in", meter.update(lufs).toString()))
     }
 
     override fun background() {
@@ -800,6 +819,7 @@ internal class MpvPlaybackEngine(
                     if (!fileLoadedForCurrentPlan || !playbackRestarted || refreshingAudio) return@postForLoad
                     if (value >= 0.0) {
                         positionMs = (value * 1_000.0).roundToLong()
+                        updateLiveGain()
                         selfHealFirstFrameIfNeeded()
                         if (awaitingSurfaceFrame && hasRenderedFirstFrame) {
                             awaitingSurfaceFrame = false
@@ -919,6 +939,8 @@ internal class MpvPlaybackEngine(
                     publishState()
                 }
                 MPVLib.MpvEvent.MPV_EVENT_SEEK -> {
+                    if (liveGain != null) liveGain = LiveGain(MPV_GAIN)
+                    lastMeterMs = -100L
                     cancelAudioOutputWait()
                     playbackRestarted = false
                     progress.observe(0L, playing = false)

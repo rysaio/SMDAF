@@ -23,7 +23,7 @@ $folders = python -X utf8 "$PSScriptRoot/prepare_rife.py" $Abi @Model
 $ncnn = "$work/rife/ncnn-20261020-android-vulkan-shared/$Abi"
 $main = "$source/main/cpp"
 $extra = 'libc++_shared.so', 'libswscale.so'
-tar.exe xf $aar.FullName -C $work "jni/$Abi/libc++_shared.so" "jni/$Abi/libswscale.so"
+foreach ($file in $extra) { Copy-Item -LiteralPath "$root/core/mpv/build/native/$Abi/$file" -Destination $libs }
 $cpp = @("--target=$target", '-std=c++17', '-O2', '-fno-exceptions', '-fno-rtti',
          "-I$main", "-I$build", "-I$ncnn/include/ncnn", "-L$libs", "-L$ncnn/lib")
 & "$bin/clang.exe" @cpp -shared -fPIC '-Wl,-soname,libsmdaf_rife.so,-z,defs,-z,max-page-size=16384' `
@@ -36,7 +36,7 @@ if (!(Test-Path "$headers/libswscale/swscale.h")) {
 & "$bin/clang.exe" "--target=$target" -O2 "-I$main" "-I$headers" -c "$main/h264_file.c" -o "$build/h264_file.o"
 & "$bin/clang.exe" @cpp -DVFI_PROBE "-I$headers" "$main/rife_frames.cpp" "$main/segment_writer.cpp" "$build/h264_file.o" `
     '-Wl,-rpath,$ORIGIN,--no-as-needed' -lsmdaf_rife -lncnn -lc++_shared -lsmdaf_h264 `
-    -lavformat -lavcodec -lavutil -lswresample -lswscale -lmediandk -ldl -lm -o "$build/rife-frames"
+    -lavformat -lavcodec -lavutil -lswresample -lswscale -lmediandk -llog -ldl -lm -o "$build/rife-frames"
 
 $remote = "/data/local/tmp/smdaf-rife-v4/$Abi"
 $paths = ($files + $extra + $decoder + 'libsmdaf_rife.so') | ForEach-Object { "$libs/$_" }

@@ -28,8 +28,9 @@ class MpvAudioShadow {
     // mpv 0.41 player/audio.c 的 audio_get_gain 使用三次方音量曲线。
     val gain: Double get() {
         val volume = props.getValue("volume") as Double
-        val db = props.getValue("volume-gain") as Double
-        return if (props["mute"] == true) 0.0 else (volume / 100).pow(3) * 10.0.pow(db / 20)
+        val filter = props.getValue("af").toString()
+        val input = filter.substringAfter("alimiter=level_in=").substringBefore(':').toDouble()
+        return if (props["mute"] == true) 0.0 else (volume / 100).pow(3) * input
     }
 
     @Implementation

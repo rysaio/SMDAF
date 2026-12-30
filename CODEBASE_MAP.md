@@ -6,6 +6,7 @@ core/model/ | ui | 领域模型、`SmdafSettings`、搜索分页排序契约、�
 core/navigation/ | ui | `AppRoute`、返回栈、播放转场状态
 core/data/ | bilibili,home,library,discussion,settings | Web/App 协议、业务仓库、Room、DataStore、Keystore [map]
 core/memc/ | memc,video | 独立 GPU 实时 60fps 补帧（MEMC）、GLES 3.1 双向光流和性能回退 [map]
+core/mpv/ | video | mpv-android 播放内核、Kotlin/JNI 接口与补帧共用的 FFmpeg 原生库
 core/vfi/ | video | RIFE 预处理，RifePreparation → RifeWorker（独立进程）→ JNI → H.264 软解、ncnn Vulkan 或 QNN 插帧、MediaCodec 编码。实验入口 scripts/research/{h264,rife}.ps1
 core/vfi-qnn/ | video | SM8850 / Hexagon V81 的 RIFE 4.25 Lite 完整图，ONNX Runtime + QNN EP。转换入口 scripts/research/rife_onnx.py
 core/playback/ | video | 硬解选流、双内核播放、响度均衡、播控/小窗 UI、媒体服务 [map]

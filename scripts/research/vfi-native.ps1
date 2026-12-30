@@ -1,4 +1,4 @@
-# 两个 Android 验证入口共享 SDK、FFmpeg AAR 和软解库构建。
+# 两个 Android 验证入口与播放器共用 FFmpeg 原生库。
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $true
 $root = Resolve-Path "$PSScriptRoot/../.."
@@ -22,16 +22,10 @@ $bin = "$Ndk/toolchains/llvm/prebuilt/windows-x86_64/bin"
 $libs = "$work/jni/$Abi"
 New-Item $libs -ItemType Directory -Force | Out-Null
 
-$catalog = Get-Content "$root/gradle/libs.versions.toml" -Raw
-$mpv = [regex]::Match($catalog, '(?m)^libmpv = "([^"]+)"').Groups[1].Value
-if ($mpv -ne '1.0.0') { throw "请先核对 libmpv $mpv 所带 FFmpeg 版本与头文件。" }
-$gradle = $env:GRADLE_USER_HOME ?? "$HOME/.gradle"
-$aar = Get-Item "$gradle/caches/modules-2/files-2.1/dev.jdtech.mpv/libmpv/$mpv/*/libmpv-$mpv.aar"
+& "$root/gradlew.bat" -p $root :core:mpv:playerLibraries "-PvfiX86=true" --quiet
 $files = 'libavformat.so', 'libavcodec.so', 'libavutil.so', 'libswresample.so'
-$entries = $files | ForEach-Object { "jni/$Abi/$_" }
-tar.exe xf $aar.FullName -C $work @entries
+foreach ($file in $files) { Copy-Item -LiteralPath "$root/core/mpv/build/native/$Abi/$file" -Destination $libs }
 
-# AAR 仅提供共享库。按其中的 FFmpeg 版本准备公开头文件。
 $headers = python -B "$PSScriptRoot/build_vfi.py" --headers
 $flags = @("--target=$target", '-std=c11', '-O2', '-Wall', '-Wextra', "-I$source/main/cpp", "-I$headers", "-L$libs")
 $decoder = 'libsmdaf_h264.so'
