@@ -156,7 +156,8 @@ class ActivePlaybackHost(
     private var engineInstance: PlaybackEngine? = null
     private var activeEngineVersion by mutableIntStateOf(0)
     private var activeSurfaceRenderEpoch by mutableIntStateOf(0)
-    private var selectedEngineType: PlayerEngineType = PlayerEngineType.MEDIA3
+    internal var selectedEngineType by mutableStateOf(PlayerEngineType.MEDIA3)
+        private set
     private var videoCodecPreference: VideoCodecPreference = VideoCodecPreference.AUTO
     private var frameInterpolationEnabled = false
     private val mediaSessionListeners = LinkedHashSet<(Player) -> Unit>()
@@ -699,19 +700,16 @@ class ActivePlaybackHost(
         activeJobs.forEach { it.cancel() }
     }
 
-    private suspend fun resolveDeferredMedia(bvid: String): Pair<VideoDetail, PlaybackSource> {
+    private suspend fun resolveDeferredMedia(
+        bvid: String,
+        onMiss: suspend (String) -> Pair<VideoDetail, PlaybackSource> = prefetchMedia ?: { loadMiniMedia(it, false) },
+    ): Pair<VideoDetail, PlaybackSource> {
         val key = bvid to 0L
-        getCachedResolved(bvid, 0L)?.let { return it }
         val deferred = synchronized(resolveCacheLock) {
-            val now = wallClockMs()
-            resolvedCache[key]?.let { entry ->
-                if (entry.expiresAtEpochMs > now) return entry.detail to entry.source
-                resolvedCache.remove(key)
-            }
+            getCachedResolved(bvid)?.let { return it }
             inFlightDeferredResolves[key]?.takeIf { it.isActive }
                 ?: scope.async(ioDispatcher) {
-                    val loader = prefetchMedia ?: { id -> loadMiniMedia(id, false) }
-                    val result = loader(bvid)
+                    val result = onMiss(bvid)
                     putCachedResolved(bvid, result.first.cid, result)
                     result
                 }.also { job ->
@@ -796,7 +794,7 @@ class ActivePlaybackHost(
         )
         engine.syncQueue(
             items = syncedItems,
-            resolveMedia = ::resolveDeferredMedia,
+            resolveMedia = { resolveDeferredMedia(it) },
             onDeferredResolved = { id, detail, source ->
                 if (engine === engineInstance) handleDeferredResolved(id, detail, source)
             },
@@ -1566,7 +1564,11 @@ class ActivePlaybackHost(
         miniLoad = scope.launch {
             try {
                 val (detail, source) = fetchWithBgLock {
-                    if (targetCid > 0L) resolvePartMedia(item.bvid, targetCid, refresh) else loadMiniMedia(item.bvid, refresh)
+                    when {
+                        targetCid > 0L -> resolvePartMedia(item.bvid, targetCid, refresh)
+                        refresh -> loadMiniMedia(item.bvid, true)
+                        else -> resolveDeferredMedia(item.bvid) { loadMiniMedia(it, false) }
+                    }
                 }
                 if (!isActive || epoch != sessionEpoch || miniItem?.bvid != item.bvid) return@launch
                 activePages = detail.pages
