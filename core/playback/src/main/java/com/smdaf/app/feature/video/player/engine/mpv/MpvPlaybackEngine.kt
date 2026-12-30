@@ -143,6 +143,7 @@ internal class MpvPlaybackEngine(
     @Volatile private var pendingLoadToken: Long = 0L
     private var eventLoadToken: Long = 0L
     private var refreshingAudio = false
+    private var audioOutputTimeout: Runnable? = null
     private var pendingSeekMs: Long? = null
 
     private var hasAudioFocus = false
@@ -491,8 +492,8 @@ internal class MpvPlaybackEngine(
     }
 
     private fun applyPlayerVolume() {
-        val scale = if (ducked) 0.25 else 1.0
-        mpv?.setPropertyDouble("volume", MpvConfig.volumePercentDouble(playerVolume) * scale)
+        val gain = if (ducked) playerVolume * 0.25f else playerVolume
+        mpv?.setPropertyDouble("volume", MpvConfig.volumeForGain(gain))
     }
 
     override fun setVolumeEqualizerEnabled(enabled: Boolean) {
@@ -558,6 +559,7 @@ internal class MpvPlaybackEngine(
     }
 
     override fun stopAndReset() {
+        cancelAudioOutputWait()
         setLongPressBoost(false)
         selectPlaybackSpeed(defaultPlaybackSpeed)
         resumeOnStart = false
@@ -667,6 +669,7 @@ internal class MpvPlaybackEngine(
         plan: MpvPlaybackPlan,
         startPositionMs: Long,
     ) {
+        cancelAudioOutputWait()
         activePlan = plan
         pendingSeekMs = null
         refreshingAudio = false
@@ -856,6 +859,7 @@ internal class MpvPlaybackEngine(
                             handleLoadFailure()
                             return@postForLoad
                         }
+                        cancelAudioOutputWait()
                         isEnded = true
                         endedNotified = true
                         isBuffering = false
@@ -902,10 +906,7 @@ internal class MpvPlaybackEngine(
                     if (path != plan.videoUrl && path !in plan.extraPartUrls) return@postForLoad
                     fileLoadedForCurrentPlan = true
                     rife.loaded()
-                    if (plan.audioUrl != null && !hasAudio()) {
-                        recoverExternalAudio()
-                        return@postForLoad
-                    }
+                    selectPlanAudio()
                     isSeekable = mpv?.getPropertyBoolean("seekable") ?: true
                     mpv?.getPropertyDouble("duration")?.takeIf { it.isFinite() && it > 0.0 }?.let { sec ->
                         durationMs = (sec * 1_000.0).roundToLong()
@@ -918,8 +919,23 @@ internal class MpvPlaybackEngine(
                     publishState()
                 }
                 MPVLib.MpvEvent.MPV_EVENT_SEEK -> {
+                    cancelAudioOutputWait()
                     playbackRestarted = false
                     progress.observe(0L, playing = false)
+                }
+                MPVLib.MpvEvent.MPV_EVENT_AUDIO_RECONFIG -> {
+                    if (!fileLoadedForCurrentPlan || activePlan?.audioUrl == null ||
+                        isEnded || refreshingAudio || failure != null
+                    ) return@postForLoad
+                    if (audioOutputTimeout != null) {
+                        if (!audioOutputReady()) return@postForLoad
+                        finishRestart()
+                    } else {
+                        if (!playbackRestarted || audioOutputReady()) return@postForLoad
+                        selectPlanAudio()
+                        if (!audioOutputReady()) waitForAudioOutput()
+                    }
+                    publishState()
                 }
                 MPVLib.MpvEvent.MPV_EVENT_PLAYBACK_RESTART,
                 MPVLib.MpvEvent.MPV_EVENT_VIDEO_RECONFIG,
@@ -934,16 +950,11 @@ internal class MpvPlaybackEngine(
                                 handleLoadFailure()
                                 return@postForLoad
                             }
-                            if (activePlan?.audioUrl != null &&
-                                (!hasAudio() || mpv?.getPropertyString("current-ao").isNullOrBlank())
-                            ) {
+                            if (!selectPlanAudio()) {
                                 recoverExternalAudio()
                                 return@postForLoad
                             }
-                            playbackRestarted = true
-                            isBuffering = false
-                            pausedByMpv = mpv?.getPropertyBoolean("pause") ?: !playWhenReady
-                            if (pausedByMpv) resumeIfReady()
+                            if (audioOutputReady()) finishRestart() else waitForAudioOutput()
                         }
                         syncLivePositionFromMpv()
                         hasRenderedFirstFrame = true
@@ -986,10 +997,58 @@ internal class MpvPlaybackEngine(
         }
     }
 
-    private fun hasAudio(): Boolean = mpv?.getPropertyString("current-tracks/audio/type") == "audio"
+    /** 文件已挂载的 DASH 音轨可能尚未选中。只接管本次请求的原音轨。 */
+    private fun selectPlanAudio(): Boolean {
+        val url = activePlan?.audioUrl ?: return true
+        val engine = mpv ?: return false
+        if (engine.getPropertyString("current-tracks/audio/external-filename") == url) return true
+        val count = engine.getPropertyInt("track-list/count") ?: 0
+        for (i in 0 until count) {
+            val track = "track-list/$i"
+            if (engine.getPropertyString("$track/type") != "audio" ||
+                engine.getPropertyString("$track/external-filename") != url
+            ) continue
+            val id = engine.getPropertyInt("$track/id") ?: continue
+            engine.setPropertyInt("aid", id)
+            return true
+        }
+        return false
+    }
+
+    private fun audioOutputReady(): Boolean {
+        val url = activePlan?.audioUrl ?: return true
+        return mpv?.getPropertyString("current-tracks/audio/external-filename") == url &&
+            !mpv?.getPropertyString("current-ao").isNullOrBlank()
+    }
+
+    private fun finishRestart() {
+        cancelAudioOutputWait()
+        playbackRestarted = true
+        isBuffering = false
+        pausedByMpv = mpv?.getPropertyBoolean("pause") ?: !playWhenReady
+        if (pausedByMpv) resumeIfReady()
+    }
+
+    private fun waitForAudioOutput() {
+        if (audioOutputTimeout != null) return
+        playbackRestarted = false
+        isBuffering = true
+        mpv?.setPropertyBoolean("pause", true)
+        audioOutputTimeout = Runnable {
+            audioOutputTimeout = null
+            if (audioOutputReady()) finishRestart() else failAudio("音频输出初始化失败，请重试")
+            publishState()
+        }.also { mainHandler.postDelayed(it, AUDIO_OUTPUT_TIMEOUT_MS) }
+    }
+
+    private fun cancelAudioOutputWait() {
+        audioOutputTimeout?.let(mainHandler::removeCallbacks)
+        audioOutputTimeout = null
+    }
 
     private fun recoverExternalAudio() {
         if (refreshingAudio || failure != null) return
+        cancelAudioOutputWait()
         val engine = mpv ?: return
         val plan = activePlan ?: return
         syncLivePositionFromMpv()
@@ -1008,13 +1067,18 @@ internal class MpvPlaybackEngine(
             refresh()
             return
         }
-        isBuffering = false
-        failure = "音频加载失败，请重试"
-        abandonAudioFocus()
+        failAudio("音频加载失败，请重试")
         publishState()
     }
 
+    private fun failAudio(message: String) {
+        isBuffering = false
+        failure = message
+        abandonAudioFocus()
+    }
+
     private fun handleLoadFailure() {
+        cancelAudioOutputWait()
         val engine = mpv ?: return
         val currentPlanner = planner
         val statusCode = lastHttpErrorCode
@@ -1153,6 +1217,7 @@ internal class MpvPlaybackEngine(
 
     companion object {
         private const val TAG = "MpvPlaybackEngine"
+        private const val AUDIO_OUTPUT_TIMEOUT_MS = 3_000L
         private const val WAKE_LOCK_TIMEOUT_MS = 4 * 60 * 60 * 1_000L
         private const val WAKE_LOCK_RENEW_INTERVAL_MS = 2 * 60 * 60 * 1_000L
         private val EXPIRED_HTTP_STATUSES = setOf(401, 403, 404, 410)
