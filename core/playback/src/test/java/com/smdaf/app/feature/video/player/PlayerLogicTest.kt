@@ -401,7 +401,7 @@ class PlayerLogicTest {
     }
 
     @Test
-    fun `missing loudness stays at minus 12 dB through a quiet intro loud cut and replay`() {
+    fun `missing loudness starts quietly adapts to a loud cut and resets on replay`() {
         val processor = VolumeEqualizerAudioProcessor()
         processor.configure(AudioFormat(48_000, 1, C.ENCODING_PCM_16BIT))
         processor.flush(StreamMetadata.DEFAULT)
@@ -411,20 +411,56 @@ class PlayerLogicTest {
         processor.onStreamInputChanged(500_000L, null)
         processor.onOutputBuffer(500_000L)
 
-        fun checkBlock(amplitude: Int) {
+        fun blockGain(amplitude: Int): Float {
             val pcm = ByteBuffer.allocateDirect(4_800).order(ByteOrder.nativeOrder())
             repeat(2_400) { pcm.putShort((if (it % 48 < 24) amplitude else -amplitude).toShort()) }
             pcm.flip()
             processor.queueInput(pcm)
             val output = processor.output
-            assertEquals(0.2512f, output.getShort(0).toFloat() / amplitude, 0.001f)
-            assertEquals(0.2512f, -output.getShort(output.limit() - 2).toFloat() / amplitude, 0.001f)
+            return output.getShort(0).toFloat() / amplitude
         }
 
-        repeat(40) { checkBlock(1_600) }
-        checkBlock(26_000)
+        assertEquals(0.351f, blockGain(1_600), 0.001f)
+        repeat(39) { blockGain(1_600) }
+        assertTrue(blockGain(1_600) > 1f)
+        repeat(10) { blockGain(26_000) }
+        assertTrue(blockGain(26_000) < 0.2f)
         processor.onStreamPositionReset()
-        checkBlock(26_000)
+        assertEquals(0.351f, blockGain(26_000), 0.001f)
+    }
+
+    @Test
+    fun `inter sample peaks and float bursts stay below minus two dBTP in every mode`() {
+        val processor = VolumeEqualizerAudioProcessor()
+        processor.configure(AudioFormat(48_000, 2, C.ENCODING_PCM_FLOAT))
+        for (loudness in listOf(null, PlaybackLoudness(-38.0, -30.0), PlaybackLoudness(Double.NaN))) {
+            for (enabled in listOf(false, true)) {
+                processor.flush(StreamMetadata.DEFAULT)
+                processor.enabled = enabled
+                processor.onStreamInputChanged(0L, loudness)
+                processor.onOutputBuffer(0L)
+                val samples = mutableListOf<Float>()
+                repeat(6) { block ->
+                    val input = ByteBuffer.allocateDirect(257 * 8).order(ByteOrder.nativeOrder())
+                    repeat(257) { index ->
+                        val n = block * 257 + index
+                        val x = if (n % 4 < 2) 1f else -1f
+                        input.putFloat(x).putFloat(if (n == 514) 4f else x * 0.5f)
+                    }
+                    input.flip()
+                    processor.queueInput(input)
+                    val output = processor.output
+                    repeat(257) {
+                        samples += output.float
+                        assertTrue(kotlin.math.abs(output.float) <= 0.794328f)
+                    }
+                }
+                // A quarter-rate sine has its peaks halfway between the equal sample pairs.
+                val peak = samples.take(500).maxOf { kotlin.math.abs(it) } * kotlin.math.sqrt(2f)
+                assertTrue("peak=$peak enabled=$enabled loudness=$loudness", peak in 0.25f..0.794328f)
+                assertTrue(samples.all { kotlin.math.abs(it) <= 0.794328f })
+            }
+        }
     }
 
     @Test
@@ -443,26 +479,27 @@ class PlayerLogicTest {
         processor.onStreamInputChanged(0L, PlaybackLoudness(-24.0))
         processor.onStreamInputChanged(1_500_000L, PlaybackLoudness(-9.0))
         processor.onOutputBuffer(1_456_000L)
-        assertEquals(-4.0, gainDb(), 0.01)
+        assertEquals(2.902, gainDb(), 0.01)
         processor.onOutputBuffer(1_500_000L)
-        assertEquals(-19.0, gainDb(), 0.01)
+        assertEquals(-11.0, gainDb(), 0.01)
 
         processor.onStreamInputChanged(3_000_000L, PlaybackLoudness(-18.0))
         processor.onStreamInputChanged(4_500_000L, null)
         processor.onStreamPositionReset()
         processor.onOutputBuffer(3_000_000L)
-        assertEquals(-12.0, gainDb(), 0.01)
+        assertEquals(-9.098, gainDb(), 0.01)
         processor.enabled = false
-        assertEquals(0.0, gainDb(), 0.01)
+        assertEquals(-3.098, gainDb(), 0.01)
         processor.enabled = true
-        assertEquals(-12.0, gainDb(), 0.01)
+        assertEquals(-9.098, gainDb(), 0.01)
     }
 
     @Test
     fun `normalization retains headroom for a quiet track with high true peaks`() {
-        assertEquals(-8.0, equalizerGainDb(PlaybackLoudness(-24.0, 7.0)), 0.001)
-        assertEquals(-3.0, equalizerGainDb(PlaybackLoudness(-40.0)), 0.001)
-        assertEquals(-11.7, equalizerGainDb(PlaybackLoudness(-16.3, -0.6)), 0.001)
+        assertEquals(-9.0, equalizerGainDb(PlaybackLoudness(-24.0, 7.0)), 0.001)
+        assertEquals(2.902, equalizerGainDb(PlaybackLoudness(-40.0)), 0.001)
+        assertEquals(-3.7, equalizerGainDb(PlaybackLoudness(-16.3, -0.6)), 0.001)
+        assertEquals(-9.098, equalizerGainDb(PlaybackLoudness(Double.NaN)), 0.001)
     }
 
     @Test
@@ -814,8 +851,8 @@ class PlayerLogicTest {
             input.flip()
             processor.queueInput(input)
             val output = processor.output
-            assertEquals(0.2512f, PcmAudioUtil.readAs32BitIntPcm(output, encoding).toFloat() / sample, 0.0001f)
-            assertEquals(-0.2512f, PcmAudioUtil.readAs32BitIntPcm(output, encoding).toFloat() / sample, 0.0001f)
+            assertEquals(0.35083f, PcmAudioUtil.readAs32BitIntPcm(output, encoding).toFloat() / sample, 0.0001f)
+            assertEquals(-0.35083f, PcmAudioUtil.readAs32BitIntPcm(output, encoding).toFloat() / sample, 0.0001f)
             assertFalse(output.hasRemaining())
         }
     }

@@ -453,23 +453,23 @@ class VolumeEqualizerRuntimeProbeTest {
     }
 
     private fun playDashWithEqualizer() {
-        val video = VideoSpec("BV1A", 101L, ContainerType.DASH_FMP4, durationMs = 10_000L, loudness = PlaybackLoudness(-20.0))
+        val video = VideoSpec("BV1A", 101L, ContainerType.DASH_FMP4, durationMs = 10_000L, amplitude = 0.3f, loudness = PlaybackLoudness(-20.0))
         createProbeHost(mapOf(video.bvid to video))
         host.setPlayerVolume(0.5f)
         openVideo(video)
         waitUntil(desc = "Media3 输出 AAC") { player.currentPosition >= 300 && probe.outputGain > 0 }
-        assertEquals(0.199, probe.outputGain, 0.001)
+        assertEquals(0.5, probe.outputGain, 0.001)
     }
 
     @Test
     fun `Media3 applies volume changes and equalizer toggles to decoded DASH samples`() {
         playDashWithEqualizer()
         host.setVolumeEqualizerEnabled(false)
-        waitUntil(desc = "关闭均衡") { abs(probe.outputGain - 0.5) < 0.001 }
+        waitUntil(desc = "关闭均衡") { abs(probe.outputGain - 0.35) < 0.001 }
         host.setPlayerVolume(0.2f)
-        waitUntil(desc = "调低音量") { abs(probe.outputGain - 0.2) < 0.001 }
+        waitUntil(desc = "调低音量") { abs(probe.outputGain - 0.14) < 0.001 }
         host.setVolumeEqualizerEnabled(true)
-        waitUntil(desc = "按新音量恢复均衡") { abs(probe.outputGain - 0.0796) < 0.001 }
+        waitUntil(desc = "按新音量恢复均衡") { abs(probe.outputGain - 0.2) < 0.001 }
     }
 
     private fun switchPlayingDashToMpv(paused: Boolean = false): MpvAudioShadow {
@@ -568,7 +568,7 @@ class VolumeEqualizerRuntimeProbeTest {
         host.setPlayerVolume(0.2f)
         assertEquals(probe.outputGain * 0.4, mpv.gain, 0.001)
         host.setVolumeEqualizerEnabled(false)
-        assertEquals(0.2, mpv.gain, 0.001)
+        assertEquals(0.15, mpv.gain, 0.001)
         host.setPlayerVolume(0f)
         host.setVolumeEqualizerEnabled(true)
         assertEquals(0.0, mpv.gain, 0.0)
@@ -935,7 +935,7 @@ class VolumeEqualizerRuntimeProbeTest {
         waitUntil(desc = "LOUD_AFTER replay ends") { host.isAtEnd("LOUD_AFTER") }
 
         probe.dumpReport("SCENARIO_7_QUIET_TO_LOUD_AND_BACKPRESSURE")
-        probe.checkLoudFrames()
+        probe.checkLoudFrames(afterQuietIntro = true)
     }
 }
 
@@ -1068,9 +1068,12 @@ private class RuntimeAudioProbe(private val partialWriteEveryN: Int = 0) {
 
     fun snapshotState(): String = "eqEn=${equalizer?.enabled} gain=${equalizer?.currentGain}"
 
-    fun checkLoudFrames() {
-        val loudest = buffers.filter { it.preRms > 0.3 }.maxBy { it.postRms / it.preRms }
-        check(loudest.postRms / loudest.preRms <= 0.252) { "Previous gain leaked into loud audio: $loudest" }
+    fun checkLoudFrames(afterQuietIntro: Boolean = false) {
+        val loud = buffers.filter { it.preRms > 0.3 }
+        val settled = if (afterQuietIntro) loud.dropWhile { it.ptsUs - loud.first().ptsUs < 220_000 } else loud
+        val loudest = settled.maxBy { it.postRms / it.preRms }
+        check(loudest.postRms / loudest.preRms <= 0.352) { "Previous gain leaked into loud audio: $loudest" }
+        check(loud.last().postRms / loud.last().preRms < 0.2) { "Loud ending stayed at startup gain" }
     }
 
     fun dumpReport(title: String) {

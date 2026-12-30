@@ -6,7 +6,6 @@ import shutil
 import subprocess
 import sys
 import tarfile
-import zipfile
 
 from prepare_rife import K4Y, NCNN, NCNN_VERSION, NIHUI, ROOT, WORK, fetch, prepare, upstream
 
@@ -45,18 +44,14 @@ def ncnn_license():
                  WORK / f"sources/ncnn-{NCNN_VERSION}/LICENSE.txt")
 
 
-def build(abi, ndk, aar, headers, jni, assets):
+def build(abi, ndk, libraries, headers, jni, assets):
     output = jni / abi
     output.mkdir(parents=True, exist_ok=True)
     source = ROOT / "core/vfi/src/main/cpp"
     generated = WORK / "rife" / abi
     ncnn = WORK / "rife" / NCNN / abi
     model, = prepare(abi, RIFE_VERSION)
-    with zipfile.ZipFile(aar) as package:
-        libs = WORK / "jni" / abi
-        libs.mkdir(parents=True, exist_ok=True)
-        for name in ["lib" + lib + ".so" for lib in FFMPEG_LIBS] + ["libc++_shared.so"]:
-            (libs / name).write_bytes(package.read(f"jni/{abi}/{name}"))
+    libs = libraries / abi
     host = "windows-x86_64" if os.name == "nt" else "linux-x86_64"
     compiler = ndk / "toolchains/llvm/prebuilt" / host / "bin" / ("clang.exe" if os.name == "nt" else "clang")
     flags = [str(compiler), "--target=" + TARGETS[abi], "-O2", "-fPIC",
@@ -93,8 +88,8 @@ def build(abi, ndk, aar, headers, jni, assets):
         shutil.copyfile(model / name, packaged_model / name)
 
 
-def main(ndk, aar, jni, assets, *abis):
-    ndk, aar, jni, assets = map(Path, (ndk, aar, jni, assets))
+def main(ndk, libraries, jni, assets, *abis):
+    ndk, libraries, jni, assets = map(Path, (ndk, libraries, jni, assets))
     for old in jni.iterdir() if jni.exists() else ():
         if old.name not in abis:
             shutil.rmtree(old)
@@ -103,7 +98,7 @@ def main(ndk, aar, jni, assets, *abis):
             weight.unlink()
     headers = ffmpeg_headers()
     for abi in abis:
-        build(abi, ndk, aar, headers, jni, assets)
+        build(abi, ndk, libraries, headers, jni, assets)
     licenses = assets / "rife-licenses"
     licenses.mkdir(parents=True, exist_ok=True)
     for name, repo in (("nihui-rife", NIHUI), ("video2x-rife", K4Y)):

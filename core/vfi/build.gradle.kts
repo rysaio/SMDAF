@@ -11,20 +11,16 @@ android {
     defaultConfig.consumerProguardFiles("consumer-rules.pro")
 }
 
-val linkAar by configurations.creating {
+val mpvLibraries by configurations.creating {
     isCanBeConsumed = false
     isTransitive = false
-}
-
-check(libs.versions.libmpv.get() == "1.0.0") {
-    "Check the FFmpeg headers against the libmpv AAR before updating libmpv."
 }
 
 dependencies {
     implementation(project(":core:model"))
     implementation(project(":core:vfi-qnn"))
-    linkAar(libs.libmpv.android)
-    implementation(libs.libmpv.android)
+    mpvLibraries(project(path = ":core:mpv", configuration = "nativeRuntime"))
+    runtimeOnly(project(":core:mpv"))
     implementation(libs.kotlinx.coroutines.android)
 }
 
@@ -33,8 +29,8 @@ abstract class BuildVfi @Inject constructor(private val exec: ExecOperations) : 
     abstract val sources: DirectoryProperty
     @get:InputFiles @get:PathSensitive(PathSensitivity.RELATIVE)
     abstract val tools: ConfigurableFileCollection
-    @get:InputFile @get:PathSensitive(PathSensitivity.NONE)
-    abstract val aar: RegularFileProperty
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE)
+    abstract val libraries: DirectoryProperty
     @get:Input abstract val python: Property<String>
     @get:Input abstract val ndk: Property<String>
     @get:Input abstract val abis: ListProperty<String>
@@ -46,7 +42,7 @@ abstract class BuildVfi @Inject constructor(private val exec: ExecOperations) : 
     fun compile() {
         exec.exec {
             executable = python.get()
-            args("-B", script.get().asFile, ndk.get(), aar.get().asFile, jniLibs.get().asFile, assets.get().asFile)
+            args("-B", script.get().asFile, ndk.get(), libraries.get().asFile, jniLibs.get().asFile, assets.get().asFile)
             args(abis.get())
         }
     }
@@ -60,7 +56,7 @@ val skipVfiNative = providers.gradleProperty("skipVfiNative").orNull.equals("tru
 val buildVfi by tasks.registering(BuildVfi::class) {
     sources.set(layout.projectDirectory.dir("src/main/cpp"))
     tools.from(scripts.file("build_vfi.py"), scripts.file("prepare_rife.py"), "nihui-android.patch")
-    aar.set(layout.file(linkAar.elements.map { it.single().asFile }))
+    libraries.set(layout.dir(mpvLibraries.elements.map { it.single().asFile }))
     script.set(scripts.file("build_vfi.py"))
     python.set(providers.gradleProperty("vfiPython").orElse(if (windows) "python" else "python3"))
     ndk.set(providers.environmentVariable("ANDROID_NDK_HOME").orElse(providers.provider {

@@ -43,6 +43,17 @@ pluginManagement {
 dependencyResolutionManagement {
     repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
     repositories {
+        exclusiveContent {
+            forRepository {
+                ivy {
+                    name = "mpvAndroid"
+                    url = uri("https://github.com/mpv-android/mpv-android/releases/download")
+                    patternLayout { artifact("[revision]/app-default-[classifier]-release.[ext]") }
+                    metadataSources { artifact() }
+                }
+            }
+            filter { includeModule("is.xyz.mpv", "mpv-android") }
+        }
         val isCi = System.getenv("CI").equals("true", ignoreCase = true) ||
             System.getenv("GITHUB_ACTIONS").equals("true", ignoreCase = true)
         google {
@@ -66,6 +77,7 @@ dependencyResolutionManagement {
 rootProject.name = "SMDAF"
 include(
     ":app",
+    ":core:mpv",
     ":core:model", ":core:data", ":core:navigation", ":core:ui", ":core:memc", ":core:playback", ":core:vfi", ":core:vfi-qnn",
     ":feature:home", ":feature:author", ":feature:search", ":feature:library",
     ":feature:video", ":feature:settings", ":feature:feedback", ":feature:login", ":feature:update",

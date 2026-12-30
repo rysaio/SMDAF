@@ -165,7 +165,6 @@ internal class Media3PlaybackEngine(
                     enableFloatOutput: Boolean,
                     enableAudioTrackPlaybackParams: Boolean,
                 ): AudioSink = EqualizingAudioSink(
-                    context,
                     DefaultAudioSink.Builder(context)
                         .setEnableFloatOutput(true)
                         .setEnableAudioOutputPlaybackParameters(true)
