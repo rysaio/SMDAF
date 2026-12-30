@@ -2,7 +2,7 @@ package com.smdaf.app.feature.video.player.engine.mpv
 
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
-import kotlin.math.roundToInt
+import kotlin.math.cbrt
 
 internal data class MpvHeaderProperties(
     val userAgent: String? = null,
@@ -32,7 +32,7 @@ internal object MpvConfig {
 
     fun buildInitOptions(capabilities: VideoDeviceCapabilities, volume: Float = 1f): LinkedHashMap<String, String> =
         linkedMapOf(
-            "volume" to volumePercentDouble(volume).toString(),
+            "volume" to volumeForGain(volume).toString(),
             // 初始无表面时先挂 null，待 SurfaceView/TextureView 就绪后再切换至 gpu-next
             "vo" to "null",
             "force-window" to "no",
@@ -139,12 +139,8 @@ internal object MpvConfig {
         PlayerAspectMode.STRETCH -> MpvAspectProperties(keepAspect = "no", panscan = 0.0, videoAspectOverride = "-1")
     }
 
-    /** mpv `volume` 属性为 `MPV_FORMAT_DOUBLE`（0.0..100.0），必须用 `setPropertyDouble` 写入避免类型不匹配。 */
-    fun volumePercentDouble(volume: Float): Double =
-        (volume.coerceIn(0f, 1f) * 100f).roundToInt().toDouble()
-
-    fun volumePercent(volume: Float): Int =
-        volumePercentDouble(volume).roundToInt()
+    /** mpv 的实际增益为 (volume / 100)³，应用音量与 Media3 使用线性增益。 */
+    fun volumeForGain(gain: Float): Double = 100.0 * cbrt(gain.toDouble().coerceIn(0.0, 1.0))
 
     /**
      * 判定在 `keep-open=yes` 下触发的 `eof-reached` 是否属于中途断流/403 导致的提前结束，

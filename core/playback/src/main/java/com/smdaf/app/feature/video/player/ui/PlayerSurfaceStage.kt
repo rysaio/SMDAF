@@ -118,7 +118,7 @@ internal fun shouldMountSharedPlayerSurface(
 ): Boolean = snapshotActive && (hasStartedVideo || detailAllowsMount || hasMiniSlot || keepMountedForDetailTransition)
 
 /**
- * 隐藏和三指缩放走 TextureView。mpv 在小窗往返时沿用原 SurfaceView，避免重建视频输出。
+ * mpv 在小窗往返和设置页切核时沿用同一 SurfaceView，隐藏时移出屏幕，手势缩放使用 TextureView。
  * 同视频暂停态已在 TextureView（如暂停时从小窗展开回详情页）时延迟回切 SurfaceView 直至恢复播放，避免暂停多推 1 帧。
  */
 internal fun resolveStageUseTextureView(
@@ -185,12 +185,12 @@ fun SharedPlayerSurfaceHost(
     val mini = if (effectiveMiniVisible && detail == null) stage.miniSlot else null
     val hasStartedCurrent = snapshot.active && activePlayback.hasStartedVideo(snapshot.bvid)
     val engineType = activePlayback.selectedEngineType
-    val mpvOnStage = engineType == PlayerEngineType.LIBMPV && (effectiveDetailVisible || effectiveMiniVisible)
+    val isMpv = engineType == PlayerEngineType.LIBMPV
 
     var mountedOnce by remember { mutableStateOf(false) }
     // 续播解析期间小窗和详情槽可能同时为空，沿用屏外视口承接原表面。
     val keepForSwitch = mountedOnce && snapshot.playWhenReady &&
-        (activeDetailSlot != null || (mpvOnStage && activePlayback.canShowMini(snapshot.bvid)))
+        (activeDetailSlot != null || (isMpv && activePlayback.canShowMini(snapshot.bvid)))
     val shouldMountSurface = shouldMountSharedPlayerSurface(
         snapshot.active, hasStartedCurrent, activeDetailSlot?.allowSurfaceMount == true,
         stage.miniSlot != null, keepForSwitch,
@@ -226,10 +226,10 @@ fun SharedPlayerSurfaceHost(
         zoomActive = zoomState.isZoomed,
         previousUseTextureView = bridgeTracker.lastUseTextureView,
         keepTextureWhilePaused = keepTextureWhilePaused,
-        keepSurfaceView = mpvOnStage,
+        keepSurfaceView = isMpv,
     )
 
-    if (engineType != PlayerEngineType.LIBMPV && shouldCaptureSurfaceSwitchBridge(
+    if (!isMpv && shouldCaptureSurfaceSwitchBridge(
             shouldMountSurface && hasVisibleSurface, bridgeTracker.lastUseTextureView,
             resolvedUseTextureView, bridgeTracker.lastBvid, snapshot.bvid,
         )

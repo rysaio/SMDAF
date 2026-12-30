@@ -9,6 +9,8 @@ android {
     testOptions {
         unitTests.isIncludeAndroidResources = true
         unitTests.all {
+            // libmpv 的 JVM 绑定使用 Java 21 字节码。
+            it.javaLauncher.set(javaToolchains.launcherFor { languageVersion.set(JavaLanguageVersion.of(21)) })
             if (System.getenv("CI").equals("true", ignoreCase = true) ||
                 System.getenv("GITHUB_ACTIONS").equals("true", ignoreCase = true)
             ) {

@@ -14,7 +14,7 @@ import com.smdaf.app.feature.video.player.host.SurfaceFrameCapture
 
 /**
  * libmpv 双表面视频输出宿主：
- * - 详情页、全屏和小窗共享 `SurfaceView`，隐藏与手势缩放使用 `TextureView`；
+ * - 详情页、全屏和小窗共享 `SurfaceView`，手势缩放使用 `TextureView`；
  * - 严格按 `activeToken` 守卫离场回调，并对尺寸回调去重，避免无效重设 `android-surface-size`。
  */
 internal class MpvSurfaceHost(

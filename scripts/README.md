@@ -3,6 +3,7 @@
 ## 环境与依赖
 
 - JDK 17（`JAVA_HOME` 与 Android Studio Gradle JDK 统一指向 JDK 17）
+- 播放模块单测另需 JDK 21，Gradle 自动选用它加载 libmpv 的 Java 绑定。
 - Android SDK Platform 36 与 Build Tools 36.0.0（通过 `ANDROID_HOME` 或根目录 `local.properties` 中的 `sdk.dir` 指定，见 [SDK 配置模板](../local.properties.example)）
 - Gradle Wrapper 8.14.8，外部依赖集中在 [版本目录](../gradle/libs.versions.toml)
 

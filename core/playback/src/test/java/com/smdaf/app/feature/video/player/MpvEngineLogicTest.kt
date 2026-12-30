@@ -46,7 +46,6 @@ class MpvEngineLogicTest {
             supportsDolbyVisionHardwareDecode = false,
         )
         val options = MpvConfig.buildInitOptions(av1Device)
-        assertEquals("23.0", MpvConfig.buildInitOptions(av1Device, 0.23f)["volume"])
         assertEquals("0.0", MpvConfig.buildInitOptions(av1Device, 0f)["volume"])
         assertEquals("null", options["vo"])
         assertEquals("mediacodec,mediacodec-copy", options["hwdec"])
@@ -110,8 +109,6 @@ class MpvEngineLogicTest {
         assertEquals(1.0, MpvConfig.aspectProperties(PlayerAspectMode.FILL).panscan, 0.001)
         assertEquals("no", MpvConfig.aspectProperties(PlayerAspectMode.STRETCH).keepAspect)
         assertEquals("16:9", MpvConfig.aspectProperties(PlayerAspectMode.RATIO_16_9).videoAspectOverride)
-        assertEquals(65, MpvConfig.volumePercent(0.65f))
-        assertEquals(65.0, MpvConfig.volumePercentDouble(0.65f), 0.001)
     }
 
     @Test

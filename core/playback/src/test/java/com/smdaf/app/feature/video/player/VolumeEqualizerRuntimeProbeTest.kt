@@ -46,12 +46,14 @@ import com.smdaf.app.data.playlist.PlaybackQueueStore
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.PlaylistSourceType
+import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.feature.video.player.engine.media3.EqualizingAudioSink
 import com.smdaf.app.feature.video.player.engine.media3.Media3PlaybackEngine
 import com.smdaf.app.feature.video.player.engine.media3.VolumeEqualizerAudioProcessor
+import dev.jdtech.mpv.MPVLib.MpvEvent
 import java.io.ByteArrayOutputStream
 import java.lang.reflect.Field
 import java.net.InetAddress
@@ -65,6 +67,7 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlinx.coroutines.CoroutineScope
@@ -77,6 +80,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -443,6 +450,131 @@ class VolumeEqualizerRuntimeProbeTest {
             revision = 1,
             autoPlay = true,
         )
+    }
+
+    private fun playDashWithEqualizer() {
+        val video = VideoSpec("BV1A", 101L, ContainerType.DASH_FMP4, durationMs = 10_000L, loudness = PlaybackLoudness(-20.0))
+        createProbeHost(mapOf(video.bvid to video))
+        host.setPlayerVolume(0.5f)
+        openVideo(video)
+        waitUntil(desc = "Media3 输出 AAC") { player.currentPosition >= 300 && probe.outputGain > 0 }
+        assertEquals(0.199, probe.outputGain, 0.001)
+    }
+
+    @Test
+    fun `Media3 applies volume changes and equalizer toggles to decoded DASH samples`() {
+        playDashWithEqualizer()
+        host.setVolumeEqualizerEnabled(false)
+        waitUntil(desc = "关闭均衡") { abs(probe.outputGain - 0.5) < 0.001 }
+        host.setPlayerVolume(0.2f)
+        waitUntil(desc = "调低音量") { abs(probe.outputGain - 0.2) < 0.001 }
+        host.setVolumeEqualizerEnabled(true)
+        waitUntil(desc = "按新音量恢复均衡") { abs(probe.outputGain - 0.0796) < 0.001 }
+    }
+
+    private fun switchPlayingDashToMpv(paused: Boolean = false): MpvAudioShadow {
+        playDashWithEqualizer()
+        val media3 = host.obtainEngine()
+        val audio = (media3.currentSource as PlaybackSource.Dash).audio.single()
+        if (paused) host.togglePlayPause()
+        host.testEngineFactory = null
+        host.setPlayerEngine(PlayerEngineType.LIBMPV)
+        assertNull(host.snapshot.value.error)
+        val mpv = MpvAudioShadow.current
+        assertEquals(audio.urls.single(), mpv.audioFile)
+        assertEquals(media3.state.value.positionMs, mpv.startMs)
+        return mpv
+    }
+
+    @Test
+    @Config(shadows = [MpvAudioShadow::class], instrumentedPackages = ["dev.jdtech.mpv"])
+    fun `switching from Media3 restores the loaded DASH track and waits for audio output`() {
+        val mpv = switchPlayingDashToMpv()
+        mpv.emit(MpvEvent.MPV_EVENT_FILE_LOADED)
+        assertTrue(mpv.selected)
+        mpv.emit(MpvEvent.MPV_EVENT_PLAYBACK_RESTART)
+        assertFalse(host.snapshot.value.isPlaying)
+        assertNull(host.snapshot.value.error)
+        mpv.outputReady = true
+        mpv.emit(MpvEvent.MPV_EVENT_AUDIO_RECONFIG)
+        assertTrue(host.snapshot.value.isPlaying)
+        assertFalse(mpv.paused)
+        assertEquals(1, mpv.loads)
+    }
+
+    @Test
+    @Config(shadows = [MpvAudioShadow::class], instrumentedPackages = ["dev.jdtech.mpv"])
+    fun `mpv recovers a deselected track during playback without a video restart`() {
+        val mpv = switchPlayingDashToMpv()
+        mpv.selected = true
+        mpv.outputReady = true
+        mpv.emit(MpvEvent.MPV_EVENT_FILE_LOADED)
+        mpv.emit(MpvEvent.MPV_EVENT_PLAYBACK_RESTART)
+        assertTrue(host.snapshot.value.isPlaying)
+
+        mpv.selected = false
+        mpv.outputReady = false
+        mpv.emit(MpvEvent.MPV_EVENT_AUDIO_RECONFIG)
+        assertTrue(mpv.selected)
+        assertFalse(host.snapshot.value.isPlaying)
+        mpv.outputReady = true
+        mpv.emit(MpvEvent.MPV_EVENT_AUDIO_RECONFIG)
+        assertTrue(host.snapshot.value.isPlaying)
+        assertEquals(1, mpv.loads)
+    }
+
+    @Test
+    @Config(shadows = [MpvAudioShadow::class], instrumentedPackages = ["dev.jdtech.mpv"])
+    fun `mpv reports an unavailable output without replacing the loaded audio track`() {
+        val mpv = switchPlayingDashToMpv()
+        mpv.selected = true
+        mpv.emit(MpvEvent.MPV_EVENT_FILE_LOADED)
+        mpv.emit(MpvEvent.MPV_EVENT_PLAYBACK_RESTART)
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(5))
+        assertTrue(host.snapshot.value.error?.contains("音频输出") == true)
+        assertTrue(mpv.paused)
+        assertEquals(1, mpv.loads)
+    }
+
+    @Test
+    @Config(shadows = [MpvAudioShadow::class], instrumentedPackages = ["dev.jdtech.mpv"])
+    fun `pausing while mpv is waiting for sound takes precedence over the original play request`() {
+        val mpv = switchPlayingDashToMpv()
+        mpv.selected = true
+        mpv.emit(MpvEvent.MPV_EVENT_FILE_LOADED)
+        mpv.emit(MpvEvent.MPV_EVENT_PLAYBACK_RESTART)
+        host.togglePlayPause()
+        mpv.outputReady = true
+        mpv.emit(MpvEvent.MPV_EVENT_AUDIO_RECONFIG)
+        assertNull(host.snapshot.value.error)
+        assertFalse(host.snapshot.value.playWhenReady)
+        assertTrue(mpv.paused)
+        host.togglePlayPause()
+        assertFalse(mpv.paused)
+    }
+
+    @Test
+    @Config(shadows = [MpvAudioShadow::class], instrumentedPackages = ["dev.jdtech.mpv"])
+    fun `volume and equalizer affect the same audio across a paused engine switch`() {
+        val mpv = switchPlayingDashToMpv(paused = true)
+        mpv.selected = true
+        mpv.emit(MpvEvent.MPV_EVENT_FILE_LOADED)
+        mpv.outputReady = true
+        mpv.emit(MpvEvent.MPV_EVENT_PLAYBACK_RESTART)
+        assertTrue(mpv.paused)
+        assertEquals(probe.outputGain, mpv.gain, 0.001)
+        host.togglePlayPause()
+        assertFalse(mpv.paused)
+        host.setPlayerVolume(0.2f)
+        assertEquals(probe.outputGain * 0.4, mpv.gain, 0.001)
+        host.setVolumeEqualizerEnabled(false)
+        assertEquals(0.2, mpv.gain, 0.001)
+        host.setPlayerVolume(0f)
+        host.setVolumeEqualizerEnabled(true)
+        assertEquals(0.0, mpv.gain, 0.0)
+        host.setPlayerVolume(0.5f)
+        assertEquals(probe.outputGain, mpv.gain, 0.001)
+        assertEquals(1, mpv.loads)
     }
 
     // ==================== SCENARIO 1A: 5-video ADTS AAC Playlist Auto-Advance + Mixed Formats + Replay ====================
@@ -907,6 +1039,11 @@ private class RuntimeAudioProbe(private val partialWriteEveryN: Int = 0) {
         sinkField.set(renderer, preSpy)
 
         logEvent("INSTRUMENTED MediaCodecAudioRenderer + EqualizingAudioSink + DefaultAudioSink")
+    }
+
+    val outputGain: Double get() {
+        val block = buffers.lastOrNull { it.preRms > 0.0 } ?: return 0.0
+        return block.postRms / block.preRms * (hwWrites.lastOrNull()?.third ?: 0f)
     }
 
     fun recordHwWrite(rms: Double, volume: Float) {
