@@ -1,5 +1,6 @@
 package com.smdaf.app.feature.video.player.stream
 
+import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.data.bilibili.inferResolutionTier
@@ -351,20 +352,43 @@ internal fun rankAudioTracks(
     )
 }
 
-internal fun List<PlaybackTrack>.compatibleVideo(
-    capabilities: VideoDeviceCapabilities = VideoDeviceCapabilities.conservativeFallback(),
-    codecPreference: VideoCodecPreference = VideoCodecPreference.AUTO,
-): PlaybackTrack {
-    val ranked = rankVideoCandidates(
-        items = this,
+internal fun PlaybackSource.Dash.rankedVideoTracks(
+    capabilities: VideoDeviceCapabilities,
+    codecPreference: VideoCodecPreference,
+    excludedVideoMimeTypes: Set<String> = emptySet(),
+    excludedDynamicRanges: Set<VideoDynamicRange> = emptySet(),
+    allowHdrToneMapping: Boolean = false,
+): List<PlaybackTrack> {
+    val playableVideos = filterPlayableVideoTracks(
+        tracks = video,
+        capabilities = capabilities,
+        excludedVideoMimeTypes = excludedVideoMimeTypes,
+        excludedDynamicRanges = excludedDynamicRanges,
+        allowHdrToneMapping = allowHdrToneMapping,
+    ).ifEmpty {
+        video.filter { it.videoMimeType !in excludedVideoMimeTypes }.ifEmpty { video }
+    }
+    return rankVideoCandidates(
+        items = playableVideos,
         capabilities = capabilities,
         codecPreference = codecPreference,
+        allowHdrToneMapping = allowHdrToneMapping,
         selector = PlaybackTrack::toVideoCandidate,
     )
-    return selectAutoVideoCandidate(
-        rankedItems = ranked,
-        capabilities = capabilities,
-        codecPreference = codecPreference,
-        selector = PlaybackTrack::toVideoCandidate,
-    ) ?: ranked.first()
+}
+
+internal fun List<PlaybackTrack>.selectTargetVideoTrack(
+    preferredQualityLabel: String?,
+    capabilities: VideoDeviceCapabilities,
+    codecPreference: VideoCodecPreference,
+): PlaybackTrack? {
+    if (isEmpty()) return null
+    return preferredQualityLabel?.let { wanted -> firstOrNull { it.qualityLabel == wanted } }
+        ?: selectAutoVideoCandidate(
+            rankedItems = this,
+            capabilities = capabilities,
+            codecPreference = codecPreference,
+            selector = PlaybackTrack::toVideoCandidate,
+        )
+        ?: firstOrNull()
 }

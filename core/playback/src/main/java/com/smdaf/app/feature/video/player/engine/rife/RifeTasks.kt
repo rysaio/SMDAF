@@ -16,7 +16,6 @@ import com.smdaf.app.vfi.RifeStage
 import com.smdaf.app.vfi.RifeStalled
 import java.io.File
 import java.io.IOException
-import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
@@ -92,7 +91,7 @@ internal data class RifeEntry(
             paused -> "已暂停"
             recovering -> "等待恢复"
             queued -> "等待补帧"
-            progress == null -> "缓存中"
+            progress == null -> "下载中"
             progress == 100 -> "封装中"
             frames == 0 -> "初始化中"
             progress == 0 -> "已处理 $frames 帧"
@@ -106,7 +105,7 @@ internal data class RifeEntry(
         }
     override val sourceKey get() = key.substringBeforeLast(':')
     override val partKey get() = extractPartKey(sourceKey)
-    internal val original get() = folder.parentFile!!.sourceFolder(sourceKey).resolve("source.mp4")
+    internal val original get() = folder.parentFile!!.sourceFolder(sourceKey).sourceFile()
     internal val prepared get() = folder.resolve("prepared.mp4")
 
     internal fun belongsToPart(targetPartKey: String): Boolean =
@@ -124,7 +123,7 @@ internal data class RifePrepareRequest(
 
 internal class RifeTasks internal constructor(
     private val app: Context,
-    private val directory: File = File(app.cacheDir, "rife"),
+    private val directory: File,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val supportedModelsOverride: List<RifeModel>? = null,
@@ -133,6 +132,8 @@ internal class RifeTasks internal constructor(
     private val delayFn: suspend (Long) -> Unit = ::delay,
     private val usableSpaceFn: (File) -> Long = File::getUsableSpace,
     private val autoResumeOnRestore: Boolean = true,
+    downloadStore: VideoDownloadStore = VideoDownloadStore(app),
+    legacyRoot: File? = null,
 ) : RifeStorage {
     internal val playbackCache by lazy { VideoMediaCache(app) }
     override suspend fun playbackCacheBytes() = playbackCache.sizeBytes()
@@ -172,12 +173,21 @@ internal class RifeTasks internal constructor(
     private fun metaLock(key: String) = metaLocks.computeIfAbsent(key) { Mutex() }
 
     private val sourceReaders = mutableMapOf<String, Int>()
-    private val videos = VideoSources(directory, scope, ::ensureForeground, ::syncSource, ioDispatcher)
+    private val videos = VideoSources(directory, downloadStore, scope, ::ensureForeground, ::syncSource, ioDispatcher)
     override val sources = videos.states
 
     internal val restored = scope.launch {
         val saved = withContext(ioDispatcher) {
-            directory.listFiles().orEmpty().filterNot { it.name == "sources" }
+            runCatching {
+                if (directory.isDirectory || directory.mkdirs()) {
+                    directory.resolve(".nomedia").createNewFile()
+                }
+            }
+            if (legacyRoot?.isDirectory == true) {
+                videos.importSources(legacyRoot)
+                migrateRifeTasks(legacyRoot, directory)
+            }
+            directory.listFiles().orEmpty().filter { it.resolve("info").isFile }
                 .mapNotNull { restoreRifeEntry(it) }
                 .sortedWith(RIFE_QUEUE_COMPARATOR)
         }
@@ -224,7 +234,9 @@ internal class RifeTasks internal constructor(
                 if (existing?.error != null) jobs[req.key]?.join()
                 val latestExisting = items.value[req.key]
                 if (latestExisting?.ready == true || jobs[req.key]?.isActive == true) continue
-                val folder = latestExisting?.folder ?: directory.resolve(UUID.randomUUID().toString())
+                val folder = latestExisting?.folder ?: directory.resolve(
+                    "${videoName(req.title, req.key, req.video.qualityLabel)} ${req.selected.version}",
+                )
                 val order = latestExisting?.queueOrder?.takeIf { it > 0L } ?: nextQueueOrder.incrementAndGet()
                 val entry = RifeEntry(
                     key = req.key,
@@ -270,6 +282,10 @@ internal class RifeTasks internal constructor(
     }
 
     internal fun cachedFile(key: String): File? = videos.file(key)
+
+    internal fun refreshDownloads() {
+        sources.value.keys.forEach(videos::invalidateIfMissing)
+    }
 
     internal fun acquireSource(key: String): File? {
         if (sources.value[key]?.ready != true) return null
@@ -604,8 +620,8 @@ internal class RifeTasks internal constructor(
                     "渲染中断",
                     "QNN 推理中断",
                     "补帧进程已退出",
-                    "缓存失败",
-                    "缓存中断",
+                    "下载失败",
+                    "下载中断",
                     "原片已移除",
                     "QNN 模型初始化失败",
                     "QNN 补帧失败",
@@ -868,7 +884,12 @@ internal class RifeTasks internal constructor(
         private var instance: RifeTasks? = null
 
         @Synchronized
-        fun get(context: Context): RifeTasks =
-            instance ?: RifeTasks(context.applicationContext).also { instance = it }
+        fun get(context: Context): RifeTasks {
+            val app = context.applicationContext
+            return instance ?: RifeTasks(
+                app, app.videoDirectory().resolve("RIFE"),
+                legacyRoot = app.cacheDir.resolve("rife"),
+            ).also { instance = it }
+        }
     }
 }

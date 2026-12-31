@@ -1,6 +1,7 @@
 package com.smdaf.app.feature.video.player.engine.rife
 
 import com.smdaf.app.data.bilibili.PlaybackTrack
+import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.VideoCacheState
 import java.io.File
 import java.io.IOException
@@ -29,10 +30,13 @@ private const val MAX_CONCURRENT_DOWNLOADS = 2
 
 internal fun interface TrackInput {
     fun openTrack(url: String): InputStream
+    val audio: PlaybackTrack? get() = null
+    val metadata: EngineMediaMetadata get() = EngineMediaMetadata()
 }
 
 internal class VideoSources(
     private val root: File,
+    private val store: VideoDownloadStore,
     private val scope: CoroutineScope,
     private val foreground: () -> Boolean,
     private val changed: (String) -> Unit,
@@ -48,15 +52,43 @@ internal class VideoSources(
     private val stopReason = AtomicReference<String?>(null)
 
     suspend fun restore() {
-        items.value = withContext(ioDispatcher) {
-            root.resolve("sources").listFiles().orEmpty().mapNotNull(::restoreVideoSource).associateBy { it.key }
+        items.value = withContext(ioDispatcher) { importSources(root).associateBy { it.key } }
+    }
+
+    suspend fun importSources(from: File): List<VideoCacheState> {
+        val folders = from.resolve("sources").listFiles { file -> file.isDirectory && file.name.startsWith("v-") }
+        return folders.orEmpty().mapNotNull { folder ->
+            val source = restoreVideoSource(folder) ?: return@mapNotNull null
+            val legacy = folder.resolve("source.mp4")
+            if (source.file != legacy) return@mapNotNull source
+            val target = root.sourceFolder(source.key)
+            if (folder != target && target.resolve("info").exists()) return@mapNotNull null
+            val saved = try {
+                publish(target, source, legacy, null)
+            } catch (_: IOException) {
+                return@mapNotNull source
+            }
+            if (folder == target) legacy.delete() else folder.deleteRecursively()
+            saved
         }
     }
 
-    fun file(key: String): File? {
-        if (items.value[key]?.ready != true) return null
-        return root.sourceFolder(key).resolve("source.mp4").takeIf { it.length() > 0 }
+    private suspend fun publish(folder: File, source: VideoCacheState, video: File, audio: File?): VideoCacheState {
+        val file = store.publish(source.title, source.key, source.quality, video, audio)
+        val saved = source.copy(
+            ready = true, file = file, bytes = file.length(), hasAudio = audio != null,
+            completedAt = source.completedAt.takeIf { it > 0L } ?: file.lastModified(),
+        )
+        try {
+            folder.saveSource(saved)
+        } catch (error: IOException) {
+            store.delete(file)
+            throw error
+        }
+        return saved
     }
+
+    fun file(key: String): File? = items.value[key]?.file?.takeIf { it.length() > 0 }
 
     fun markInUse(key: String, used: Boolean) {
         items.update { map -> map[key]?.let { map + (key to it.copy(inUse = used)) } ?: map }
@@ -64,7 +96,7 @@ internal class VideoSources(
 
     fun invalidateIfMissing(key: String) {
         val current = items.value[key] ?: return
-        if (current.ready && root.sourceFolder(key).resolve("source.mp4").length() == 0L) {
+        if (current.ready && file(key) == null) {
             items.update { map -> if (map[key]?.ready == true) map - key else map }
             changed(key)
         }
@@ -80,12 +112,15 @@ internal class VideoSources(
         stopReason.set(null)
         val task = synchronized(lock) {
             downloads[key]?.takeIf { it.isActive } ?: run {
-                val source = VideoCacheState(key, title, video.qualityLabel)
+                val source = VideoCacheState(
+                    key, title, video.qualityLabel, durationMs = durationMs, frameRate = video.frameRate,
+                    coverUrl = factory.metadata.coverUrl, creatorName = factory.metadata.creatorName,
+                )
                 items.update { it + (key to source) }
                 scope.launch {
                     val folder = root.sourceFolder(key)
                     changed(key)
-                    var failure = "缓存中断"
+                    var failure = "下载中断"
                     try {
                         if (independent && !foreground()) {
                             throw IOException("需回到前台继续")
@@ -93,15 +128,23 @@ internal class VideoSources(
                         downloadSlots.withPermit {
                             withContext(ioDispatcher) {
                                 folder.mkdirs()
-                                if (folder.usableSpace < video.bandwidth / 8 * durationMs / 1000 + RESERVE) {
+                                val audio = factory.audio
+                                val bandwidth = video.bandwidth.toLong() + (audio?.bandwidth ?: 0)
+                                if (folder.usableSpace < 2 * bandwidth / 8 * durationMs / 1000 + RESERVE) {
                                     throw IOException("空间不足")
                                 }
                                 val pending = folder.resolve("source.mp4.pending")
-                                download(factory, video, pending) { bytes ->
+                                fun progress(bytes: Long) {
                                     items.update { map -> map[key]?.let { map + (key to it.copy(bytes = bytes)) } ?: map }
                                 }
-                                folder.saveInfo(key, title, source.quality)
-                                if (!pending.renameTo(folder.resolve("source.mp4"))) throw IOException("保存失败")
+                                download(factory, video, pending, ::progress)
+                                val pictureBytes = pending.length()
+                                val sound = audio?.let { track ->
+                                    folder.resolve("audio.m4a.pending").also { target ->
+                                        download(factory, track, target) { progress(pictureBytes + it) }
+                                    }
+                                }
+                                publish(folder, source, pending, sound)
                             }
                         }
                     } catch (cancel: CancellationException) {
@@ -110,7 +153,7 @@ internal class VideoSources(
                     } catch (cause: Exception) {
                         failure = when (cause.message) {
                             "空间不足", "需回到前台继续" -> cause.message!!
-                            else -> "缓存失败"
+                            else -> "下载失败"
                         }
                     } finally {
                         val saved = withContext(NonCancellable) { withContext(ioDispatcher) { restoreVideoSource(folder) } }
@@ -144,12 +187,21 @@ internal class VideoSources(
             }
             changed(key)
             downloads[key]?.cancelAndJoin()
-            withContext(ioDispatcher) { root.sourceFolder(key).deleteRecursively() }
+            withContext(ioDispatcher) {
+                val folder = root.sourceFolder(key)
+                val file = folder.sourceFile()
+                if (file.isFile && file.parentFile != folder && !store.delete(file)) {
+                    restoreVideoSource(folder)?.let { source -> items.update { it + (key to source) } }
+                    changed(key)
+                } else {
+                    folder.deleteRecursively()
+                }
+            }
             removing.remove(key)
         }
     }
 
-    fun stopAll(reason: String = "缓存中断") {
+    fun stopAll(reason: String = "下载中断") {
         stopReason.set(reason)
         downloads.values.toList().forEach { it.cancel() }
     }
@@ -172,7 +224,7 @@ internal class VideoSources(
                             bytes += count
                             if (bytes % (1024 * 1024) < count) progress(bytes)
                         }
-                        if (bytes == 0L) throw IOException("缓存失败")
+                        if (bytes == 0L) throw IOException("下载失败")
                     }
                 }
                 return
@@ -180,6 +232,6 @@ internal class VideoSources(
                 if (url == video.urls.last()) throw error
             }
         }
-        throw IOException("缓存失败")
+        throw IOException("下载失败")
     }
 }

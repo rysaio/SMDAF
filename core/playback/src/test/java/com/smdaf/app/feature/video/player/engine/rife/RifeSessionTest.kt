@@ -5,6 +5,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.domain.RifeModel
+import com.smdaf.app.feature.video.player.engine.VideoCacheState
 import java.io.File
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -83,6 +84,7 @@ class RifeSessionTest {
         val tasks = RifeTasks(
             app = app,
             directory = root,
+            downloadStore = VideoDownloadStore(app, temp.newFolder()),
             scope = scope,
             ioDispatcher = Dispatchers.Unconfined,
             supportedModelsOverride = RifeModel.generationModels,
@@ -151,6 +153,7 @@ class RifeSessionTest {
         val tasks = RifeTasks(
             app = app,
             directory = root,
+            downloadStore = VideoDownloadStore(app, temp.newFolder()),
             scope = scope,
             ioDispatcher = Dispatchers.Unconfined,
             supportedModelsOverride = RifeModel.generationModels,
@@ -199,6 +202,7 @@ class RifeSessionTest {
         val tasks = RifeTasks(
             app = app,
             directory = root,
+            downloadStore = VideoDownloadStore(app, temp.newFolder()),
             scope = scope,
             ioDispatcher = Dispatchers.Default,
             supportedModelsOverride = RifeModel.generationModels,
@@ -245,6 +249,97 @@ class RifeSessionTest {
         } finally {
             releaseJob.complete(Unit)
             next.release()
+            session.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun usingDownloadSurvivesExternalDeletionUntilSessionClears() = runBlocking {
+        val root = temp.newFolder("rife-session-download")
+        val downloads = temp.newFolder("downloads")
+        val src720 = "video:7:1280x720"
+        val file = downloads.resolve("video.mp4").apply { writeText("muxed") }
+        root.sourceFolder(src720).saveSource(
+            VideoCacheState(src720, "测试视频", "720P", bytes = file.length(), ready = true, file = file, hasAudio = true),
+        )
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val tasks = RifeTasks(
+            app = app,
+            directory = root,
+            downloadStore = VideoDownloadStore(app, downloads),
+            scope = scope,
+            ioDispatcher = Dispatchers.Unconfined,
+            supportedModelsOverride = RifeModel.generationModels,
+            requestForegroundFn = { true },
+            autoResumeOnRestore = false,
+        )
+        tasks.restored.join()
+        val session = newSession(tasks)
+        try {
+            session.bind(PlaybackSource.Dash(listOf(track720), emptyList(), 60_000L, partId = 7L), "video", "720P")
+            assertEquals(file, session.downloadedFile(track720))
+            assertTrue(session.usingDownload)
+            assertTrue(tasks.sources.value.getValue(src720).inUse)
+
+            assertTrue(file.delete())
+            tasks.refreshDownloads()
+            assertNull(tasks.sources.value[src720])
+            assertTrue(session.usingDownload)
+
+            session.clear()
+            assertFalse(session.usingDownload)
+        } finally {
+            session.release()
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun downloadedFileMatchesOnlySelectedTrackAndFallsBackAfterRejection() = runBlocking {
+        val root = temp.newFolder("rife-session-target-match")
+        val downloads = temp.newFolder("downloads-target-match")
+        val src720 = "video:7:1280x720"
+        val file = downloads.resolve("video-720.mp4").apply { writeText("muxed-720") }
+        root.sourceFolder(src720).saveSource(
+            VideoCacheState(src720, "测试视频", "720P", bytes = file.length(), ready = true, file = file, hasAudio = true),
+        )
+
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
+        val tasks = RifeTasks(
+            app = app,
+            directory = root,
+            downloadStore = VideoDownloadStore(app, downloads),
+            scope = scope,
+            ioDispatcher = Dispatchers.Unconfined,
+            supportedModelsOverride = RifeModel.generationModels,
+            requestForegroundFn = { true },
+            autoResumeOnRestore = false,
+        )
+        tasks.restored.join()
+        val session = newSession(tasks)
+        try {
+            val dash = PlaybackSource.Dash(listOf(track60fps, track1080, track720), emptyList(), 60_000L, partId = 7L)
+            session.bind(dash, "video", null)
+            assertFalse(session.hasDownloadedAudio(track60fps))
+            assertNull(session.downloadedFile(track60fps))
+            assertFalse(session.usingDownload)
+
+            assertTrue(session.hasDownloadedAudio(track720))
+            assertEquals(file, session.downloadedFile(track720))
+            assertTrue(session.usingDownload)
+
+            assertTrue(session.rejectCurrentOriginal())
+            assertFalse(session.usingDownload)
+            assertFalse(session.hasDownloadedAudio(track720))
+            assertNull(session.downloadedFile(track720))
+            assertNull(session.cachedOriginal(track720))
+
+            session.bind(dash.copy(partId = 8L), "video", null)
+            session.bind(dash, "video", null)
+            assertTrue(session.hasDownloadedAudio(track720))
+        } finally {
             session.release()
             scope.cancel()
         }

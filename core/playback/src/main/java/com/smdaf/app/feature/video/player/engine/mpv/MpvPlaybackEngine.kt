@@ -116,7 +116,7 @@ internal class MpvPlaybackEngine(
     private var queueItems: List<PlaylistItem> = emptyList()
 
     override val selection get() = PlaybackSelection(preferredQuality, planner?.activeAudioTrack?.qualityId, rife.playingKey)
-    override val rife = RifeSession(appContext, runtime, { currentMetadata.title }, ::reloadCurrentPlanIfChanged)
+    override val rife = RifeSession(appContext, runtime, { currentMetadata }, ::reloadCurrentPlanIfChanged)
 
     private var positionMs: Long = 0L
     private var durationMs: Long = 0L
@@ -680,8 +680,14 @@ internal class MpvPlaybackEngine(
         instance.observeProperty("vo-configured", MPVLib.MpvFormat.MPV_FORMAT_FLAG)
     }
 
-    private fun localPlan(plan: MpvPlaybackPlan): MpvPlaybackPlan =
-        planner?.withLocalVideo(plan, rife.prepared, rife.quality, rife::cachedOriginal) ?: plan
+    private fun localPlan(plan: MpvPlaybackPlan): MpvPlaybackPlan {
+        val selected = planner?.withLocalVideo(plan, rife.prepared, rife.quality, rife::cachedOriginal) ?: plan
+        if (rife.active) {
+            val original = rife.downloadedFile() ?: return selected
+            return selected.copy(audioUrl = original.absolutePath)
+        }
+        return if (rife.usingDownload) selected.copy(audioUrl = null) else selected
+    }
 
     private fun loadPlan(
         engine: MPVLib,
@@ -1074,6 +1080,17 @@ internal class MpvPlaybackEngine(
         val engine = mpv ?: return
         val plan = activePlan ?: return
         syncLivePositionFromMpv()
+        if (rife.active && rife.usingDownload) {
+            val remoteAudio = planner?.plan(preferredQuality, codecPreference)?.audioUrl
+            if (remoteAudio != null && rife.rejectCurrentOriginal()) {
+                val retry = plan.copy(
+                    audioUrl = remoteAudio,
+                    selectedAudioMimeType = planner?.activeAudioTrack?.audioMimeType,
+                )
+                loadPlan(engine, retry, positionMs)
+                return
+            }
+        }
         val next = planner?.advanceAudioOnMissingOrFailedTrack(lastHttpErrorCode)
         if (next != null) {
             val retry = plan.copy(audioUrl = next, selectedAudioMimeType = planner?.activeAudioTrack?.audioMimeType)
@@ -1107,8 +1124,9 @@ internal class MpvPlaybackEngine(
         if (activePlan?.localVideo == true) {
             if (statusCode != null && activePlan?.audioUrl != null) return recoverExternalAudio()
             if (rife.active) return rife.selectRifeVersion(null)
-            currentPlanner?.plan(preferredQuality, codecPreference)?.let { remote ->
-                rife.cachedOriginal(null)
+            val remote = currentPlanner?.plan(preferredQuality, codecPreference)
+            if (remote != null && !remote.videoUrl.startsWith("file:", ignoreCase = true)) {
+                rife.rejectCurrentOriginal()
                 loadPlan(engine, remote, positionMs)
                 return
             }

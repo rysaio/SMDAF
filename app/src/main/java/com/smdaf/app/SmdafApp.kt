@@ -51,6 +51,7 @@ import com.smdaf.app.domain.UpdateChannel
 import com.smdaf.app.feature.author.AuthorEntry
 import com.smdaf.app.feature.home.AllSubscriptionsEntry
 import com.smdaf.app.feature.home.HomeViewModel
+import com.smdaf.app.feature.library.DownloadsEntry
 import com.smdaf.app.feature.library.FavoriteFolderEntry
 import com.smdaf.app.feature.library.LibraryEntry
 import com.smdaf.app.feature.library.LibraryViewModel
@@ -305,7 +306,7 @@ fun SmdafApp(
         )
     }
 
-    val openVideoTracked: (String, String) -> Unit = { bvid, coverUrl ->
+    fun openVideo(bvid: String, coverUrl: String, downloadKey: String? = null) {
         container.activePlayback.clearPendingRouteSync()
         val prevRoute = navigator.current as? AppRoute.Video
         val activeMini = container.activePlayback.pinnedMiniBvid.value
@@ -332,7 +333,7 @@ fun SmdafApp(
         if (canHandoffVisual) {
             container.activePlayback.muteForTransition()
         }
-        navigator.openVideo(bvid, coverUrl)
+        navigator.openVideo(bvid, coverUrl, autoPlay = null, downloadKey = downloadKey)
         val opened = navigator.current as? AppRoute.Video
         if (opened != null && opened.bvid == bvid) {
             if (canHandoffVisual && !fullscreenController.isFullscreen && !opened.transitionSeed.skipExpandAnimation && !opened.transitionSeed.isFromMiniPlayer) {
@@ -349,6 +350,7 @@ fun SmdafApp(
         }
     }
 
+    val openVideoTracked: (String, String) -> Unit = { bvid, coverUrl -> openVideo(bvid, coverUrl) }
     val selectQueueItem: (PlaylistItem, Boolean) -> Unit = { item, autoPlay ->
         container.activePlayback.clearPendingRouteSync()
         val picked = container.playbackQueue.jumpTo(item.bvid) ?: item
@@ -612,7 +614,7 @@ fun SmdafApp(
                             ?: activeHandoff?.takeIf { it.fromVisit == route.visit }?.fromFrame
                             ?: activeCoveredFreeze?.takeIf { it.visit == route.visit }?.frame
                         VideoEntry(
-                            viewModel = viewModel { pages.video(route.bvid, route.visit) },
+                            viewModel = viewModel { pages.video(route.bvid, route.visit, route.downloadKey) },
                             playbackRuntime = container.playbackRuntime,
                             activePlayback = container.activePlayback,
                             blockedAuthorMid = route.blockedAuthorMid,
@@ -671,6 +673,14 @@ fun SmdafApp(
                         onOpenPlaylist = openPlaylist,
                         onLogin = navigator::openLogin,
                     )
+                    AppRoute.Downloads -> {
+                        val downloads by pages.downloads.collectAsStateWithLifecycle(emptyList())
+                        DownloadsEntry(
+                            downloads = downloads,
+                            onBack = { navigator.back() },
+                            onOpenDownload = { openVideo(it.video.bvid, it.video.coverUrl, it.key) },
+                        )
+                    }
                     is AppRoute.FavoriteFolder -> FavoriteFolderEntry(
                         viewModel = viewModel { pages.favoriteFolder(route) },
                         onBack = { navigator.back() },
@@ -910,6 +920,7 @@ private fun routeAnimationKey(route: AppRoute): String = when (route) {
     AppRoute.AllSubscriptions -> "subscriptions"
     AppRoute.Search -> "search"
     AppRoute.Library -> "library"
+    AppRoute.Downloads -> "downloads"
     is AppRoute.LibraryPage -> "library-${route.page}"
     is AppRoute.SearchResults -> "search-results"
     AppRoute.RecommendLab -> "recommend-lab"
@@ -1017,6 +1028,7 @@ private fun RootContent(
                                 pages.library(createSavedStateHandle())
                             },
                             page = (selected as? AppRoute.LibraryPage)?.page,
+                            onOpenDownloads = { navigator.push(AppRoute.Downloads) },
                             onOpenPage = { navigator.push(AppRoute.LibraryPage(it)) },
                             onBack = { navigator.back() },
                             contentPadding = rootContentPadding,

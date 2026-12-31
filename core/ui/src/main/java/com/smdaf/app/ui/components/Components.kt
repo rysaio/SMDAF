@@ -38,6 +38,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -263,12 +264,13 @@ fun VideoDurationBadge(
     text: String,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    shape: Shape = RoundedCornerShape(if (compact) 4.dp else 6.dp),
 ) {
     if (text.isBlank()) return
     Text(
         text = text,
         modifier = modifier
-            .clip(RoundedCornerShape(if (compact) 4.dp else 6.dp))
+            .clip(shape)
             .background(Color.Black.copy(alpha = 0.78f))
             .padding(
                 horizontal = if (compact) 4.5.dp else 6.dp,

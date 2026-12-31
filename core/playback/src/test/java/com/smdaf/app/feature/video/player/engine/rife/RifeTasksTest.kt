@@ -1,6 +1,7 @@
 package com.smdaf.app.feature.video.player.engine.rife
 
 import android.app.Application
+import android.media.MediaFormat
 import androidx.test.core.app.ApplicationProvider
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackTrack
@@ -22,6 +23,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.CoroutineContext
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Runnable
@@ -43,6 +45,8 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowMediaExtractor
+import org.robolectric.shadows.util.DataSource
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -69,6 +73,7 @@ class RifeTasksTest {
     ): RifeTasks = RifeTasks(
         app = app,
         directory = root,
+        downloadStore = VideoDownloadStore(app, temp.newFolder()),
         scope = scope,
         ioDispatcher = Dispatchers.Default,
         supportedModelsOverride = supported,
@@ -78,6 +83,106 @@ class RifeTasksTest {
         usableSpaceFn = { Long.MAX_VALUE / 2 },
         autoResumeOnRestore = autoResumeOnRestore,
     )
+
+    @Test
+    fun upgradeMovesOriginalAndPausedWorkSeparatelyAndRestoresThemOnce() = runBlocking {
+        val old = temp.newFolder("legacy")
+        val root = temp.newFolder("RIFE")
+        val downloads = temp.newFolder("Downloads")
+        val key = "BVdemo:42:1280x720"
+        val version = "$key:${RifeModel.V4_25_LITE.version}"
+        prepareSource(old, key)
+        old.resolve("paused").apply {
+            saveInfo(version, "测试视频", "720P", RifeModel.V4_25_LITE, 60_000L, intent = RifeTaskIntent.PAUSED)
+            resolve("prepared.mp4.0").writeText("first segment")
+        }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            repeat(2) {
+                val tasks = RifeTasks(
+                    app, root, scope, supportedModelsOverride = RifeModel.generationModels,
+                    downloadStore = VideoDownloadStore(app, downloads), legacyRoot = old,
+                )
+                tasks.restored.join()
+                val source = downloads.listFiles()!!.single()
+                assertEquals(source, tasks.cachedFile(key))
+                assertEquals("source-bytes", source.readText())
+                val entry = tasks.entries.value.getValue(version)
+                assertTrue(entry.paused)
+                assertEquals(source, entry.original)
+                assertEquals("first segment", entry.folder.resolve("prepared.mp4.0").readText())
+            }
+            assertFalse(old.exists())
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun manualDownloadAndInterpolationShareOneFileAndShowOnlyCompletedVersions() = runBlocking {
+        val root = temp.newFolder()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        val track = PlaybackTrack(listOf("local"), "720P", "avc1", 900_000, 1280, 720, 25f, null)
+        val key = track.cacheKey("BVdemo:37")
+        val version = "$key:${RifeModel.V4_25_LITE.version}"
+        val release = CompletableDeferred<Unit>()
+        val requests = AtomicInteger()
+        val input = TrackInput {
+            requests.incrementAndGet()
+            "picture".byteInputStream()
+        }
+        try {
+            val tasks = newTasks(root, scope) { request, _, _ ->
+                assertEquals("picture", request.input.readText())
+                release.await()
+                request.output.writeText("complete")
+                val format = MediaFormat.createVideoFormat("video/avc", 1280, 720)
+                format.setInteger(MediaFormat.KEY_FRAME_RATE, 50)
+                ShadowMediaExtractor.addTrack(DataSource.toDataSource(request.output.absolutePath), format, byteArrayOf(1))
+                true
+            }
+            withTimeout(5_000) {
+                tasks.cache(key, "测试视频", track, 90_000L, input)
+                val first = tasks.downloads().first { it.isNotEmpty() }.single()
+                assertEquals(37L, first.partId)
+                assertEquals("01:30", first.video.durationText)
+                val file = tasks.cachedFile(key)!!
+                assertFalse(file.startsWith(root))
+                tasks.start(version, "测试视频", track, 90_000L, RifeModel.V4_25_LITE, input)
+                tasks.entries.first { it[version]?.computing == true }
+                assertNull(tasks.downloads().first().single().frameLabel)
+                release.complete(Unit)
+                val done = tasks.downloads().first { it.single().frameLabel != null }.single()
+                assertEquals("720P50", done.frameLabel)
+                assertEquals(1, requests.get())
+                assertEquals(file, restoreVideoSource(root.sourceFolder(key))!!.file)
+                tasks.remove(version)
+                tasks.downloads().first { it.single().frameLabel == null }
+                assertTrue(file.delete())
+                assertTrue(tasks.downloads().first().isEmpty())
+            }
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun restoreSkipsUnwritableStorageWithoutCrashing() = runBlocking {
+        val blocked = temp.newFile("unwritable-root")
+        var uncaught: Throwable? = null
+        val scope = CoroutineScope(
+            SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error -> uncaught = error },
+        )
+        try {
+            val tasks = newTasks(blocked, scope) { _, _, _ -> error("unexpected generation") }
+            tasks.restored.join()
+            assertNull(uncaught)
+            assertTrue(tasks.entries.value.isEmpty())
+            assertTrue(tasks.sources.value.isEmpty())
+        } finally {
+            scope.cancel()
+        }
+    }
 
     @Test
     fun cachedOriginalStaysProtectedUntilLastReaderCloses() = runBlocking {
@@ -469,6 +574,7 @@ class RifeTasksTest {
             val tasks = RifeTasks(
                 app = app,
                 directory = root,
+                downloadStore = VideoDownloadStore(app, temp.newFolder()),
                 scope = scope,
                 ioDispatcher = controllingIo,
                 supportedModelsOverride = listOf(RifeModel.V4_25_LITE),
@@ -875,6 +981,7 @@ class RifeTasksTest {
             val tasks = RifeTasks(
                 app = wrappedApp,
                 directory = root,
+                downloadStore = VideoDownloadStore(app, temp.newFolder()),
                 scope = scope,
                 ioDispatcher = Dispatchers.Default,
                 supportedModelsOverride = listOf(RifeModel.V4_25_LITE),

@@ -3,6 +3,7 @@ package com.smdaf.app.ui.components
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
@@ -73,6 +74,7 @@ fun CompactVideoRow(
     onRemove: (() -> Unit)? = null,
     showFavoriteAction: Boolean = removeActionLabel == null,
     showMoreButton: Boolean = true,
+    coverOverlay: (@Composable BoxScope.() -> Unit)? = null,
     leadingContent: (@Composable RowScope.() -> Unit)? = null,
     trailingContent: (@Composable RowScope.() -> Unit)? = null,
 ) {
@@ -121,6 +123,7 @@ fun CompactVideoRow(
             minEdgePx = 360,
             durationText = durationText,
             compactBadge = true,
+            overlayContent = coverOverlay,
             modifier = Modifier
                 .width(coverWidthDp)
                 .border(0.5.dp, colors.outline.copy(alpha = 0.25f), COMPACT_VIDEO_COVER_SHAPE)

@@ -7,6 +7,7 @@ import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.RifeBackend
 import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.feature.video.player.PlaybackRuntime
+import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.RifeCapable
 import com.smdaf.app.feature.video.player.engine.RifeGenerateOption
 import com.smdaf.app.feature.video.player.engine.RifeSessionState
@@ -79,8 +80,13 @@ internal class RifeSession(
     private val reload: () -> Unit,
     private val scope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
 ) : RifeCapable {
-    constructor(context: Context, runtime: PlaybackRuntime?, title: () -> String, reload: () -> Unit) :
-        this(runtime?.rifeTasks ?: RifeTasks.get(context), { TrackDataSource(it, runtime) }, title, reload)
+    constructor(context: Context, runtime: PlaybackRuntime?, metadata: () -> EngineMediaMetadata, reload: () -> Unit) :
+        this(
+            runtime?.rifeTasks ?: RifeTasks.get(context),
+            { TrackDataSource(it, runtime, metadata = metadata()) },
+            { metadata().title },
+            reload,
+        )
 
     override val rifeControls: RifeTaskControls get() = tasks
 
@@ -97,7 +103,9 @@ internal class RifeSession(
     private val playing = MutableStateFlow<RifeEntry?>(null)
     private val heldVersions = mutableSetOf<String>()
     private val heldSources = mutableSetOf<String>()
+    private val failedOriginals = mutableSetOf<String>()
     private var originalKey: String? = null
+    private var originalHasAudio = false
 
     private val config = combine(tasks.enabled, tasks.defaultModel) { on, model -> on to model }
 
@@ -166,12 +174,20 @@ internal class RifeSession(
     private val partKey get() = video.value?.id
     val prepared get() = playing.value?.prepared
     val quality get() = playing.value?.quality
+    val usingDownload get() = originalHasAudio
+
+    fun hasDownloadedAudio(track: PlaybackTrack?): Boolean {
+        val key = partKey?.let { track?.cacheKey(it) } ?: return false
+        return key !in failedOriginals && tasks.sources.value[key]?.let { it.ready && it.hasAudio } == true
+    }
 
     fun bind(source: PlaybackSource?, id: String, quality: String?, version: String? = null) {
         val next = (source as? PlaybackSource.Dash)?.let { Video("$id:${it.partId}", it, quality) }
         if (partKey != next?.id) {
             playing.value = null
             originalKey = null
+            originalHasAudio = false
+            failedOriginals.clear()
         }
         video.value = next
         if (version != null) selectVersion(version)
@@ -197,17 +213,36 @@ internal class RifeSession(
         val target = key?.let { readyVersion(it) ?: return false }
         if (key != null && heldVersions.add(key)) tasks.markInUse(key, true)
         originalKey = null
+        originalHasAudio = false
         playing.value = target
         return true
     }
 
-    fun cachedOriginal(track: PlaybackTrack?): File? {
+    fun downloadedFile(track: PlaybackTrack? = null): File? {
+        val key = playing.value?.sourceKey ?: partKey?.let { track?.cacheKey(it) }
+        return holdOriginal(key?.takeIf { tasks.sources.value[it]?.hasAudio == true })
+    }
+
+    fun cachedOriginal(track: PlaybackTrack?): File? = holdOriginal(partKey?.let { track?.cacheKey(it) })
+
+    fun rejectCurrentOriginal(): Boolean {
+        val key = originalKey ?: return false
+        failedOriginals.add(key)
         originalKey = null
-        val key = track?.cacheKey(partKey ?: return null) ?: return null
+        originalHasAudio = false
+        return true
+    }
+
+    private fun holdOriginal(key: String?): File? {
+        originalKey = null
+        originalHasAudio = false
+        if (key == null || key in failedOriginals) return null
+        val hasAudio = tasks.sources.value[key]?.hasAudio == true
         val file = if (key in heldSources) tasks.cachedFile(key) else tasks.acquireSource(key)
         if (file != null) {
             heldSources.add(key)
             originalKey = key
+            originalHasAudio = hasAudio
         }
         return file
     }
@@ -254,6 +289,8 @@ internal class RifeSession(
         video.value = null
         playing.value = null
         originalKey = null
+        originalHasAudio = false
+        failedOriginals.clear()
         loaded()
     }
 

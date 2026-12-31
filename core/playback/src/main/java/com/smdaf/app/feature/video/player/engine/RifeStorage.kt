@@ -1,6 +1,7 @@
 package com.smdaf.app.feature.video.player.engine
 
 import com.smdaf.app.domain.RifeModel
+import java.io.File
 import kotlinx.coroutines.flow.StateFlow
 
 data class VideoCacheState(
@@ -11,7 +12,17 @@ data class VideoCacheState(
     val ready: Boolean = false,
     val error: String? = null,
     val inUse: Boolean = false,
-)
+    val file: File? = null,
+    val hasAudio: Boolean = false,
+    val coverUrl: String = "",
+    val creatorName: String = "",
+    val durationMs: Long = 0,
+    val frameRate: Float = 0f,
+    val completedAt: Long = 0,
+) {
+    val bvid get() = key.substringBefore(':')
+    val partId get() = key.substringAfter(':').substringBefore(':').toLongOrNull() ?: 0L
+}
 
 interface RifeTaskState {
     val key: String

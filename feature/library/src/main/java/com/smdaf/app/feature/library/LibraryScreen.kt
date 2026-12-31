@@ -80,6 +80,7 @@ fun LibraryScreen(
     onOpenFavoriteFolder: (BilibiliFavoriteFolder) -> Unit,
     onLogin: () -> Unit,
     onSettings: () -> Unit,
+    onOpenDownloads: () -> Unit,
 ) {
     val state by viewModel.libraryState.observeAsState(viewModel.initialState)
 
@@ -128,6 +129,7 @@ fun LibraryScreen(
             onRefreshFolders = { viewModel.loadFavoriteFolders(force = true) },
             onLogin = onLogin,
             onSettings = onSettings,
+            onOpenDownloads = onOpenDownloads,
         )
     }
 }
@@ -146,6 +148,7 @@ private fun LibraryHomeContent(
     onRefreshFolders: () -> Unit,
     onLogin: () -> Unit,
     onSettings: () -> Unit,
+    onOpenDownloads: () -> Unit,
 ) {
     var menuFolder by remember { mutableStateOf<BilibiliFavoriteFolder?>(null) }
 
@@ -168,6 +171,9 @@ private fun LibraryHomeContent(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.End,
                 ) {
+                    IconButton(onClick = onOpenDownloads) {
+                        Icon(SmdafIcons.Download, contentDescription = "下载")
+                    }
                     IconButton(onClick = onSettings) {
                         Icon(SmdafIcons.Settings, contentDescription = "设置")
                     }

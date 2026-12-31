@@ -2,6 +2,7 @@ package com.smdaf.app.di
 
 import androidx.lifecycle.SavedStateHandle
 import com.smdaf.app.domain.BilibiliIdCodec
+import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.feature.author.AuthorViewModel
 import com.smdaf.app.feature.home.HomeViewModel
 import com.smdaf.app.feature.library.FavoriteFolderViewModel
@@ -12,6 +13,8 @@ import com.smdaf.app.feature.search.SearchInputViewModel
 import com.smdaf.app.feature.search.SearchResultsViewModel
 import com.smdaf.app.feature.settings.SettingsViewModel
 import com.smdaf.app.feature.video.VideoViewModel
+import com.smdaf.app.feature.video.player.engine.VideoCacheState
+import com.smdaf.app.feature.video.player.engine.rife.localPlayback
 import com.smdaf.app.navigation.AppRoute
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
@@ -141,8 +144,32 @@ internal class PageViewModels(private val container: AppContainer) {
         runProfileTestAction = container.recommendations::runProfileTest,
     )
 
-    fun video(bvid: String, visit: Long) = VideoViewModel(
+    val downloads = combine(container.playbackRuntime.downloads, container.library.history) { downloads, history ->
+        val byId = history.associateBy { it.bvid }
+        downloads.map { item ->
+            val video = item.video
+            val known = byId[video.bvid] ?: return@map item
+            item.copy(video = video.copy(
+                coverUrl = video.coverUrl.ifBlank { known.coverUrl },
+                creatorName = video.creatorName.ifBlank { known.creatorName },
+                durationText = video.durationText.ifBlank { known.durationText },
+                creatorId = known.creatorId,
+            ))
+        }
+    }.flowOn(Dispatchers.Default)
+
+    fun video(bvid: String, visit: Long, downloadKey: String? = null) =
+        videoPage(bvid, visit, downloadKey?.let { container.playbackRuntime.rifeStorage.sources.value[it] })
+
+    private fun videoPage(bvid: String, visit: Long, download: VideoCacheState?) = VideoViewModel(
         bvid = bvid,
+        downloadedDetail = download?.takeIf { it.hasAudio }?.let { local ->
+            VideoDetail(
+                bvid = bvid, aid = 0, cid = local.partId, title = local.title, description = "",
+                creatorName = local.creatorName, creatorId = 0, creatorAvatar = "",
+                publishedAtEpochSeconds = 0, durationSeconds = local.durationMs / 1000, coverUrl = local.coverUrl,
+            )
+        },
         loadVideoDetail = { id ->
             container.playbackResolver.resolveDetail(id).also { detail ->
                 container.rememberSeason(visit, detail.ugcSeason)
@@ -198,10 +225,11 @@ internal class PageViewModels(private val container: AppContainer) {
             )
         },
         loadPlaybackForCid = { detail, cid, forceRefresh ->
-            container.playbackResolver.resolve(detail.bvid, cid, forceRefresh = forceRefresh)
+            download?.takeIf { it.partId == cid }?.localPlayback()
+                ?: container.playbackResolver.resolve(detail.bvid, cid, forceRefresh = forceRefresh)
         },
         initialCid = {
-            container.activePlayback.snapshot.value
+            download?.partId ?: container.activePlayback.snapshot.value
                 .takeIf { it.bvid == bvid && it.cid > 0L }
                 ?.cid
                 ?: container.activePlayback.currentCid.takeIf { container.activePlayback.ownsSource(bvid) }

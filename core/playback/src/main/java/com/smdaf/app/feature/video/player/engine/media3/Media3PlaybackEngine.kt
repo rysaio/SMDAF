@@ -60,6 +60,7 @@ import androidx.media3.exoplayer.trackselection.AdaptiveTrackSelection
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.smdaf.app.data.bilibili.PlaybackLoudness
 import com.smdaf.app.data.bilibili.PlaybackSource
+import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlaybackDebugTrace
 import com.smdaf.app.domain.PlayerAspectMode
@@ -95,7 +96,9 @@ import com.smdaf.app.feature.video.player.stream.audioMimeType
 import com.smdaf.app.feature.video.player.stream.parseTrackFormatMeta
 import com.smdaf.app.feature.video.player.stream.preferredVideoMimeTypes
 import com.smdaf.app.feature.video.player.stream.rankVideoCandidates
+import com.smdaf.app.feature.video.player.stream.rankedVideoTracks
 import com.smdaf.app.feature.video.player.stream.selectAutoVideoCandidate
+import com.smdaf.app.feature.video.player.stream.selectTargetVideoTrack
 import com.smdaf.app.feature.video.player.stream.shortVideoCodecLabel
 import com.smdaf.app.feature.video.player.stream.videoMimeType
 import kotlin.math.roundToInt
@@ -333,7 +336,13 @@ internal class Media3PlaybackEngine(
     override val selection get() = PlaybackSelection(preferredQuality, audioQualityId, rife.playingKey)
     override val rife: RifeSession = RifeSession(
         appContext, runtime,
-        title = { currentMetadata.title?.toString().orEmpty() },
+        metadata = {
+            EngineMediaMetadata(
+                currentMetadata.title?.toString().orEmpty(),
+                currentMetadata.artist?.toString().orEmpty(),
+                currentMetadata.artworkUri?.toString().orEmpty(),
+            )
+        },
         reload = {
             reconcileVideoSurfaceBinding()
             sourceFactory?.let(::reloadCurrentSource)
@@ -1002,7 +1011,11 @@ internal class Media3PlaybackEngine(
             rife.selectRifeVersion(null)
             return
         }
-        if (isDirectDashMergeSource()) {
+        if (rife.active) {
+            publishState()
+            return
+        }
+        if (isDirectDashMergeSource() || rife.hasDownloadedAudio(targetVideoTrack())) {
             sourceFactory?.let(::reloadCurrentSource)
             publishState()
             return
@@ -1017,7 +1030,11 @@ internal class Media3PlaybackEngine(
         trackSelector.parameters = trackSelector.buildUponParameters()
             .setPreferredVideoMimeTypes(*preferredVideoMimeTypes(deviceCapabilities, preference))
             .build()
-        if (isDirectDashMergeSource()) {
+        if (rife.active) {
+            publishState()
+            return
+        }
+        if (isDirectDashMergeSource() || rife.hasDownloadedAudio(targetVideoTrack())) {
             qualities = directDashQualityLabels()
             if (preferredQuality !in qualities) preferredQuality = null
             sourceFactory?.let(::reloadCurrentSource)
@@ -1278,7 +1295,7 @@ internal class Media3PlaybackEngine(
             endedNotified = false
             return@inPlayerListener
         }
-        if (rife.active) {
+        if (rife.active || rife.usingDownload) {
             val oldId = activeMediaId
             val original = sourceFactory?.let(::buildCurrentMediaSource)
             appHandler.post {
@@ -1432,6 +1449,19 @@ internal class Media3PlaybackEngine(
     }
 
     override fun onPlayerError(error: PlaybackException) = inPlayerListener {
+        val builtMedia = sourceFactory
+        val token = pendingTransitionToken
+        val failingMediaId = activeMediaId
+        fun scheduleReload(beforeReload: () -> Boolean = { true }) {
+            if (builtMedia == null) return
+            appHandler.post {
+                if (token == pendingTransitionToken && activeMediaId == failingMediaId &&
+                    sourceFactory === builtMedia && player.playerError === error && beforeReload()
+                ) {
+                    reloadCurrentSource(builtMedia)
+                }
+            }
+        }
         if (rife.active) {
             val refresh = callbacks.onExpiredUrlRefresh
             if (error.isExpiredMediaUrlError && refresh != null &&
@@ -1440,13 +1470,18 @@ internal class Media3PlaybackEngine(
                 refresh()
                 return@inPlayerListener
             }
+            if (rife.usingDownload && builtMedia != null && hasRemoteAudioFallback()) {
+                scheduleReload { rife.active && rife.rejectCurrentOriginal() }
+                return@inPlayerListener
+            }
             appHandler.post {
-                if (rife.active && player.playerError === error) rife.selectRifeVersion(null)
+                if (token == pendingTransitionToken && rife.active && player.playerError === error) {
+                    rife.selectRifeVersion(null)
+                }
             }
             return@inPlayerListener
         }
         if (videoOutputRouter.isMemcActive && error is ExoPlaybackException && error.isVideoDecoderError()) {
-            val token = pendingTransitionToken
             appHandler.post {
                 if (token != pendingTransitionToken || player.playerError !== error) return@post
                 memcDecoderFallback = true
@@ -1456,20 +1491,14 @@ internal class Media3PlaybackEngine(
             }
             return@inPlayerListener
         }
+        if (rife.usingDownload && builtMedia != null && hasRemoteVideoFallback()) {
+            scheduleReload(rife::rejectCurrentOriginal)
+            return@inPlayerListener
+        }
         val dash = source as? PlaybackSource.Dash
-        val builtMedia = sourceFactory
         val rendererFormat = (error as? ExoPlaybackException)?.rendererFormat
         val mime = rendererFormat?.sampleMimeType
         if (dash != null && builtMedia != null && error.isDecoderFailure && rendererFormat != null && mime != null) {
-            val token = pendingTransitionToken
-            val failingMediaId = activeMediaId
-            fun scheduleReload() {
-                appHandler.post {
-                    if (token == pendingTransitionToken && activeMediaId == failingMediaId && sourceFactory === builtMedia) {
-                        reloadCurrentSource(builtMedia)
-                    }
-                }
-            }
             if (MimeTypes.isVideo(mime)) {
                 val failingDr = resolveFormatDynamicRange(rendererFormat)
                 if (failingDr != VideoDynamicRange.SDR &&
@@ -1547,12 +1576,23 @@ internal class Media3PlaybackEngine(
 
     private fun isDirectDashMergeSource(): Boolean {
         val dash = source as? PlaybackSource.Dash ?: return false
-        return dash.video.isNotEmpty() && dash.video.all { it.index == null }
+        return rife.usingDownload || dash.video.isNotEmpty() && dash.video.all { it.index == null }
     }
 
-    private fun directDashQualityLabels() = (source as? PlaybackSource.Dash)
+    private fun rankedDashVideoTracks(): List<PlaybackTrack> = (source as? PlaybackSource.Dash)
         ?.rankedVideoTracks(deviceCapabilities, codecPreference, excludedVideoCodecs, excludedDynamicRanges)
-        .orEmpty().map { it.qualityLabel }.distinct()
+        .orEmpty()
+
+    private fun directDashQualityLabels() = rankedDashVideoTracks().map { it.qualityLabel }.distinct()
+
+    private fun targetVideoTrack(): PlaybackTrack? =
+        rankedDashVideoTracks().selectTargetVideoTrack(preferredQuality, deviceCapabilities, codecPreference)
+
+    private fun hasRemoteVideoFallback(): Boolean = (source as? PlaybackSource.Dash)
+        ?.video.orEmpty().any { track -> track.urls.any { !it.startsWith("file:", ignoreCase = true) } }
+
+    private fun hasRemoteAudioFallback(): Boolean = (source as? PlaybackSource.Dash)
+        ?.audio.orEmpty().any { track -> track.urls.any { !it.startsWith("file:", ignoreCase = true) } }
 
     private fun buildCurrentMediaSource(builtMedia: Media3SourceFactory): MediaSource =
         builtMedia.create(
@@ -1566,10 +1606,14 @@ internal class Media3PlaybackEngine(
             mediaId = activeMediaId,
         )
 
-    private fun selectedMediaSource(factory: Media3SourceFactory): MediaSource =
+    private fun selectedMediaSource(factory: Media3SourceFactory): MediaSource {
         rife.prepared?.let {
-            factory.localVideo(it, currentMetadata, activeMediaId, audioQualityId = audioQualityId)
-        } ?: buildCurrentMediaSource(factory)
+            return factory.localVideo(it, currentMetadata, activeMediaId, audioQualityId, rife.downloadedFile())
+        }
+        val original = rife.downloadedFile(targetVideoTrack())
+        return if (original != null) factory.download(original, currentMetadata, activeMediaId)
+        else buildCurrentMediaSource(factory)
+    }
 
     private fun prepareSingleSourceAt(builtMedia: Media3SourceFactory, position: Long) {
         isInternalPlaylistMutation = true

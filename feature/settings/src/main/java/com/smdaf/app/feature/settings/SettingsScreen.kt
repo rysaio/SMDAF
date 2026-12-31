@@ -1129,8 +1129,7 @@ private fun RifeStorageSection(tasks: RifeStorage) {
 
     LaunchedEffect(tasks) { playbackBytes = tasks.playbackCacheBytes() }
 
-    val videoBytes = sources.values.sumOf { it.bytes } + (playbackBytes ?: 0L)
-    SettingsGroupCard(title = "视频缓存 · ${size(videoBytes)}") {
+    SettingsGroupCard(title = "播放缓存") {
         StorageRow("普通播放临时缓存", playbackBytes?.let { size(it) }.orEmpty()) {
             TextButton(
                 enabled = !clearing && (playbackBytes ?: 0L) > 0L,
@@ -1144,14 +1143,16 @@ private fun RifeStorageSection(tasks: RifeStorage) {
                 },
             ) { Text("清除") }
         }
-        sources.values.forEach { source ->
-            SettingsCardDivider()
+    }
+    SettingsGroupCard(title = "下载 · ${size(sources.values.sumOf { it.bytes })}") {
+        sources.values.forEachIndexed { index, source ->
+            if (index > 0) SettingsCardDivider()
             StorageRow(
                 title = source.title,
                 detail = "${source.quality} · ${size(source.bytes)}",
                 status = when {
                     source.error != null -> source.error
-                    !source.ready -> "缓存中"
+                    !source.ready -> "下载中"
                     source.inUse -> "使用中"
                     else -> null
                 },
@@ -1253,7 +1254,7 @@ private fun RifeStorageSection(tasks: RifeStorage) {
         val dismiss = { deleteSourceKey = null }
         AlertDialog(
             onDismissRequest = dismiss,
-            title = { Text("删除缓存原片？") },
+            title = { Text(if (source.ready) "删除已下载的原片？" else "删除下载任务？") },
             text = { Text("${source.title}\n${source.quality} · ${size(source.bytes)}") },
             confirmButton = {
                 TextButton(enabled = !source.inUse, onClick = {

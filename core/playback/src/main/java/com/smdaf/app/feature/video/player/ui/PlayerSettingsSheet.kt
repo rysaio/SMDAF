@@ -515,10 +515,10 @@ private fun PlayerSettingsMenuContent(
                     YouTubeActionRow(
                         icon = SmdafIcons.Download,
                         title = when {
-                            cached == null -> "缓存视频"
-                            cached.ready -> "视频已缓存"
-                            cached.error != null -> "重新缓存视频"
-                            else -> "视频缓存中"
+                            cached == null -> "下载视频"
+                            cached.ready -> "视频已下载"
+                            cached.error != null -> "重新下载视频"
+                            else -> "视频下载中"
                         },
                         trailingValue = videoCache.quality,
                         showChevron = false,

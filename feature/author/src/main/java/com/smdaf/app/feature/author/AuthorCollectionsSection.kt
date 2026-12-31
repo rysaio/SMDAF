@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.sp
 import com.smdaf.app.domain.AuthorCollectionSummary
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.normalizeChronologicalOrder
+import com.smdaf.app.ui.components.CollectionVideoPage
 import com.smdaf.app.ui.components.ExpandableText
 import com.smdaf.app.ui.components.FadingTitle
 import com.smdaf.app.ui.components.MessagePanel
@@ -101,7 +102,6 @@ private fun AuthorCollectionRowSkeleton() {
 }
 
 /** 合集/系列全屏详情视图：叠加在 UP 主页之上，保留主页面滚动与 Tab 状态。 */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun AuthorCollectionDetailView(
     summary: AuthorCollectionSummary,
@@ -122,86 +122,61 @@ internal fun AuthorCollectionDetailView(
     val kind = if (summary.isSeries) "系列" else "合集"
     val subtitle = if (state.profile.name.isNotBlank()) "${state.profile.name} · $kind" else kind
 
-    Scaffold(
-        containerColor = colors.background,
-        topBar = {
-            Column(Modifier.fillMaxWidth()) {
-                TopAppBar(
-                    colors = TopAppBarDefaults.topAppBarColors(containerColor = colors.surface, scrolledContainerColor = colors.surface),
-                    navigationIcon = {
-                        IconButton(onClick = onBack) { Icon(SmdafIcons.Back, "返回", Modifier.size(20.dp), colors.onSurface) }
-                    },
-                    title = {
-                        Column {
-                            Text(summary.title, fontSize = 16.sp, lineHeight = 20.sp, fontWeight = FontWeight.SemiBold, color = colors.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(subtitle, fontSize = 11.5.sp, lineHeight = 14.sp, color = colors.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        }
-                    },
+    CollectionVideoPage(title = summary.title, subtitle = subtitle, onBack = onBack) {
+        val cleanIntro = summary.intro.trim()
+        if (cleanIntro.isNotEmpty()) {
+            item(key = "col-intro") {
+                ExpandableText(
+                    text = cleanIntro, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                    collapseCharLimit = 90, collapsedMaxLines = 3,
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.5.sp),
+                    color = colors.onSurfaceVariant,
                 )
-                HorizontalDivider(thickness = 0.5.dp, color = colors.outline.copy(alpha = 0.45f))
             }
-        },
-    ) { innerPadding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(innerPadding),
-            contentPadding = PaddingValues(top = 6.dp, bottom = 28.dp),
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
-            val cleanIntro = summary.intro.trim()
-            if (cleanIntro.isNotEmpty()) {
-                item(key = "col-intro") {
-                    ExpandableText(
-                        text = cleanIntro, modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                        collapseCharLimit = 90, collapsedMaxLines = 3,
-                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 13.sp, lineHeight = 18.5.sp),
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-            }
-            if (displayCount > 0 || orderedEpisodes.isNotEmpty()) {
-                item(key = "col-controls") {
-                    Row(
-                        Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
-                        Arrangement.SpaceBetween, Alignment.CenterVertically,
-                    ) {
-                        Text("共 $displayCount 个视频", fontSize = 12.5.sp, color = colors.onSurfaceVariant)
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        }
+        if (displayCount > 0 || orderedEpisodes.isNotEmpty()) {
+            item(key = "col-controls") {
+                Row(
+                    Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp),
+                    Arrangement.SpaceBetween, Alignment.CenterVertically,
+                ) {
+                    Text("共 $displayCount 个视频", fontSize = 12.5.sp, color = colors.onSurfaceVariant)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AuthorActionPill(
+                            label = if (isReversed) "倒序" else "正序", icon = SmdafIcons.ArrowUpDown,
+                            containerColor = colors.surfaceVariant.copy(alpha = 0.72f), contentColor = colors.onSurfaceVariant,
+                        ) { viewModel.toggleCollectionReverse(summary) }
+                        if (orderedEpisodes.isNotEmpty()) {
                             AuthorActionPill(
-                                label = if (isReversed) "倒序" else "正序", icon = SmdafIcons.ArrowUpDown,
-                                containerColor = colors.surfaceVariant.copy(alpha = 0.72f), contentColor = colors.onSurfaceVariant,
-                            ) { viewModel.toggleCollectionReverse(summary) }
-                            if (orderedEpisodes.isNotEmpty()) {
-                                AuthorActionPill(
-                                    label = "顺序播放全部", icon = SmdafIcons.ListVideo,
-                                    containerColor = colors.primaryContainer.copy(alpha = 0.7f), contentColor = colors.primary,
-                                ) {
-                                    val pl = viewModel.buildCollectionPlaylist(summary, reverseOrder = isReversed)
-                                    if (pl != null && onOpenPlaylist != null) onOpenPlaylist(pl, pl.currentIndex)
-                                    else orderedEpisodes.firstOrNull()?.let { onOpenVideo(it.bvid, it.coverUrl) }
-                                }
+                                label = "顺序播放全部", icon = SmdafIcons.ListVideo,
+                                containerColor = colors.primaryContainer.copy(alpha = 0.7f), contentColor = colors.primary,
+                            ) {
+                                val pl = viewModel.buildCollectionPlaylist(summary, reverseOrder = isReversed)
+                                if (pl != null && onOpenPlaylist != null) onOpenPlaylist(pl, pl.currentIndex)
+                                else orderedEpisodes.firstOrNull()?.let { onOpenVideo(it.bvid, it.coverUrl) }
                             }
                         }
                     }
                 }
             }
-            when {
-                isLoading -> items(6, key = { "col-sk-$it" }) { AuthorVideoRowSkeleton() }
-                orderedEpisodes.isEmpty() -> Unit
-                else -> items(orderedEpisodes, key = { "col-ep-${it.bvid}" }, contentType = { "author-video-row" }) { ep ->
-                    AuthorVideoRow(
-                        bvid = ep.bvid, title = ep.title,
-                        creatorName = ep.creatorName.ifBlank { state.profile.name },
-                        creatorId = ep.creatorId.takeIf { it > 0L } ?: state.mid,
-                        creatorAvatar = state.profile.avatarUrl, coverUrl = ep.coverUrl,
-                        durationText = ep.durationText, publishedAtEpochSeconds = ep.publishedAtEpochSeconds,
-                        viewCount = ep.viewCount, transitionScene = "author-collection:$key",
-                        onClick = {
-                            val pl = viewModel.buildCollectionPlaylist(summary, ep.bvid, reverseOrder = isReversed)
-                            if (pl != null && onOpenPlaylist != null) onOpenPlaylist(pl, pl.currentIndex)
-                            else onOpenVideo(ep.bvid, ep.coverUrl)
-                        },
-                    )
-                }
+        }
+        when {
+            isLoading -> items(6, key = { "col-sk-$it" }) { AuthorVideoRowSkeleton() }
+            orderedEpisodes.isEmpty() -> Unit
+            else -> items(orderedEpisodes, key = { "col-ep-${it.bvid}" }, contentType = { "author-video-row" }) { ep ->
+                AuthorVideoRow(
+                    bvid = ep.bvid, title = ep.title,
+                    creatorName = ep.creatorName.ifBlank { state.profile.name },
+                    creatorId = ep.creatorId.takeIf { it > 0L } ?: state.mid,
+                    creatorAvatar = state.profile.avatarUrl, coverUrl = ep.coverUrl,
+                    durationText = ep.durationText, publishedAtEpochSeconds = ep.publishedAtEpochSeconds,
+                    viewCount = ep.viewCount, transitionScene = "author-collection:$key",
+                    onClick = {
+                        val pl = viewModel.buildCollectionPlaylist(summary, ep.bvid, reverseOrder = isReversed)
+                        if (pl != null && onOpenPlaylist != null) onOpenPlaylist(pl, pl.currentIndex)
+                        else onOpenVideo(ep.bvid, ep.coverUrl)
+                    },
+                )
             }
         }
     }

@@ -49,6 +49,14 @@ data class LibraryVideo(
     val category: String = "",
 )
 
+data class DownloadedVideo(
+    val key: String,
+    val video: LibraryVideo,
+    val partId: Long,
+    val quality: String,
+    val frameLabel: String?,
+)
+
 data class VideoPage(
     val cid: Long,
     val page: Int,

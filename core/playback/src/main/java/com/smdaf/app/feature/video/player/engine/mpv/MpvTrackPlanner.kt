@@ -8,12 +8,10 @@ import com.smdaf.app.feature.video.player.stream.CdnRoutes
 import com.smdaf.app.feature.video.player.stream.StreamMimeTypes
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import com.smdaf.app.feature.video.player.stream.audioMimeType
-import com.smdaf.app.feature.video.player.stream.filterPlayableVideoTracks
 import com.smdaf.app.feature.video.player.stream.rankAudioTracks
-import com.smdaf.app.feature.video.player.stream.rankVideoCandidates
-import com.smdaf.app.feature.video.player.stream.selectAutoVideoCandidate
+import com.smdaf.app.feature.video.player.stream.rankedVideoTracks
+import com.smdaf.app.feature.video.player.stream.selectTargetVideoTrack
 import com.smdaf.app.feature.video.player.stream.shortVideoCodecLabel
-import com.smdaf.app.feature.video.player.stream.toVideoCandidate
 import com.smdaf.app.feature.video.player.stream.videoMimeType
 import java.io.File
 
@@ -200,35 +198,16 @@ internal class MpvTrackPlanner(
         preferredQuality: String?,
         codecPreference: VideoCodecPreference,
     ): MpvPlaybackPlan? {
-        val playableVideos = filterPlayableVideoTracks(
-            tracks = dash.video,
+        val rankedVideos = dash.rankedVideoTracks(
             capabilities = capabilities,
+            codecPreference = codecPreference,
             excludedVideoMimeTypes = excludedVideoMimes,
             excludedDynamicRanges = excludedDynamicRanges,
             allowHdrToneMapping = true,
-        ).ifEmpty {
-            dash.video.filter { it.videoMimeType !in excludedVideoMimes }.ifEmpty { dash.video }
-        }
-        if (playableVideos.isEmpty()) return null
-
-        val rankedVideos = rankVideoCandidates(
-            items = playableVideos,
-            capabilities = capabilities,
-            codecPreference = codecPreference,
-            allowHdrToneMapping = true,
-            selector = PlaybackTrack::toVideoCandidate,
         )
+        val chosenVideo = rankedVideos.selectTargetVideoTrack(preferredQuality, capabilities, codecPreference)
+            ?: return null
         val qualities = rankedVideos.map { it.qualityLabel }.distinct()
-        val chosenVideo = if (preferredQuality != null) {
-            rankedVideos.firstOrNull { it.qualityLabel == preferredQuality }
-        } else {
-            null
-        } ?: selectAutoVideoCandidate(
-            rankedItems = rankedVideos,
-            capabilities = capabilities,
-            codecPreference = codecPreference,
-            selector = PlaybackTrack::toVideoCandidate,
-        ) ?: rankedVideos.first()
 
         val audio = rankAudioTracks(dash.audio, excludedAudioMimes)
         val chosenAudio = audio.firstOrNull { it.qualityId == preferredAudioId } ?: audio.firstOrNull()

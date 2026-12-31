@@ -14,6 +14,24 @@ private const val SEGMENT_MS = 60_000L
 private val RESOLUTION_SEGMENT = Regex(":\\d+x\\d+(?::|\$)")
 private val infoLocks = ConcurrentHashMap<String, Any>()
 
+internal fun migrateRifeTasks(legacy: File, directory: File) {
+    val staging = directory.parentFile!!.resolve(".rife-migration")
+    for (folder in legacy.listFiles().orEmpty().filter { it.resolve("info").isFile }) {
+        val target = directory.resolve(folder.name)
+        if (target.exists()) continue
+        val pending = staging.resolve(folder.name)
+        try {
+            folder.copyRecursively(pending, overwrite = true)
+            if (pending.renameTo(target)) folder.deleteRecursively()
+        } catch (_: IOException) {
+            pending.deleteRecursively()
+        }
+    }
+    staging.delete()
+    legacy.resolve("sources").delete()
+    legacy.delete()
+}
+
 private fun File.cleanPendingInfo() {
     resolve("pending").delete()
     listFiles()?.forEach { file ->
@@ -51,6 +69,15 @@ internal fun extractPartKey(sourceKey: String): String {
 
 internal fun File.sourceFolder(key: String) = resolve("sources/v-${URLEncoder.encode(key, "UTF-8")}")
 
+internal fun File.sourceFile(): File {
+    val path = if (resolve("info").isFile) readInfo().getProperty("path") else null
+    return path?.let(::File) ?: resolve("source.mp4")
+}
+
+internal fun File.saveSource(source: VideoCacheState) = saveInfo(
+    source.key, source.title, source.quality, durationMs = source.durationMs, source = source,
+)
+
 internal fun File.saveInfo(
     key: String,
     title: String,
@@ -63,15 +90,24 @@ internal fun File.saveInfo(
     intent: RifeTaskIntent? = null,
     failedStage: String? = null,
     lastError: String? = null,
+    source: VideoCacheState? = null,
 ) = synchronized(infoLocks.computeIfAbsent(canonicalPath) { Any() }) {
     mkdirs()
     val meta = Properties().apply {
         setProperty("key", key)
         setProperty("title", title)
         setProperty("quality", quality)
+        setProperty("durationMs", durationMs.toString())
+        if (source != null) {
+            setProperty("path", requireNotNull(source.file).absolutePath)
+            setProperty("hasAudio", source.hasAudio.toString())
+            setProperty("creatorName", source.creatorName)
+            setProperty("frameRate", source.frameRate.toString())
+            setProperty("coverUrl", source.coverUrl)
+            setProperty("completedAt", source.completedAt.toString())
+        }
         if (model != null) {
             setProperty("model", model.name)
-            setProperty("durationMs", durationMs.toString())
             if (order > 0L) setProperty("order", order.toString())
             if (pinned) setProperty("pinned", "true")
             if (pinOrder > 0L) setProperty("pinOrder", pinOrder.toString())
@@ -119,16 +155,24 @@ internal fun File.committedCheckpoint(): CommittedCheckpoint {
 }
 
 internal fun restoreVideoSource(folder: File): VideoCacheState? {
-    if (!folder.resolve("info").isFile || folder.resolve("source.mp4").length() == 0L) {
+    val meta = if (folder.resolve("info").isFile) folder.readInfo() else null
+    val file = meta?.getProperty("path")?.let(::File) ?: folder.resolve("source.mp4")
+    if (meta == null || file.length() == 0L) {
         folder.deleteRecursively()
         return null
     }
     folder.cleanPendingInfo()
     folder.resolve("source.mp4.pending").delete()
-    val meta = folder.readInfo()
+    folder.resolve("audio.m4a.pending").delete()
     return VideoCacheState(
         meta.getProperty("key"), meta.getProperty("title"), meta.getProperty("quality"),
-        bytes = folder.cacheBytes(), ready = true,
+        bytes = file.length(), ready = true, file = file,
+        hasAudio = meta.getProperty("hasAudio").toBoolean(),
+        coverUrl = meta.getProperty("coverUrl").orEmpty(),
+        creatorName = meta.getProperty("creatorName").orEmpty(),
+        durationMs = meta.getProperty("durationMs")?.toLongOrNull() ?: 0,
+        frameRate = meta.getProperty("frameRate")?.toFloatOrNull() ?: 0f,
+        completedAt = meta.getProperty("completedAt")?.toLongOrNull() ?: file.lastModified(),
     )
 }
 
@@ -188,8 +232,9 @@ internal fun restoreRifeEntry(folder: File, interruption: String = "补帧中断
     if (legacy.length() > 0) {
         if (entry.original.length() > 0) legacy.delete()
         else {
-            entry.original.parentFile!!.saveInfo(entry.sourceKey, entry.title, entry.quality)
-            legacy.renameTo(entry.original)
+            val source = folder.parentFile!!.sourceFolder(entry.sourceKey)
+            source.saveInfo(entry.sourceKey, entry.title, entry.quality, durationMs = entry.durationMs)
+            legacy.renameTo(source.resolve("source.mp4"))
         }
     }
     val hasOriginal = entry.original.length() > 0

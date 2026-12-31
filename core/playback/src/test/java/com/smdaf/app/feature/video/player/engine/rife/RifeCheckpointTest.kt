@@ -42,7 +42,7 @@ class RifeCheckpointTest {
         val source = restoreVideoSource(folder)!!
         assertTrue(source.ready)
         assertEquals("video:part:1280x720", source.key)
-        assertEquals(6L + folder.resolve("info").length(), source.bytes)
+        assertEquals(6L, source.bytes)
         assertNull(restoreRifeEntry(entry.folder))
         assertTrue(entry.original.isFile)
     }

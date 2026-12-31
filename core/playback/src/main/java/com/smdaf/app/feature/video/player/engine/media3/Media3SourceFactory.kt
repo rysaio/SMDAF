@@ -21,6 +21,7 @@ import androidx.media3.exoplayer.dash.manifest.RangedUri
 import androidx.media3.exoplayer.dash.manifest.Representation
 import androidx.media3.exoplayer.dash.manifest.SegmentBase
 import androidx.media3.exoplayer.source.ConcatenatingMediaSource2
+import androidx.media3.exoplayer.source.FilteringMediaSource
 import androidx.media3.exoplayer.source.MediaSource
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.source.ProgressiveMediaSource
@@ -38,39 +39,12 @@ import com.smdaf.app.feature.video.player.engine.rife.cacheKey
 import com.smdaf.app.feature.video.player.stream.CdnRoutes
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import com.smdaf.app.feature.video.player.stream.audioMimeType
-import com.smdaf.app.feature.video.player.stream.compatibleVideo
 import com.smdaf.app.feature.video.player.stream.encodeTrackFormatId
-import com.smdaf.app.feature.video.player.stream.filterPlayableVideoTracks
 import com.smdaf.app.feature.video.player.stream.rankAudioTracks
-import com.smdaf.app.feature.video.player.stream.rankVideoCandidates
-import com.smdaf.app.feature.video.player.stream.selectAutoVideoCandidate
-import com.smdaf.app.feature.video.player.stream.toVideoCandidate
+import com.smdaf.app.feature.video.player.stream.rankedVideoTracks
+import com.smdaf.app.feature.video.player.stream.selectTargetVideoTrack
 import com.smdaf.app.feature.video.player.stream.videoMimeType
 import java.io.File
-
-internal fun PlaybackSource.Dash.rankedVideoTracks(
-    deviceCapabilities: VideoDeviceCapabilities,
-    codecPreference: VideoCodecPreference,
-    excludedVideoMimeTypes: Set<String>,
-    excludedDynamicRanges: Set<VideoDynamicRange>,
-): List<PlaybackTrack> {
-    val playableVideos = filterPlayableVideoTracks(
-        tracks = video,
-        capabilities = deviceCapabilities,
-        excludedVideoMimeTypes = excludedVideoMimeTypes,
-        excludedDynamicRanges = excludedDynamicRanges,
-        allowHdrToneMapping = false,
-    ).ifEmpty {
-        video.filter { it.videoMimeType !in excludedVideoMimeTypes }.ifEmpty { video }
-    }
-    return rankVideoCandidates(
-        items = playableVideos,
-        capabilities = deviceCapabilities,
-        codecPreference = codecPreference,
-        allowHdrToneMapping = false,
-        selector = PlaybackTrack::toVideoCandidate,
-    )
-}
 
 @OptIn(UnstableApi::class)
 internal class Media3SourceFactory(
@@ -143,6 +117,7 @@ internal class Media3SourceFactory(
 
                 override fun open(dataSpec: DataSpec): Long {
                     val key = keys[dataSpec.uri.toString()] ?: return input.open(dataSpec)
+                    if (runtime.rifeTasks.sources.value[key]?.hasAudio == true) return input.open(dataSpec)
                     val file = runtime.rifeTasks.acquireSource(key) ?: return input.open(dataSpec)
                     reading = key
                     return input.open(dataSpec.withUri(file.toUri()))
@@ -160,11 +135,19 @@ internal class Media3SourceFactory(
         }
     }
 
-    fun localVideo(
-        video: File, metadata: MediaMetadata, id: String, audioQualityId: Int?,
-    ): MediaSource {
+    fun download(video: File, metadata: MediaMetadata, id: String): MediaSource {
         val item = mediaItem(video.toUri().toString(), metadata, id)
-        val picture = ProgressiveMediaSource.Factory(FileDataSource.Factory()).createMediaSource(item)
+        return ProgressiveMediaSource.Factory(FileDataSource.Factory()).createMediaSource(item)
+    }
+
+    fun localVideo(
+        video: File, metadata: MediaMetadata, id: String, audioQualityId: Int?, original: File? = null,
+    ): MediaSource {
+        val picture = download(video, metadata, id)
+        if (original != null) {
+            val sound = FilteringMediaSource(download(original, metadata, id), C.TRACK_TYPE_AUDIO)
+            return MergingMediaSource(true, picture, sound)
+        }
         val dash = source as? PlaybackSource.Dash ?: return picture
         val sound = dash.audio.firstOrNull { it.qualityId == audioQualityId } ?: rankAudioTracks(dash.audio).firstOrNull()
         return if (sound == null) picture else MergingMediaSource(true, picture, file(sound.urls.first()))
@@ -206,14 +189,11 @@ internal class Media3SourceFactory(
                     .setLoadErrorHandlingPolicy(policy)
                     .createMediaSource(manifest, canonicalMediaItem(mediaId, mediaMetadata))
             } else {
-                val chosenVideo = preferredQualityLabel?.let { wanted ->
-                    rankedVideos.firstOrNull { it.qualityLabel == wanted }
-                } ?: selectAutoVideoCandidate(
-                    rankedItems = rankedVideos,
+                val chosenVideo = rankedVideos.selectTargetVideoTrack(
+                    preferredQualityLabel = preferredQualityLabel,
                     capabilities = deviceCapabilities,
                     codecPreference = codecPreference,
-                    selector = PlaybackTrack::toVideoCandidate,
-                ) ?: rankedVideos.compatibleVideo(deviceCapabilities, codecPreference)
+                ) ?: rankedVideos.first()
                 val video = ProgressiveMediaSource.Factory(videoData(source, mediaId))
                     .setLoadErrorHandlingPolicy(policy)
                     .createMediaSource(mediaItem(chosenVideo.urls.first(), mediaMetadata, mediaId))

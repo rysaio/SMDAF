@@ -87,6 +87,9 @@ sealed interface AppRoute : NavKey {
     data object Library : AppRoute
 
     @Serializable
+    data object Downloads : AppRoute
+
+    @Serializable
     data object Settings : AppRoute
 
     @Serializable
@@ -105,6 +108,7 @@ sealed interface AppRoute : NavKey {
         val coverPlaceholderKey: String = "",
         val transitionSeed: VideoTransitionSeed = VideoTransitionSeed(),
         val visit: Long = 0,
+        val downloadKey: String? = null,
     ) : AppRoute {
         val effectiveCoverTransitionKey: String
             get() = transitionSeed.coverTransitionKey.ifBlank { sharedTransitionKey }
@@ -241,6 +245,7 @@ class AppNavigator(savedStack: String? = null) {
         sharedTransitionKey: String = "",
         coverPlaceholderKey: String = "",
         transitionSeed: VideoTransitionSeed? = null,
+        downloadKey: String? = null,
     ) {
         val pending = consumePendingVideoTransition(bvid)
         val active = current
@@ -263,6 +268,7 @@ class AppNavigator(savedStack: String? = null) {
                 sharedTransitionKey = resolvedCoverKey,
                 coverPlaceholderKey = resolvedPlaceholder,
                 transitionSeed = mergedSeed,
+                downloadKey = downloadKey,
             ),
         )
     }
@@ -375,6 +381,7 @@ class AppNavigator(savedStack: String? = null) {
         AppRoute.AllSubscriptions -> "all_subscriptions"
         is AppRoute.LibraryPage -> "library_page"
         AppRoute.Library -> "library"
+        AppRoute.Downloads -> "downloads"
         AppRoute.Settings -> "settings"
         is AppRoute.SettingsPage -> "settings_${active.category.name.lowercase()}"
         AppRoute.Login -> "login"

@@ -6,7 +6,7 @@ import com.smdaf.app.domain.BilibiliFavoriteFolder
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.navigation.LibrarySubPage
 
-/** 我的片库（历史记录、收藏夹与个人中心）功能模块统一入口。 */
+/** 我的片库（历史记录、收藏夹、下载与个人中心）功能模块统一入口。 */
 @Composable
 fun LibraryEntry(
     viewModel: LibraryViewModel,
@@ -19,6 +19,7 @@ fun LibraryEntry(
     onOpenFavoriteFolder: (BilibiliFavoriteFolder) -> Unit = {},
     onLogin: () -> Unit = {},
     onSettings: () -> Unit,
+    onOpenDownloads: () -> Unit,
 ) {
     LibraryScreen(
         viewModel = viewModel,
@@ -31,6 +32,7 @@ fun LibraryEntry(
         onOpenFavoriteFolder = onOpenFavoriteFolder,
         onLogin = onLogin,
         onSettings = onSettings,
+        onOpenDownloads = onOpenDownloads,
     )
 }
 

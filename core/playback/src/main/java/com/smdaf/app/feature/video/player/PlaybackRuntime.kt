@@ -13,6 +13,7 @@ import com.smdaf.app.domain.DeviceCodecReport
 import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.feature.video.player.engine.RifeStorage
 import com.smdaf.app.feature.video.player.engine.rife.RifeTasks
+import com.smdaf.app.feature.video.player.engine.rife.downloads
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -62,6 +63,7 @@ class PlaybackRuntime(context: Context, private val onFrameInterpolationDisabled
     internal val rifeTasks = RifeTasks.get(appContext)
     val mediaCache = rifeTasks.playbackCache
     val rifeStorage: RifeStorage get() = rifeTasks
+    val downloads = rifeTasks.downloads()
 
     fun configureRife(enabled: Boolean, model: RifeModel) = rifeTasks.configure(enabled, model)
 

@@ -86,7 +86,7 @@ class RifeServiceTest {
         assertTrue(recoveringWithDownload.keepServiceAlive)
         assertTrue(recoveringWithDownload.holdWakeLock)
         assertEquals("视频 B", recoveringWithDownload.notification?.title)
-        assertTrue(recoveringWithDownload.notification!!.label.contains("缓存中"))
+        assertTrue(recoveringWithDownload.notification!!.label.contains("下载中"))
 
         val recoveringOnly = computeRifeServiceSnapshot(listOf(recoveringA), emptyList())
         assertTrue(recoveringOnly.keepServiceAlive)

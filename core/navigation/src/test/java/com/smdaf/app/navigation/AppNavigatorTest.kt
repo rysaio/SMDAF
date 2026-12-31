@@ -10,6 +10,23 @@ import org.junit.Test
 
 class AppNavigatorTest {
     @Test
+    fun `downloads open outside root tabs and return through the list to my library`() {
+        val navigator = AppNavigator()
+        navigator.selectRoot(AppRoute.Library)
+        navigator.push(AppRoute.Downloads)
+        assertNull(navigator.current.tab)
+
+        val key = "BV1TEST:7:1280x720"
+        navigator.openVideo("BV1TEST", "", autoPlay = null, downloadKey = key)
+        val restored = AppNavigator(navigator.saveStack())
+        assertEquals(key, (restored.current as AppRoute.Video).downloadKey)
+        restored.back()
+        assertEquals(AppRoute.Downloads, restored.current)
+        restored.back()
+        assertEquals(AppRoute.Library, restored.current)
+    }
+
+    @Test
     fun `openAuthor ignores non positive mid deduplicates top and pops cleanly`() {
         val navigator = AppNavigator()
 

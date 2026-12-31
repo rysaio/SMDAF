@@ -174,6 +174,7 @@ class VideoViewModel(
     private val createFavoriteFolderRemote: (suspend (String) -> BilibiliFavoriteFolder)? = null,
     private val loadLocalRecommendFeedback: (suspend (String) -> LocalDiscoverFeedback)? = null,
     private val setLocalRecommendFeedback: (suspend (VideoDetail, LocalDiscoverFeedback) -> Unit)? = null,
+    private val downloadedDetail: VideoDetail? = null,
 ) : ViewModel() {
     constructor(
         bvid: String,
@@ -389,8 +390,13 @@ class VideoViewModel(
                     activeNativeCollection = current.activeNativeCollection,
                 )
             }
+            if (downloadedDetail != null) {
+                mutableState.update { it.copy(detail = downloadedDetail, selectedCid = downloadedDetail.cid) }
+                startResolvePlayback(downloadedDetail, downloadedDetail.cid, forceRefresh = false)
+            }
             val detail = runCatching { loadVideoDetail(bvid) }
                 .getOrElse { error ->
+                    if (downloadedDetail != null) return@launch
                     mutableState.update {
                         it.copy(loading = false, error = error.message ?: "视频加载失败")
                     }
@@ -405,7 +411,7 @@ class VideoViewModel(
                     followStates.value[member.mid]?.let { put(member.mid, it) }
                 }
             }
-            val preferredCid = initialCid()
+            val preferredCid = downloadedDetail?.cid ?: initialCid()
                 .takeIf { cid -> cid > 0L && detail.pages.any { it.cid == cid } }
                 ?: detail.cid
             mutableState.update {
@@ -482,7 +488,7 @@ class VideoViewModel(
                         }
                     }
             }
-            startResolvePlayback(detail, targetCid = preferredCid, forceRefresh = false)
+            if (downloadedDetail == null) startResolvePlayback(detail, targetCid = preferredCid, forceRefresh = false)
         }
     }
 

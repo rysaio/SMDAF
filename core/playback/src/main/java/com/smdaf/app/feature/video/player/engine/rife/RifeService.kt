@@ -84,7 +84,7 @@ internal fun computeRifeServiceSnapshot(
             val extra = if (waitingOutsideThisDownload > 0) " · 另有 $waitingOutsideThisDownload 项排队" else ""
             RifeServiceNotification(
                 title = download.title,
-                label = "缓存中$bytesText$extra",
+                label = "下载中$bytesText$extra",
                 progress = null,
                 indeterminate = true,
             )
@@ -130,7 +130,7 @@ class RifeService : Service() {
         super.onCreate()
         val notifications = getSystemService(NotificationManager::class.java)
         notifications.createNotificationChannel(
-            NotificationChannel("rife", "视频缓存与 AI 补帧", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel("rife", "视频下载与 AI 补帧", NotificationManager.IMPORTANCE_LOW),
         )
         val contentIntent = packageManager.getLaunchIntentForPackage(packageName)?.apply {
             putExtra(EXTRA_OPEN_RIFE_TASKS, true)
@@ -145,7 +145,7 @@ class RifeService : Service() {
         }
         val builder = Notification.Builder(this, "rife")
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("视频缓存与 AI 补帧")
+            .setContentTitle("视频下载与 AI 补帧")
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .apply {
