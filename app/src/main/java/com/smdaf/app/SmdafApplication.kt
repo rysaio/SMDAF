@@ -117,20 +117,39 @@ class SmdafApplication : Application(), ImageLoaderFactory, PlaybackService.Host
 
 /**
  * 统一图床拦截器：
- * 1. 将 hdslb 明文 http 自动升格为 https 以复用 HTTP/2 连接；
- * 2. 若带 `@...webp` 缩放后缀的请求偶发 400/404，自动剥离后缀回退原图重试一次，免去业务层重复容错代码。
+ * 1. 将 hdslb / biliimg 明文 http 自动升格为 https 以复用 HTTP/2 连接；
+ * 2. 若 `archive.biliimg.com/bfs/...` 出现网络异常或非 2xx，自动回退 `i0.hdslb.com` 同路径重试一次；
+ * 3. 若带 `@...webp` 缩放后缀的请求偶发 400/404，自动剥离后缀回退原图重试一次，免去业务层重复容错代码。
  */
 private class BilibiliImageCdnInterceptor : Interceptor {
     override fun intercept(chain: Interceptor.Chain): Response {
         val original = chain.request()
         val url = original.url
-        val normalized = if (url.scheme == "http" && url.host.endsWith(".hdslb.com")) {
+        val normalized = if (url.scheme == "http" &&
+            (url.host.endsWith(".hdslb.com") || url.host.endsWith(".biliimg.com"))
+        ) {
             original.newBuilder().url(url.newBuilder().scheme("https").build()).build()
         } else {
             original
         }
-        val response = chain.proceed(normalized)
-        val rawUrl = normalized.url.toString()
+        val normalizedUrl = normalized.url
+        val isBiliImgBfs = normalizedUrl.host.equals("archive.biliimg.com", ignoreCase = true) &&
+            normalizedUrl.encodedPath.startsWith("/bfs/")
+        val response = try {
+            chain.proceed(normalized)
+        } catch (error: java.io.IOException) {
+            if (isBiliImgBfs) {
+                val mirrorUrl = normalizedUrl.newBuilder().scheme("https").host("i0.hdslb.com").build()
+                return chain.proceed(normalized.newBuilder().url(mirrorUrl).build())
+            }
+            throw error
+        }
+        if (isBiliImgBfs && !response.isSuccessful) {
+            val mirrorUrl = normalizedUrl.newBuilder().scheme("https").host("i0.hdslb.com").build()
+            response.close()
+            return chain.proceed(normalized.newBuilder().url(mirrorUrl).build())
+        }
+        val rawUrl = normalizedUrl.toString()
         if ((response.code == 400 || response.code == 404) && ".hdslb.com/" in rawUrl && '@' in rawUrl) {
             val fallbackUrl = rawUrl.substringBefore('@')
             response.close()

@@ -2,17 +2,22 @@ package com.smdaf.app.feature.library
 
 import android.os.Bundle
 import androidx.lifecycle.SavedStateHandle
-import androidx.lifecycle.asLiveData
 import androidx.lifecycle.ViewModel
+import androidx.lifecycle.asLiveData
 import androidx.lifecycle.viewModelScope
 import com.smdaf.app.data.bilibili.BilibiliApi
+import com.smdaf.app.data.bilibili.LoginRequiredException
 import com.smdaf.app.data.bilibili.NavData
+import com.smdaf.app.data.library.FavoriteFoldersOverview
+import com.smdaf.app.data.library.FavoriteFoldersRepository
 import com.smdaf.app.data.library.LibraryStore
-import com.smdaf.app.domain.FollowedCreator
-import com.smdaf.app.domain.FollowingsPage
+import com.smdaf.app.data.library.favoriteFolderStableKey
+import com.smdaf.app.domain.BilibiliFavoriteFolder
 import com.smdaf.app.domain.LibraryVideo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -21,88 +26,97 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
+
+enum class FavoriteFolderTab(val label: String) {
+    CREATED("我创建的"),
+    COLLECTED("我收藏的"),
+}
 
 data class LibraryUiState(
     val history: List<LibraryVideo> = emptyList(),
-    val favorites: List<LibraryVideo> = emptyList(),
-    val favoriteCategories: List<String> = emptyList(),
-    val likedVideos: List<LibraryVideo> = emptyList(),
-    val selectedCategory: String? = null,
     val loggedIn: Boolean = false,
     val currentUserMid: Long = 0L,
     val accountName: String = "",
     val accountAvatar: String = "",
-    val followingCreators: List<FollowedCreator> = emptyList(),
-    val followingsLoading: Boolean = false,
-    val followingsHasMore: Boolean = false,
-    val followingsError: String? = null,
-    val followingsFilterQuery: String = "",
+    val createdFolders: List<BilibiliFavoriteFolder> = emptyList(),
+    val collectedFolders: List<BilibiliFavoriteFolder> = emptyList(),
+    val collectedFoldersError: String? = null,
+    val favoriteFoldersLoading: Boolean = false,
+    val favoriteFoldersRefreshing: Boolean = false,
+    val favoriteFoldersLoaded: Boolean = false,
+    val favoriteFoldersError: String? = null,
+    val activeFolderTab: FavoriteFolderTab = FavoriteFolderTab.CREATED,
+    val folderSortMode: Boolean = false,
+    val folderSortSubmitting: Boolean = false,
+    val folderSortError: String? = null,
 ) {
-    val filteredFavorites: List<LibraryVideo>
-        get() = when (val cat = selectedCategory) {
-            null -> favorites
-            else -> favorites.filter { it.category == cat }
-        }
+    val previewCreatedFolders: List<BilibiliFavoriteFolder>
+        get() = createdFolders.take(MINE_PREVIEW_CREATED_LIMIT)
 
-    val filteredFollowings: List<FollowedCreator>
-        get() {
-            val q = followingsFilterQuery.trim()
-            return if (q.isBlank()) {
-                followingCreators
-            } else {
-                followingCreators.filter {
-                    it.name.contains(q, ignoreCase = true) ||
-                        it.sign.contains(q, ignoreCase = true)
-                }
-            }
-        }
+    val previewCollectedFolders: List<BilibiliFavoriteFolder>
+        get() = collectedFolders.take(MINE_PREVIEW_COLLECTED_LIMIT)
+
+    val hasCollectedFolders: Boolean
+        get() = collectedFolders.isNotEmpty()
+
+    val canSortCreatedFolders: Boolean
+        get() = createdFolders.size > 1
+
+    fun pinTargetIndexForCreated(): Int {
+        val defaultPinned = createdFolders.firstOrNull()?.let { !it.isCollected && it.isDefault } == true
+        return if (defaultPinned) 1 else 0
+    }
+
+    fun canPinCreatedFolder(folder: BilibiliFavoriteFolder): Boolean {
+        if (folder.isCollected || folder.isDefault) return false
+        val idx = createdFolders.indexOfFirst { favoriteFolderStableKey(it) == favoriteFolderStableKey(folder) }
+        return idx > pinTargetIndexForCreated()
+    }
+
+    companion object {
+        const val MINE_PREVIEW_CREATED_LIMIT = 4
+        const val MINE_PREVIEW_COLLECTED_LIMIT = 3
+    }
 }
 
 internal interface LibraryGateway {
     val history: Flow<List<LibraryVideo>>
-    val favorites: Flow<List<LibraryVideo>>
-    val favoriteCategories: Flow<List<String>>
-    val likedVideos: Flow<List<LibraryVideo>>
     val sessionCleared: Flow<Unit>
+    val folderMutations: Flow<Unit> get() = emptyFlow()
 
     suspend fun removeHistory(bvid: String)
     suspend fun clearHistory()
-    suspend fun removeFavorite(bvid: String)
-    suspend fun clearFavorites()
-    suspend fun assignFavoriteCategory(bvid: String, category: String)
-    suspend fun createCategory(name: String)
-    suspend fun deleteCategory(name: String)
-    suspend fun removeLiked(bvid: String)
-    suspend fun clearLiked()
     suspend fun loadAccount(): NavData = NavData(isLogin = false)
     suspend fun cachedAccount(): NavData? = null
-    suspend fun loadFollowings(vmid: Long, page: Int, pageSize: Int): FollowingsPage =
-        FollowingsPage(emptyList(), page, 0, false)
+    suspend fun loadFoldersOverview(mid: Long, clearCoverCache: Boolean): FavoriteFoldersOverview =
+        FavoriteFoldersOverview(emptyList(), emptyList())
+    fun cachedCoverPair(folder: BilibiliFavoriteFolder): Pair<String, String>? = null
+    suspend fun loadFolderCoverPreview(folder: BilibiliFavoriteFolder): Pair<Pair<String, String>, Int>? = null
+    suspend fun sortCreatedFolders(folderIds: List<Long>) {}
 }
 
 private class StoreLibraryGateway(
     private val store: LibraryStore,
     private val api: BilibiliApi,
+    private val favoriteFolders: FavoriteFoldersRepository,
     override val sessionCleared: Flow<Unit>,
 ) : LibraryGateway {
     override val history: Flow<List<LibraryVideo>> = store.history
-    override val favorites: Flow<List<LibraryVideo>> = store.favorites
-    override val favoriteCategories: Flow<List<String>> = store.favoriteCategories
-    override val likedVideos: Flow<List<LibraryVideo>> = store.likedVideos
+    override val folderMutations: Flow<Unit> = favoriteFolders.mutations
     override suspend fun removeHistory(bvid: String) = store.removeHistory(bvid)
     override suspend fun clearHistory() = store.clearHistory()
-    override suspend fun removeFavorite(bvid: String) = store.removeFavorite(bvid)
-    override suspend fun clearFavorites() = store.clearFavorites()
-    override suspend fun assignFavoriteCategory(bvid: String, category: String) =
-        store.assignFavoriteCategory(bvid, category)
-    override suspend fun createCategory(name: String) = store.createCategory(name)
-    override suspend fun deleteCategory(name: String) = store.deleteCategory(name)
-    override suspend fun removeLiked(bvid: String) = store.removeLiked(bvid)
-    override suspend fun clearLiked() = store.clearLiked()
     override suspend fun loadAccount(): NavData = api.nav()
     override suspend fun cachedAccount(): NavData? = api.cachedAccount()
-    override suspend fun loadFollowings(vmid: Long, page: Int, pageSize: Int): FollowingsPage =
-        api.followings(vmid = vmid, page = page, pageSize = pageSize)
+    override suspend fun loadFoldersOverview(mid: Long, clearCoverCache: Boolean): FavoriteFoldersOverview =
+        favoriteFolders.loadFoldersOverview(mid = mid, clearCoverCache = clearCoverCache)
+    override fun cachedCoverPair(folder: BilibiliFavoriteFolder): Pair<String, String>? =
+        favoriteFolders.cachedCoverPair(folder)
+    override suspend fun loadFolderCoverPreview(folder: BilibiliFavoriteFolder): Pair<Pair<String, String>, Int>? =
+        favoriteFolders.loadFolderCoverPreview(folder)
+    override suspend fun sortCreatedFolders(folderIds: List<Long>) =
+        favoriteFolders.sortCreatedFolders(folderIds)
 }
 
 class LibraryViewModel internal constructor(
@@ -112,63 +126,81 @@ class LibraryViewModel internal constructor(
     constructor(
         store: LibraryStore,
         api: BilibiliApi,
+        favoriteFolders: FavoriteFoldersRepository,
         sessionCleared: Flow<Unit>,
         savedState: SavedStateHandle,
-    ) : this(StoreLibraryGateway(store, api, sessionCleared), savedState)
+    ) : this(StoreLibraryGateway(store, api, favoriteFolders, sessionCleared), savedState)
 
     private val savedFilters = savedState.get<Bundle>("libraryFilters")
     internal val initialState = LibraryUiState(
-        selectedCategory = savedFilters?.getString("category"),
-        followingsFilterQuery = savedFilters?.getString("followingsQuery").orEmpty(),
+        activeFolderTab = savedFilters?.getString("folderTab")
+            ?.let { raw -> FavoriteFolderTab.entries.firstOrNull { it.name == raw } }
+            ?: FavoriteFolderTab.CREATED,
     )
     private val mutableState = MutableStateFlow(initialState)
     val state: StateFlow<LibraryUiState> = mutableState.asStateFlow()
-    val libraryState = combine(
-        state,
-        gateway.history,
-        gateway.favorites,
-        gateway.favoriteCategories,
-        gateway.likedVideos,
-    ) { controls, history, favorites, categories, liked ->
-        controls.copy(
-            history = history,
-            favorites = favorites,
-            favoriteCategories = categories,
-            likedVideos = liked,
-            selectedCategory = controls.selectedCategory?.takeIf { it.isEmpty() || it in categories },
-        )
+    val libraryState = combine(state, gateway.history) { controls, history ->
+        controls.copy(history = history)
     }.asLiveData()
+
     private var accountJob: Job? = null
-    private var followingsJob: Job? = null
-    private var nextFollowingsPage = 1
+    private var foldersJob: Job? = null
+    private var coverEnrichJob: Job? = null
+    private var orderSyncJob: Job? = null
+
+    private var cachedCreatedBeforeSort: List<BilibiliFavoriteFolder> = emptyList()
+    private var folderSortDirty: Boolean = false
+    private var awaitingFolderReloadAfterSubmit: Boolean = false
 
     init {
         savedState.setSavedStateProvider("libraryFilters") {
             Bundle().apply {
-                putString("category", state.value.selectedCategory)
-                putString("followingsQuery", state.value.followingsFilterQuery)
+                putString("folderTab", state.value.activeFolderTab.name)
             }
         }
         viewModelScope.launch {
             gateway.sessionCleared.collect {
-                accountJob?.cancel()
-                followingsJob?.cancel()
-                nextFollowingsPage = 1
+                cancelAllFolderWork()
+                cachedCreatedBeforeSort = emptyList()
+                folderSortDirty = false
+                awaitingFolderReloadAfterSubmit = false
                 mutableState.update {
                     it.copy(
                         loggedIn = false,
                         currentUserMid = 0L,
                         accountName = "",
                         accountAvatar = "",
-                        followingCreators = emptyList(),
-                        followingsLoading = false,
-                        followingsHasMore = false,
-                        followingsError = null,
+                        createdFolders = emptyList(),
+                        collectedFolders = emptyList(),
+                        collectedFoldersError = null,
+                        favoriteFoldersLoading = false,
+                        favoriteFoldersRefreshing = false,
+                        favoriteFoldersLoaded = false,
+                        favoriteFoldersError = null,
+                        activeFolderTab = FavoriteFolderTab.CREATED,
+                        folderSortMode = false,
+                        folderSortSubmitting = false,
+                        folderSortError = null,
                     )
                 }
             }
         }
+        viewModelScope.launch {
+            gateway.folderMutations.collect {
+                val current = mutableState.value
+                if (current.loggedIn && current.currentUserMid > 0L && !current.folderSortMode && !current.folderSortSubmitting) {
+                    loadFavoriteFolders(force = true, silentError = true)
+                }
+            }
+        }
         refreshAccount()
+    }
+
+    private fun cancelAllFolderWork() {
+        accountJob?.cancel()
+        foldersJob?.cancel()
+        coverEnrichJob?.cancel()
+        orderSyncJob?.cancel()
     }
 
     fun refreshAccount() {
@@ -182,45 +214,280 @@ class LibraryViewModel internal constructor(
 
     private fun showAccount(nav: NavData) {
         val mid = if (nav.isLogin) nav.mid else 0L
-        if (mid != mutableState.value.currentUserMid) {
-            followingsJob?.cancel()
-            nextFollowingsPage = 1
-            mutableState.update { it.copy(followingCreators = emptyList(), followingsHasMore = false, followingsLoading = false, followingsError = null) }
+        val midChanged = mid != mutableState.value.currentUserMid
+        if (midChanged) {
+            foldersJob?.cancel()
+            coverEnrichJob?.cancel()
+            orderSyncJob?.cancel()
+            cachedCreatedBeforeSort = emptyList()
+            folderSortDirty = false
+            awaitingFolderReloadAfterSubmit = false
         }
-        mutableState.update {
-            it.copy(loggedIn = nav.isLogin, currentUserMid = mid, accountName = nav.uname, accountAvatar = nav.face)
+        mutableState.update { current ->
+            current.copy(
+                loggedIn = nav.isLogin,
+                currentUserMid = mid,
+                accountName = nav.uname,
+                accountAvatar = nav.face,
+                createdFolders = if (midChanged) emptyList() else current.createdFolders,
+                collectedFolders = if (midChanged) emptyList() else current.collectedFolders,
+                collectedFoldersError = if (midChanged) null else current.collectedFoldersError,
+                favoriteFoldersLoaded = if (midChanged) false else current.favoriteFoldersLoaded,
+                favoriteFoldersError = if (midChanged) null else current.favoriteFoldersError,
+                activeFolderTab = if (midChanged) FavoriteFolderTab.CREATED else current.activeFolderTab,
+                folderSortMode = if (midChanged) false else current.folderSortMode,
+                folderSortSubmitting = if (midChanged) false else current.folderSortSubmitting,
+                folderSortError = if (midChanged) null else current.folderSortError,
+            )
         }
-    }
-
-    fun ensureFollowingsLoaded() {
-        if (nextFollowingsPage == 1 && followingsJob?.isActive != true &&
-            mutableState.value.followingsError == null
-        ) loadFollowings(reset = true)
-    }
-
-    fun selectCategory(category: String?) {
-        mutableState.update { it.copy(selectedCategory = category) }
-    }
-
-    fun assignFavoriteCategory(bvid: String, category: String) {
-        viewModelScope.launch { gateway.assignFavoriteCategory(bvid, category) }
-    }
-
-    fun createCategory(name: String) {
-        val trimmed = name.trim()
-        if (trimmed.isBlank()) return
-        viewModelScope.launch {
-            gateway.createCategory(trimmed)
-            mutableState.update { it.copy(selectedCategory = trimmed) }
+        if (nav.isLogin && mid > 0L && (midChanged || (!mutableState.value.favoriteFoldersLoaded && foldersJob?.isActive != true))) {
+            loadFavoriteFolders(force = false)
         }
     }
 
-    fun deleteCategory(name: String) {
-        viewModelScope.launch {
-            gateway.deleteCategory(name)
-            mutableState.update { state ->
-                if (state.selectedCategory == name) state.copy(selectedCategory = null) else state
+    fun loadFavoriteFolders(force: Boolean = false, silentError: Boolean = false) {
+        val current = mutableState.value
+        val mid = current.currentUserMid
+        if (!current.loggedIn || mid <= 0L) return
+        if (current.folderSortMode || current.folderSortSubmitting) return
+        if (!force && (foldersJob?.isActive == true || current.favoriteFoldersLoaded)) return
+        foldersJob?.cancel()
+        coverEnrichJob?.cancel()
+
+        val hasExisting = current.createdFolders.isNotEmpty() || current.collectedFolders.isNotEmpty()
+        foldersJob = viewModelScope.launch {
+            mutableState.update {
+                it.copy(
+                    favoriteFoldersLoading = !hasExisting,
+                    favoriteFoldersRefreshing = hasExisting,
+                    favoriteFoldersError = if (silentError) it.favoriteFoldersError else null,
+                    collectedFoldersError = if (silentError) it.collectedFoldersError else null,
+                )
             }
+            try {
+                val overview = gateway.loadFoldersOverview(mid = mid, clearCoverCache = force && !silentError)
+                cachedCreatedBeforeSort = overview.created
+                mutableState.update { state ->
+                    val nextTab = if (overview.collected.isEmpty() && overview.collectedError == null) {
+                        FavoriteFolderTab.CREATED
+                    } else {
+                        state.activeFolderTab
+                    }
+                    state.copy(
+                        createdFolders = overview.created,
+                        collectedFolders = overview.collected,
+                        collectedFoldersError = if (silentError) null else overview.collectedError,
+                        activeFolderTab = nextTab,
+                        favoriteFoldersLoading = false,
+                        favoriteFoldersRefreshing = false,
+                        favoriteFoldersLoaded = true,
+                        favoriteFoldersError = null,
+                    )
+                }
+                enrichFolderStackCovers(overview.created + overview.collected)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: LoginRequiredException) {
+                mutableState.update {
+                    it.copy(
+                        favoriteFoldersLoading = false,
+                        favoriteFoldersRefreshing = false,
+                        favoriteFoldersError = if (silentError) null else (error.message ?: "请先登录后查看收藏夹"),
+                    )
+                }
+            } catch (error: Exception) {
+                mutableState.update {
+                    it.copy(
+                        favoriteFoldersLoading = false,
+                        favoriteFoldersRefreshing = false,
+                        favoriteFoldersError = if (silentError) null else (error.message ?: "收藏夹加载失败"),
+                    )
+                }
+            }
+        }
+    }
+
+    private fun enrichFolderStackCovers(folders: List<BilibiliFavoriteFolder>) {
+        val targets = folders.filter { folder ->
+            gateway.cachedCoverPair(folder) == null &&
+                (folder.mediaCount >= 2 || (folder.mediaCount >= 1 && folder.coverUrl.isBlank()))
+        }
+        if (targets.isEmpty()) return
+        coverEnrichJob?.cancel()
+        coverEnrichJob = viewModelScope.launch {
+            val gate = Semaphore(4)
+            targets.map { folder ->
+                async {
+                    gate.withPermit {
+                        val preview = gateway.loadFolderCoverPreview(folder) ?: return@withPermit
+                        val (covers, count) = preview
+                        val key = favoriteFolderStableKey(folder)
+                        mutableState.update { state ->
+                            fun List<BilibiliFavoriteFolder>.patch() = map { current ->
+                                if (favoriteFolderStableKey(current) == key) {
+                                    current.copy(
+                                        coverUrl = covers.first.ifBlank { current.coverUrl },
+                                        secondaryCoverUrl = covers.second,
+                                        mediaCount = count.takeIf { it > 0 } ?: current.mediaCount,
+                                    )
+                                } else {
+                                    current
+                                }
+                            }
+                            val nextCreated = if (!folder.isCollected) state.createdFolders.patch() else state.createdFolders
+                            val nextCollected = if (folder.isCollected) state.collectedFolders.patch() else state.collectedFolders
+                            if (!state.folderSortMode && !folder.isCollected) {
+                                cachedCreatedBeforeSort = nextCreated
+                            }
+                            state.copy(createdFolders = nextCreated, collectedFolders = nextCollected)
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+    }
+
+    fun selectFolderTab(tab: FavoriteFolderTab) {
+        if (mutableState.value.folderSortMode) return
+        mutableState.update { it.copy(activeFolderTab = tab) }
+    }
+
+    fun beginFolderSort() {
+        val current = mutableState.value
+        if (!current.canSortCreatedFolders || current.folderSortSubmitting) return
+        foldersJob?.cancel()
+        cachedCreatedBeforeSort = current.createdFolders
+        folderSortDirty = false
+        awaitingFolderReloadAfterSubmit = false
+        mutableState.update {
+            it.copy(
+                activeFolderTab = FavoriteFolderTab.CREATED,
+                folderSortMode = true,
+                folderSortSubmitting = false,
+                folderSortError = null,
+            )
+        }
+    }
+
+    fun moveCreatedFolder(fromIndex: Int, toIndex: Int) {
+        if (mutableState.value.folderSortSubmitting) return
+        var movedAny = false
+        mutableState.update { state ->
+            val list = state.createdFolders.toMutableList()
+            if (fromIndex !in list.indices || toIndex !in list.indices || fromIndex == toIndex) return@update state
+            val targetMin = state.pinTargetIndexForCreated()
+            if (fromIndex < targetMin || toIndex < targetMin) return@update state
+            val moved = list.removeAt(fromIndex)
+            list.add(toIndex, moved)
+            movedAny = true
+            state.copy(createdFolders = list, folderSortError = null)
+        }
+        if (movedAny) folderSortDirty = true
+    }
+
+    fun pinCreatedFolderNearTop(folder: BilibiliFavoriteFolder) {
+        val current = mutableState.value
+        if (current.folderSortSubmitting || !current.canPinCreatedFolder(folder)) return
+        val fromIdx = current.createdFolders.indexOfFirst {
+            favoriteFolderStableKey(it) == favoriteFolderStableKey(folder)
+        }
+        val targetIdx = current.pinTargetIndexForCreated()
+        if (fromIdx <= targetIdx || targetIdx !in current.createdFolders.indices) return
+        foldersJob?.cancel()
+        cachedCreatedBeforeSort = current.createdFolders
+        folderSortDirty = false
+        awaitingFolderReloadAfterSubmit = false
+        moveCreatedFolder(fromIdx, targetIdx)
+        commitCreatedFolderOrder(exitSilentlyOnFailure = true)
+    }
+
+    fun commitCreatedFolderOrder(
+        onCompleted: () -> Unit = {},
+        exitSilentlyOnFailure: Boolean = false,
+    ) {
+        val current = mutableState.value
+        if (current.folderSortSubmitting) return
+        val mid = current.currentUserMid
+        val created = current.createdFolders
+        if (!folderSortDirty && !awaitingFolderReloadAfterSubmit) {
+            mutableState.update { it.copy(folderSortMode = false, folderSortError = null) }
+            onCompleted()
+            return
+        }
+        if (created.size <= 1) {
+            folderSortDirty = false
+            awaitingFolderReloadAfterSubmit = false
+            mutableState.update { it.copy(folderSortMode = false, folderSortError = null) }
+            onCompleted()
+            return
+        }
+
+        foldersJob?.cancel()
+        coverEnrichJob?.cancel()
+        orderSyncJob?.cancel()
+        orderSyncJob = viewModelScope.launch {
+            mutableState.update { it.copy(folderSortSubmitting = true, folderSortError = null) }
+            try {
+                if (folderSortDirty && current.loggedIn) {
+                    gateway.sortCreatedFolders(created.map { it.id })
+                    folderSortDirty = false
+                    awaitingFolderReloadAfterSubmit = true
+                }
+                val overview = if (current.loggedIn && mid > 0L) {
+                    gateway.loadFoldersOverview(mid = mid, clearCoverCache = false)
+                } else {
+                    FavoriteFoldersOverview(created = created, collected = current.collectedFolders)
+                }
+                cachedCreatedBeforeSort = overview.created
+                awaitingFolderReloadAfterSubmit = false
+                mutableState.update {
+                    it.copy(
+                        createdFolders = overview.created,
+                        collectedFolders = overview.collected,
+                        collectedFoldersError = overview.collectedError,
+                        favoriteFoldersLoaded = true,
+                        folderSortMode = false,
+                        folderSortSubmitting = false,
+                        folderSortError = null,
+                    )
+                }
+                enrichFolderStackCovers(overview.created + overview.collected)
+                onCompleted()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                if (exitSilentlyOnFailure) {
+                    cancelFolderSort()
+                } else {
+                    mutableState.update {
+                        it.copy(
+                            folderSortSubmitting = false,
+                            folderSortError = "保存失败",
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    fun cancelFolderSort() {
+        orderSyncJob?.cancel()
+        val hadChangesOrFailure = folderSortDirty ||
+            awaitingFolderReloadAfterSubmit ||
+            mutableState.value.folderSortError != null
+        val restored = cachedCreatedBeforeSort.ifEmpty { mutableState.value.createdFolders }
+        folderSortDirty = false
+        awaitingFolderReloadAfterSubmit = false
+        mutableState.update {
+            it.copy(
+                createdFolders = restored,
+                folderSortMode = false,
+                folderSortSubmitting = false,
+                folderSortError = null,
+            )
+        }
+        if (hadChangesOrFailure && mutableState.value.loggedIn && mutableState.value.currentUserMid > 0L) {
+            loadFavoriteFolders(force = true, silentError = true)
         }
     }
 
@@ -230,75 +497,5 @@ class LibraryViewModel internal constructor(
 
     fun clearHistory() {
         viewModelScope.launch { gateway.clearHistory() }
-    }
-
-    fun removeFavorite(bvid: String) {
-        viewModelScope.launch { gateway.removeFavorite(bvid) }
-    }
-
-    fun clearFavorites() {
-        viewModelScope.launch { gateway.clearFavorites() }
-    }
-
-    fun removeLiked(bvid: String) {
-        viewModelScope.launch { gateway.removeLiked(bvid) }
-    }
-
-    fun clearLiked() {
-        viewModelScope.launch { gateway.clearLiked() }
-    }
-
-    fun onFollowingsFilterChange(query: String) {
-        mutableState.update { it.copy(followingsFilterQuery = query) }
-    }
-
-    fun loadFollowings(reset: Boolean = false) {
-        val current = mutableState.value
-        val mid = current.currentUserMid
-        if (!current.loggedIn || mid <= 0L) return
-        if (!reset && (current.followingsLoading || !current.followingsHasMore)) return
-        if (reset) {
-            followingsJob?.cancel()
-            nextFollowingsPage = 1
-        } else if (followingsJob?.isActive == true) {
-            return
-        }
-
-        val targetPage = if (reset) 1 else nextFollowingsPage
-        followingsJob = viewModelScope.launch {
-            mutableState.update {
-                it.copy(followingsLoading = true, followingsError = null)
-            }
-            try {
-                val page = gateway.loadFollowings(mid, targetPage, FOLLOWINGS_PAGE_SIZE)
-                nextFollowingsPage = targetPage + 1
-                mutableState.update { state ->
-                    val merged = if (reset) {
-                        page.creators
-                    } else {
-                        (state.followingCreators + page.creators).distinctBy { it.mid }
-                    }
-                    state.copy(
-                        followingCreators = merged,
-                        followingsLoading = false,
-                        followingsHasMore = page.hasMore && page.creators.isNotEmpty(),
-                        followingsError = null,
-                    )
-                }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                mutableState.update {
-                    it.copy(
-                        followingsLoading = false,
-                        followingsError = error.message ?: "关注列表加载失败",
-                    )
-                }
-            }
-        }
-    }
-
-    private companion object {
-        const val FOLLOWINGS_PAGE_SIZE = 50
     }
 }

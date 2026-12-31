@@ -13,6 +13,8 @@ import com.smdaf.app.domain.CommentPage
 import com.smdaf.app.domain.CommentPicture
 import com.smdaf.app.domain.CommentSubRepliesPage
 import com.smdaf.app.domain.DiscussionComment
+import com.smdaf.app.domain.FavoriteResourceItem
+import com.smdaf.app.domain.FavoriteResourcesPage
 import com.smdaf.app.domain.FeedPage
 import com.smdaf.app.domain.FollowedCreator
 import com.smdaf.app.domain.FollowingsPage
@@ -432,12 +434,21 @@ private fun mapCollectionEntry(
     if (id <= 0L || title.isBlank()) return null
     val mid = meta.long("mid").takeIf { it > 0L } ?: fallbackMid
     val previewVideos = mapCollectionArchives(entry, creatorName, mid)
+    val newestFirstCovers = previewVideos.asReversed().mapNotNull { item ->
+        item.coverUrl.takeIf { it.isNotBlank() && !isDefaultPlaceholderCover(it) }
+    }
+    val rawMetaCover = normalizeUrl(meta.string("cover"))
+        .takeIf { it.isNotBlank() && !isDefaultPlaceholderCover(it) }
+    val resolvedCover = rawMetaCover ?: newestFirstCovers.firstOrNull().orEmpty()
+    val resolvedSecondary = newestFirstCovers.firstOrNull { it != resolvedCover }
+        ?: newestFirstCovers.getOrNull(1).orEmpty()
     return AuthorCollectionSummary(
         id = id,
         mid = mid,
         title = title,
         intro = meta.string("description").trim(),
-        coverUrl = normalizeUrl(meta.string("cover")).ifBlank { previewVideos.firstOrNull()?.coverUrl.orEmpty() },
+        coverUrl = resolvedCover,
+        secondaryCoverUrl = resolvedSecondary,
         totalCount = meta.int("total").takeIf { it > 0 } ?: previewVideos.size,
         updatedAtEpochSeconds = meta.long("mtime").takeIf { it > 0L }
             ?: meta.long("ptime").takeIf { it > 0L }
@@ -1158,22 +1169,18 @@ internal fun mapVideoInteractionState(data: JsonObject): VideoInteractionState {
     )
 }
 
+internal fun isDefaultPlaceholderCover(url: String): Boolean {
+    val lower = url.trim().lowercase()
+    if (lower.isEmpty()) return true
+    return "viedeo_material_default" in lower ||
+        "video_material_default" in lower ||
+        "/bfs/templar/" in lower
+}
+
 internal fun mapFavoriteFolders(data: JsonObject): List<BilibiliFavoriteFolder> {
     val items = (data["list"] as? JsonArray).orEmpty()
     val mapped = items.mapNotNull { el ->
-        val obj = el as? JsonObject ?: return@mapNotNull null
-        val id = obj.long("id")
-        val title = obj.string("title").trim()
-        if (id <= 0L || title.isEmpty()) return@mapNotNull null
-        val attr = obj.int("attr")
-        BilibiliFavoriteFolder(
-            id = id,
-            title = title,
-            mediaCount = obj.int("media_count").coerceAtLeast(0),
-            isFavorited = obj.int("fav_state") == 1,
-            // B 站收藏夹 attr bit 1：0 表示默认收藏夹，1 表示自建收藏夹。
-            isDefault = (attr and 2) == 0,
-        )
+        mapSingleFavoriteFolder(el as? JsonObject ?: return@mapNotNull null, isCollected = false)
     }
     if (mapped.isNotEmpty() && mapped.none { it.isDefault }) {
         return mapped.mapIndexed { idx, folder ->
@@ -1181,6 +1188,156 @@ internal fun mapFavoriteFolders(data: JsonObject): List<BilibiliFavoriteFolder> 
         }
     }
     return mapped
+}
+
+internal fun mapCreatedFavoriteFoldersPage(
+    data: JsonObject,
+    requestedPage: Int = 1,
+): Pair<List<BilibiliFavoriteFolder>, Boolean> {
+    val items = (data["list"] as? JsonArray).orEmpty()
+    val raw = items.mapNotNull { el ->
+        mapSingleFavoriteFolder(el as? JsonObject ?: return@mapNotNull null, isCollected = false)
+    }
+    val mapped = if (requestedPage == 1 && raw.isNotEmpty() && raw.none { it.isDefault }) {
+        raw.mapIndexed { idx, folder -> if (idx == 0) folder.copy(isDefault = true) else folder }
+    } else {
+        raw
+    }
+    val hasMore = data["has_more"]?.jsonPrimitive?.booleanOrNull ?: false
+    return mapped to (hasMore && mapped.isNotEmpty())
+}
+
+internal fun mapCollectedFavoriteFoldersPage(data: JsonObject): Pair<List<BilibiliFavoriteFolder>, Boolean> {
+    val items = (data["list"] as? JsonArray).orEmpty()
+    val mapped = items.mapNotNull { el ->
+        mapSingleFavoriteFolder(el as? JsonObject ?: return@mapNotNull null, isCollected = true)
+    }
+    val hasMore = data["has_more"]?.jsonPrimitive?.booleanOrNull ?: false
+    return mapped to (hasMore && mapped.isNotEmpty())
+}
+
+private fun mapSingleFavoriteFolder(
+    obj: JsonObject,
+    isCollected: Boolean,
+): BilibiliFavoriteFolder? {
+    val id = obj.long("id")
+    val title = obj.string("title").trim()
+    if (id <= 0L || title.isEmpty()) return null
+    val attr = obj.int("attr")
+    val upper = obj.obj("upper")
+    val rawCover = normalizeUrl(obj.string("cover"))
+        .takeIf { it.isNotBlank() && !isDefaultPlaceholderCover(it) }
+        .orEmpty()
+    val type = obj.int("type")
+    val isSeason = isCollected && type == 21
+    val updated = obj.long("mtime").takeIf { it > 0L } ?: obj.long("ctime")
+    return BilibiliFavoriteFolder(
+        id = id,
+        title = title,
+        mediaCount = obj.int("media_count").coerceAtLeast(0),
+        isFavorited = obj.int("fav_state") == 1,
+        // B 站自建收藏夹 attr bit 1：0 表示默认收藏夹，1 表示自建收藏夹；bit 0：1 表示私密
+        isDefault = !isCollected && (attr and 2) == 0,
+        coverUrl = rawCover,
+        intro = obj.string("intro").trim(),
+        updatedAtEpochSeconds = updated,
+        isPrivate = !isCollected && (attr and 1) == 1,
+        isCollected = isCollected,
+        isSeason = isSeason,
+        creatorName = upper?.string("name").orEmpty().trim(),
+        creatorMid = upper?.long("mid")?.takeIf { it > 0L } ?: obj.long("mid"),
+    )
+}
+
+internal fun mapFavoriteResourcesPage(
+    data: JsonObject,
+    requestedPage: Int,
+    isCollected: Boolean = false,
+): FavoriteResourcesPage {
+    val folderInfo = data.obj("info")?.let { mapSingleFavoriteFolder(it, isCollected = isCollected) }
+    val medias = (data["medias"] as? JsonArray).orEmpty().mapNotNull { el ->
+        val obj = el as? JsonObject ?: return@mapNotNull null
+        val id = obj.long("id")
+        val bvid = obj.string("bvid").trim()
+        if (id <= 0L && bvid.isBlank()) return@mapNotNull null
+        val type = obj.int("type").takeIf { it > 0 } ?: 2
+        val attr = obj.int("attr")
+        val rawTitle = cleanHtml(obj.string("title")).trim()
+        val isInvalid = (attr and 1) != 0 || rawTitle == "已失效视频"
+        val upper = obj.obj("upper")
+        val cntInfo = obj.obj("cnt_info")
+        val durationSec = obj.long("duration").coerceAtLeast(0L)
+        FavoriteResourceItem(
+            id = id,
+            type = type,
+            bvid = bvid,
+            title = rawTitle.ifBlank { "未命名视频" },
+            creatorName = upper?.string("name").orEmpty().trim(),
+            creatorId = upper?.long("mid") ?: 0L,
+            creatorAvatar = normalizeUrl(upper?.string("face").orEmpty()),
+            coverUrl = normalizeUrl(obj.string("cover"))
+                .takeIf { it.isNotBlank() && !isDefaultPlaceholderCover(it) }
+                .orEmpty(),
+            durationText = formatDurationText(durationSec),
+            viewCount = cntInfo?.long("play")?.coerceAtLeast(0L) ?: 0L,
+            danmakuCount = cntInfo?.long("danmaku")?.coerceAtLeast(0L) ?: 0L,
+            publishedAtEpochSeconds = obj.long("pubtime").takeIf { it > 0L } ?: obj.long("ctime"),
+            favoritedAtEpochSeconds = obj.long("fav_time"),
+            isInvalid = isInvalid,
+        )
+    }
+    val hasMore = data["has_more"]?.jsonPrimitive?.booleanOrNull ?: false
+    return FavoriteResourcesPage(
+        folder = folderInfo,
+        items = medias,
+        hasMore = hasMore && medias.isNotEmpty(),
+        page = requestedPage,
+    )
+}
+
+internal fun mapCollectedSeasonResourcesPage(
+    data: JsonObject,
+    requestedPage: Int,
+): FavoriteResourcesPage {
+    val infoObj = data.obj("info")
+    val upper = infoObj?.obj("upper")
+    val fallbackCreatorName = upper?.string("name").orEmpty().trim()
+    val fallbackCreatorMid = upper?.long("mid") ?: 0L
+    val folderInfo = infoObj?.let { mapSingleFavoriteFolder(it, isCollected = true)?.copy(isSeason = true) }
+    val medias = (data["medias"] as? JsonArray).orEmpty().mapNotNull { el ->
+        val obj = el as? JsonObject ?: return@mapNotNull null
+        val id = obj.long("id")
+        val bvid = obj.string("bvid").trim()
+        if (bvid.isBlank()) return@mapNotNull null
+        val cntInfo = obj.obj("cnt_info")
+        val itemUpper = obj.obj("upper")
+        val durationSec = obj.long("duration").coerceAtLeast(0L)
+        FavoriteResourceItem(
+            id = id,
+            type = 2,
+            bvid = bvid,
+            title = cleanHtml(obj.string("title")).trim().ifBlank { "未命名视频" },
+            creatorName = itemUpper?.string("name").orEmpty().trim().ifBlank { fallbackCreatorName },
+            creatorId = itemUpper?.long("mid")?.takeIf { it > 0L } ?: fallbackCreatorMid,
+            creatorAvatar = normalizeUrl(itemUpper?.string("face").orEmpty()),
+            coverUrl = normalizeUrl(obj.string("cover"))
+                .takeIf { it.isNotBlank() && !isDefaultPlaceholderCover(it) }
+                .orEmpty(),
+            durationText = formatDurationText(durationSec),
+            viewCount = cntInfo?.long("play")?.coerceAtLeast(0L) ?: 0L,
+            danmakuCount = cntInfo?.long("danmaku")?.coerceAtLeast(0L) ?: 0L,
+            publishedAtEpochSeconds = obj.long("pubtime").takeIf { it > 0L } ?: obj.long("ctime"),
+        )
+    }
+    val totalCount = folderInfo?.mediaCount ?: 0
+    val hasMore = data["has_more"]?.jsonPrimitive?.booleanOrNull
+        ?: (totalCount > 0 && requestedPage * 20 < totalCount && medias.isNotEmpty())
+    return FavoriteResourcesPage(
+        folder = folderInfo,
+        items = medias,
+        hasMore = hasMore,
+        page = requestedPage,
+    )
 }
 
 internal fun mapCreatedFavoriteFolder(data: JsonObject, fallbackTitle: String): BilibiliFavoriteFolder {

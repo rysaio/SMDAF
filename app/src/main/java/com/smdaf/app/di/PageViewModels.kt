@@ -4,6 +4,7 @@ import androidx.lifecycle.SavedStateHandle
 import com.smdaf.app.domain.BilibiliIdCodec
 import com.smdaf.app.feature.author.AuthorViewModel
 import com.smdaf.app.feature.home.HomeViewModel
+import com.smdaf.app.feature.library.FavoriteFolderViewModel
 import com.smdaf.app.feature.library.LibraryViewModel
 import com.smdaf.app.feature.search.DiscoverViewModel
 import com.smdaf.app.feature.search.RecommendLabViewModel
@@ -222,22 +223,21 @@ internal class PageViewModels(private val container: AppContainer) {
             container.bilibiliAppAuth.dislikeVideo(aid, dislike)
         },
         loadFavoriteFoldersRemote = { detail ->
-            val aid = detail.aid.takeIf { it > 0L } ?: BilibiliIdCodec.bvidToAid(detail.bvid)
-            container.bilibiliApi.createdFavoriteFolders(rid = aid)
+            container.favoriteFolders.loadVideoFolders(detail.bvid, detail.aid)
         },
         dealFavoriteRemote = { detail, addIds, delIds ->
-            container.bilibiliApi.dealFavoriteResource(
+            container.favoriteFolders.dealFavoriteForVideo(
                 aid = detail.aid,
+                bvid = detail.bvid,
                 addFolderIds = addIds,
                 delFolderIds = delIds,
-                bvid = detail.bvid,
             )
         },
         unfavAllRemote = { detail ->
-            container.bilibiliApi.unfavAllResource(aid = detail.aid, bvid = detail.bvid)
+            container.favoriteFolders.unfavAllForVideo(aid = detail.aid, bvid = detail.bvid)
         },
         createFavoriteFolderRemote = { title ->
-            container.bilibiliApi.createFavoriteFolder(title)
+            container.favoriteFolders.createFavoriteFolder(title)
         },
         loadLocalRecommendFeedback = container.discover::localFeedbackOf,
         setLocalRecommendFeedback = { detail, feedback ->
@@ -273,7 +273,17 @@ internal class PageViewModels(private val container: AppContainer) {
     fun library(savedState: SavedStateHandle) = LibraryViewModel(
         store = container.library,
         api = container.bilibiliApi,
+        favoriteFolders = container.favoriteFolders,
         sessionCleared = container.sessionCleared,
         savedState = savedState,
+    )
+
+    fun favoriteFolder(route: AppRoute.FavoriteFolder) = FavoriteFolderViewModel(
+        folderId = route.folderId,
+        initialTitle = route.title,
+        initialCreatorName = route.creatorName,
+        isCollected = route.isCollected,
+        isSeason = route.isSeason,
+        favoriteFolders = container.favoriteFolders,
     )
 }

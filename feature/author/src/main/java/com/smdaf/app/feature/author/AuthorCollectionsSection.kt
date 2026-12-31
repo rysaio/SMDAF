@@ -24,9 +24,10 @@ import com.smdaf.app.domain.normalizeChronologicalOrder
 import com.smdaf.app.ui.components.ExpandableText
 import com.smdaf.app.ui.components.FadingTitle
 import com.smdaf.app.ui.components.MessagePanel
-import com.smdaf.app.ui.components.SizedAsyncImage
+import com.smdaf.app.ui.components.StackedCollectionCover
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafShimmerBox
+import com.smdaf.app.ui.designsystem.SmdafShimmerHost
 import com.smdaf.app.ui.relativePublishedTime
 
 private val COLLECTION_COVER_WIDTH = 152.dp
@@ -37,26 +38,26 @@ internal fun AuthorCollectionsTab(
     onRetry: () -> Unit,
     onOpenCollection: (AuthorCollectionSummary) -> Unit,
 ) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp)) {
-        when {
-            state.collectionsLoading && state.collections.isEmpty() -> items(6, key = { "c-sk-$it" }) { AuthorCollectionRowSkeleton() }
-            state.collectionsError != null && state.collections.isEmpty() -> item(key = "c-err") {
-                MessagePanel("合集列表没有加载出来", state.collectionsError.orEmpty(), Modifier.padding(16.dp), "重试", onRetry)
-            }
-            state.collectionsLoaded && state.collections.isEmpty() -> Unit
-            else -> items(state.collections, key = { AuthorViewModel.collectionKey(it) }, contentType = { "author-collection-card" }) { s ->
-                AuthorCollectionCard(s) { onOpenCollection(s) }
+    SmdafShimmerHost {
+        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp, bottom = 28.dp)) {
+            when {
+                state.collectionsLoading && state.collections.isEmpty() -> items(6, key = { "c-sk-$it" }) { AuthorCollectionRowSkeleton() }
+                state.collectionsError != null && state.collections.isEmpty() -> item(key = "c-err") {
+                    MessagePanel("合集列表没有加载出来", state.collectionsError.orEmpty(), Modifier.padding(16.dp), "重试", onRetry)
+                }
+                state.collectionsLoaded && state.collections.isEmpty() -> Unit
+                else -> items(state.collections, key = { AuthorViewModel.collectionKey(it) }, contentType = { "author-collection-card" }) { s ->
+                    AuthorCollectionCard(s) { onOpenCollection(s) }
+                }
             }
         }
     }
 }
 
-/** 合集/系列列表行：无外框横条，左侧叠层封面与右下角「合集 N个视频」角标，右侧标题与更新时间。 */
+/** 合集/系列列表行：无外框横条，左侧真实多视频叠层封面与右下角「合集 N个视频」角标，右侧标题与更新时间。 */
 @Composable
 private fun AuthorCollectionCard(summary: AuthorCollectionSummary, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
-    val isDark = colors.background.luminance() < 0.5f
-    val stackColor = if (isDark) Color(0xFFD6D6DC).copy(alpha = 0.82f) else Color(0xFFC4C4CC)
     val updated = remember(summary.updatedAtEpochSeconds) {
         if (summary.updatedAtEpochSeconds > 0L) relativePublishedTime(summary.updatedAtEpochSeconds) else ""
     }
@@ -65,28 +66,14 @@ private fun AuthorCollectionCard(summary: AuthorCollectionSummary, onClick: () -
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        Column(Modifier.width(COLLECTION_COVER_WIDTH), horizontalAlignment = Alignment.CenterHorizontally) {
-            Box(Modifier.fillMaxWidth(0.88f).height(4.5.dp).clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp)).background(stackColor))
-            Spacer(Modifier.height(1.dp))
-            Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f).clip(RoundedCornerShape(8.dp)).background(colors.surfaceVariant)) {
-                if (summary.coverUrl.isNotBlank()) {
-                    SizedAsyncImage(
-                        url = summary.coverUrl, widthDp = COLLECTION_COVER_WIDTH, heightDp = 86.dp,
-                        resolutionMultiplier = 1.3f, minEdgePx = 360, modifier = Modifier.fillMaxSize(),
-                    )
-                }
-                Surface(
-                    color = Color.Black.copy(alpha = 0.58f), shape = RoundedCornerShape(5.dp),
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp),
-                ) {
-                    Text(
-                        "${if (summary.isSeries) "系列" else "合集"} ${summary.totalCount}个视频",
-                        Modifier.padding(horizontal = 6.dp, vertical = 2.5.dp), color = Color.White, fontSize = 10.5.sp,
-                        lineHeight = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, softWrap = false,
-                    )
-                }
-            }
-        }
+        StackedCollectionCover(
+            primaryCoverUrl = summary.coverUrl,
+            secondaryCoverUrl = summary.secondaryCoverUrl,
+            itemCount = summary.totalCount,
+            widthDp = COLLECTION_COVER_WIDTH,
+            cornerRadius = 8.dp,
+            badgeText = "${if (summary.isSeries) "系列" else "合集"} ${summary.totalCount}个视频",
+        )
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f).padding(top = 5.dp)) {
             FadingTitle(summary.title, maxLines = 2, fontSize = 15.5.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium, color = colors.onSurface)

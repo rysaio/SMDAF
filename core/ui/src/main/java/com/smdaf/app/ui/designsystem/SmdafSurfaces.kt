@@ -133,6 +133,13 @@ fun Modifier.smdafSoftTopShadow(
 /** 骨架屏父容器可向下共享单个 Shimmer 动画源，避免同屏多个占位块各自启动独立无限动画。 */
 val LocalSmdafShimmer = compositionLocalOf<Shimmer?> { null }
 
+/** 为当前列表或页面区域提供统一的窗口级 Shimmer 动画源，保证同屏骨架块扫光相位完全一致。 */
+@Composable
+fun SmdafShimmerHost(content: @Composable () -> Unit) {
+    val shared = LocalSmdafShimmer.current ?: rememberShimmer(shimmerBounds = ShimmerBounds.Window)
+    androidx.compose.runtime.CompositionLocalProvider(LocalSmdafShimmer provides shared, content = content)
+}
+
 /** 基于 Compose Shimmer 的柔和骨架占位块，避免加载前后产生高度跳变与灰底闪烁。 */
 @Composable
 fun SmdafShimmerBox(

@@ -129,6 +129,8 @@ object SmdafIcons {
     val ShareFilled: ImageVector get() = shareFilledVector
     val Update: ImageVector get() = Lucide.CircleArrowUp
     val Download: ImageVector get() = Lucide.Download
+    val BatchManage: ImageVector get() = batchManageVector
+    val DragLines: ImageVector get() = dragLinesVector
 }
 
 private val solidBlack = SolidColor(Color.Black)
@@ -422,6 +424,73 @@ private val starFilledVector: ImageVector by lazy {
             lineTo(7.50f, 8.44f)
             quadTo(8.80f, 8.19f, 9.44f, 7.03f)
             close()
+        }
+    }.build()
+}
+
+/** 批量管理与排序图标（三行圆点/勾选+横条，对应收藏夹顶栏批量管理入口）。 */
+private val batchManageVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Smdaf.BatchManage",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        val stroke = 1.9f
+        // 上中下三个左侧状态圆点/勾选 + 右侧三条横线
+        for (cy in floatArrayOf(6.5f, 12.0f)) {
+            path(
+                stroke = solidBlack,
+                strokeLineWidth = stroke,
+                strokeLineCap = StrokeCap.Round,
+                strokeLineJoin = StrokeJoin.Round,
+            ) {
+                moveTo(4.0f, cy)
+                curveTo(4.0f, cy - 1.15f, 4.9f, cy - 2.0f, 6.0f, cy - 2.0f)
+                curveTo(7.1f, cy - 2.0f, 8.0f, cy - 1.15f, 8.0f, cy)
+                curveTo(8.0f, cy + 1.15f, 7.1f, cy + 2.0f, 6.0f, cy + 2.0f)
+                curveTo(4.9f, cy + 2.0f, 4.0f, cy + 1.15f, 4.0f, cy)
+                close()
+            }
+        }
+        path(
+            stroke = solidBlack,
+            strokeLineWidth = stroke,
+            strokeLineCap = StrokeCap.Round,
+            strokeLineJoin = StrokeJoin.Round,
+        ) {
+            moveTo(4.1f, 17.5f)
+            lineTo(5.6f, 19.0f)
+            lineTo(8.3f, 16.0f)
+            moveTo(11.2f, 6.5f)
+            lineTo(20.2f, 6.5f)
+            moveTo(11.2f, 12.0f)
+            lineTo(20.2f, 12.0f)
+            moveTo(11.2f, 17.5f)
+            lineTo(20.2f, 17.5f)
+        }
+    }.build()
+}
+
+/** 轻量双横线拖动手柄图标（=）。 */
+private val dragLinesVector: ImageVector by lazy {
+    ImageVector.Builder(
+        name = "Smdaf.DragLines",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).apply {
+        path(
+            stroke = solidBlack,
+            strokeLineWidth = 1.9f,
+            strokeLineCap = StrokeCap.Round,
+        ) {
+            moveTo(5.0f, 9.2f)
+            lineTo(19.0f, 9.2f)
+            moveTo(5.0f, 14.8f)
+            lineTo(19.0f, 14.8f)
         }
     }.build()
 }

@@ -51,6 +51,7 @@ import com.smdaf.app.domain.UpdateChannel
 import com.smdaf.app.feature.author.AuthorEntry
 import com.smdaf.app.feature.home.AllSubscriptionsEntry
 import com.smdaf.app.feature.home.HomeViewModel
+import com.smdaf.app.feature.library.FavoriteFolderEntry
 import com.smdaf.app.feature.library.LibraryEntry
 import com.smdaf.app.feature.library.LibraryViewModel
 import com.smdaf.app.feature.login.AppAuthChallenge
@@ -92,7 +93,9 @@ import com.smdaf.app.ui.components.LocalEnqueuePlayNext
 import com.smdaf.app.ui.components.LocalLibraryStore
 import com.smdaf.app.ui.components.LocalPrepareVideoTransition
 import com.smdaf.app.ui.components.LocalPrepareVideoTransitionSeed
+import com.smdaf.app.ui.components.LocalRemoteFavoriteHost
 import com.smdaf.app.ui.components.LocalSmdafSheetHost
+import com.smdaf.app.ui.components.RemoteFavoriteHost
 import com.smdaf.app.ui.components.ROOT_BOTTOM_BAR_HEIGHT
 import com.smdaf.app.ui.components.RootTabsBar
 import com.smdaf.app.ui.components.SmdafNavHost
@@ -520,11 +523,60 @@ fun SmdafApp(
     val enqueuePlayNext = remember(container) {
         { item: PlaylistItem -> container.playbackQueue.enqueueNext(item) }
     }
+    val remoteFavoriteHost = remember(container, navigator) {
+        object : RemoteFavoriteHost {
+            override suspend fun loadFolders(bvid: String) =
+                container.favoriteFolders.loadVideoFolders(bvid)
+
+            override suspend fun toggleFolder(
+                video: com.smdaf.app.domain.LibraryVideo,
+                folder: com.smdaf.app.domain.BilibiliFavoriteFolder,
+                add: Boolean,
+            ) {
+                container.favoriteFolders.dealFavoriteForVideo(
+                    aid = 0L,
+                    bvid = video.bvid,
+                    addFolderIds = if (add) listOf(folder.id) else emptyList(),
+                    delFolderIds = if (!add) listOf(folder.id) else emptyList(),
+                )
+                runCatching {
+                    val refreshed = container.favoriteFolders.loadVideoFolders(video.bvid)
+                    val stillFav = refreshed.any { it.isFavorited }
+                    val category = refreshed.firstOrNull { it.isFavorited }?.title.orEmpty()
+                    container.library.setFavorite(video, enabled = stillFav, category = category)
+                }
+            }
+
+            override suspend fun createFolderAndAdd(
+                video: com.smdaf.app.domain.LibraryVideo,
+                title: String,
+            ): com.smdaf.app.domain.BilibiliFavoriteFolder {
+                val created = container.favoriteFolders.createFavoriteFolder(title)
+                container.favoriteFolders.dealFavoriteForVideo(
+                    aid = 0L,
+                    bvid = video.bvid,
+                    addFolderIds = listOf(created.id),
+                )
+                runCatching { container.library.setFavorite(video, enabled = true, category = created.title) }
+                return created.copy(isFavorited = true, mediaCount = 1)
+            }
+
+            override suspend fun removeAll(bvid: String) {
+                container.favoriteFolders.unfavAllForVideo(aid = 0L, bvid = bvid)
+                runCatching { container.library.removeFavorite(bvid) }
+            }
+
+            override fun openLogin() {
+                navigator.openLogin()
+            }
+        }
+    }
 
     CompositionLocalProvider(
         LocalPrepareVideoTransition provides prepareVideoTransition,
         LocalPrepareVideoTransitionSeed provides prepareVideoTransitionSeed,
         LocalLibraryStore provides container.library,
+        LocalRemoteFavoriteHost provides remoteFavoriteHost,
         LocalEnqueuePlayNext provides enqueuePlayNext,
         LocalFeedHazeState provides rootHazeState,
         LocalSmdafSheetHost provides sheetHostState,
@@ -618,6 +670,15 @@ fun SmdafApp(
                         onOpenVideo = openVideoTracked,
                         onOpenPlaylist = openPlaylist,
                         onLogin = navigator::openLogin,
+                    )
+                    is AppRoute.FavoriteFolder -> FavoriteFolderEntry(
+                        viewModel = viewModel { pages.favoriteFolder(route) },
+                        onBack = { navigator.back() },
+                        onOpenVideo = openVideoTracked,
+                        onOpenAuthor = { mid, name, avatar ->
+                            navigator.openAuthor(mid, name, avatar)
+                        },
+                        onOpenPlaylist = openPlaylist,
                     )
                     AppRoute.RecommendLab -> RecommendLabEntry(
                         viewModel = viewModel { pages.recommendLab() },
@@ -857,6 +918,7 @@ private fun routeAnimationKey(route: AppRoute): String = when (route) {
     AppRoute.Login -> "login"
     is AppRoute.Video -> "video-${route.bvid}-${route.visit}"
     is AppRoute.Author -> "author-${route.mid}-${route.isSelf}"
+    is AppRoute.FavoriteFolder -> "favorite-folder-${route.isSeason}-${route.folderId}"
 }
 
 @Composable
@@ -960,6 +1022,17 @@ private fun RootContent(
                             contentPadding = rootContentPadding,
                             onOpenVideo = onOpenVideo,
                             onOpenAuthor = navigator::openAuthor,
+                            onOpenFavoriteFolder = { folder ->
+                                navigator.openFavoriteFolder(
+                                    AppRoute.FavoriteFolder(
+                                        folderId = folder.id,
+                                        title = folder.title,
+                                        isCollected = folder.isCollected,
+                                        isSeason = folder.isSeason,
+                                        creatorName = folder.creatorName,
+                                    ),
+                                )
+                            },
                             onLogin = navigator::openLogin,
                             onSettings = openSettings,
                         )

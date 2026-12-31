@@ -458,12 +458,51 @@ data class VideoInteractionState(
     val isFavorited: Boolean = false,
 )
 
-/** B 站用户创建的收藏夹条目（来自 `x/v3/fav/folder/created/list-all`）。 */
+/** B 站用户创建或收藏的收藏夹/合集条目。 */
 data class BilibiliFavoriteFolder(
     val id: Long,
     val title: String,
     val mediaCount: Int = 0,
     val isFavorited: Boolean = false,
     val isDefault: Boolean = false,
+    val coverUrl: String = "",
+    val secondaryCoverUrl: String = "",
+    val intro: String = "",
+    val updatedAtEpochSeconds: Long = 0L,
+    val isPrivate: Boolean = false,
+    val isCollected: Boolean = false,
+    val isSeason: Boolean = false,
+    val creatorName: String = "",
+    val creatorMid: Long = 0L,
+)
+
+enum class FavoriteFolderSortOrder(val apiValue: String, val label: String) {
+    MTIME("mtime", "默认排序"),
+    VIEW("view", "最多播放"),
+    PUBTIME("pubtime", "最新投稿"),
+}
+
+data class FavoriteResourceItem(
+    val id: Long,
+    val type: Int = 2,
+    val bvid: String,
+    val title: String,
+    val creatorName: String,
+    val creatorId: Long,
+    val creatorAvatar: String = "",
+    val coverUrl: String,
+    val durationText: String = "",
+    val viewCount: Long = 0L,
+    val danmakuCount: Long = 0L,
+    val publishedAtEpochSeconds: Long = 0L,
+    val favoritedAtEpochSeconds: Long = 0L,
+    val isInvalid: Boolean = false,
+)
+
+data class FavoriteResourcesPage(
+    val folder: BilibiliFavoriteFolder? = null,
+    val items: List<FavoriteResourceItem>,
+    val hasMore: Boolean = false,
+    val page: Int = 1,
 )
 

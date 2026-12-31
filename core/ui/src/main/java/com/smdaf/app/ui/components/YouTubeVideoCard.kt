@@ -59,8 +59,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.smdaf.app.data.bilibili.LoginRequiredException
 import com.smdaf.app.data.library.LibraryStore
 import com.smdaf.app.data.playlist.EnqueueNextResult
+import com.smdaf.app.domain.BilibiliFavoriteFolder
 import com.smdaf.app.domain.LibraryVideo
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.ui.designsystem.LocalSmdafShimmer
@@ -78,8 +80,20 @@ import com.valentinilk.shimmer.rememberShimmer
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 
-/** 顶层注入的本地片库存储，供全站 `YouTubeVideoCard` 的 `•••` 菜单直接复用收藏与收藏分类能力。 */
+/** 全局视频卡片菜单操作 B 站远端收藏夹的宿主接口（由 SmdafApp 统一注入）。 */
+interface RemoteFavoriteHost {
+    suspend fun loadFolders(bvid: String): List<BilibiliFavoriteFolder>
+    suspend fun toggleFolder(video: LibraryVideo, folder: BilibiliFavoriteFolder, add: Boolean)
+    suspend fun createFolderAndAdd(video: LibraryVideo, title: String): BilibiliFavoriteFolder
+    suspend fun removeAll(bvid: String)
+    fun openLogin()
+}
+
+/** 顶层注入的本地片库存储，供全站 `YouTubeVideoCard` 的 `•••` 菜单同步本地状态与兼容回退。 */
 val LocalLibraryStore = staticCompositionLocalOf<LibraryStore?> { null }
+
+/** 顶层注入的远端收藏夹能力，供全站视频卡片的 `•••` 菜单直接管理 B 站收藏夹。 */
+val LocalRemoteFavoriteHost = staticCompositionLocalOf<RemoteFavoriteHost?> { null }
 
 /** 顶层注入的「下一个播放」入队回调，供全站 `YouTubeVideoCard` 的 `•••` 菜单直接将视频插入当前播放队列下一位。 */
 val LocalEnqueuePlayNext = staticCompositionLocalOf<((PlaylistItem) -> EnqueueNextResult)?> { null }
@@ -485,9 +499,13 @@ fun VideoCardOptionsSheet(
     onInterested: (() -> Unit)? = null,
     onNotInterested: (() -> Unit)? = null,
     onBlockCreator: (() -> Unit)? = null,
+    dangerActionLabel: String? = null,
+    onDangerAction: (() -> Unit)? = null,
+    showFavoriteAction: Boolean = dangerActionLabel == null,
 ) {
     val context = LocalContext.current
     val libraryStore = LocalLibraryStore.current
+    val remoteFavoriteHost = LocalRemoteFavoriteHost.current
     val enqueuePlayNext = LocalEnqueuePlayNext.current
     val scope = rememberCoroutineScope()
     val isFavorite by remember(libraryStore, bvid) {
@@ -500,6 +518,12 @@ fun VideoCardOptionsSheet(
         libraryStore?.favoriteCategories ?: flowOf(emptyList())
     }.collectAsStateWithLifecycle(initialValue = emptyList())
     var categorySheetVisible by remember { mutableStateOf(false) }
+    var remoteFolders by remember(bvid) { mutableStateOf<List<BilibiliFavoriteFolder>>(emptyList()) }
+    var remoteLoading by remember(bvid) { mutableStateOf(false) }
+    var remoteError by remember(bvid) { mutableStateOf<String?>(null) }
+    var remoteNeedsLogin by remember(bvid) { mutableStateOf(false) }
+    var remoteReloadNonce by remember(bvid) { mutableStateOf(0) }
+    var remoteMutating by remember(bvid) { mutableStateOf(false) }
 
     val buildLibraryVideo = { category: String ->
         LibraryVideo(
@@ -512,6 +536,104 @@ fun VideoCardOptionsSheet(
             viewedAtEpochMillis = System.currentTimeMillis(),
             category = category,
         )
+    }
+
+    if (categorySheetVisible && remoteFavoriteHost != null) {
+        androidx.compose.runtime.LaunchedEffect(bvid, remoteReloadNonce) {
+            remoteLoading = true
+            remoteError = null
+            remoteNeedsLogin = false
+            try {
+                remoteFolders = remoteFavoriteHost.loadFolders(bvid)
+            } catch (error: kotlinx.coroutines.CancellationException) {
+                throw error
+            } catch (error: LoginRequiredException) {
+                remoteFolders = emptyList()
+                remoteNeedsLogin = true
+                remoteError = error.message ?: "请先登录 B 站后再操作收藏"
+            } catch (error: Exception) {
+                remoteFolders = emptyList()
+                remoteError = error.message ?: "收藏夹加载失败"
+            } finally {
+                remoteLoading = false
+            }
+        }
+        val anyFavorited = remoteFolders.any { it.isFavorited }
+        FavoriteCategorySheet(
+            currentCategory = "",
+            categories = emptyList(),
+            bilibiliFolders = remoteFolders,
+            foldersLoading = remoteLoading,
+            remoteOnly = true,
+            foldersError = remoteError,
+            foldersErrorActionLabel = if (remoteNeedsLogin) "去登录" else "重试",
+            onFoldersErrorAction = {
+                if (remoteNeedsLogin) {
+                    categorySheetVisible = false
+                    onDismiss()
+                    remoteFavoriteHost.openLogin()
+                } else {
+                    remoteReloadNonce++
+                }
+            },
+            showRemoveFavorite = anyFavorited,
+            onToggleBilibiliFolder = { folder ->
+                if (remoteMutating) return@FavoriteCategorySheet
+                val add = !folder.isFavorited
+                val prev = remoteFolders
+                remoteFolders = prev.map {
+                    if (it.id == folder.id) {
+                        it.copy(
+                            isFavorited = add,
+                            mediaCount = (it.mediaCount + if (add) 1 else -1).coerceAtLeast(0),
+                        )
+                    } else {
+                        it
+                    }
+                }
+                remoteMutating = true
+                scope.launch {
+                    try {
+                        remoteFavoriteHost.toggleFolder(buildLibraryVideo(folder.title), folder, add)
+                    } catch (error: kotlinx.coroutines.CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        remoteFolders = prev
+                        Toast.makeText(context, "操作失败", Toast.LENGTH_SHORT).show()
+                    } finally {
+                        remoteMutating = false
+                    }
+                }
+            },
+            onSelectCategory = {},
+            onCreateCategory = { name ->
+                scope.launch {
+                    try {
+                        remoteFavoriteHost.createFolderAndAdd(buildLibraryVideo(name), name)
+                    } catch (error: kotlinx.coroutines.CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "创建收藏夹失败", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onRemoveFavorite = {
+                scope.launch {
+                    try {
+                        remoteFavoriteHost.removeAll(bvid)
+                    } catch (error: kotlinx.coroutines.CancellationException) {
+                        throw error
+                    } catch (_: Exception) {
+                        Toast.makeText(context, "取消收藏失败", Toast.LENGTH_SHORT).show()
+                    }
+                }
+            },
+            onDismiss = {
+                categorySheetVisible = false
+                onDismiss()
+            },
+        )
+        return
     }
 
     if (categorySheetVisible && libraryStore != null) {
@@ -596,13 +718,17 @@ fun VideoCardOptionsSheet(
                 )
             }
 
-            if (libraryStore != null) {
+            if (showFavoriteAction && (remoteFavoriteHost != null || libraryStore != null)) {
                 OptionSheetRow(
                     icon = if (isFavorite) SmdafIcons.StarFilled else SmdafIcons.StarOutline,
-                    label = when {
-                        !isFavorite -> "收藏视频 / 选择收藏分类"
-                        !currentCategory.isNullOrBlank() -> "已收藏（${currentCategory.orEmpty()}）· 更改分类"
-                        else -> "已收藏 · 选择收藏分类或取消"
+                    label = if (remoteFavoriteHost != null) {
+                        if (isFavorite) "已收藏 · 管理收藏夹" else "收藏到收藏夹"
+                    } else {
+                        when {
+                            !isFavorite -> "收藏视频 / 选择收藏分类"
+                            !currentCategory.isNullOrBlank() -> "已收藏（${currentCategory.orEmpty()}）· 更改分类"
+                            else -> "已收藏 · 选择收藏分类或取消"
+                        }
                     },
                     highlighted = isFavorite,
                     onClick = { categorySheetVisible = true },
@@ -664,6 +790,23 @@ fun VideoCardOptionsSheet(
                     onDismiss()
                 },
             )
+
+            if (!dangerActionLabel.isNullOrBlank() && onDangerAction != null) {
+                val dangerTint = if (isDark) {
+                    com.smdaf.app.ui.theme.FavoriteRemoveRedDark
+                } else {
+                    com.smdaf.app.ui.theme.FavoriteRemoveRedLight
+                }
+                OptionSheetRow(
+                    icon = SmdafIcons.Trash,
+                    label = dangerActionLabel,
+                    tintOverride = dangerTint,
+                    onClick = {
+                        onDismiss()
+                        onDangerAction()
+                    },
+                )
+            }
         }
     }
 }
@@ -673,9 +816,10 @@ private fun OptionSheetRow(
     icon: ImageVector,
     label: String,
     highlighted: Boolean = false,
+    tintOverride: Color? = null,
     onClick: () -> Unit,
 ) {
-    val tint = if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+    val tint = tintOverride ?: if (highlighted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
     Row(
         modifier = Modifier
             .fillMaxWidth()

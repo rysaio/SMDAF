@@ -87,11 +87,15 @@ fun FavoriteCategorySheet(
     foldersLoading: Boolean = false,
     onToggleBilibiliFolder: ((BilibiliFavoriteFolder) -> Unit)? = null,
     showRemoveFavorite: Boolean = true,
+    remoteOnly: Boolean = false,
+    foldersError: String? = null,
+    foldersErrorActionLabel: String? = null,
+    onFoldersErrorAction: (() -> Unit)? = null,
 ) {
     var newCategory by remember { mutableStateOf("") }
     var creatingNew by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
-    val useRemoteFolders = onToggleBilibiliFolder != null && (foldersLoading || bilibiliFolders.isNotEmpty())
+    val useRemoteFolders = remoteOnly || (onToggleBilibiliFolder != null && (foldersLoading || bilibiliFolders.isNotEmpty()))
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val sheetBg = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
     val cardBg = if (isDark) VideoDetailPageCardDark else VideoDetailPageCardLight
@@ -176,6 +180,38 @@ fun FavoriteCategorySheet(
                         repeat(3) {
                             FavoriteFolderSkeletonRow()
                         }
+                    } else if (!foldersError.isNullOrBlank() && bilibiliFolders.isEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 6.dp, vertical = 14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                        ) {
+                            Text(
+                                text = foldersError,
+                                fontSize = 13.5.sp,
+                                color = secondaryText,
+                                modifier = Modifier.weight(1f),
+                            )
+                            if (!foldersErrorActionLabel.isNullOrBlank() && onFoldersErrorAction != null) {
+                                Spacer(Modifier.width(12.dp))
+                                Box(
+                                    modifier = Modifier
+                                        .clip(CircleShape)
+                                        .background(cardBg)
+                                        .clickable(onClick = onFoldersErrorAction)
+                                        .padding(horizontal = 14.dp, vertical = 7.dp),
+                                ) {
+                                    Text(
+                                        text = foldersErrorActionLabel,
+                                        fontSize = fixedControlSp(13f),
+                                        fontWeight = FontWeight.Medium,
+                                        color = primaryText,
+                                    )
+                                }
+                            }
+                        }
                     } else {
                         bilibiliFolders.forEach { folder ->
                             FavoriteFolderRow(
@@ -189,7 +225,7 @@ fun FavoriteCategorySheet(
                                 secondaryText = secondaryText,
                                 accentColor = accentColor,
                                 chipBg = cardBg,
-                                onClick = { onToggleBilibiliFolder(folder) },
+                                onClick = { onToggleBilibiliFolder?.invoke(folder) },
                             )
                         }
                     }
@@ -230,10 +266,13 @@ fun FavoriteCategorySheet(
                     }
                 }
 
-                Spacer(Modifier.height(6.dp))
+                val showCreateEntry = !useRemoteFolders ||
+                    (foldersError.isNullOrBlank() && (!foldersLoading || bilibiliFolders.isNotEmpty()))
+                if (showCreateEntry) {
+                    Spacer(Modifier.height(6.dp))
 
-                // 默认收起的「+ 新建收藏夹/分类」触发条，点按后柔和展开紧凑输入框
-                if (!creatingNew) {
+                    // 默认收起的「+ 新建收藏夹/分类」触发条，点按后柔和展开紧凑输入框
+                    if (!creatingNew) {
                     Surface(
                         color = cardBg,
                         shape = RoundedCornerShape(12.dp),
@@ -368,6 +407,7 @@ fun FavoriteCategorySheet(
                             )
                         }
                     }
+                }
                 }
             }
         }

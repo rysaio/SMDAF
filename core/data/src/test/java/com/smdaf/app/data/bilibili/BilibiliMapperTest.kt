@@ -738,6 +738,65 @@ class BilibiliMapperTest {
         assertEquals(listOf(999L, 777L), archives.map { it.viewCount })
     }
 
+    @Test
+    fun `falls back from bilibili default placeholder collection cover to newest archive cover and populates secondary cover`() {
+        val page = mapAuthorCollections(
+            data = json.parseToJsonElement(
+                """{"items_lists":{"seasons_list":[{"meta":{"season_id":9884681,"mid":3546,"name":"合集·角色EP","cover":"https://s1.hdslb.com/bfs/templar/york-static/viedeo_material_default.png","total":14,"ptime":1797476400},"archives":[{"bvid":"BV1OLD","title":"旧视频","pic":"http://i0.hdslb.com/bfs/archive/old.jpg","duration":120,"pubdate":1790000000},{"bvid":"BV1MID","title":"次新视频","pic":"http://i1.hdslb.com/bfs/archive/mid.jpg","duration":180,"pubdate":1795000000},{"bvid":"BV1NEW","title":"最新视频","pic":"http://i2.hdslb.com/bfs/archive/new.jpg","duration":200,"pubdate":1797476400}]}]}}""",
+            ).jsonObject,
+            fallbackMid = 3546L,
+            creatorName = "异环",
+        )
+        val col = page.collections.single()
+        assertEquals("https://i2.hdslb.com/bfs/archive/new.jpg", col.coverUrl)
+        assertEquals("https://i1.hdslb.com/bfs/archive/mid.jpg", col.secondaryCoverUrl)
+    }
+
+    @Test
+    fun `maps created collected favorite folders and favorite resource items cleanly`() {
+        val (created, createdMore) = mapCreatedFavoriteFoldersPage(
+            json.parseToJsonElement(
+                """{"has_more":false,"list":[{"id":101,"title":"默认收藏夹","attr":1,"cover":"http://i0.hdslb.com/bfs/archive/a.jpg","media_count":15,"mtime":1700001000},{"id":202,"title":"音乐","attr":2,"cover":"https://s1.hdslb.com/bfs/templar/york-static/viedeo_material_default.png","media_count":3,"mtime":1700002000}]}""",
+            ).jsonObject,
+        )
+        assertFalse(createdMore)
+        assertEquals(2, created.size)
+        assertTrue(created[0].isDefault && created[0].isPrivate && created[0].coverUrl == "https://i0.hdslb.com/bfs/archive/a.jpg")
+        assertTrue(!created[1].isDefault && !created[1].isPrivate && created[1].coverUrl == "")
+
+        val (collected, collectedMore) = mapCollectedFavoriteFoldersPage(
+            json.parseToJsonElement(
+                """{"has_more":true,"list":[{"id":801,"title":"公开收藏夹","type":11,"cover":"//i0.hdslb.com/bfs/archive/c1.jpg","media_count":8,"upper":{"mid":55,"name":"创建者甲"}},{"id":901,"title":"精选合集","type":21,"cover":"http://i1.hdslb.com/bfs/archive/c2.jpg","media_count":12,"upper":{"mid":66,"name":"创建者乙"}}]}""",
+            ).jsonObject,
+        )
+        assertTrue(collectedMore)
+        assertTrue(collected[0].isCollected && !collected[0].isSeason && collected[0].creatorName == "创建者甲")
+        assertTrue(collected[1].isCollected && collected[1].isSeason && collected[1].creatorName == "创建者乙")
+
+        val resPage = mapFavoriteResourcesPage(
+            json.parseToJsonElement(
+                """{"has_more":true,"info":{"id":101,"title":"默认收藏夹","media_count":50},"medias":[{"id":5001,"type":2,"bvid":"BV1TEST0001","title":"妮夏实机","cover":"http://i0.hdslb.com/bfs/archive/v1.jpg","duration":367,"attr":0,"upper":{"mid":77,"name":"异环","face":"//i0.hdslb.com/face.jpg"},"cnt_info":{"play":1376000,"danmaku":2575}},{"id":5002,"type":2,"bvid":"BV1DEAD0001","title":"已失效视频","cover":"","duration":0,"attr":9}]}""",
+            ).jsonObject,
+            requestedPage = 1,
+        )
+        assertTrue(resPage.hasMore)
+        assertEquals(2, resPage.items.size)
+        assertEquals("异环", resPage.items[0].creatorName)
+        assertEquals("06:07", resPage.items[0].durationText)
+        assertEquals(1376000L to 2575L, resPage.items[0].viewCount to resPage.items[0].danmakuCount)
+        assertFalse(resPage.items[0].isInvalid)
+        assertTrue(resPage.items[1].isInvalid)
+
+        val (page2, page2More) = mapCreatedFavoriteFoldersPage(
+            json.parseToJsonElement(
+                """{"has_more":false,"list":[{"id":301,"title":"第21个夹","attr":2,"media_count":4},{"id":302,"title":"第22个夹","attr":3,"media_count":2}]}""",
+            ).jsonObject,
+            requestedPage = 2,
+        )
+        assertFalse(page2More)
+        assertTrue(page2.none { it.isDefault })
+    }
+
     private fun fixture(name: String): JsonObject {
         val content = checkNotNull(javaClass.getResource("/fixtures/bilibili/$name")).readText()
         return json.parseToJsonElement(content).jsonObject

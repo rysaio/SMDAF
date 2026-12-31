@@ -1,87 +1,72 @@
 package com.smdaf.app.feature.library
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.livedata.observeAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalViewConfiguration
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.composables.icons.lucide.Lucide
-import com.composables.icons.lucide.MessageSquare
+import com.smdaf.app.data.library.favoriteFolderStableKey
+import com.smdaf.app.domain.BilibiliFavoriteFolder
 import com.smdaf.app.domain.LibraryVideo
-import com.smdaf.app.feature.feedback.FeedbackDialog
 import com.smdaf.app.navigation.LibrarySubPage
 import com.smdaf.app.ui.components.AuthorAvatar
 import com.smdaf.app.ui.components.FadingTitle
+import com.smdaf.app.ui.components.MessagePanel
 import com.smdaf.app.ui.components.SharedVideoCover
 import com.smdaf.app.ui.components.SmdafBottomSheet
+import com.smdaf.app.ui.components.SmdafVerticalFeedList
+import com.smdaf.app.ui.components.StackedCollectionCover
 import com.smdaf.app.ui.components.rememberVideoCoverClick
 import com.smdaf.app.ui.components.videoCoverTransitionKey
 import com.smdaf.app.ui.designsystem.SmdafIcons
-import com.smdaf.app.ui.designsystem.withStrokeWidth
-import com.smdaf.app.ui.theme.FollowPillContainerDark
-import com.smdaf.app.ui.theme.FollowPillContainerLight
-import com.smdaf.app.ui.theme.FollowPillContentDark
-import com.smdaf.app.ui.theme.FollowPillContentLight
+import com.smdaf.app.ui.designsystem.SmdafShimmerBox
+import com.smdaf.app.ui.designsystem.SmdafShimmerHost
 import com.smdaf.app.ui.theme.VideoDetailBackgroundDark
 import com.smdaf.app.ui.theme.VideoDetailBackgroundLight
-import com.smdaf.app.ui.theme.VideoDetailDividerDark
-import com.smdaf.app.ui.theme.VideoDetailDividerLight
-import com.smdaf.app.ui.theme.VideoDetailPageCardDark
-import com.smdaf.app.ui.theme.VideoDetailPageCardLight
-import com.smdaf.app.ui.theme.VideoDetailTextPrimaryDark
-import com.smdaf.app.ui.theme.VideoDetailTextPrimaryLight
-import com.smdaf.app.ui.theme.VideoDetailTextSecondaryDark
-import com.smdaf.app.ui.theme.VideoDetailTextSecondaryLight
 import com.smdaf.app.ui.theme.clampedControlSp
-import com.smdaf.app.ui.theme.fixedControlSp
+import kotlin.math.abs
 
 @Composable
 fun LibraryScreen(
@@ -92,16 +77,11 @@ fun LibraryScreen(
     onBack: () -> Unit,
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String, Boolean) -> Unit,
+    onOpenFavoriteFolder: (BilibiliFavoriteFolder) -> Unit,
     onLogin: () -> Unit,
     onSettings: () -> Unit,
 ) {
     val state by viewModel.libraryState.observeAsState(viewModel.initialState)
-    var showCreateCategoryDialog by remember { mutableStateOf(false) }
-    var showFeedback by remember { mutableStateOf(false) }
-
-    LaunchedEffect(page, state.currentUserMid) {
-        if (page == LibrarySubPage.FOLLOWINGS) viewModel.ensureFollowingsLoaded()
-    }
 
     if (page != null) {
         LibrarySubPageView(
@@ -111,24 +91,16 @@ fun LibraryScreen(
             onBack = onBack,
             onOpenVideo = onOpenVideo,
             onOpenAuthor = { mid, name, avatar -> onOpenAuthor(mid, name, avatar, false) },
+            onOpenFavoriteFolder = onOpenFavoriteFolder,
             onLogin = onLogin,
             onRemoveHistory = viewModel::removeHistory,
             onClearHistory = viewModel::clearHistory,
-            onRemoveFavorite = viewModel::removeFavorite,
-            onClearFavorites = viewModel::clearFavorites,
-            onSelectCategory = viewModel::selectCategory,
-            onAssignCategory = viewModel::assignFavoriteCategory,
-            onCreateCategory = { showCreateCategoryDialog = true },
-            onCreateAndAssignCategory = { bvid, name ->
-                viewModel.createCategory(name)
-                viewModel.assignFavoriteCategory(bvid, name)
-            },
-            onDeleteCategory = viewModel::deleteCategory,
-            onRemoveLiked = viewModel::removeLiked,
-            onClearLiked = viewModel::clearLiked,
-            onFollowingsFilterChange = viewModel::onFollowingsFilterChange,
-            onLoadMoreFollowings = { viewModel.loadFollowings(reset = false) },
-            onRetryFollowings = { viewModel.loadFollowings(reset = true) },
+            onSelectFolderTab = viewModel::selectFolderTab,
+            onRefreshFolders = { viewModel.loadFavoriteFolders(force = true) },
+            onBeginFolderSort = viewModel::beginFolderSort,
+            onMoveFolder = viewModel::moveCreatedFolder,
+            onCommitFolderOrder = { viewModel.commitCreatedFolderOrder() },
+            onCancelFolderSort = viewModel::cancelFolderSort,
         )
     } else {
         LibraryHomeContent(
@@ -141,27 +113,22 @@ fun LibraryScreen(
                     onLogin()
                 }
             },
-            onOpenSubPage = onOpenPage,
-            onSelectCategory = viewModel::selectCategory,
-            onCreateCategory = { showCreateCategoryDialog = true },
-            onOpenVideo = onOpenVideo,
-            onSettings = onSettings,
-            onOpenFeedback = { showFeedback = true },
-        )
-    }
-
-    if (showCreateCategoryDialog) {
-        CreateFavoriteCategorySheet(
-            existingCategories = state.favoriteCategories,
-            onConfirm = { name ->
-                viewModel.createCategory(name)
-                showCreateCategoryDialog = false
+            onOpenHistory = { onOpenPage(LibrarySubPage.HISTORY) },
+            onOpenFavorites = { tab ->
+                viewModel.selectFolderTab(tab)
+                onOpenPage(LibrarySubPage.FAVORITES)
             },
-            onDismiss = { showCreateCategoryDialog = false },
+            onOpenVideo = onOpenVideo,
+            onOpenFavoriteFolder = onOpenFavoriteFolder,
+            onPinFolderNearTop = viewModel::pinCreatedFolderNearTop,
+            onOpenSortFolders = {
+                viewModel.beginFolderSort()
+                onOpenPage(LibrarySubPage.FAVORITES)
+            },
+            onRefreshFolders = { viewModel.loadFavoriteFolders(force = true) },
+            onLogin = onLogin,
+            onSettings = onSettings,
         )
-    }
-    if (showFeedback) {
-        FeedbackDialog(onDismiss = { showFeedback = false })
     }
 }
 
@@ -170,130 +137,416 @@ private fun LibraryHomeContent(
     state: LibraryUiState,
     contentPadding: PaddingValues,
     onOpenSelfProfile: () -> Unit,
-    onOpenSubPage: (LibrarySubPage) -> Unit,
-    onSelectCategory: (String?) -> Unit,
-    onCreateCategory: () -> Unit,
+    onOpenHistory: () -> Unit,
+    onOpenFavorites: (FavoriteFolderTab) -> Unit,
     onOpenVideo: (String, String) -> Unit,
+    onOpenFavoriteFolder: (BilibiliFavoriteFolder) -> Unit,
+    onPinFolderNearTop: (BilibiliFavoriteFolder) -> Unit,
+    onOpenSortFolders: () -> Unit,
+    onRefreshFolders: () -> Unit,
+    onLogin: () -> Unit,
     onSettings: () -> Unit,
-    onOpenFeedback: () -> Unit,
 ) {
-    LazyColumn(
-        modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(
-            top = contentPadding.calculateTopPadding(),
-            bottom = contentPadding.calculateBottomPadding() + 28.dp,
-        ),
-    ) {
-        item(key = "you-topbar") {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 16.dp, end = 8.dp, top = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.End,
-            ) {
-                IconButton(onClick = onSettings) {
-                    Icon(SmdafIcons.Settings, contentDescription = "设置")
+    var menuFolder by remember { mutableStateOf<BilibiliFavoriteFolder?>(null) }
+
+    SmdafShimmerHost {
+        SmdafVerticalFeedList(
+            modifier = Modifier.fillMaxSize(),
+            isRefreshing = state.favoriteFoldersRefreshing,
+            onRefresh = if (state.loggedIn) onRefreshFolders else null,
+            refreshIndicatorTopPadding = contentPadding.calculateTopPadding(),
+            contentPadding = PaddingValues(
+                top = contentPadding.calculateTopPadding(),
+                bottom = contentPadding.calculateBottomPadding() + 28.dp,
+            ),
+        ) {
+            item(key = "you-topbar") {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(start = 16.dp, end = 8.dp, top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.End,
+                ) {
+                    IconButton(onClick = onSettings) {
+                        Icon(SmdafIcons.Settings, contentDescription = "设置")
+                    }
+                }
+            }
+
+            item(key = "you-channel-header") {
+                YouProfileHeader(
+                    loggedIn = state.loggedIn,
+                    name = state.accountName,
+                    avatarUrl = state.accountAvatar,
+                    onClick = onOpenSelfProfile,
+                )
+                Spacer(Modifier.height(14.dp))
+            }
+
+            item(key = "you-history-rail") {
+                HistoryRailHeader(
+                    title = "历史浏览",
+                    actionLabel = if (state.history.isNotEmpty()) "查看全部" else null,
+                    onAction = onOpenHistory,
+                )
+                if (state.history.isNotEmpty()) {
+                    VideoPosterRail(
+                        videos = state.history.take(15),
+                        keyPrefix = "rail-history",
+                        onOpenVideo = onOpenVideo,
+                    )
+                }
+                Spacer(Modifier.height(14.dp))
+            }
+
+            item(key = "you-favorites-header") {
+                FavoritesSectionHeader(
+                    title = "收藏夹",
+                    enableSwipeUp = true,
+                    onOpen = { onOpenFavorites(FavoriteFolderTab.CREATED) },
+                )
+            }
+
+            when {
+                !state.loggedIn -> item(key = "you-fav-login") {
+                    MineFavoritesLoginGate(onLogin = onLogin)
+                }
+                state.favoriteFoldersLoading && state.createdFolders.isEmpty() -> items(
+                    count = 3,
+                    key = { "you-fav-sk-$it" },
+                ) {
+                    MineFavoriteFolderRowSkeleton()
+                }
+                state.favoriteFoldersError != null && state.createdFolders.isEmpty() -> item(key = "you-fav-err") {
+                    MessagePanel(
+                        title = "收藏夹没有加载出来",
+                        detail = state.favoriteFoldersError,
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                        actionLabel = "重试",
+                        onAction = onRefreshFolders,
+                    )
+                }
+                else -> {
+                    items(
+                        items = state.previewCreatedFolders,
+                        key = { "mine-fav-${favoriteFolderStableKey(it)}" },
+                        contentType = { "mine-favorite-folder" },
+                    ) { folder ->
+                        MineFavoriteFolderRow(
+                            folder = folder,
+                            onClick = { onOpenFavoriteFolder(folder) },
+                            onMoreClick = { menuFolder = folder },
+                        )
+                    }
+                    if (state.previewCollectedFolders.isNotEmpty()) {
+                        item(key = "you-collected-header") {
+                            Spacer(Modifier.height(12.dp))
+                            FavoritesSectionHeader(
+                                title = "我收藏的",
+                                enableSwipeUp = false,
+                                onOpen = { onOpenFavorites(FavoriteFolderTab.COLLECTED) },
+                            )
+                        }
+                        items(
+                            items = state.previewCollectedFolders,
+                            key = { "mine-sub-${favoriteFolderStableKey(it)}" },
+                            contentType = { "mine-favorite-folder" },
+                        ) { folder ->
+                            MineFavoriteFolderRow(
+                                folder = folder,
+                                onClick = { onOpenFavoriteFolder(folder) },
+                                onMoreClick = null,
+                            )
+                        }
+                    }
                 }
             }
         }
+    }
 
-        item(key = "you-channel-header") {
-            YouProfileHeader(
-                loggedIn = state.loggedIn,
-                name = state.accountName,
-                avatarUrl = state.accountAvatar,
-                onClick = onOpenSelfProfile,
+    menuFolder?.let { target ->
+        MineFavoriteFolderOptionsSheet(
+            folder = target,
+            canSort = state.canSortCreatedFolders,
+            canPin = state.canPinCreatedFolder(target),
+            onOpen = {
+                menuFolder = null
+                onOpenFavoriteFolder(target)
+            },
+            onPinNearTop = {
+                menuFolder = null
+                onPinFolderNearTop(target)
+            },
+            onSortFolders = {
+                menuFolder = null
+                onOpenSortFolders()
+            },
+            onDismiss = { menuFolder = null },
+        )
+    }
+}
+
+@Composable
+private fun FavoritesSectionHeader(
+    title: String,
+    enableSwipeUp: Boolean,
+    onOpen: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .then(
+                if (enableSwipeUp) {
+                    Modifier.favoritesHeaderTrigger(onOpen)
+                } else {
+                    Modifier.clickable(onClick = onOpen)
+                },
             )
-            Spacer(Modifier.height(14.dp))
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = title,
+            fontSize = if (enableSwipeUp) 21.sp else 18.sp,
+            lineHeight = if (enableSwipeUp) 26.sp else 23.sp,
+            fontWeight = FontWeight.Bold,
+            color = MaterialTheme.colorScheme.onSurface,
+        )
+        Spacer(Modifier.width(3.dp))
+        Icon(
+            imageVector = SmdafIcons.ChevronRight,
+            contentDescription = "进入$title",
+            tint = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.size(if (enableSwipeUp) 20.dp else 18.dp),
+        )
+    }
+}
+
+private fun Modifier.favoritesHeaderTrigger(
+    onOpen: () -> Unit,
+): Modifier = composed {
+    val latestOnOpen by rememberUpdatedState(onOpen)
+    val swipeThresholdPx = with(LocalDensity.current) { 24.dp.toPx() }
+    val touchSlopPx = LocalViewConfiguration.current.touchSlop
+    pointerInput(swipeThresholdPx, touchSlopPx) {
+        awaitEachGesture {
+            val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+            var cumulativeDx = 0f
+            var cumulativeDy = 0f
+            var movedBeyondSlop = false
+            var lockedUpward = false
+            var triggered = false
+            while (true) {
+                val event = awaitPointerEvent(pass = PointerEventPass.Initial)
+                val change = event.changes.firstOrNull { it.id == down.id }
+                if (change == null || !change.pressed) {
+                    if (!triggered && !movedBeyondSlop && change != null && !change.isConsumed) {
+                        latestOnOpen()
+                    }
+                    break
+                }
+                val delta = change.positionChange()
+                cumulativeDx += delta.x
+                cumulativeDy += delta.y
+                if (abs(cumulativeDx) > touchSlopPx || abs(cumulativeDy) > touchSlopPx) {
+                    movedBeyondSlop = true
+                }
+                if (!lockedUpward && cumulativeDy < -touchSlopPx && abs(cumulativeDy) > abs(cumulativeDx) * 1.15f) {
+                    lockedUpward = true
+                }
+                if (lockedUpward) {
+                    change.consume()
+                    if (!triggered && cumulativeDy <= -swipeThresholdPx) {
+                        triggered = true
+                        latestOnOpen()
+                    }
+                }
+            }
         }
+    }
+}
 
-        item(key = "you-history-rail") {
-            RailHeader(
-                title = "历史浏览",
-                actionLabel = if (state.history.isNotEmpty()) "查看全部" else null,
-                onAction = { onOpenSubPage(LibrarySubPage.HISTORY) },
+@Composable
+private fun MineFavoriteFolderRow(
+    folder: BilibiliFavoriteFolder,
+    onClick: () -> Unit,
+    onMoreClick: (() -> Unit)?,
+) {
+    val colors = MaterialTheme.colorScheme
+    val subtitle = remember(folder.isCollected, folder.isSeason, folder.isPrivate, folder.creatorName, folder.mediaCount) {
+        buildFavoriteFolderMeta(folder)
+    }
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(start = 16.dp, end = if (onMoreClick != null) 6.dp else 16.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        StackedCollectionCover(
+            primaryCoverUrl = folder.coverUrl,
+            secondaryCoverUrl = folder.secondaryCoverUrl,
+            itemCount = folder.mediaCount,
+            widthDp = 148.dp,
+            cornerRadius = 10.dp,
+            badgeIcon = SmdafIcons.ListVideo,
+            badgeText = folder.mediaCount.takeIf { it > 0 }?.toString(),
+        )
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            FadingTitle(
+                text = folder.title,
+                maxLines = 2,
+                fontSize = 15.5.sp,
+                lineHeight = 20.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = colors.onSurface,
             )
-            if (state.history.isNotEmpty()) {
-                VideoPosterRail(
-                    videos = state.history.take(15),
-                    keyPrefix = "rail-history",
-                    onOpenVideo = onOpenVideo,
+            if (subtitle.isNotBlank()) {
+                Text(
+                    text = subtitle,
+                    fontSize = 12.5.sp,
+                    lineHeight = 16.sp,
+                    color = colors.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.padding(top = 5.dp),
                 )
             }
-            Spacer(Modifier.height(18.dp))
         }
-
-        item(key = "you-favorites-rail") {
-            RailHeader(
-                title = "收藏夹",
-                secondaryActionLabel = "新建分类",
-                onSecondaryAction = onCreateCategory,
-                actionLabel = if (state.favorites.isNotEmpty()) "查看全部" else null,
-                onAction = { onOpenSubPage(LibrarySubPage.FAVORITES) },
-            )
-            if (state.favoriteCategories.isNotEmpty() || state.favorites.isNotEmpty()) {
-                FavoriteCategoryFilterRow(
-                    categories = state.favoriteCategories,
-                    selectedCategory = state.selectedCategory,
-                    favorites = state.favorites,
-                    onSelect = onSelectCategory,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 10.dp),
+        if (onMoreClick != null) {
+            IconButton(
+                onClick = onMoreClick,
+                modifier = Modifier.size(36.dp),
+            ) {
+                Icon(
+                    imageVector = SmdafIcons.MoreHorizontal,
+                    contentDescription = "收藏夹选项",
+                    tint = colors.onSurfaceVariant,
+                    modifier = Modifier.size(19.dp),
                 )
             }
-            val shownFavorites = state.filteredFavorites
-            if (shownFavorites.isNotEmpty()) {
-                VideoPosterRail(
-                    videos = shownFavorites.take(15),
-                    keyPrefix = "rail-fav",
-                    showCategoryTag = state.selectedCategory == null,
-                    onOpenVideo = onOpenVideo,
-                )
-            }
-            Spacer(Modifier.height(18.dp))
         }
+    }
+}
 
-        item(key = "you-menu-divider") {
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
+@Composable
+private fun MineFavoriteFolderRowSkeleton() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 9.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.width(148.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            SmdafShimmerBox(Modifier.fillMaxWidth(0.88f).height(5.dp), RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
+            Spacer(Modifier.height(1.5.dp))
+            SmdafShimmerBox(Modifier.width(148.dp).height(83.dp), RoundedCornerShape(10.dp))
         }
-
-        item(key = "you-menu-liked") {
-            YouMenuRow(
-                icon = SmdafIcons.ThumbUp,
-                title = "赞过的视频",
-                trailingCount = state.likedVideos.size.takeIf { it > 0 }?.let { "$it" },
-                onClick = { onOpenSubPage(LibrarySubPage.LIKED) },
-            )
+        Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SmdafShimmerBox(Modifier.fillMaxWidth(0.68f).height(15.dp), RoundedCornerShape(4.dp))
+            SmdafShimmerBox(Modifier.fillMaxWidth(0.40f).height(12.dp), RoundedCornerShape(4.dp))
         }
+    }
+}
 
-        item(key = "you-menu-followings") {
-            YouMenuRow(
-                icon = SmdafIcons.Profile,
-                title = "关注列表",
-                trailingCount = state.followingCreators.size.takeIf { it > 0 }?.let { "$it" },
-                onClick = { onOpenSubPage(LibrarySubPage.FOLLOWINGS) },
-            )
-        }
-
-        item(key = "you-menu-feedback") {
-            HorizontalDivider(
-                thickness = 0.5.dp,
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f),
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-            )
-            YouMenuRow(
-                icon = Lucide.MessageSquare,
-                title = "应用内反馈",
-                trailingCount = null,
-                onClick = onOpenFeedback,
+@Composable
+private fun MineFavoritesLoginGate(onLogin: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text(
+            text = "登录后查看收藏夹",
+            fontSize = 13.5.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Surface(
+            shape = CircleShape,
+            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.8f)),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .clip(CircleShape)
+                .clickable(onClick = onLogin),
+        ) {
+            Text(
+                text = "去登录",
+                fontSize = clampedControlSp(12.5f),
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface,
+                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
             )
         }
     }
 }
+
+@Composable
+private fun MineFavoriteFolderOptionsSheet(
+    folder: BilibiliFavoriteFolder,
+    canSort: Boolean,
+    canPin: Boolean,
+    onOpen: () -> Unit,
+    onPinNearTop: () -> Unit,
+    onSortFolders: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val sheetBg = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
+    SmdafBottomSheet(onDismissRequest = onDismiss, containerColor = sheetBg) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 16.dp, end = 16.dp, bottom = 28.dp),
+        ) {
+            FadingTitle(
+                text = folder.title,
+                style = MaterialTheme.typography.titleSmall,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 2,
+                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp),
+            )
+            Spacer(Modifier.height(8.dp))
+            HorizontalDivider(
+                thickness = 0.5.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+            )
+            Spacer(Modifier.height(6.dp))
+            LibraryOptionRow(
+                icon = SmdafIcons.ListVideo,
+                label = "打开收藏夹",
+                onClick = onOpen,
+            )
+            if (canPin) {
+                LibraryOptionRow(
+                    icon = SmdafIcons.ScrollToTop,
+                    label = "置顶到常用位置",
+                    onClick = onPinNearTop,
+                )
+            }
+            if (canSort) {
+                LibraryOptionRow(
+                    icon = SmdafIcons.ArrowUpDown,
+                    label = "调整收藏夹排序",
+                    onClick = onSortFolders,
+                )
+            }
+        }
+    }
+}
+
+internal fun buildFavoriteFolderMeta(folder: BilibiliFavoriteFolder): String =
+    if (folder.isCollected) {
+        val kind = if (folder.isSeason) "收藏合集" else "收藏的收藏夹"
+        if (folder.creatorName.isNotBlank()) "$kind · ${folder.creatorName}" else "$kind · ${folder.mediaCount} 个视频"
+    } else {
+        val visibility = if (folder.isPrivate) "私密" else "公开"
+        "$visibility · ${folder.mediaCount} 个视频"
+    }
 
 @Composable
 private fun YouProfileHeader(
@@ -341,12 +594,10 @@ private fun YouProfileHeader(
 }
 
 @Composable
-private fun RailHeader(
+private fun HistoryRailHeader(
     title: String,
     actionLabel: String?,
     onAction: () -> Unit,
-    secondaryActionLabel: String? = null,
-    onSecondaryAction: (() -> Unit)? = null,
 ) {
     Row(
         modifier = Modifier
@@ -360,18 +611,6 @@ private fun RailHeader(
             fontWeight = FontWeight.SemiBold,
             modifier = Modifier.weight(1f),
         )
-        if (secondaryActionLabel != null && onSecondaryAction != null) {
-            TextButton(
-                onClick = onSecondaryAction,
-                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                modifier = Modifier.height(30.dp),
-            ) {
-                Icon(SmdafIcons.Plus, contentDescription = null, modifier = Modifier.size(15.dp))
-                Spacer(Modifier.width(2.dp))
-                Text(secondaryActionLabel, fontSize = clampedControlSp(12.5f), maxLines = 1, softWrap = false)
-            }
-            Spacer(Modifier.width(4.dp))
-        }
         if (actionLabel != null) {
             Surface(
                 shape = CircleShape,
@@ -400,10 +639,8 @@ private fun VideoPosterRail(
     videos: List<LibraryVideo>,
     keyPrefix: String,
     onOpenVideo: (String, String) -> Unit,
-    showCategoryTag: Boolean = false,
 ) {
     val coverBorderColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.28f)
-    val badgeBg = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f)
     LazyRow(
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(11.dp),
@@ -453,367 +690,16 @@ private fun VideoPosterRail(
                     maxLines = 2,
                     minLines = 2,
                 )
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 3.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(5.dp),
-                ) {
-                    if (video.creatorName.isNotBlank()) {
-                        Text(
-                            text = video.creatorName,
-                            fontSize = 11.5.sp,
-                            lineHeight = 15.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f, fill = false),
-                        )
-                    }
-                    if (showCategoryTag && video.category.isNotBlank()) {
-                        Surface(
-                            color = badgeBg,
-                            shape = RoundedCornerShape(4.dp),
-                        ) {
-                            Text(
-                                text = video.category,
-                                fontSize = 10.sp,
-                                lineHeight = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                softWrap = false,
-                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 1.dp),
-                            )
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun FavoriteCategoryFilterRow(
-    categories: List<String>,
-    selectedCategory: String?,
-    onSelect: (String?) -> Unit,
-    modifier: Modifier = Modifier,
-    favorites: List<LibraryVideo> = emptyList(),
-) {
-    val totalCount = favorites.size
-    val defaultCount = remember(favorites) { favorites.count { it.category.isBlank() } }
-    val countByCategory = remember(favorites) {
-        favorites.filter { it.category.isNotBlank() }.groupingBy { it.category }.eachCount()
-    }
-    LazyRow(
-        modifier = modifier.fillMaxWidth(),
-        contentPadding = PaddingValues(horizontal = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        item(key = "cat-all") {
-            CategoryChip(
-                label = "全部",
-                count = totalCount.takeIf { it > 0 },
-                selected = selectedCategory == null,
-                onClick = { onSelect(null) },
-            )
-        }
-        item(key = "cat-default") {
-            CategoryChip(
-                label = "默认收藏",
-                count = defaultCount.takeIf { it > 0 },
-                selected = selectedCategory == "",
-                onClick = { onSelect("") },
-            )
-        }
-        items(categories, key = { "cat-$it" }) { cat ->
-            CategoryChip(
-                label = cat,
-                count = countByCategory[cat]?.takeIf { it > 0 },
-                selected = selectedCategory == cat,
-                onClick = { onSelect(cat) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun CategoryChip(
-    label: String,
-    count: Int?,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val containerColor = when {
-        selected && isDark -> FollowPillContainerDark
-        selected -> FollowPillContainerLight
-        isDark -> VideoDetailPageCardDark
-        else -> VideoDetailPageCardLight
-    }
-    val contentColor = when {
-        selected && isDark -> FollowPillContentDark
-        selected -> FollowPillContentLight
-        isDark -> VideoDetailTextPrimaryDark
-        else -> VideoDetailTextPrimaryLight
-    }
-    Surface(
-        color = containerColor,
-        shape = CircleShape,
-        modifier = Modifier
-            .clip(CircleShape)
-            .clickable(onClick = onClick),
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 13.dp, vertical = 6.5.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            Text(
-                text = label,
-                fontSize = clampedControlSp(12.5f),
-                lineHeight = clampedControlSp(16f),
-                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                color = contentColor,
-                maxLines = 1,
-                softWrap = false,
-            )
-            if (count != null) {
-                Text(
-                    text = "$count",
-                    fontSize = clampedControlSp(11.5f),
-                    lineHeight = clampedControlSp(15f),
-                    fontWeight = FontWeight.Normal,
-                    color = contentColor.copy(alpha = if (selected) 0.72f else 0.62f),
-                    maxLines = 1,
-                    softWrap = false,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun YouMenuRow(
-    icon: ImageVector,
-    title: String,
-    trailingCount: String?,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurface,
-            modifier = Modifier.size(21.dp),
-        )
-        Spacer(Modifier.width(16.dp))
-        Text(
-            text = title,
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Medium,
-            modifier = Modifier.weight(1f),
-        )
-        if (trailingCount != null) {
-            Text(
-                text = trailingCount,
-                fontSize = 13.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(end = 6.dp),
-            )
-        }
-        Icon(
-            imageVector = SmdafIcons.ChevronRight,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.size(18.dp),
-        )
-    }
-}
-
-private val SUGGESTED_CATEGORY_NAMES = listOf("稍后再看", "教程", "音乐", "精选")
-
-@Composable
-private fun CreateFavoriteCategorySheet(
-    existingCategories: List<String>,
-    onConfirm: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var name by remember { mutableStateOf("") }
-    val focusRequester = remember { FocusRequester() }
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val sheetBg = if (isDark) VideoDetailBackgroundDark else VideoDetailBackgroundLight
-    val cardBg = if (isDark) VideoDetailPageCardDark else VideoDetailPageCardLight
-    val primaryText = if (isDark) VideoDetailTextPrimaryDark else VideoDetailTextPrimaryLight
-    val secondaryText = if (isDark) VideoDetailTextSecondaryDark else VideoDetailTextSecondaryLight
-    val dividerColor = if (isDark) VideoDetailDividerDark else VideoDetailDividerLight
-    val accentColor = MaterialTheme.colorScheme.primary
-    val quickSuggestions = remember(existingCategories) {
-        SUGGESTED_CATEGORY_NAMES.filterNot { it in existingCategories }
-    }
-    val canSubmit = name.trim().isNotEmpty()
-    val createBg = when {
-        !canSubmit -> cardBg
-        isDark -> FollowPillContainerDark
-        else -> FollowPillContainerLight
-    }
-    val createContent = when {
-        !canSubmit -> secondaryText.copy(alpha = 0.6f)
-        isDark -> FollowPillContentDark
-        else -> FollowPillContentLight
-    }
-
-    LaunchedEffect(Unit) {
-        runCatching { focusRequester.requestFocus() }
-    }
-
-    val submit = {
-        val trimmed = name.trim()
-        if (trimmed.isNotEmpty()) {
-            onConfirm(trimmed)
-        }
-    }
-
-    SmdafBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = sheetBg,
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(bottom = 26.dp),
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 18.dp, end = 10.dp, top = 2.dp, bottom = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text(
-                    text = "新建收藏分类",
-                    fontSize = 17.sp,
-                    lineHeight = 22.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = primaryText,
-                )
-                Box(
-                    modifier = Modifier
-                        .size(34.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onDismiss),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        imageVector = SmdafIcons.Close.withStrokeWidth(2.0f),
-                        contentDescription = "关闭",
-                        tint = secondaryText,
-                        modifier = Modifier.size(19.dp),
+                if (video.creatorName.isNotBlank()) {
+                    Text(
+                        text = video.creatorName,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 3.dp),
                     )
-                }
-            }
-            HorizontalDivider(thickness = 0.5.dp, color = dividerColor)
-
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .height(44.dp)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(cardBg)
-                            .padding(horizontal = 14.dp),
-                        contentAlignment = Alignment.CenterStart,
-                    ) {
-                        if (name.isEmpty()) {
-                            Text(
-                                text = "例如：教程、音乐、稍后再看",
-                                fontSize = 13.5.sp,
-                                color = secondaryText,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        BasicTextField(
-                            value = name,
-                            onValueChange = { name = it },
-                            singleLine = true,
-                            textStyle = TextStyle(
-                                color = primaryText,
-                                fontSize = 14.5.sp,
-                                lineHeight = 20.sp,
-                            ),
-                            cursorBrush = SolidColor(accentColor),
-                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                            keyboardActions = KeyboardActions(onDone = { submit() }),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .focusRequester(focusRequester),
-                        )
-                    }
-                    Surface(
-                        onClick = submit,
-                        enabled = canSubmit,
-                        shape = CircleShape,
-                        color = createBg,
-                        contentColor = createContent,
-                        modifier = Modifier
-                            .height(38.dp)
-                            .defaultMinSize(minWidth = 62.dp),
-                    ) {
-                        Box(
-                            modifier = Modifier.padding(horizontal = 16.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Text(
-                                text = "创建",
-                                fontSize = fixedControlSp(13.5f),
-                                lineHeight = fixedControlSp(17f),
-                                fontWeight = FontWeight.SemiBold,
-                                color = createContent,
-                                maxLines = 1,
-                                softWrap = false,
-                            )
-                        }
-                    }
-                }
-
-                if (quickSuggestions.isNotEmpty()) {
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        items(quickSuggestions, key = { it }) { suggestion ->
-                            Surface(
-                                color = cardBg,
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .clip(CircleShape)
-                                    .clickable { name = suggestion },
-                            ) {
-                                Text(
-                                    text = "+ $suggestion",
-                                    fontSize = 12.5.sp,
-                                    lineHeight = 16.sp,
-                                    color = secondaryText,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                )
-                            }
-                        }
-                    }
                 }
             }
         }

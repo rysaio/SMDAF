@@ -30,6 +30,7 @@ import com.smdaf.app.data.feed.CreatorGroupStore
 import com.smdaf.app.data.feed.FollowingRepository
 import com.smdaf.app.data.feed.RoomCreatorGroupStore
 import com.smdaf.app.data.feed.RoomFollowingSnapshotStore
+import com.smdaf.app.data.library.FavoriteFoldersRepository
 import com.smdaf.app.data.library.LibraryStore
 import com.smdaf.app.data.local.LegacyLibraryMigrator
 import com.smdaf.app.data.local.RoomLibraryLocalDataSource
@@ -198,6 +199,7 @@ class AppContainer(
     )
     val creatorGroups: CreatorGroupStore = RoomCreatorGroupStore(database)
     val authors = AuthorRepository(bilibiliApi)
+    val favoriteFolders = FavoriteFoldersRepository(bilibiliApi)
     val searchRepository = BilibiliSearchRepository(
         appSearch = appSearch,
         webApi = bilibiliApi,
@@ -376,10 +378,12 @@ class AppContainer(
         cookieManager.flush()
         bilibiliAppAuth.clearAppSession()
         bilibiliApi.clearSessionHints()
+        favoriteFolders.clear()
         playbackResolver.clearCache()
         following.clear()
         playbackScope.launch { following.clearPersistedCache() }
         authors.clear()
+        favoriteFolders.clear()
         visitPlaylists.clear()
         visitSeasons.clear()
         playbackQueue.clear()
@@ -429,6 +433,7 @@ class AppContainer(
     fun finishLogin() {
         cookieManager.flush()
         bilibiliApi.clearSessionHints()
+        favoriteFolders.clear()
         playbackResolver.clearCache()
         activePlayback.clearResolvedCache()
         searchRepository.clearCache()

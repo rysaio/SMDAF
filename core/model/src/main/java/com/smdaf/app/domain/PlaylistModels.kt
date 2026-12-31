@@ -5,6 +5,7 @@ enum class PlaylistSourceType(val label: String) {
     AUTHOR_UPLOADS("UP 主顺序播放"),
     AUTHOR_COLLECTION("UP 主合集"),
     AUTHOR_SERIES("UP 主系列"),
+    FAVORITE_FOLDER("收藏夹"),
     RECOMMENDED_MIX("推荐播放合集"),
     SESSION_TRAIL("播放队列");
 
@@ -199,6 +200,7 @@ data class AuthorCollectionSummary(
     val title: String,
     val intro: String = "",
     val coverUrl: String = "",
+    val secondaryCoverUrl: String = "",
     val totalCount: Int = 0,
     val updatedAtEpochSeconds: Long = 0L,
     val isSeries: Boolean = false,

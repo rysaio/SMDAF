@@ -6,6 +6,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.decodeFromJsonElement
 
 /** 点击视频卡片或悬浮小窗时采集的屏幕坐标矩形，供独立视频画布从原位置平滑起势。 */
 @Serializable
@@ -44,7 +46,7 @@ data class VideoTransitionSeed(
 }
 
 @Serializable
-enum class LibrarySubPage { HISTORY, FAVORITES, LIKED, FOLLOWINGS }
+enum class LibrarySubPage { HISTORY, FAVORITES }
 
 @Serializable
 enum class SettingsCategory {
@@ -124,6 +126,15 @@ sealed interface AppRoute : NavKey {
         val initialAvatar: String = "",
         val isSelf: Boolean = false,
     ) : AppRoute
+
+    @Serializable
+    data class FavoriteFolder(
+        val folderId: Long,
+        val title: String = "",
+        val isCollected: Boolean = false,
+        val isSeason: Boolean = false,
+        val creatorName: String = "",
+    ) : AppRoute
 }
 
 val AppRoute.tab: AppRoute?
@@ -142,9 +153,7 @@ private data class PendingVideoTransition(
 )
 
 class AppNavigator(savedStack: String? = null) {
-    private val backStack = MutableStateFlow(
-        savedStack?.let { Json.decodeFromString<List<AppRoute>>(it) } ?: listOf(AppRoute.Following),
-    )
+    private val backStack = MutableStateFlow(restoreSavedStack(savedStack))
     val routes: StateFlow<List<AppRoute>> = backStack.asStateFlow()
     private var pendingVideoTransition: PendingVideoTransition? = null
     private var videoVisit = backStack.value.filterIsInstance<AppRoute.Video>().maxOfOrNull { it.visit } ?: 0L
@@ -278,6 +287,18 @@ class AppNavigator(savedStack: String? = null) {
         )
     }
 
+    fun openFavoriteFolder(route: AppRoute.FavoriteFolder) {
+        if (route.folderId <= 0L) return
+        val active = current
+        if (active is AppRoute.FavoriteFolder &&
+            active.folderId == route.folderId &&
+            active.isSeason == route.isSeason
+        ) {
+            return
+        }
+        push(route)
+    }
+
     fun blockedAuthorMidForCurrentVideo(): Long? =
         (current as? AppRoute.Video)?.blockedAuthorMid
 
@@ -359,7 +380,21 @@ class AppNavigator(savedStack: String? = null) {
         AppRoute.Login -> "login"
         is AppRoute.Video -> "video"
         is AppRoute.Author -> "author"
+        is AppRoute.FavoriteFolder -> "favorite_folder"
     }
 
     fun currentVideoBvid(): String? = (current as? AppRoute.Video)?.bvid
+
+    private companion object {
+        /** 兼容旧版返回栈：逐项反序列化并自动跳过已下线的子页路由（如旧 LIKED/FOLLOWINGS），防止升级崩溃。 */
+        fun restoreSavedStack(raw: String?): List<AppRoute> {
+            if (raw.isNullOrBlank()) return listOf(AppRoute.Following)
+            val parsed = runCatching { Json.parseToJsonElement(raw) }.getOrNull() as? JsonArray
+                ?: return listOf(AppRoute.Following)
+            val restored = parsed.mapNotNull { element ->
+                runCatching { Json.decodeFromJsonElement<AppRoute>(element) }.getOrNull()
+            }
+            return restored.ifEmpty { listOf(AppRoute.Following) }
+        }
+    }
 }

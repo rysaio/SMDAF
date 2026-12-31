@@ -173,6 +173,7 @@ class AppNavigatorTest {
             AppRoute.Login,
             AppRoute.Video(bvid = "BV1NAV3", blockedAuthorMid = 42L, initialCoverUrl = "https://example.invalid/a.jpg", autoPlay = true),
             AppRoute.Author(mid = 42L, initialName = "UP", initialAvatar = "https://example.invalid/u.jpg", isSelf = false),
+            AppRoute.FavoriteFolder(folderId = 101L, title = "默认收藏夹", isCollected = false, isSeason = false),
         )
 
         routes.forEach { route ->
@@ -180,6 +181,10 @@ class AppNavigatorTest {
             val decoded = Json.decodeFromString<AppRoute>(encoded)
             assertEquals(route, decoded)
         }
+
+        val legacyStack = """[{"type":"com.smdaf.app.navigation.AppRoute.Library"},{"type":"com.smdaf.app.navigation.AppRoute.LibraryPage","page":"LIKED"},{"type":"com.smdaf.app.navigation.AppRoute.LibraryPage","page":"FOLLOWINGS"}]"""
+        val restored = AppNavigator(savedStack = legacyStack)
+        assertEquals(listOf(AppRoute.Library), restored.routes.value)
     }
 
     @Test

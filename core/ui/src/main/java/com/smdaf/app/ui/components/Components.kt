@@ -77,7 +77,9 @@ data class SmdafImageSpec(
 /** 将 B 站图床明文 `http://` 规范为 `https://`，确保不同接口返回同图命中同一 Coil 内存/磁盘缓存键。 */
 fun normalizeBilibiliImageUrl(url: String): String {
     val trimmed = url.trim()
-    if (trimmed.startsWith("http://", ignoreCase = true) && ".hdslb.com/" in trimmed) {
+    if (trimmed.startsWith("http://", ignoreCase = true) &&
+        (".hdslb.com/" in trimmed || ".biliimg.com/" in trimmed)
+    ) {
         return "https://${trimmed.substring(7)}"
     }
     return trimmed
@@ -170,6 +172,7 @@ fun SizedAsyncImage(
     modifier: Modifier = Modifier,
     contentDescription: String? = null,
     contentScale: ContentScale = ContentScale.Crop,
+    alignment: Alignment = Alignment.Center,
     resolutionMultiplier: Float = 1f,
     minEdgePx: Int = 0,
     preserveAspectRatio: Boolean = contentScale == ContentScale.Fit,
@@ -212,6 +215,7 @@ fun SizedAsyncImage(
         fallback = fallback,
         modifier = modifier,
         contentScale = contentScale,
+        alignment = alignment,
         filterQuality = FilterQuality.High,
         onSuccess = if (onImageSuccess != null) ({ onImageSuccess() }) else null,
     )

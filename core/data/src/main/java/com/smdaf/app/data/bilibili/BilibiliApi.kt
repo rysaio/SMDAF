@@ -10,6 +10,8 @@ import com.smdaf.app.domain.CommentPage
 import com.smdaf.app.domain.CommentSortMode
 import com.smdaf.app.domain.CommentSubRepliesPage
 import com.smdaf.app.domain.DiscussionComment
+import com.smdaf.app.domain.FavoriteFolderSortOrder
+import com.smdaf.app.domain.FavoriteResourcesPage
 import com.smdaf.app.domain.FeedPage
 import com.smdaf.app.domain.FollowedCreator
 import com.smdaf.app.domain.FollowingsPage
@@ -838,6 +840,176 @@ class BilibiliApi(
         Unit
     }
 
+    suspend fun createdFavoriteFoldersDetailed(
+        upMid: Long = 0L,
+        page: Int = 1,
+        pageSize: Int = 20,
+    ): Pair<List<BilibiliFavoriteFolder>, Boolean> = withContext(Dispatchers.IO) {
+        val mid = resolveSessionMid(upMid, "请先登录后查看收藏夹")
+        val root = execute(
+            path = "x/v3/fav/folder/created/list",
+            query = mapOf(
+                "up_mid" to mid.toString(),
+                "pn" to page.coerceAtLeast(1).toString(),
+                "ps" to pageSize.coerceIn(1, 20).toString(),
+            ),
+            referer = "https://space.bilibili.com/$mid/favlist",
+            requireSuccess = true,
+        )
+        val data = root["data"] as? JsonObject ?: return@withContext emptyList<BilibiliFavoriteFolder>() to false
+        mapCreatedFavoriteFoldersPage(data, requestedPage = page.coerceAtLeast(1))
+    }
+
+    suspend fun collectedFavoriteFolders(
+        upMid: Long = 0L,
+        page: Int = 1,
+        pageSize: Int = 20,
+    ): Pair<List<BilibiliFavoriteFolder>, Boolean> = withContext(Dispatchers.IO) {
+        val mid = resolveSessionMid(upMid, "请先登录后查看收藏夹")
+        val root = execute(
+            path = "x/v3/fav/folder/collected/list",
+            query = mapOf(
+                "up_mid" to mid.toString(),
+                "pn" to page.coerceAtLeast(1).toString(),
+                "ps" to pageSize.coerceIn(1, 20).toString(),
+                "platform" to "web",
+            ),
+            referer = "https://space.bilibili.com/$mid/favlist",
+            requireSuccess = true,
+        )
+        val data = root["data"] as? JsonObject ?: return@withContext emptyList<BilibiliFavoriteFolder>() to false
+        mapCollectedFavoriteFoldersPage(data)
+    }
+
+    suspend fun favoriteFolderResources(
+        mediaId: Long,
+        page: Int = 1,
+        pageSize: Int = 20,
+        keyword: String = "",
+        order: FavoriteFolderSortOrder = FavoriteFolderSortOrder.MTIME,
+        isCollected: Boolean = false,
+    ): FavoriteResourcesPage = withContext(Dispatchers.IO) {
+        val root = execute(
+            path = "x/v3/fav/resource/list",
+            query = buildMap {
+                put("media_id", mediaId.toString())
+                put("pn", page.coerceAtLeast(1).toString())
+                put("ps", pageSize.coerceIn(1, 20).toString())
+                put("keyword", keyword.trim())
+                put("order", order.apiValue)
+                put("type", "0")
+                put("tid", "0")
+                put("platform", "web")
+            },
+            referer = DEFAULT_REFERER,
+            requireSuccess = true,
+        )
+        val data = root["data"] as? JsonObject ?: return@withContext FavoriteResourcesPage(items = emptyList())
+        mapFavoriteResourcesPage(data, requestedPage = page, isCollected = isCollected)
+    }
+
+    suspend fun collectedSeasonResources(
+        seasonId: Long,
+        page: Int = 1,
+        pageSize: Int = 20,
+    ): FavoriteResourcesPage = withContext(Dispatchers.IO) {
+        val root = execute(
+            path = "x/space/fav/season/list",
+            query = mapOf(
+                "season_id" to seasonId.toString(),
+                "pn" to page.coerceAtLeast(1).toString(),
+                "ps" to pageSize.coerceIn(1, 20).toString(),
+            ),
+            referer = DEFAULT_REFERER,
+            requireSuccess = true,
+        )
+        val data = root["data"] as? JsonObject ?: return@withContext FavoriteResourcesPage(items = emptyList())
+        mapCollectedSeasonResourcesPage(data, requestedPage = page)
+    }
+
+    suspend fun sortFavoriteFolders(folderIds: List<Long>) = withContext(Dispatchers.IO) {
+        val ids = folderIds.filter { it > 0L }.distinct()
+        if (ids.size <= 1) return@withContext
+        postBilibiliForm(
+            path = "x/v3/fav/folder/sort",
+            fields = mapOf("sort" to ids.joinToString(",")),
+            referer = DEFAULT_REFERER,
+            loginRequiredMessage = "请先登录后排序收藏夹",
+            fallbackError = "收藏夹排序失败",
+            signAppParams = true,
+        )
+        Unit
+    }
+
+    suspend fun sortFavoriteResources(mediaId: Long, sortSpec: String) = withContext(Dispatchers.IO) {
+        val trimmed = sortSpec.trim()
+        if (mediaId <= 0L || trimmed.isEmpty()) return@withContext
+        postBilibiliForm(
+            path = "x/v3/fav/resource/sort",
+            fields = mapOf(
+                "media_id" to mediaId.toString(),
+                "sort" to trimmed,
+            ),
+            referer = DEFAULT_REFERER,
+            loginRequiredMessage = "请先登录后排序收藏夹视频",
+            fallbackError = "收藏夹视频排序失败",
+            signAppParams = true,
+        )
+        Unit
+    }
+
+    suspend fun batchRemoveFavoriteResources(
+        mediaId: Long,
+        resources: List<Pair<Long, Int>>,
+    ) = withContext(Dispatchers.IO) {
+        val encoded = resources.filter { it.first > 0L }.joinToString(",") { (id, type) -> "$id:$type" }
+        if (mediaId <= 0L || encoded.isEmpty()) return@withContext
+        postBilibiliForm(
+            path = "x/v3/fav/resource/batch-deal",
+            fields = mapOf(
+                "resources" to encoded,
+                "add_media_ids" to "",
+                "del_media_ids" to mediaId.toString(),
+            ),
+            referer = DEFAULT_REFERER,
+            loginRequiredMessage = "请先登录后管理收藏夹",
+            fallbackError = "批量移除收藏失败",
+        )
+        Unit
+    }
+
+    suspend fun copyOrMoveFavoriteResources(
+        srcMediaId: Long,
+        tarMediaId: Long,
+        mid: Long,
+        resources: List<Pair<Long, Int>>,
+        move: Boolean,
+    ) = withContext(Dispatchers.IO) {
+        val encoded = resources.filter { it.first > 0L }.joinToString(",") { (id, type) -> "$id:$type" }
+        if (srcMediaId <= 0L || tarMediaId <= 0L || encoded.isEmpty()) return@withContext
+        val resolvedMid = resolveSessionMid(mid, "请先登录后管理收藏夹")
+        postBilibiliForm(
+            path = if (move) "x/v3/fav/resource/move" else "x/v3/fav/resource/copy",
+            fields = mapOf(
+                "src_media_id" to srcMediaId.toString(),
+                "tar_media_id" to tarMediaId.toString(),
+                "mid" to resolvedMid.toString(),
+                "resources" to encoded,
+                "platform" to "web",
+            ),
+            referer = DEFAULT_REFERER,
+            loginRequiredMessage = "请先登录后管理收藏夹",
+            fallbackError = if (move) "批量移动收藏失败" else "批量复制收藏失败",
+        )
+        Unit
+    }
+
+    private suspend fun resolveSessionMid(explicitMid: Long, loginMessage: String): Long =
+        explicitMid.takeIf { it > 0L }
+            ?: cachedAccount()?.takeIf { it.isLogin && it.mid > 0L }?.mid
+            ?: nav().takeIf { it.isLogin && it.mid > 0L }?.mid
+            ?: throw LoginRequiredException(loginMessage)
+
     suspend fun createFavoriteFolder(title: String, privacy: Int = 0): BilibiliFavoriteFolder =
         withContext(Dispatchers.IO) {
             val trimmed = title.trim()
@@ -867,11 +1039,21 @@ class BilibiliApi(
         loginRequiredMessage: String,
         fallbackError: String,
         ignoredCodes: Set<Int> = emptySet(),
+        signAppParams: Boolean = false,
     ): JsonObject {
         val csrf = client.cookieJar.loadForRequest(BILIBILI_API_BASE)
             .firstOrNull { it.name == "bili_jct" && it.value.isNotBlank() }?.value
             ?: throw LoginRequiredException(loginRequiredMessage)
-        val form = FormBody.Builder().apply { fields.forEach(::add); add("csrf", csrf) }.build()
+        val payloadFields = if (signAppParams) {
+            BilibiliAppSigner.sign(
+                params = fields + ("csrf" to csrf),
+                appKey = ANDROID_APP_KEY,
+                appSec = ANDROID_APP_SEC,
+            )
+        } else {
+            fields + ("csrf" to csrf)
+        }
+        val form = FormBody.Builder().apply { payloadFields.forEach(::add) }.build()
         val request = Request.Builder()
             .url(HttpUrl.Builder().scheme("https").host("api.bilibili.com").addPathSegments(path).build())
             .post(form)

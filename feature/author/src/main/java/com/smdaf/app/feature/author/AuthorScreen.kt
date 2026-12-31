@@ -49,14 +49,9 @@ import com.smdaf.app.ui.components.*
 import com.smdaf.app.ui.designsystem.LocalSmdafDesignTokens
 import com.smdaf.app.ui.designsystem.SmdafIcons
 import com.smdaf.app.ui.designsystem.SmdafShimmerBox
-import com.smdaf.app.ui.formatViewCount
 import com.smdaf.app.ui.relativePublishedTime
 import com.smdaf.app.ui.theme.clampedControlSp
 import kotlin.math.roundToInt
-
-private val VIDEO_ROW_COVER_W = 148.dp
-private val VIDEO_ROW_COVER_H = 83.dp
-private val VIDEO_ROW_COVER_SHAPE = RoundedCornerShape(8.dp)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -292,7 +287,7 @@ internal fun AuthorActionPill(
     }
 }
 
-/** UP 主投稿与合集详情通用的单列紧凑横向视频行。 */
+/** UP 主投稿与合集详情通用的单列紧凑横向视频行（复用全局统一横版卡片，中行展示发布时间）。 */
 @Composable
 internal fun AuthorVideoRow(
     bvid: String,
@@ -309,105 +304,35 @@ internal fun AuthorVideoRow(
     modifier: Modifier = Modifier,
     danmakuCount: Long = 0L,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val boundsRef = remember(bvid) { VideoLaunchRectHolder() }
-    val handleClick = rememberVideoCardClick(
-        bvid = bvid, transitionScene = transitionScene, title = title, creatorName = creatorName,
-        creatorId = creatorId, creatorAvatar = creatorAvatar, coverUrl = coverUrl,
-        publishedAtEpochSeconds = publishedAtEpochSeconds, viewCount = viewCount,
-        widthDp = VIDEO_ROW_COVER_W, heightDp = VIDEO_ROW_COVER_H,
-        resolutionMultiplier = 1.25f, minEdgePx = 360, preserveAspectRatio = false,
-        launchRectProvider = boundsRef::launchRect, preferBottomReveal = true, onClick = onClick,
-    )
     val published = remember(publishedAtEpochSeconds) {
         if (publishedAtEpochSeconds > 0L) relativePublishedTime(publishedAtEpochSeconds) else ""
     }
-    var showOptions by remember(bvid) { mutableStateOf(false) }
-
-    Row(
-        modifier = modifier.fillMaxWidth().clickable(onClick = handleClick)
-            .padding(start = 14.dp, end = 6.dp, top = 7.dp, bottom = 7.dp),
-        verticalAlignment = Alignment.Top,
-    ) {
-        SharedVideoCover(
-            coverUrl = coverUrl, widthDp = VIDEO_ROW_COVER_W, heightDp = VIDEO_ROW_COVER_H,
-            shape = VIDEO_ROW_COVER_SHAPE, resolutionMultiplier = 1.25f, minEdgePx = 360,
-            durationText = durationText, compactBadge = true,
-            modifier = Modifier.width(VIDEO_ROW_COVER_W)
-                .border(0.5.dp, colors.outline.copy(alpha = 0.25f), VIDEO_ROW_COVER_SHAPE)
-                .onPlaced { boundsRef.coordinates = it },
-        )
-        Spacer(Modifier.width(11.dp))
-        Column(Modifier.weight(1f).heightIn(min = VIDEO_ROW_COVER_H), Arrangement.SpaceBetween) {
-            FadingTitle(
-                text = title, maxLines = 2, fontSize = 14.sp, lineHeight = 19.sp,
-                fontWeight = FontWeight.Medium, color = colors.onSurface, modifier = Modifier.padding(end = 8.dp),
-            )
-            Column(Modifier.padding(top = 4.dp)) {
-                if (published.isNotEmpty()) {
-                    Text(published, fontSize = 11.5.sp, lineHeight = 15.sp, color = colors.onSurfaceVariant, maxLines = 1)
-                }
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Row(Modifier.weight(1f), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-                        if (viewCount > 0L) {
-                            Row(horizontalArrangement = Arrangement.spacedBy(3.dp), verticalAlignment = Alignment.CenterVertically) {
-                                AuthorPlayOutlineIcon(colors.onSurfaceVariant.copy(alpha = 0.85f), Modifier.size(9.5.dp))
-                                Text(formatViewCount(viewCount), fontSize = 11.5.sp, lineHeight = 15.sp, color = colors.onSurfaceVariant, maxLines = 1, softWrap = false)
-                            }
-                        }
-                        if (danmakuCount > 0L) {
-                            Text("${formatViewCount(danmakuCount)} 弹幕", fontSize = 11.5.sp, lineHeight = 15.sp, color = colors.onSurfaceVariant, maxLines = 1, softWrap = false)
-                        }
-                    }
-                    IconButton(onClick = { showOptions = true }, modifier = Modifier.size(28.dp)) {
-                        Icon(SmdafIcons.MoreVertical, "视频选项", Modifier.size(17.dp), colors.onSurfaceVariant.copy(alpha = 0.78f))
-                    }
-                }
-            }
-        }
-    }
-
-    if (showOptions) {
-        VideoCardOptionsSheet(
-            bvid = bvid, title = title, creatorName = creatorName, creatorId = creatorId,
-            coverUrl = coverUrl, durationText = durationText, publishedAtEpochSeconds = publishedAtEpochSeconds,
-            onCreatorClick = null, onDismiss = { showOptions = false },
-        )
-    }
+    CompactVideoRow(
+        bvid = bvid,
+        title = title,
+        creatorName = creatorName,
+        creatorId = creatorId,
+        creatorAvatar = creatorAvatar,
+        coverUrl = coverUrl,
+        durationText = durationText,
+        publishedAtEpochSeconds = publishedAtEpochSeconds,
+        viewCount = viewCount,
+        danmakuCount = danmakuCount,
+        middleLineText = published,
+        transitionScene = transitionScene,
+        onClick = onClick,
+        modifier = modifier,
+    )
 }
 
 @Composable
 internal fun AuthorVideoRowSkeleton(modifier: Modifier = Modifier) {
-    Row(modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp), verticalAlignment = Alignment.Top) {
-        SmdafShimmerBox(Modifier.size(VIDEO_ROW_COVER_W, VIDEO_ROW_COVER_H), VIDEO_ROW_COVER_SHAPE)
-        Spacer(Modifier.width(11.dp))
-        Column(Modifier.weight(1f).height(VIDEO_ROW_COVER_H).padding(vertical = 2.dp), Arrangement.SpaceBetween) {
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                SmdafShimmerBox(Modifier.fillMaxWidth(0.92f).height(13.dp), RoundedCornerShape(4.dp))
-                SmdafShimmerBox(Modifier.fillMaxWidth(0.64f).height(13.dp), RoundedCornerShape(4.dp))
-            }
-            Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                SmdafShimmerBox(Modifier.fillMaxWidth(0.36f).height(10.dp), RoundedCornerShape(4.dp))
-                SmdafShimmerBox(Modifier.fillMaxWidth(0.52f).height(10.dp), RoundedCornerShape(4.dp))
-            }
-        }
-    }
+    CompactVideoRowSkeleton(modifier = modifier)
 }
 
 @Composable
 internal fun AuthorPlayOutlineIcon(color: Color, modifier: Modifier = Modifier) {
-    Spacer(
-        modifier = modifier.drawWithCache {
-            val path = Path().apply {
-                moveTo(size.width * 0.22f, size.height * 0.14f)
-                lineTo(size.width * 0.86f, size.height * 0.50f)
-                lineTo(size.width * 0.22f, size.height * 0.86f)
-                close()
-            }
-            val stroke = Stroke((size.width * 0.13f).coerceAtLeast(1.1f), join = StrokeJoin.Round, cap = StrokeCap.Round)
-            onDrawBehind { drawPath(path = path, color = color, style = stroke) }
-        },
-    )
+    CompactPlayOutlineIcon(color = color, modifier = modifier)
 }
 
 @Composable
