@@ -75,10 +75,11 @@ class EqualizingAudioSinkTest {
         assertFalse(sink.handleBuffer(input, 0, 1))
         sink.flush()
         configure(C.ENCODING_PCM_16BIT)
-        val pcm = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder()).putInt(0, 0x7fff8000)
+        val pcm = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder())
+            .putShort(0, -16_384).putShort(2, 16_384)
         assertTrue(sink.handleBuffer(pcm, 0, 1))
-        assertEquals(-0.7f, written.getShort(4) / 32768f, 0.0001f)
-        assertEquals(0.7f, written.getShort(6) / 32768f, 0.0001f)
+        assertEquals(-0.35f, written.getShort(4) / 32768f, 0.0001f)
+        assertEquals(0.35f, written.getShort(6) / 32768f, 0.0001f)
     }
 
     private fun configure(encoding: Int) {
