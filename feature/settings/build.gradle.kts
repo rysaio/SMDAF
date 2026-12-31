@@ -16,6 +16,7 @@ dependencies {
     implementation(project(":core:playback"))
     implementation(project(":core:navigation"))
     implementation(project(":core:ui"))
+    implementation(project(":feature:feedback"))
     implementation(libs.androidx.lifecycle.runtime.compose)
     implementation(libs.androidx.lifecycle.viewmodel.asProvider())
     implementation(libs.androidx.activity.compose)

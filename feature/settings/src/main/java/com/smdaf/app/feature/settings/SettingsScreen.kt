@@ -75,6 +75,7 @@ import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.UpdateChannel
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoTransitionStyle
+import com.smdaf.app.feature.feedback.FeedbackDialog
 import com.smdaf.app.feature.video.player.engine.RifeStorage
 import com.smdaf.app.navigation.SettingsCategory
 import com.smdaf.app.ui.components.SmdafChoiceChip
@@ -1329,6 +1330,7 @@ private fun AboutSettingsSection(
     onUpdateChannelChange: (UpdateChannel) -> Unit,
 ) {
     var showChannelPicker by remember { mutableStateOf(false) }
+    var showFeedback by remember { mutableStateOf(false) }
     val versionDisplay = appVersionName.trim().takeIf { it.isNotEmpty() }?.let { version ->
         if (version.startsWith("v", ignoreCase = true)) version else "v$version"
     }
@@ -1348,6 +1350,13 @@ private fun AboutSettingsSection(
                 onClick = { showChannelPicker = true },
             )
         }
+        SettingsGroupCard(title = "反馈") {
+            SettingsCardValueRow(
+                title = "应用内反馈",
+                value = null,
+                onClick = { showFeedback = true },
+            )
+        }
     }
 
     if (showChannelPicker) {
@@ -1364,6 +1373,10 @@ private fun AboutSettingsSection(
             onSelect = onUpdateChannelChange,
             onDismiss = { showChannelPicker = false },
         )
+    }
+
+    if (showFeedback) {
+        FeedbackDialog(onDismiss = { showFeedback = false })
     }
 }
 
