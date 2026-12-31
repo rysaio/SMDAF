@@ -1,6 +1,5 @@
 package com.smdaf.app.feature.update
 
-import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
 import android.net.Uri
@@ -56,27 +55,23 @@ internal fun AppUpdatePrompt(updater: AppUpdateViewModel, currentVersion: String
 
     val installLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        if (result.resultCode != Activity.RESULT_OK) updater.clearDownloaded()
-    }
+    ) {}
 
     fun install() {
         val ready = updater.download as? UpdateDownload.Ready ?: return
         if (!ready.apk.isFile) {
             launchFailed = true
-            updater.clearDownloaded()
+            updater.onDownloadedFileMissing()
             return
         }
-        val launched = launch {
+        launch {
             val apk = FileProvider.getUriForFile(context, "${context.packageName}.updates", ready.apk)
             installLauncher.launch(
                 Intent(Intent.ACTION_VIEW)
                     .setDataAndType(apk, "application/vnd.android.package-archive")
-                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                    .putExtra(Intent.EXTRA_RETURN_RESULT, true),
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
             )
         }
-        if (!launched) updater.clearDownloaded()
     }
 
     val installPermission = rememberLauncherForActivityResult(
@@ -84,13 +79,19 @@ internal fun AppUpdatePrompt(updater: AppUpdateViewModel, currentVersion: String
     ) {
         if (context.packageManager.canRequestPackageInstalls()) {
             install()
-        } else {
-            updater.clearDownloaded()
         }
     }
     val notes = remember(release) {
         release.notesText?.trim()?.takeIf { it.isNotEmpty() }
-            ?: HtmlCompat.fromHtml(release.notesHtml, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
+            ?: release.notesHtml.trim().takeIf { it.isNotEmpty() && !it.equals("No content.", ignoreCase = true) }
+                ?.let { raw ->
+                    if ('<' in raw && '>' in raw) {
+                        HtmlCompat.fromHtml(raw, HtmlCompat.FROM_HTML_MODE_COMPACT).toString().trim()
+                    } else {
+                        raw
+                    }
+                }
+                .orEmpty()
     }
     val sourceLabelRes = when (release.source) {
         UpdateSource.CNB -> R.string.app_update_source_cnb
@@ -102,7 +103,7 @@ internal fun AppUpdatePrompt(updater: AppUpdateViewModel, currentVersion: String
     }
 
     AlertDialog(
-        onDismissRequest = updater::later,
+        onDismissRequest = updater::dismissDialog,
         title = { Text(stringResource(R.string.app_update_title, release.versionName)) },
         text = {
             Column(
@@ -155,7 +156,7 @@ internal fun AppUpdatePrompt(updater: AppUpdateViewModel, currentVersion: String
                     if (context.packageManager.canRequestPackageInstalls()) {
                         install()
                     } else {
-                        val launched = launch {
+                        launch {
                             installPermission.launch(
                                 Intent(
                                     Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
@@ -163,26 +164,28 @@ internal fun AppUpdatePrompt(updater: AppUpdateViewModel, currentVersion: String
                                 ),
                             )
                         }
-                        if (!launched) updater.clearDownloaded()
                     }
                 }) {
                     Text(stringResource(R.string.app_update_install))
                 }
-                UpdateDownload.Downloading -> Unit
+                UpdateDownload.Downloading -> TextButton(onClick = updater::dismissDialog) {
+                    Text(stringResource(R.string.app_update_later))
+                }
             }
         },
         dismissButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = updater::later) {
-                    val label = if (download == UpdateDownload.Downloading) {
-                        R.string.app_update_cancel_download
-                    } else {
-                        R.string.app_update_later
-                    }
-                    Text(stringResource(label))
+            if (download == UpdateDownload.Downloading) {
+                TextButton(onClick = updater::cancelDownload) {
+                    Text(stringResource(R.string.app_update_cancel_download))
                 }
-                TextButton(onClick = updater::skip) {
-                    Text(stringResource(R.string.app_update_skip))
+            } else {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    TextButton(onClick = updater::dismissDialog) {
+                        Text(stringResource(R.string.app_update_later))
+                    }
+                    TextButton(onClick = updater::skip) {
+                        Text(stringResource(R.string.app_update_skip))
+                    }
                 }
             }
         },

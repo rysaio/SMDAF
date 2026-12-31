@@ -14,6 +14,7 @@ import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.SponsorBlockSkipMode
+import com.smdaf.app.domain.UpdateChannel
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoTransitionStyle
 import com.smdaf.app.feature.video.player.engine.RifeStorage
@@ -75,6 +76,7 @@ internal interface SettingsGateway {
     suspend fun setAnimatedDescriptionExpand(enabled: Boolean)
     suspend fun setCommentsEnabled(enabled: Boolean)
     suspend fun setDetailedLoggingEnabled(enabled: Boolean)
+    suspend fun setUpdateChannel(channel: UpdateChannel)
     fun putAiKey(apiKey: String?)
 }
 
@@ -212,6 +214,10 @@ private class StoreSettingsGateway(
 
     override suspend fun setDetailedLoggingEnabled(enabled: Boolean) {
         store.setDetailedLoggingEnabled(enabled)
+    }
+
+    override suspend fun setUpdateChannel(channel: UpdateChannel) {
+        store.setUpdateChannel(channel)
     }
 
     override fun putAiKey(apiKey: String?) {
@@ -606,6 +612,15 @@ class SettingsViewModel internal constructor(
             optimistic = { it.copy(detailedLoggingEnabled = enabled) },
         ) {
             gateway.setDetailedLoggingEnabled(enabled)
+        }
+    }
+
+    fun setUpdateChannel(channel: UpdateChannel) {
+        updateSetting(
+            fallbackError = "更新渠道设置保存失败",
+            optimistic = { it.copy(updateChannel = channel) },
+        ) {
+            gateway.setUpdateChannel(channel)
         }
     }
 

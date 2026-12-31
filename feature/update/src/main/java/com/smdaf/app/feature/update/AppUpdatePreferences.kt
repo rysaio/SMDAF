@@ -9,6 +9,9 @@ internal class AppUpdatePreferences(context: Context) {
 
     fun isSkipped(tag: String) = preferences.getString(KEY_SKIPPED, null) == tag
     fun skip(tag: String) = preferences.edit { putString(KEY_SKIPPED, tag) }
+    fun clearSkip(tag: String) {
+        if (isSkipped(tag)) preferences.edit { remove(KEY_SKIPPED) }
+    }
 
     private companion object {
         const val KEY_SKIPPED = "skipped_tag"

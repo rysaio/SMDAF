@@ -16,6 +16,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
@@ -25,29 +26,55 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
+import com.smdaf.app.domain.UpdateChannel
 import com.smdaf.app.ui.designsystem.SmdafIcons
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.distinctUntilChanged
 
 private val LocalAppUpdate = staticCompositionLocalOf<AppUpdateViewModel?> { null }
 
-/** 更新宿主：持有更新状态并渲染更新弹窗，在应用根组合挂载一次。 */
+/** 暴露给外层设置页的主动检查句柄，保持 `:feature:settings` 与 `:feature:update` 解耦。 */
+class AppUpdateController internal constructor(
+    private val updater: AppUpdateViewModel,
+) {
+    val isChecking: Boolean get() = updater.checking
+
+    fun checkManually(
+        channel: UpdateChannel,
+        onResult: (ManualUpdateCheckResult) -> Unit,
+    ) {
+        updater.checkManually(channel = channel, onResult = onResult)
+    }
+}
+
+/** 更新宿主：持有更新状态并渲染更新弹窗，在应用根组合挂载一次；启动获取持久化渠道后检查一次更新。 */
 @Composable
-fun AppUpdateHost(currentVersion: String, content: @Composable () -> Unit) {
+fun AppUpdateHost(
+    currentVersion: String,
+    updateChannelFlow: Flow<UpdateChannel>,
+    content: @Composable () -> Unit,
+) {
     val application = LocalContext.current.applicationContext as Application
     val factory = remember(application, currentVersion) {
         viewModelFactory { initializer { AppUpdateViewModel(application, currentVersion) } }
     }
     val updater: AppUpdateViewModel = viewModel(factory = factory)
+    LaunchedEffect(updater, updateChannelFlow) {
+        updateChannelFlow.distinctUntilChanged().collect { channel ->
+            updater.onChannelObserved(channel)
+        }
+    }
     CompositionLocalProvider(LocalAppUpdate provides updater) {
         content()
         AppUpdatePrompt(updater, currentVersion)
     }
 }
 
-/** 在应用运行期间（例如回到首页）静默触发更新检查；不自动弹窗，由顶部更新图标提示用户点击。 */
+/** 获取当前更新宿主的主动检查控制器，供设置 → 关于页调用。 */
 @Composable
-fun rememberAppUpdateChecker(): () -> Unit {
-    val updater = LocalAppUpdate.current
-    return remember(updater) { { updater?.checkForUpdate() } }
+fun rememberAppUpdateController(): AppUpdateController? {
+    val updater = LocalAppUpdate.current ?: return null
+    return remember(updater) { AppUpdateController(updater) }
 }
 
 /** 首页搜索按钮旁的更新入口；发现新版本且未跳过时以动画呈现。 */

@@ -1,6 +1,8 @@
 package com.smdaf.app.feature.update
 
+import com.smdaf.app.domain.UpdateChannel
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -16,7 +18,7 @@ import javax.xml.parsers.DocumentBuilderFactory
 
 class ReleaseFeedParserTest {
     @Test
-    fun parsesGitHubReleasesAtomWithWhitespaceAndNestedTags() {
+    fun parsesGitHubReleasesAtomWithWhitespaceAndNestedTagsAndFiltersByChannel() {
         val atom = """
             <?xml version="1.0" encoding="UTF-8"?>
             <feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/" xml:lang="en-US">
@@ -43,12 +45,38 @@ class ReleaseFeedParserTest {
             </feed>
         """.trimIndent()
 
-        val release = readLatestRelease(DomXmlPullParser(atom))
+        val betaRelease = readLatestRelease(DomXmlPullParser(atom), UpdateChannel.BETA)
+        assertNotNull(betaRelease)
+        assertEquals("v0.2.4-beta", betaRelease!!.tag)
+        assertEquals("0.2.4-beta", betaRelease.versionName)
+        assertTrue(betaRelease.notesHtml.contains("更新内容"))
 
+        val stableRelease = readLatestRelease(DomXmlPullParser(atom), UpdateChannel.STABLE)
+        assertNotNull(stableRelease)
+        assertEquals("v0.2.3", stableRelease!!.tag)
+        assertFalse(stableRelease.prerelease)
+    }
+
+    @Test
+    fun parsesNestedXhtmlOrMultilineBulletNotesWithoutFailing() {
+        val atom = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <feed xmlns="http://www.w3.org/2005/Atom">
+              <entry>
+                <link rel="alternate" type="text/html" href="https://github.com/rysaio/SMDAF/releases/tag/v0.2.10-rc.2"/>
+                <content type="xhtml"><div><p>fix():xxxxxxxx :</p><ul><li>条目一</li><li>条目二</li></ul></div></content>
+              </entry>
+            </feed>
+        """.trimIndent()
+
+        val release = readLatestRelease(DomXmlPullParser(atom))
         assertNotNull(release)
-        assertEquals("v0.2.4-beta", release!!.tag)
-        assertEquals("0.2.4-beta", release.versionName)
-        assertTrue(release.notesHtml.contains("更新内容"))
+        assertEquals("v0.2.10-rc.2", release!!.tag)
+        assertTrue(release.notesHtml.contains("fix():xxxxxxxx :"))
+        assertTrue(release.notesHtml.contains("条目一"))
+
+        val formatted = formatMarkdownNotes("fix():xxxxxxxx :\r\n- 补齐响度请求\r\n - 固定 −12 dB 衰减\r\n")
+        assertEquals("fix():xxxxxxxx :\n• 补齐响度请求\n • 固定 −12 dB 衰减", formatted)
     }
 
     @Test
@@ -109,6 +137,9 @@ class ReleaseFeedParserTest {
         assertEquals("v0.2.7-beta.1", release!!.tag)
         assertEquals("0.2.7-beta.1", release.versionName)
         assertEquals(UpdateSource.CNB, release.source)
+        assertTrue(release.prerelease)
+        assertFalse(release.matchesChannel(UpdateChannel.STABLE))
+        assertTrue(release.matchesChannel(UpdateChannel.BETA))
         assertEquals(26512340L, release.sizeBytes)
         assertEquals("a368132607e54418b82a8096d9cb07727a4d23a27324616e9428b601390f4aed", release.sha256)
         assertEquals(

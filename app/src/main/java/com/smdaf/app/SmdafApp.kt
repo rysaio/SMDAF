@@ -47,6 +47,7 @@ import com.smdaf.app.di.NavigationViewModel
 import com.smdaf.app.di.PageViewModels
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.UpdateChannel
 import com.smdaf.app.feature.author.AuthorEntry
 import com.smdaf.app.feature.home.AllSubscriptionsEntry
 import com.smdaf.app.feature.home.HomeViewModel
@@ -108,7 +109,8 @@ import dev.chrisbanes.haze.rememberHazeState
 fun SmdafApp(
     container: AppContainer,
     homeTopBarActions: (@Composable () -> Unit)? = null,
-    onReturnHome: () -> Unit = {},
+    isCheckingUpdate: Boolean = false,
+    onCheckForUpdate: (UpdateChannel, (String) -> Unit) -> Unit = { _, _ -> },
     openRifeTasksNonce: Int = 0,
 ) {
     val pages = remember(container) { PageViewModels(container) }
@@ -120,7 +122,6 @@ fun SmdafApp(
     val routes by navigator.routes.collectAsStateWithLifecycle()
     val current = routes.last()
     val latestCurrent by rememberUpdatedState(current)
-    val latestOnReturnHome by rememberUpdatedState(onReturnHome)
     val homeViewModel: HomeViewModel = viewModel { pages.home() }
     val discoverViewModel: DiscoverViewModel = viewModel { pages.discover() }
     val settingsViewModel: SettingsViewModel = viewModel { pages.settings() }
@@ -193,9 +194,6 @@ fun SmdafApp(
                         if (latestCurrent.tab != null) {
                             feedChromeState.revealBottomBarFromReturn()
                         }
-                        if (latestCurrent == AppRoute.Following) {
-                            latestOnReturnHome()
-                        }
                     }
                 }
                 else -> Unit
@@ -214,9 +212,6 @@ fun SmdafApp(
     ) {
         if (sessionTracker.previousRoute.tab == null && current.tab != null) {
             feedChromeState.revealBottomBarFromReturn()
-        }
-        if (sessionTracker.previousRoute != AppRoute.Following && current == AppRoute.Following) {
-            latestOnReturnHome()
         }
         val returningFromSettings = sessionTracker.previousRoute.isSettings && !current.isSettings
         sessionTracker.previousRoute = current
@@ -675,6 +670,13 @@ fun SmdafApp(
                             }
                         },
                         onLogin = navigator::openLogin,
+                        isCheckingUpdate = isCheckingUpdate,
+                        onCheckForUpdate = {
+                            settingsViewModel.clearMessage()
+                            onCheckForUpdate(settingsState.settings.updateChannel) { notice ->
+                                settingsViewModel.showMessage(notice)
+                            }
+                        },
                     )
                     is AppRoute.SearchResults -> SearchResultsEntry(
                         viewModel = viewModel { pages.searchResults(createSavedStateHandle()) },

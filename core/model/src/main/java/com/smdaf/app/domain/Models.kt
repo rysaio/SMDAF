@@ -304,6 +304,14 @@ enum class MiniPlayerMode(
     ABSOLUTE("绝对", "打开新视频始终保持小窗，直到手动播放或关闭"),
 }
 
+enum class UpdateChannel(
+    val label: String,
+    val description: String,
+) {
+    STABLE("正式版", "仅获取正式发布版本"),
+    BETA("测试版", "获取所有版本中的最新版本"),
+}
+
 enum class LogExportScope(
     val label: String,
     val description: String,
@@ -420,6 +428,7 @@ data class SmdafSettings(
     val animatedDescriptionExpand: Boolean = false,
     val commentsEnabled: Boolean = true,
     val detailedLoggingEnabled: Boolean = false,
+    val updateChannel: UpdateChannel = UpdateChannel.BETA,
 ) {
     val miniPlayerMode: MiniPlayerMode
         get() = when {

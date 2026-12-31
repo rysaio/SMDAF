@@ -11,6 +11,8 @@ fun SettingsEntry(
     onOpenCategory: (SettingsCategory) -> Unit = {},
     onBack: () -> Unit,
     onLogin: () -> Unit,
+    isCheckingUpdate: Boolean = false,
+    onCheckForUpdate: () -> Unit = {},
 ) {
     SettingsScreen(
         viewModel = viewModel,
@@ -18,5 +20,7 @@ fun SettingsEntry(
         onOpenCategory = onOpenCategory,
         onBack = onBack,
         onLogin = onLogin,
+        isCheckingUpdate = isCheckingUpdate,
+        onCheckForUpdate = onCheckForUpdate,
     )
 }

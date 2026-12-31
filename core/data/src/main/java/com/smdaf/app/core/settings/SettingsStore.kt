@@ -12,6 +12,7 @@ import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.SponsorBlockSkipMode
+import com.smdaf.app.domain.UpdateChannel
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoTransitionStyle
 import kotlinx.coroutines.flow.Flow
@@ -65,6 +66,7 @@ class SettingsStore(private val context: Context) {
             animatedDescriptionExpand = values[ANIMATED_DESCRIPTION_EXPAND] ?: false,
             commentsEnabled = values[COMMENTS_ENABLED] ?: true,
             detailedLoggingEnabled = values[DETAILED_LOGGING_ENABLED] ?: false,
+            updateChannel = parseUpdateChannel(values[UPDATE_CHANNEL]),
         )
     }
 
@@ -267,6 +269,15 @@ class SettingsStore(private val context: Context) {
         }
     }
 
+    suspend fun setUpdateChannel(channel: UpdateChannel) {
+        context.settingsDataStore.edit {
+            it[UPDATE_CHANNEL] = channel.name
+        }
+    }
+
+    private fun parseUpdateChannel(raw: String?): UpdateChannel =
+        UpdateChannel.entries.firstOrNull { it.name == raw } ?: UpdateChannel.BETA
+
     private fun parseVideoTransitionStyle(raw: String?): VideoTransitionStyle =
         VideoTransitionStyle.entries.firstOrNull { it.name == raw } ?: VideoTransitionStyle.DEFAULT
 
@@ -327,6 +338,7 @@ class SettingsStore(private val context: Context) {
         private val ANIMATED_DESCRIPTION_EXPAND = booleanPreferencesKey("animated_description_expand")
         private val COMMENTS_ENABLED = booleanPreferencesKey("comments_enabled")
         private val DETAILED_LOGGING_ENABLED = booleanPreferencesKey("detailed_logging_enabled")
+        private val UPDATE_CHANNEL = stringPreferencesKey("update_channel")
     }
 }
 

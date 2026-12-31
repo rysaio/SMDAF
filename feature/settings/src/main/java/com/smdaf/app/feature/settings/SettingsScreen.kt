@@ -72,6 +72,7 @@ import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.RifeBackend
 import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.domain.SponsorBlockSkipMode
+import com.smdaf.app.domain.UpdateChannel
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoTransitionStyle
 import com.smdaf.app.feature.video.player.engine.RifeStorage
@@ -127,6 +128,8 @@ fun SettingsScreen(
     onLogin: () -> Unit,
     category: SettingsCategory? = null,
     onOpenCategory: (SettingsCategory) -> Unit = {},
+    isCheckingUpdate: Boolean = false,
+    onCheckForUpdate: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val colors = MaterialTheme.colorScheme
@@ -252,6 +255,13 @@ fun SettingsScreen(
                             state = state,
                             viewModel = viewModel,
                         )
+                        SettingsCategory.ABOUT -> AboutSettingsSection(
+                            appVersionName = viewModel.appVersionName,
+                            updateChannel = state.settings.updateChannel,
+                            isCheckingUpdate = isCheckingUpdate,
+                            onCheckForUpdate = onCheckForUpdate,
+                            onUpdateChannelChange = viewModel::setUpdateChannel,
+                        )
                     }
                 }
             }
@@ -270,6 +280,7 @@ private fun SettingsCategory.label(): String = when (this) {
     SettingsCategory.NOTIFICATIONS -> "通知"
     SettingsCategory.DIAGNOSTICS -> "问题排查"
     SettingsCategory.PLAYER_DIAGNOSTICS -> "播放器诊断"
+    SettingsCategory.ABOUT -> "关于"
 }
 
 @Composable
@@ -293,6 +304,7 @@ private fun SettingsCategoryIndex(
             SettingsCategory.AI,
             SettingsCategory.NOTIFICATIONS,
             SettingsCategory.DIAGNOSTICS,
+            SettingsCategory.ABOUT,
         ).forEach { target ->
             SettingsIndexRow(
                 title = target.label(),
@@ -1305,6 +1317,53 @@ private fun StorageRow(
             status?.let { Text(it, fontSize = 13.sp, color = colors.onSurfaceVariant) }
         }
         actions()
+    }
+}
+
+@Composable
+private fun AboutSettingsSection(
+    appVersionName: String,
+    updateChannel: UpdateChannel,
+    isCheckingUpdate: Boolean,
+    onCheckForUpdate: () -> Unit,
+    onUpdateChannelChange: (UpdateChannel) -> Unit,
+) {
+    var showChannelPicker by remember { mutableStateOf(false) }
+    val versionDisplay = appVersionName.trim().takeIf { it.isNotEmpty() }?.let { version ->
+        if (version.startsWith("v", ignoreCase = true)) version else "v$version"
+    }
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsGroupCard(title = "应用更新") {
+            SettingsCardValueRow(
+                title = "检查更新",
+                value = if (isCheckingUpdate) "检查中…" else versionDisplay,
+                enabled = !isCheckingUpdate,
+                onClick = onCheckForUpdate,
+            )
+            SettingsCardDivider()
+            SettingsCardValueRow(
+                title = "更新渠道",
+                value = updateChannel.label,
+                onClick = { showChannelPicker = true },
+            )
+        }
+    }
+
+    if (showChannelPicker) {
+        SettingsSingleChoiceSheet(
+            title = "更新渠道",
+            options = UpdateChannel.entries.map { channel ->
+                SettingsChoiceOption(
+                    value = channel,
+                    label = channel.label,
+                    description = channel.description,
+                )
+            },
+            selected = updateChannel,
+            onSelect = onUpdateChannelChange,
+            onDismiss = { showChannelPicker = false },
+        )
     }
 }
 

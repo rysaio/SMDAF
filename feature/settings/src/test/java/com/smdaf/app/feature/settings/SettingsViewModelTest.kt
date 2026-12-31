@@ -11,6 +11,7 @@ import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.SponsorBlockSkipMode
+import com.smdaf.app.domain.UpdateChannel
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoTransitionStyle
 import com.smdaf.app.testing.MainDispatcherRule
@@ -81,6 +82,24 @@ class SettingsViewModelTest {
 
         assertEquals(VideoTransitionStyle.CUPERTINO, gateway.settings.value.videoTransitionStyle)
         assertEquals(VideoTransitionStyle.CUPERTINO, viewModel.state.value.settings.videoTransitionStyle)
+    }
+
+    @Test
+    fun `updateChannel defaults to beta and persists channel switch`() = runTest {
+        val gateway = FakeSettingsGateway()
+        val viewModel = viewModel(gateway)
+        advanceUntilIdle()
+
+        assertEquals(UpdateChannel.BETA, viewModel.state.value.settings.updateChannel)
+
+        viewModel.setUpdateChannel(UpdateChannel.STABLE)
+        advanceUntilIdle()
+        assertEquals(UpdateChannel.STABLE, gateway.settings.value.updateChannel)
+        assertEquals(UpdateChannel.STABLE, viewModel.state.value.settings.updateChannel)
+
+        viewModel.setUpdateChannel(UpdateChannel.BETA)
+        advanceUntilIdle()
+        assertEquals(UpdateChannel.BETA, gateway.settings.value.updateChannel)
     }
 
     @Test
@@ -664,6 +683,10 @@ class SettingsViewModelTest {
 
         override suspend fun setDetailedLoggingEnabled(enabled: Boolean) {
             this.settings.value = this.settings.value.copy(detailedLoggingEnabled = enabled)
+        }
+
+        override suspend fun setUpdateChannel(channel: UpdateChannel) {
+            this.settings.value = this.settings.value.copy(updateChannel = channel)
         }
 
         override fun putAiKey(apiKey: String?) {

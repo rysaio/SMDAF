@@ -16,7 +16,10 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.feature.update.AppUpdateButton
 import com.smdaf.app.feature.update.AppUpdateHost
-import com.smdaf.app.feature.update.rememberAppUpdateChecker
+import com.smdaf.app.feature.update.ManualUpdateCheckResult
+import com.smdaf.app.feature.update.rememberAppUpdateController
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import com.smdaf.app.feature.video.player.engine.rife.RifeService
 import com.smdaf.app.ui.ShaderPrewarmer
 import com.smdaf.app.ui.applyPreferredHighRefreshRate
@@ -59,12 +62,27 @@ class MainActivity : ComponentActivity() {
                 LocalDiscoverAmbientStrengthPreview provides { previewDiscoverAmbientStrength = it },
             ) {
                 SmdafTheme {
-                    AppUpdateHost(currentVersion = BuildConfig.VERSION_NAME) {
-                        val checkForUpdate = rememberAppUpdateChecker()
+                    val updateChannelFlow = remember(container) {
+                        container.settings.settings.map { it.updateChannel }.distinctUntilChanged()
+                    }
+                    AppUpdateHost(
+                        currentVersion = BuildConfig.VERSION_NAME,
+                        updateChannelFlow = updateChannelFlow,
+                    ) {
+                        val updateController = rememberAppUpdateController()
                         SmdafApp(
                             container = container,
                             homeTopBarActions = { AppUpdateButton() },
-                            onReturnHome = checkForUpdate,
+                            isCheckingUpdate = updateController?.isChecking == true,
+                            onCheckForUpdate = { channel, onNotice ->
+                                updateController?.checkManually(channel) { result ->
+                                    when (result) {
+                                        ManualUpdateCheckResult.UP_TO_DATE -> onNotice("当前无更新")
+                                        ManualUpdateCheckResult.FAILED -> onNotice("检查更新失败，请稍后重试")
+                                        ManualUpdateCheckResult.OPENED_DIALOG -> Unit
+                                    }
+                                }
+                            },
                             openRifeTasksNonce = openRifeTasksNonce,
                         )
                     }

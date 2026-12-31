@@ -58,6 +58,7 @@ enum class SettingsCategory {
     NOTIFICATIONS,
     DIAGNOSTICS,
     PLAYER_DIAGNOSTICS,
+    ABOUT,
 }
 
 @Serializable

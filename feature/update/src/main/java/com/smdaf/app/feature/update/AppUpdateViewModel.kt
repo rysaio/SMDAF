@@ -1,16 +1,18 @@
 package com.smdaf.app.feature.update
 
 import android.app.Application
-import android.os.SystemClock
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.FileProvider
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.smdaf.app.domain.UpdateChannel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.TimeoutCancellationException
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
 import org.xmlpull.v1.XmlPullParserException
@@ -19,6 +21,12 @@ import java.io.IOException
 
 class AppUpdateFileProvider : FileProvider()
 
+enum class ManualUpdateCheckResult {
+    OPENED_DIALOG,
+    UP_TO_DATE,
+    FAILED,
+}
+
 internal sealed interface UpdateDownload {
     data object Available : UpdateDownload
     data object Downloading : UpdateDownload
@@ -26,16 +34,44 @@ internal sealed interface UpdateDownload {
     data class Ready(val apk: File) : UpdateDownload
 }
 
-internal class AppUpdateViewModel(
-    application: Application,
+internal class AppUpdateViewModel internal constructor(
     private val currentVersion: String,
-    private val clock: () -> Long = SystemClock::elapsedRealtime,
-) : AndroidViewModel(application) {
-    private val updates = GitHubAppUpdates(application)
-    private val preferences = AppUpdatePreferences(application)
+    private val findUpdate: suspend (String, UpdateChannel) -> AppRelease?,
+    private val findDownloadedApk: suspend (AppRelease) -> File?,
+    private val downloadRelease: suspend (AppRelease) -> File,
+    private val clearCache: suspend () -> Unit,
+    private val isSkipped: (String) -> Boolean,
+    private val markSkipped: (String) -> Unit,
+    private val clearSkipped: (String) -> Unit,
+) : ViewModel() {
+    constructor(
+        application: Application,
+        currentVersion: String,
+    ) : this(
+        currentVersion = currentVersion,
+        updates = GitHubAppUpdates(application),
+        preferences = AppUpdatePreferences(application),
+    )
+
+    private constructor(
+        currentVersion: String,
+        updates: GitHubAppUpdates,
+        preferences: AppUpdatePreferences,
+    ) : this(
+        currentVersion = currentVersion,
+        findUpdate = updates::findUpdate,
+        findDownloadedApk = updates::findDownloadedApk,
+        downloadRelease = updates::download,
+        clearCache = updates::clearCache,
+        isSkipped = preferences::isSkipped,
+        markSkipped = preferences::skip,
+        clearSkipped = preferences::clearSkip,
+    )
+
+    private var startupChecked = false
+    private var currentChannel: UpdateChannel = UpdateChannel.BETA
     private var checkJob: Job? = null
     private var downloadJob: Job? = null
-    private var lastCheckedAtMs: Long = 0L
 
     var release by mutableStateOf<AppRelease?>(null)
         private set
@@ -43,22 +79,35 @@ internal class AppUpdateViewModel(
         private set
     var skipped by mutableStateOf(false)
         private set
+    var checking by mutableStateOf(false)
+        private set
     var download by mutableStateOf<UpdateDownload>(UpdateDownload.Available)
         private set
 
     val hasUpdate: Boolean get() = release != null && !skipped
 
-    init {
-        checkForUpdate(force = true)
+    fun onChannelObserved(channel: UpdateChannel) {
+        currentChannel = channel
+        if (!startupChecked) {
+            startupChecked = true
+            checkOnStartup(channel)
+            return
+        }
+        val existing = release
+        if (existing != null && !existing.matchesChannel(channel) && download != UpdateDownload.Downloading) {
+            release = null
+            skipped = false
+            dialogOpen = false
+            download = UpdateDownload.Available
+            viewModelScope.launch { clearCache() }
+        }
     }
 
-    fun checkForUpdate(force: Boolean = false) {
+    private fun checkOnStartup(channel: UpdateChannel) {
         if (checkJob?.isActive == true || download == UpdateDownload.Downloading) return
-        val now = clock()
-        if (!force && lastCheckedAtMs > 0L && now - lastCheckedAtMs < CHECK_COOLDOWN_MS) return
         checkJob = viewModelScope.launch {
             val found = try {
-                withTimeout(CHECK_TIMEOUT_MS) { updates.findUpdate(currentVersion) }
+                withTimeout(CHECK_TIMEOUT_MS) { findUpdate(currentVersion, channel) }
             } catch (e: TimeoutCancellationException) {
                 Log.w("AppUpdate", "Release check timed out", e)
                 return@launch
@@ -69,49 +118,102 @@ internal class AppUpdateViewModel(
                 Log.w("AppUpdate", "Release feed could not be read", e)
                 return@launch
             }
-            lastCheckedAtMs = clock()
-            if (found == null) {
-                if (download != UpdateDownload.Downloading) {
-                    updates.clearCache()
-                    release = null
-                    skipped = false
-                    dialogOpen = false
-                    download = UpdateDownload.Available
-                }
-                return@launch
-            }
-            if (found.tag != release?.tag) {
-                if (release != null) updates.clearCache()
-                release = found
-                download = UpdateDownload.Available
-            }
-            skipped = preferences.isSkipped(found.tag)
-            if (skipped) {
-                updates.clearCache()
-                download = UpdateDownload.Available
+            if (currentChannel != channel) return@launch
+            applyFoundRelease(found, manual = false)
+        }
+    }
+
+    fun checkManually(
+        channel: UpdateChannel = currentChannel,
+        onResult: (ManualUpdateCheckResult) -> Unit = {},
+    ) {
+        currentChannel = channel
+        if (download == UpdateDownload.Downloading && release != null) {
+            dialogOpen = true
+            onResult(ManualUpdateCheckResult.OPENED_DIALOG)
+            return
+        }
+        if (checking) return
+        checkJob?.cancel()
+        checking = true
+        checkJob = viewModelScope.launch {
+            try {
+                val found = withTimeout(CHECK_TIMEOUT_MS) { findUpdate(currentVersion, channel) }
+                applyFoundRelease(found, manual = true)
+                onResult(if (found != null) ManualUpdateCheckResult.OPENED_DIALOG else ManualUpdateCheckResult.UP_TO_DATE)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                Log.w("AppUpdate", "Manual release check failed", e)
+                onResult(ManualUpdateCheckResult.FAILED)
+            } finally {
+                checking = false
             }
         }
     }
 
-    private companion object {
-        const val CHECK_TIMEOUT_MS = 15_000L
-        const val CHECK_COOLDOWN_MS = 30_000L
+    private suspend fun applyFoundRelease(found: AppRelease?, manual: Boolean) {
+        if (found == null) {
+            if (download != UpdateDownload.Downloading) {
+                clearCache()
+                release = null
+                skipped = false
+                dialogOpen = false
+                download = UpdateDownload.Available
+            }
+            return
+        }
+        if (found.tag != release?.tag && download != UpdateDownload.Downloading) {
+            if (release != null) clearCache()
+        }
+        release = found
+        if (manual) {
+            clearSkipped(found.tag)
+            skipped = false
+        } else {
+            skipped = isSkipped(found.tag)
+        }
+        if (skipped) {
+            if (download != UpdateDownload.Downloading) {
+                clearCache()
+                download = UpdateDownload.Available
+            }
+            return
+        }
+        if (download != UpdateDownload.Downloading) {
+            val cached = findDownloadedApk(found)
+            download = if (cached != null) UpdateDownload.Ready(cached) else UpdateDownload.Available
+        }
+        if (manual) dialogOpen = true
     }
 
     fun openDialog() {
-        if (hasUpdate) dialogOpen = true
+        val current = release ?: return
+        if (!hasUpdate) return
+        val ready = download as? UpdateDownload.Ready
+        if (ready != null && !ready.apk.isFile) {
+            download = UpdateDownload.Available
+        }
+        dialogOpen = true
+        if (download == UpdateDownload.Available) {
+            viewModelScope.launch {
+                val cached = findDownloadedApk(current)
+                if (cached != null && release?.tag == current.tag && download == UpdateDownload.Available) {
+                    download = UpdateDownload.Ready(cached)
+                }
+            }
+        }
     }
 
-    fun later() {
+    fun dismissDialog() {
         dialogOpen = false
-        if (download == UpdateDownload.Downloading) cancelDownload()
     }
 
     fun skip() {
         dialogOpen = false
         val tag = release?.tag ?: return
-        clearDownloaded()
-        preferences.skip(tag)
+        cancelDownload()
+        markSkipped(tag)
         skipped = true
     }
 
@@ -119,29 +221,47 @@ internal class AppUpdateViewModel(
         val selected = release ?: return
         if (download == UpdateDownload.Downloading) return
         download = UpdateDownload.Downloading
-        downloadJob = viewModelScope.launch {
-            download = try {
-                UpdateDownload.Ready(updates.download(selected))
+        lateinit var job: Job
+        job = viewModelScope.launch {
+            try {
+                val apk = downloadRelease(selected)
+                if (downloadJob === job) {
+                    download = UpdateDownload.Ready(apk)
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: IOException) {
-                Log.w("AppUpdate", "APK download failed", e)
-                updates.clearCache()
-                UpdateDownload.Failed
+                if (downloadJob === job && isActive) {
+                    Log.w("AppUpdate", "APK download failed", e)
+                    clearCache()
+                    download = UpdateDownload.Failed
+                }
+            } finally {
+                if (downloadJob === job) downloadJob = null
             }
         }
+        downloadJob = job
     }
 
     fun cancelDownload() {
-        clearDownloaded()
-    }
-
-    fun clearDownloaded() {
         val job = downloadJob
         downloadJob = null
         job?.cancel()
         download = UpdateDownload.Available
         viewModelScope.launch {
             job?.join()
-            updates.clearCache()
+            clearCache()
         }
+    }
+
+    fun onDownloadedFileMissing() {
+        if (download != UpdateDownload.Downloading) {
+            download = UpdateDownload.Available
+            viewModelScope.launch { clearCache() }
+        }
+    }
+
+    private companion object {
+        const val CHECK_TIMEOUT_MS = 15_000L
     }
 }
