@@ -6,6 +6,9 @@ import com.smdaf.app.domain.DiscoverFeedBatch
 import com.smdaf.app.domain.DiscoverFeedItem
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -32,6 +35,7 @@ class DiscoverViewModel(
     private val interestedAction: (suspend (DiscoverFeedItem) -> Unit)? = null,
     private val notInterestedAction: (suspend (DiscoverFeedItem) -> Unit)? = null,
     private val blockCreatorAction: (suspend (Long, String) -> Unit)? = null,
+    private val minRefreshDurationMs: Long = DEFAULT_MIN_REFRESH_DURATION_MS,
 ) : ViewModel() {
     private val mutableState = MutableStateFlow(DiscoverUiState())
     val state: StateFlow<DiscoverUiState> = mutableState.asStateFlow()
@@ -59,9 +63,21 @@ class DiscoverViewModel(
                     loadMoreError = null,
                 )
             }
-            try {
-                val batch = refreshAction(force)
-                ensureActive()
+            val batchResult = coroutineScope {
+                val minDurationGate = if (force && minRefreshDurationMs > 0L) {
+                    async { delay(minRefreshDurationMs) }
+                } else {
+                    null
+                }
+                val result = runCatching { refreshAction(force) }
+                if (result.exceptionOrNull() is CancellationException) {
+                    throw result.exceptionOrNull() as CancellationException
+                }
+                minDurationGate?.await()
+                result
+            }
+            ensureActive()
+            batchResult.onSuccess { batch ->
                 val current = mutableState.value
                 val nextItems = if (force) batch.items else merge(current.items, batch.items)
                 val nextFeed = if (force || current.items.isEmpty()) {
@@ -80,10 +96,7 @@ class DiscoverViewModel(
                         refreshGeneration = if (force) it.refreshGeneration + 1 else it.refreshGeneration,
                     )
                 }
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Exception) {
-                ensureActive()
+            }.onFailure { error ->
                 mutableState.update {
                     it.copy(
                         refreshing = false,
@@ -186,5 +199,6 @@ class DiscoverViewModel(
 
     private companion object {
         const val MAX_EMPTY_LOAD_RETRIES = 2
+        const val DEFAULT_MIN_REFRESH_DURATION_MS = 1_500L
     }
 }

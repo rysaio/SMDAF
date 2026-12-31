@@ -6,8 +6,10 @@ import com.smdaf.app.domain.RecommendationCandidate
 import com.smdaf.app.testing.MainDispatcherRule
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -159,5 +161,47 @@ class DiscoverViewModelTest {
         vm.refresh(force = true); advanceUntilIdle()
         assertEquals(8, vm.state.value.singleColumnEntries.size)
         assertTrue(vm.state.value.singleColumnEntries.none { it is DiscoverSingleColumnEntry.VerticalGroup })
+    }
+
+    @Test
+    fun `manual refresh holds minimum 1500ms duration on fast cache hit and adds no extra wait on slow fetch`() = runTest {
+        var fetchDelayMs = 0L
+        var seq = 0
+        val vm = DiscoverViewModel(
+            refreshAction = {
+                if (fetchDelayMs > 0L) delay(fetchDelayMs)
+                seq++
+                DiscoverFeedBatch(items = listOf(item("BV_$seq")), hasMore = true)
+            },
+            loadMoreAction = { DiscoverFeedBatch(emptyList(), hasMore = false) },
+        )
+
+        vm.ensureLoaded()
+        advanceUntilIdle()
+        assertEquals(listOf("BV_1"), vm.state.value.items.map { it.candidate.bvid })
+
+        // 命中内存池（0ms 返回）时仍维持 1500ms 刷新状态
+        vm.refresh(force = true)
+        advanceTimeBy(1_400L)
+        runCurrent()
+        assertTrue(vm.state.value.refreshing)
+        assertEquals(listOf("BV_1"), vm.state.value.items.map { it.candidate.bvid })
+
+        advanceTimeBy(100L)
+        runCurrent()
+        assertFalse(vm.state.value.refreshing)
+        assertEquals(listOf("BV_2"), vm.state.value.items.map { it.candidate.bvid })
+
+        // 慢网（2000ms）不叠加额外延迟，接口返回即完成刷新
+        fetchDelayMs = 2_000L
+        vm.refresh(force = true)
+        advanceTimeBy(1_900L)
+        runCurrent()
+        assertTrue(vm.state.value.refreshing)
+
+        advanceTimeBy(100L)
+        runCurrent()
+        assertFalse(vm.state.value.refreshing)
+        assertEquals(listOf("BV_3"), vm.state.value.items.map { it.candidate.bvid })
     }
 }
