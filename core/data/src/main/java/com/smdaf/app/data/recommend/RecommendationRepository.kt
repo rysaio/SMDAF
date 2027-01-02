@@ -268,28 +268,29 @@ class RecommendationRepository internal constructor(
 
     suspend fun recommendForVideo(
         bvid: String,
-        fallbackTitle: String = "",
-        fallbackDurationSeconds: Long = 0L,
-        fallbackCreatorMid: Long = 0L,
+        seedDetail: VideoDetail? = null,
         forceRefresh: Boolean = false,
         onPreliminary: ((RecommendationBatch) -> Unit)? = null,
     ): RecommendationBatch {
         val config = loadConfig()
         val cacheKey = "${bvid}_${config.hashCode()}"
-        if (!forceRefresh) cache.get(cacheKey)?.let { return it }
-        val snap = collectBehavior(config)
         val blocked = runCatching { seenStore?.blockedCreatorIds().orEmpty() }.getOrDefault(emptySet())
         val disliked = runCatching { seenStore?.notInterestedBvids().orEmpty() }.getOrDefault(emptySet())
+        if (!forceRefresh) cache.get(cacheKey)?.let { cached ->
+            val remaining = cached.items.filterNot { it.candidate.creatorId in blocked || it.candidate.bvid in disliked }
+            return cached.copy(items = remaining, filteredOutCount = cached.filteredOutCount + cached.items.size - remaining.size)
+        }
+        val snap = collectBehavior(config)
 
         return coroutineScope {
-            val detail = runCatching { api.videoDetail(bvid) }.getOrNull()
+            val detail = seedDetail ?: runCatching { api.videoDetail(bvid) }.getOrNull()
             if (detail != null) runCatching { metadataStore?.recordDetail(detail) }
             val relatedRes = runCatching { api.relatedVideos(bvid) }
             val related = relatedRes.getOrDefault(emptyList())
-            val tags = detail?.tagNames?.takeIf { it.isNotEmpty() }
+            val tags = seedDetail?.tagNames ?: detail?.tagNames?.takeIf { it.isNotEmpty() }
                 ?: runCatching { api.videoTags(bvid) }.getOrDefault(emptyList())
-            val seedTitle = detail?.title ?: fallbackTitle
-            val seedDur = detail?.durationSeconds ?: fallbackDurationSeconds
+            val seedTitle = detail?.title.orEmpty()
+            val seedDur = detail?.durationSeconds ?: 0L
             val profile = RecommendationEngine.buildUserProfile(
                 snap.history, snap.favorites, snap.liked, snap.followed,
                 listOfNotNull(detail), if (tags.isNotEmpty()) mapOf(bvid to tags) else emptyMap(), config,
@@ -305,7 +306,7 @@ class RecommendationRepository internal constructor(
                 if (distinctTags.isNotEmpty()) {
                     add(async { runCatching { api.searchRecommendationCandidates(distinctTags.joinToString(" "), "stow", recallSource = RecallSource.TAG_SEARCH) }.getOrDefault(emptyList()) })
                 }
-                (config.favoriteCreatorMids + listOfNotNull(fallbackCreatorMid.takeIf { it > 0L })).distinct().take(2).forEach { mid ->
+                (config.favoriteCreatorMids + listOfNotNull(seedDetail?.creatorId?.takeIf { it > 0L })).distinct().take(2).forEach { mid ->
                     add(async { loadCreatorVideos(mid) })
                 }
             }

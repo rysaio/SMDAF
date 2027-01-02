@@ -47,7 +47,6 @@ import com.smdaf.app.data.recommend.RoomVideoMetadataStore
 import com.smdaf.app.data.sponsorblock.SponsorBlockClient
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
-import com.smdaf.app.domain.PlaylistSourceType
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.VideoSeasonInfo
 import com.smdaf.app.feature.video.asPlaybackPlaylist
@@ -496,18 +495,13 @@ class AppContainer(
         if (shouldPreserveLocalDownloadsQueue(activePlaylist, basePlaylist, snap.bvid, snap.downloadKey)) {
             return
         }
-        val isLocalQueue = activePlaylist?.sourceType == PlaylistSourceType.LOCAL_DOWNLOADS ||
-            basePlaylist?.sourceType == PlaylistSourceType.LOCAL_DOWNLOADS
         val item = snap.toPlaylistItem()
         val activeKey = item.itemKey
         val visit = (playbackRoute as? AppRoute.Video)?.takeIf {
             it.bvid == snap.bvid && it.downloadKey == snap.downloadKey
         }
         val saved = visit?.let { visitPlaylists.remove(it.visit) }
-        val isLocalDownloadSession = snap.downloadKey != null ||
-            visit?.downloadKey != null ||
-            isLocalQueue
-        val collection = saved ?: if (!isLocalDownloadSession && visit != null && latestSettings.autoPlayCollection &&
+        val collection = saved ?: if (snap.downloadKey == null && visit != null && latestSettings.autoPlayCollection &&
             (basePlaylist == null || activePlaylist?.currentItem()?.itemKey != activeKey)
         ) {
             visitSeasons[visit.visit]?.asPlaybackPlaylist(snap.creatorName, snap.bvid)

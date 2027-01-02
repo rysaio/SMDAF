@@ -530,16 +530,16 @@ fun VideoScreen(
     }
 
     val currentItemKey = state.downloadKey?.takeIf { it.isNotBlank() } ?: viewModel.videoBvid
-    val isLocalDownloadsQueue = state.activePlaylist?.sourceType == PlaylistSourceType.LOCAL_DOWNLOADS
-    val nativeCollection = remember(
+    val displayedCollection = remember(
         state.detail?.bvid,
         state.detail?.ugcSeason,
+        state.activePlaylist,
         state.activeNativeCollection,
         collectionReverseOverride,
     ) {
-        viewModel.resolveNativeCollection(collectionReverseOverride)
+        viewModel.resolveDisplayedCollection(collectionReverseOverride)
     }
-    val displayedCollection = if (isLocalDownloadsQueue) state.activePlaylist else nativeCollection
+    val isLocalDownloadsQueue = displayedCollection?.sourceType == PlaylistSourceType.LOCAL_DOWNLOADS
 
     val settingsAnchorTopPx = if (fullscreen) {
         null
@@ -908,7 +908,7 @@ fun VideoScreen(
                                 if (isLocalDownloadsQueue) {
                                     viewModel.togglePlaylistReverse()
                                 } else {
-                                    val currentReverse = nativeCollection?.reverseOrder ?: true
+                                    val currentReverse = displayedCollection?.reverseOrder ?: true
                                     collectionReverseOverride = !currentReverse
                                 }
                             },
@@ -920,7 +920,7 @@ fun VideoScreen(
                                     playlistExpanded = false
                                     return@YouTubeVideoDetailFeed
                                 }
-                                val collection = nativeCollection ?: return@YouTubeVideoDetailFeed
+                                val collection = displayedCollection ?: return@YouTubeVideoDetailFeed
                                 viewModel.activateNativeCollection(collection)
                                 if (activePlayback?.hasStartedVideo(viewModel.videoBvid) != true) {
                                     playStartSignal += 1
@@ -937,7 +937,7 @@ fun VideoScreen(
                                     }
                                     return@YouTubeVideoDetailFeed
                                 }
-                                val collection = nativeCollection ?: return@YouTubeVideoDetailFeed
+                                val collection = displayedCollection ?: return@YouTubeVideoDetailFeed
                                 if (item.bvid == state.detail?.bvid || item.bvid == viewModel.videoBvid) {
                                     viewModel.activateNativeCollection(collection)
                                     playlistExpanded = false

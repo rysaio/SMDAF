@@ -152,12 +152,14 @@ class RecommendationMergeTest {
             override suspend fun lookupTagIds(tagNames: List<String>) = emptyMap<String, Long>()
             override suspend fun saveTagIds(entries: List<Pair<VideoTag, Long>>, nowSec: Long) = Unit
         }
+        val blocked = mutableSetOf(999L)
+        val disliked = mutableSetOf("BV1REL_DISLIKED")
         val fakeSeen = object : DiscoverSeenTracker {
             override suspend fun recentEntries(nowSeconds: Long, ttlSeconds: Long) = emptyMap<String, Long>()
             override suspend fun record(bvids: List<String>, nowSeconds: Long) = Unit
             override suspend fun clear() = Unit
-            override suspend fun notInterestedBvids() = setOf("BV1REL_DISLIKED")
-            override suspend fun blockedCreatorIds() = setOf(999L)
+            override suspend fun notInterestedBvids() = disliked.toSet()
+            override suspend fun blockedCreatorIds() = blocked.toSet()
         }
         val emptyLibrarySource = object : LibraryLocalDataSource {
             private val emptyVideos = MutableStateFlow<List<LibraryVideoEntity>>(emptyList())
@@ -199,6 +201,12 @@ class RecommendationMergeTest {
         assertTrue("BV1SEED1" in recordedDetails)
         assertTrue("BV1REL_OK" in recordedCandidates)
         assertEquals(listOf("BV1REL_OK"), batch.items.map { it.candidate.bvid })
+
+        blocked += 20L
+        assertTrue("屏蔽后重开视频仍推荐该 UP", repo.recommendForVideo("BV1SEED1").items.isEmpty())
+        blocked -= 20L
+        disliked += "BV1REL_OK"
+        assertTrue("重开视频仍推荐已标记不感兴趣的稿件", repo.recommendForVideo("BV1SEED1").items.isEmpty())
     }
 
     private fun rec(bvid: String) = RecommendedVideo(

@@ -173,6 +173,7 @@ internal class PageViewModels(private val container: AppContainer) {
     fun video(bvid: String, visit: Long, downloadKey: String? = null) = VideoViewModel(
         bvid = bvid,
         downloadKey = downloadKey,
+        loadVideoTags = container.bilibiliApi::videoTagEntries,
         loadDownloadedPlayback = downloadKey?.let { key ->
             { container.playbackRuntime.loadDownload(key)?.let { it.detail to it.source } }
         },
@@ -231,21 +232,10 @@ internal class PageViewModels(private val container: AppContainer) {
         removeQueueItemAction = container.playbackQueue::removeItemAt,
         toggleReverseOrderAction = container.playbackQueue::toggleReverseOrder,
         updatePlaylistMetadata = container.playbackQueue::updateItemMetadata,
-        loadRecommendations = { detail, force ->
-            container.recommendations.recommendForVideo(
-                bvid = detail.bvid,
-                fallbackTitle = detail.title,
-                fallbackDurationSeconds = detail.durationSeconds,
-                fallbackCreatorMid = detail.creatorId,
-                forceRefresh = force,
-            )
-        },
         loadRecommendationsProgressive = { detail, force, onPreliminary ->
             container.recommendations.recommendForVideo(
                 bvid = detail.bvid,
-                fallbackTitle = detail.title,
-                fallbackDurationSeconds = detail.durationSeconds,
-                fallbackCreatorMid = detail.creatorId,
+                seedDetail = detail,
                 forceRefresh = force,
                 onPreliminary = onPreliminary,
             )

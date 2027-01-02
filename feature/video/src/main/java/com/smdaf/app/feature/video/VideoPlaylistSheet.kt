@@ -94,10 +94,7 @@ internal fun VideoPlaylistCard(
     val ordered = playlist.orderedItems()
     if (ordered.isEmpty()) return
 
-    val activeIndex = ordered.indexOfFirst { it.itemKey == currentItemKey }
-        .takeIf { it >= 0 }
-        ?: ordered.indexOfFirst { it.bvid == currentItemKey }
-            .takeIf { it >= 0 }
+    val activeIndex = playlist.indexOfItem(currentItemKey).takeIf { it >= 0 }
         ?: playlist.currentIndex.coerceIn(0, ordered.lastIndex)
     val isLocalDownloads = playlist.sourceType == PlaylistSourceType.LOCAL_DOWNLOADS
 

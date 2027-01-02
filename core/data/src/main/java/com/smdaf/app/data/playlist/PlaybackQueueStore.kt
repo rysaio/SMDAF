@@ -148,9 +148,7 @@ class PlaybackQueueStore {
 
     fun jumpTo(key: String): PlaylistItem? {
         val current = activePlaylist.value ?: return null
-        val picked = current.items.firstOrNull { it.itemKey == key }
-            ?: current.items.firstOrNull { it.bvid == key }
-            ?: return null
+        val picked = current.orderedItems().getOrNull(current.indexOfItem(key)) ?: return null
         val targetKey = picked.itemKey
         if (base == null) {
             activate(sessionQueue(listOf(picked)))

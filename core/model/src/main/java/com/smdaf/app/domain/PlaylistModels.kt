@@ -53,7 +53,8 @@ fun List<PlaylistItem>.normalizeChronologicalOrder(): List<PlaylistItem> {
 /** 合并同 `bvid` 条目的非空元信息，避免详情回填或缓存命中时覆盖已有字段。 */
 fun mergePlaylistItem(existing: PlaylistItem, incoming: PlaylistItem): PlaylistItem =
     existing.copy(
-        title = incoming.title.ifBlank { existing.title },
+        title = if (existing.downloadKey != null && existing.title.isNotBlank()) existing.title
+            else incoming.title.ifBlank { existing.title },
         creatorName = incoming.creatorName.ifBlank { existing.creatorName },
         creatorId = incoming.creatorId.takeIf { it > 0L } ?: existing.creatorId,
         coverUrl = incoming.coverUrl.ifBlank { existing.coverUrl },
@@ -100,11 +101,16 @@ data class PlaybackPlaylist(
         return candidate.takeIf { it in ordered.indices }
     }
 
-    fun jumpTo(key: String): PlaybackPlaylist {
+    fun indexOfItem(key: String): Int {
         val ordered = orderedItems()
-        val idx = ordered.indexOfFirst { it.itemKey == key }
+        return ordered.indexOfFirst { it.itemKey == key }
             .takeIf { it >= 0 }
+            ?: currentIndex.takeIf { ordered.getOrNull(it)?.bvid == key }
             ?: ordered.indexOfFirst { it.bvid == key }
+    }
+
+    fun jumpTo(key: String): PlaybackPlaylist {
+        val idx = indexOfItem(key)
         return if (idx >= 0) copy(currentIndex = idx) else this
     }
 
