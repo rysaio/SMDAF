@@ -22,7 +22,7 @@ internal fun migrateRifeTasks(legacy: File, directory: File) {
         val pending = staging.resolve(folder.name)
         try {
             folder.copyRecursively(pending, overwrite = true)
-            if (pending.renameTo(target)) folder.deleteRecursively()
+            if (pending.renameTo(target)) folder.deleteRecursively() else pending.deleteRecursively()
         } catch (_: IOException) {
             pending.deleteRecursively()
         }

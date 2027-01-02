@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.domain.RifeModel
+import com.smdaf.app.feature.video.player.engine.VideoCacheState
 import com.smdaf.app.feature.video.player.engine.media3.TrackDataSource
 import com.smdaf.app.vfi.RifeProgressUpdate
 import com.smdaf.app.vfi.RifeStage
@@ -1102,6 +1103,50 @@ class RifeTasksTest {
             assertEquals("渲染中断", infState.error)
             assertEquals(RifeStage.INFERENCING.label, infState.failedStage)
             assertTrue(infState.canRetry)
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun loadDownloadWaitsForRestoreBeforeResolvingLocalPlayback() = runBlocking {
+        val root = temp.newFolder("rife-cold-download")
+        val downloads = temp.newFolder("downloads-cold")
+        val key = "BV1cold:42:1280x720"
+        val file = downloads.resolve("cold.mp4").apply { writeText("mp4-bytes") }
+        root.sourceFolder(key).saveSource(
+            VideoCacheState(
+                key = key,
+                title = "离线标题",
+                quality = "720P",
+                bytes = file.length(),
+                ready = true,
+                file = file,
+                hasAudio = true,
+                creatorName = "UP主",
+                durationMs = 95_000L,
+            ),
+        )
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val tasks = RifeTasks(
+                app = app,
+                directory = root,
+                downloadStore = VideoDownloadStore(app, downloads),
+                scope = scope,
+                ioDispatcher = Dispatchers.IO,
+                supportedModelsOverride = emptyList(),
+                autoResumeOnRestore = false,
+            )
+            // 不预先 join restored，直接调用 loadDownload 验证冷启动恢复路径
+            val loaded = tasks.loadDownload(key)
+            assertNotNull(loaded)
+            assertEquals("BV1cold", loaded!!.detail.bvid)
+            assertEquals(42L, loaded.detail.cid)
+            assertEquals("离线标题", loaded.detail.title)
+            assertEquals(95L, loaded.detail.durationSeconds)
+            assertEquals(42L, loaded.source.partId)
+            assertTrue(loaded.source.video.single().urls.single().startsWith("file:"))
         } finally {
             scope.cancel()
         }

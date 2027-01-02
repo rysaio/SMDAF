@@ -7,6 +7,8 @@ import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.domain.DownloadedVideo
 import com.smdaf.app.domain.LibraryVideo
+import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.feature.video.player.DownloadedPlayback
 import com.smdaf.app.feature.video.player.engine.VideoCacheState
 import com.smdaf.app.feature.video.player.ui.formatClockTimeMs
 import java.io.File
@@ -16,6 +18,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.withContext
 
 internal fun RifeTasks.downloads() = combine(
     sources.map { map -> map.values.filter { it.ready }.sortedByDescending { it.completedAt } }.distinctUntilChanged(),
@@ -34,6 +37,26 @@ internal fun RifeTasks.downloads() = combine(
     }
 }.onStart { refreshDownloads() }.flowOn(Dispatchers.IO)
 
+internal suspend fun RifeTasks.loadDownload(key: String): DownloadedPlayback? {
+    restored.join()
+    val local = sources.value[key] ?: return null
+    val source = withContext(Dispatchers.IO) { local.localPlayback() } ?: return null
+    val detail = VideoDetail(
+        bvid = local.bvid,
+        aid = 0L,
+        cid = local.partId,
+        title = local.title,
+        description = "",
+        creatorName = local.creatorName,
+        creatorId = 0L,
+        creatorAvatar = "",
+        publishedAtEpochSeconds = 0L,
+        durationSeconds = local.durationMs / 1000L,
+        coverUrl = local.coverUrl,
+    )
+    return DownloadedPlayback(detail, source)
+}
+
 private fun File.frameLabel(): String? {
     if (!isFile) return null
     val extractor = MediaExtractor()
@@ -51,7 +74,7 @@ private fun File.frameLabel(): String? {
 }
 
 /** 本地 MP4 已重新封装，不沿用原 DASH 的分段偏移。 */
-fun VideoCacheState.localPlayback(): PlaybackSource.Dash? {
+internal fun VideoCacheState.localPlayback(): PlaybackSource.Dash? {
     val video = file?.takeIf { it.isFile && hasAudio } ?: return null
     val fields = key.substringAfter("${extractPartKey(key)}:").split(':')
     val (width, height) = fields.first().split('x')

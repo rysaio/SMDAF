@@ -1265,7 +1265,8 @@ class ActivePlaybackHost(
         }
         val sameVideo = loadedBvid == bvid && loadedCid == cid
         val currentState = engine.state.value
-        val reuseStream = shouldReuseLoadedStream(
+        val switchingToLocalDownload = sameVideo && source.isLocalDownload() && !loadedSource.isLocalDownload()
+        val reuseStream = !switchingToLocalDownload && shouldReuseLoadedStream(
             sameVideo = sameVideo,
             hasCurrentSource = engine.currentSource != null,
             hasFailure = currentState.failure != null,
@@ -2081,10 +2082,17 @@ class ActivePlaybackHost(
         positions.save(PlaybackProgressEntity(bvid, cid, safePos, safeDur, System.currentTimeMillis()))
     }
 
+    private fun PlaybackSource?.isLocalDownload(): Boolean {
+        val dash = this as? PlaybackSource.Dash ?: return false
+        return dash.video.isNotEmpty() && dash.video.all { track ->
+            track.urls.isNotEmpty() && track.urls.all { it.startsWith("file:", ignoreCase = true) }
+        }
+    }
+
     private fun savePosition() {
         val engine = engineInstance ?: return
         if (!ownsSource(engine.currentMediaId) || loadedCid <= 0L || engine.currentSource == null) return
-        val s = engine.state.value
+        val s = engine.refreshPositionSnapshot()
         val safeDur = s.durationMs.coerceAtLeast(0L)
         reportWatchProgress(loadedBvid, s.positionMs, safeDur, completed = s.isEnded)
         positions.save(PlaybackProgressEntity(loadedBvid, loadedCid, (if (s.isEnded) 0L else s.positionMs).coerceAtLeast(0L), safeDur, System.currentTimeMillis()))

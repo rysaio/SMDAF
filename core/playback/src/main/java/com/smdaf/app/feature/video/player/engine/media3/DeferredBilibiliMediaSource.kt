@@ -16,6 +16,10 @@ import com.smdaf.app.domain.PlaybackDebugTrace
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.feature.video.player.PlaybackRuntime
+import com.smdaf.app.feature.video.player.engine.rife.cacheKey
+import com.smdaf.app.feature.video.player.stream.rankedVideoTracks
+import com.smdaf.app.feature.video.player.stream.selectTargetVideoTrack
+import java.io.File
 import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -38,11 +42,12 @@ internal class DeferredBilibiliMediaSource(
     private val codecPreferenceProvider: () -> VideoCodecPreference,
     private val resolveScope: CoroutineScope,
     private val resolveMedia: suspend (String) -> Pair<VideoDetail, PlaybackSource>,
-    private val onResolved: (String, VideoDetail, PlaybackSource, Media3SourceFactory) -> Unit,
+    private val onResolved: (String, VideoDetail, PlaybackSource, Media3SourceFactory, String?) -> Unit,
 ) : CompositeMediaSource<Void>() {
     @Volatile
     private var currentMediaItem: MediaItem = initialMediaItem
     private var childSource: MediaSource? = null
+    private var acquiredDownloadKey: String? = null
     private var resolveJob: Job? = null
     private var resolveError: IOException? = null
     @Volatile
@@ -71,21 +76,35 @@ internal class DeferredBilibiliMediaSource(
         resolveJob = resolveScope.launch(Dispatchers.IO) {
             val startMs = System.currentTimeMillis()
             PlaybackDebugTrace.record("Deferred") { "prepareStart bvid=$bvid" }
+            var acquiredKey: String? = null
+            var handoffPosted = false
             try {
                 val (detail, source) = resolveMedia(bvid)
                 val fullMetadata = detail.toMedia3Metadata()
                 val factory = Media3SourceFactory(source, runtime)
-                val child = factory.create(
-                    excludedVideoMimeTypes = emptySet(),
-                    codecPreference = codecPreferenceProvider(),
-                    mediaMetadata = fullMetadata,
-                    mediaId = bvid,
-                )
-                PlaybackDebugTrace.record("Deferred") {
-                    "prepareResolved bvid=$bvid elapsedMs=${System.currentTimeMillis() - startMs}"
+                val codecPreference = codecPreferenceProvider()
+                val matchedLocal = resolveLocalDownload(source, codecPreference)
+                acquiredKey = matchedLocal?.first
+                val child = if (matchedLocal != null) {
+                    factory.download(matchedLocal.second, fullMetadata, bvid)
+                } else {
+                    factory.create(
+                        excludedVideoMimeTypes = emptySet(),
+                        codecPreference = codecPreference,
+                        mediaMetadata = fullMetadata,
+                        mediaId = bvid,
+                    )
                 }
-                playbackHandler.post {
-                    if (released || childSource != null) return@post
+                PlaybackDebugTrace.record("Deferred") {
+                    "prepareResolved bvid=$bvid local=${acquiredKey != null} elapsedMs=${System.currentTimeMillis() - startMs}"
+                }
+                val keyForMain = acquiredKey
+                handoffPosted = playbackHandler.post {
+                    if (released || childSource != null) {
+                        keyForMain?.let { runtime?.rifeTasks?.releaseSource(it) }
+                        return@post
+                    }
+                    acquiredDownloadKey = keyForMain
                     currentMediaItem = currentMediaItem.buildUpon()
                         .setMediaMetadata(fullMetadata)
                         .setTag(source.loudness)
@@ -93,14 +112,20 @@ internal class DeferredBilibiliMediaSource(
                     childSource = child
                     prepareChildSource(null, child)
                 }
+                if (!handoffPosted) {
+                    keyForMain?.let { runtime?.rifeTasks?.releaseSource(it) }
+                    return@launch
+                }
                 resolveScope.launch(Dispatchers.Main.immediate) {
                     if (!released) {
-                        onResolved(bvid, detail, source, factory)
+                        onResolved(bvid, detail, source, factory, keyForMain)
                     }
                 }
             } catch (cancelled: CancellationException) {
+                if (!handoffPosted) acquiredKey?.let { runtime?.rifeTasks?.releaseSource(it) }
                 throw cancelled
             } catch (error: Exception) {
+                if (!handoffPosted) acquiredKey?.let { runtime?.rifeTasks?.releaseSource(it) }
                 PlaybackDebugTrace.record("Deferred") {
                     "prepareFailed bvid=$bvid elapsedMs=${System.currentTimeMillis() - startMs} err=${error.message}"
                 }
@@ -110,6 +135,23 @@ internal class DeferredBilibiliMediaSource(
                 }
             }
         }
+    }
+
+    private fun resolveLocalDownload(
+        source: PlaybackSource,
+        codecPreference: VideoCodecPreference,
+    ): Pair<String, File>? {
+        val rt = runtime ?: return null
+        val sources = rt.rifeTasks.sources.value
+        if (sources.isEmpty()) return null
+        val dash = source as? PlaybackSource.Dash ?: return null
+        val target = dash.rankedVideoTracks(rt.deviceCapabilities, codecPreference)
+            .selectTargetVideoTrack(null, rt.deviceCapabilities, codecPreference)
+            ?: return null
+        val key = target.cacheKey("$bvid:${dash.partId}")
+        if (sources[key]?.let { it.ready && it.hasAudio } != true) return null
+        val file = rt.rifeTasks.acquireSource(key) ?: return null
+        return key to file
     }
 
     override fun maybeThrowSourceInfoRefreshError() {
@@ -141,6 +183,8 @@ internal class DeferredBilibiliMediaSource(
         resolveJob = null
         resolveError = null
         childSource = null
+        acquiredDownloadKey?.let { runtime?.rifeTasks?.releaseSource(it) }
+        acquiredDownloadKey = null
         super.releaseSourceInternal()
     }
 }

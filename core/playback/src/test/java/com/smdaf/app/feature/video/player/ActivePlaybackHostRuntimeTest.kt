@@ -9,6 +9,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.test.core.app.ApplicationProvider
 import com.smdaf.app.data.bilibili.PlaybackPart
 import com.smdaf.app.data.bilibili.PlaybackSource
+import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.local.PlaybackProgressDao
 import com.smdaf.app.data.local.PlaybackProgressEntity
 import com.smdaf.app.domain.PlayerAspectMode
@@ -692,6 +693,53 @@ class ActivePlaybackHostRuntimeTest {
         assertFalse(fakeEngine.interpolationEnabled)
     }
 
+    @Test
+    fun `savePosition captures live snapshot position and opening local download switches from online stream`() {
+        val dispatcher = StandardTestDispatcher()
+        val testScope = TestScope(dispatcher)
+        val dao = FakeProgressDao()
+        val fakeEngine = FakePlaybackEngine(PlayerEngineType.MEDIA3)
+        val host = ActivePlaybackHost(
+            context = context,
+            runtime = PlaybackRuntime(context),
+            progressDao = dao,
+            scope = testScope,
+            loadMiniMedia = { bvid, _ -> makeDetail(bvid, cid = 77L) to makeSource(bvid) },
+            onVideoEnded = {},
+        ).apply {
+            ioDispatcher = dispatcher
+            serviceConnector = { null }
+            testEngineFactory = { fakeEngine }
+        }
+        val online = PlaybackSource.Dash(
+            video = listOf(PlaybackTrack(listOf("https://upos.bilivideo.com/v.m4s"), "1080P", "avc1", 2_000_000, 1920, 1080, 30f, null, 80)),
+            audio = emptyList(),
+            durationMs = 300_000L,
+            partId = 77L,
+        )
+        val local = PlaybackSource.Dash(
+            video = listOf(PlaybackTrack(listOf("file:///storage/emulated/0/Download/SMDAF/v.mp4"), "1080P", "avc1", 2_000_000, 1920, 1080, 30f, null, 80)),
+            audio = emptyList(),
+            durationMs = 300_000L,
+            partId = 77L,
+        )
+
+        host.ensureSourceLoaded("BV1DL", 77L, 0L, online, revision = 1, autoPlay = true)
+        fakeEngine.livePositionOverrideMs = 92_000L
+
+        // 同一分 P 从在线切到本地下载时，必须重载为本地源并承接实时播放进度
+        host.ensureSourceLoaded("BV1DL", 77L, 0L, local, revision = 1, autoPlay = true)
+        assertEquals(local, fakeEngine.currentSource)
+        assertEquals(92_000L, fakeEngine.lastOpenStartPositionMs)
+
+        // 退出停止时即使 state.value 未轮询更新，savePosition 仍应落盘实时进度
+        fakeEngine.livePositionOverrideMs = 145_000L
+        host.stopAndClear()
+        testScope.runCurrent()
+        val saved = kotlinx.coroutines.runBlocking { dao.get("BV1DL", 77L) }
+        assertEquals(145_000L, saved?.positionMs)
+    }
+
     private fun makeDetail(bvid: String, cid: Long, pages: List<VideoPage> = emptyList()) = VideoDetail(
         bvid = bvid,
         aid = 1L,
@@ -771,6 +819,7 @@ class ActivePlaybackHostRuntimeTest {
             private set
         var interpolationEnabled = false
             private set
+        var livePositionOverrideMs: Long? = null
 
         override fun open(
             source: PlaybackSource,
@@ -844,7 +893,10 @@ class ActivePlaybackHostRuntimeTest {
             callbacks.onStateChanged?.invoke(next)
         }
 
-        override fun refreshPositionSnapshot(): EnginePlaybackState = mutableState.value
+        override fun refreshPositionSnapshot(): EnginePlaybackState {
+            val override = livePositionOverrideMs ?: return mutableState.value
+            return mutableState.value.copy(positionMs = override).also { mutableState.value = it }
+        }
         override fun selectQuality(label: String?) = Unit
         override fun setVideoCodecPreference(preference: VideoCodecPreference) = Unit
         override fun setFrameInterpolationEnabled(enabled: Boolean) {

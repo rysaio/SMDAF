@@ -283,7 +283,7 @@ internal class RifeTasks internal constructor(
 
     internal fun cachedFile(key: String): File? = videos.file(key)
 
-    internal fun refreshDownloads() {
+    override suspend fun refreshDownloads() = withContext(ioDispatcher) {
         sources.value.keys.forEach(videos::invalidateIfMissing)
     }
 

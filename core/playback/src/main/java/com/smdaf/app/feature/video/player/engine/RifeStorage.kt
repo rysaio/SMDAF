@@ -62,6 +62,7 @@ interface RifeStorage : RifeTaskControls {
     val sources: StateFlow<Map<String, VideoCacheState>>
     fun removeSource(key: String)
     fun remove(key: String, includeSource: Boolean = false)
+    suspend fun refreshDownloads()
     suspend fun playbackCacheBytes(): Long
     suspend fun clearPlaybackCache()
 }

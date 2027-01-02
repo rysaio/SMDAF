@@ -125,10 +125,13 @@ private suspend fun writeVideo(output: FileOutputStream, video: File, audio: Fil
                 muxer.setOrientationHint(videoFormat.getInteger(MediaFormat.KEY_ROTATION))
             }
             muxer.start()
+            val videoMime = videoFormat.getString(MediaFormat.KEY_MIME).orEmpty()
             val info = MediaCodec.BufferInfo()
             var buffer = ByteBuffer.allocateDirect(4 * 1024 * 1024)
             var hasVideo = true
             var hasAudio = true
+            var videoSamples = 0
+            var audioSamples = 0
             while (hasVideo || hasAudio) {
                 currentCoroutineContext().ensureActive()
                 val isVideo = !hasAudio || hasVideo && picture.sampleTime <= sound.sampleTime
@@ -138,12 +141,23 @@ private suspend fun writeVideo(output: FileOutputStream, video: File, audio: Fil
                 }
                 buffer.clear()
                 val size = track.readSampleData(buffer, 0)
-                if (size < 0) throw IOException("封装失败")
-                val sync = track.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0
-                info.set(0, size, track.sampleTime, if (sync) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
+                if (size < 0) {
+                    if (isVideo) hasVideo = false else hasAudio = false
+                    continue
+                }
+                val sync = (track.sampleFlags and MediaExtractor.SAMPLE_FLAG_SYNC != 0) ||
+                    (isVideo && isVideoKeyFrameSample(videoMime, buffer, size))
+                info.set(0, size, track.sampleTime.coerceAtLeast(0L), if (sync) MediaCodec.BUFFER_FLAG_KEY_FRAME else 0)
                 muxer.writeSampleData(if (isVideo) videoTrack else audioTrack, buffer, info)
-                if (isVideo) hasVideo = track.advance() else hasAudio = track.advance()
+                if (isVideo) {
+                    videoSamples += 1
+                    hasVideo = track.advance()
+                } else {
+                    audioSamples += 1
+                    hasAudio = track.advance()
+                }
             }
+            if (videoSamples == 0 || audioSamples == 0) throw IOException("封装失败")
             muxer.stop()
         } finally {
             muxer.release()
@@ -159,4 +173,119 @@ private fun MediaExtractor.select(file: File, type: String): MediaFormat {
     val index = (0 until trackCount).first { getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith(type) == true }
     selectTrack(index)
     return getTrackFormat(index)
+}
+
+internal fun isVideoKeyFrameSample(mime: String, buffer: ByteBuffer, size: Int): Boolean {
+    if (size <= 0) return false
+    return when {
+        mime.equals(MediaFormat.MIMETYPE_VIDEO_AVC, ignoreCase = true) ->
+            hasNalKeyFrame(buffer, size, isHevc = false)
+        mime.equals(MediaFormat.MIMETYPE_VIDEO_HEVC, ignoreCase = true) ->
+            hasNalKeyFrame(buffer, size, isHevc = true)
+        mime.equals("video/av01", ignoreCase = true) ->
+            hasAv1KeyFrame(buffer, size)
+        else -> false
+    }
+}
+
+private fun hasNalKeyFrame(buffer: ByteBuffer, size: Int, isHevc: Boolean): Boolean {
+    val annexB = (size >= 3 && buffer.get(0).toInt() == 0 && buffer.get(1).toInt() == 0 && buffer.get(2).toInt() == 1) ||
+        (size >= 4 && buffer.get(0).toInt() == 0 && buffer.get(1).toInt() == 0 && buffer.get(2).toInt() == 0 && buffer.get(3).toInt() == 1)
+    if (annexB) {
+        var pos = 0
+        while (pos < size) {
+            val start = findStartCode(buffer, pos, size)
+            if (start < 0) return false
+            val headerPos = start + if (buffer.get(start + 2).toInt() == 1) 3 else 4
+            if (headerPos >= size) return false
+            val header = buffer.get(headerPos).toInt() and 0xFF
+            classifyNalUnit(header, isHevc)?.let { return it }
+            pos = headerPos + 1
+        }
+        return false
+    }
+    var pos = 0
+    while (pos + 4 < size) {
+        val len = ((buffer.get(pos).toInt() and 0xFF) shl 24) or
+            ((buffer.get(pos + 1).toInt() and 0xFF) shl 16) or
+            ((buffer.get(pos + 2).toInt() and 0xFF) shl 8) or
+            (buffer.get(pos + 3).toInt() and 0xFF)
+        pos += 4
+        if (len <= 0 || pos + len > size) return false
+        val header = buffer.get(pos).toInt() and 0xFF
+        classifyNalUnit(header, isHevc)?.let { return it }
+        pos += len
+    }
+    return false
+}
+
+private fun classifyNalUnit(header: Int, isHevc: Boolean): Boolean? = if (isHevc) {
+    val type = (header ushr 1) and 0x3F
+    when (type) {
+        in 16..21 -> true
+        in 0..31 -> false
+        else -> null
+    }
+} else {
+    val type = header and 0x1F
+    when (type) {
+        5 -> true
+        in 1..4 -> false
+        else -> null
+    }
+}
+
+private fun findStartCode(buffer: ByteBuffer, from: Int, size: Int): Int {
+    var i = from
+    while (i + 2 < size) {
+        if (buffer.get(i).toInt() == 0 && buffer.get(i + 1).toInt() == 0) {
+            if (buffer.get(i + 2).toInt() == 1) return i
+            if (i + 3 < size && buffer.get(i + 2).toInt() == 0 && buffer.get(i + 3).toInt() == 1) return i
+        }
+        i += 1
+    }
+    return -1
+}
+
+private fun hasAv1KeyFrame(buffer: ByteBuffer, size: Int): Boolean {
+    var pos = 0
+    while (pos < size) {
+        val header = buffer.get(pos).toInt() and 0xFF
+        pos += 1
+        if ((header and 0x80) != 0) return false
+        val type = (header ushr 3) and 0x0F
+        val hasExtension = (header and 0x04) != 0
+        val hasSize = (header and 0x02) != 0
+        if (hasExtension) {
+            if (pos >= size) return false
+            pos += 1
+        }
+        val payloadSize = if (hasSize) {
+            var value = 0L
+            var shift = 0
+            var done = false
+            while (pos < size && shift < 56) {
+                val b = buffer.get(pos).toInt() and 0xFF
+                pos += 1
+                value = value or ((b and 0x7F).toLong() shl shift)
+                if ((b and 0x80) == 0) {
+                    done = true
+                    break
+                }
+                shift += 7
+            }
+            if (!done || value < 0 || pos + value > size) return false
+            value.toInt()
+        } else {
+            size - pos
+        }
+        if ((type == 3 || type == 6) && payloadSize > 0) {
+            val first = buffer.get(pos).toInt() and 0xFF
+            val showExisting = (first and 0x80) != 0
+            val frameType = (first ushr 5) and 0x03
+            return !showExisting && frameType == 0
+        }
+        pos += payloadSize
+    }
+    return false
 }

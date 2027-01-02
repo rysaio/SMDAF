@@ -223,6 +223,9 @@ internal class RifeSession(
         return holdOriginal(key?.takeIf { tasks.sources.value[it]?.hasAudio == true })
     }
 
+    fun downloadedFileByKey(key: String): File? =
+        holdOriginal(key.takeIf { tasks.sources.value[it]?.hasAudio == true })
+
     fun cachedOriginal(track: PlaybackTrack?): File? = holdOriginal(partKey?.let { track?.cacheKey(it) })
 
     fun rejectCurrentOriginal(): Boolean {

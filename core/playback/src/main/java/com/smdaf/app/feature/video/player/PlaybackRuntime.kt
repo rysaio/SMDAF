@@ -8,12 +8,15 @@ import androidx.media3.exoplayer.upstream.DefaultBandwidthMeter
 import com.smdaf.app.data.bilibili.CdnHealthTracker
 import com.smdaf.app.data.bilibili.CdnRouteOptimizer
 import com.smdaf.app.data.bilibili.OkHttpCdnUrlProbe
+import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.buildBilibiliDns
 import com.smdaf.app.domain.DeviceCodecReport
 import com.smdaf.app.domain.RifeModel
+import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.feature.video.player.engine.RifeStorage
 import com.smdaf.app.feature.video.player.engine.rife.RifeTasks
 import com.smdaf.app.feature.video.player.engine.rife.downloads
+import com.smdaf.app.feature.video.player.engine.rife.loadDownload
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,6 +26,11 @@ import kotlinx.coroutines.flow.asStateFlow
 import okhttp3.ConnectionPool
 import okhttp3.OkHttpClient
 import java.util.concurrent.TimeUnit
+
+data class DownloadedPlayback(
+    val detail: VideoDetail,
+    val source: PlaybackSource.Dash,
+)
 
 @OptIn(UnstableApi::class)
 class PlaybackRuntime(context: Context, private val onFrameInterpolationDisabled: () -> Unit = {}) {
@@ -64,6 +72,8 @@ class PlaybackRuntime(context: Context, private val onFrameInterpolationDisabled
     val mediaCache = rifeTasks.playbackCache
     val rifeStorage: RifeStorage get() = rifeTasks
     val downloads = rifeTasks.downloads()
+
+    suspend fun loadDownload(key: String): DownloadedPlayback? = rifeTasks.loadDownload(key)
 
     fun configureRife(enabled: Boolean, model: RifeModel) = rifeTasks.configure(enabled, model)
 

@@ -375,6 +375,7 @@ internal class Media3PlaybackEngine(
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Media3SourceFactory>?): Boolean =
             size > MAX_DEFERRED_FACTORIES
     }
+    private val deferredDownloadKeys = mutableMapOf<String, String>()
     private val excludedVideoCodecs = mutableSetOf<String>()
     private val excludedAudioCodecs = mutableSetOf<String>()
     private val excludedDynamicRanges = mutableSetOf<VideoDynamicRange>()
@@ -727,6 +728,7 @@ internal class Media3PlaybackEngine(
         progress.reset()
         deferredRequests.clear()
         deferredSourceFactories.clear()
+        deferredDownloadKeys.clear()
         hasRenderedFirstFrame = false
         isTransitioningMediaItem = false
         hasStartedPlayback = hasStartedPlayback || autoPlay
@@ -750,11 +752,16 @@ internal class Media3PlaybackEngine(
         activeMediaId = mediaId
         this.source = source
         sourceFactory = deferredSourceFactories[mediaId] ?: Media3SourceFactory(source, runtime)
+        deferredDownloadKeys.remove(mediaId)?.let(rife::downloadedFileByKey)
         applyInitialVideoDimensions(inferInitialVideoDimensions(source))
         excludedVideoCodecs.clear()
         excludedAudioCodecs.clear()
         excludedDynamicRanges.clear()
         failure = null
+        if (rife.usingDownload) {
+            qualities = directDashQualityLabels()
+            if (preferredQuality !in qualities) preferredQuality = null
+        }
         publishState()
     }
 
@@ -821,6 +828,7 @@ internal class Media3PlaybackEngine(
         val currentIdx = player.currentMediaItemIndex
         if (items.isEmpty()) {
             deferredRequests.clear()
+            deferredDownloadKeys.clear()
             if (count > 1 && currentIdx in 0 until count) {
                 isInternalPlaylistMutation = true
                 try {
@@ -844,6 +852,7 @@ internal class Media3PlaybackEngine(
             val request = Any()
             deferredRequests[item.bvid] = request
             deferredSourceFactories.remove(item.bvid)
+            deferredDownloadKeys.remove(item.bvid)
             return DeferredBilibiliMediaSource(
                 bvid = item.bvid,
                 initialMediaItem = item.toQueueMediaItem(),
@@ -851,9 +860,11 @@ internal class Media3PlaybackEngine(
                 codecPreferenceProvider = { codecPreference },
                 resolveScope = scope,
                 resolveMedia = resolveMedia,
-                onResolved = { id, detail, resolved, factory ->
+                onResolved = { id, detail, resolved, factory, downloadKey ->
                     if (deferredRequests[id] === request) {
                         deferredSourceFactories[id] = factory
+                        if (downloadKey != null) deferredDownloadKeys[id] = downloadKey
+                        else deferredDownloadKeys.remove(id)
                         if (activeMediaId == id) sourceFactory = factory
                         onDeferredResolved(id, detail, resolved)
                     }
@@ -867,7 +878,9 @@ internal class Media3PlaybackEngine(
                     "rmPre=[${plan.removePrefixStart},${plan.removePrefixEndExclusive}) addPre=${plan.insertPrefixIndices} " +
                     "rmSuf=[${plan.removeSuffixStart},${plan.removeSuffixEndExclusive}) addSuf=${plan.insertSuffixIndices}"
             }
-            deferredRequests.keys.retainAll(desiredBvids.toSet())
+            val desiredSet = desiredBvids.toSet()
+            deferredRequests.keys.retainAll(desiredSet)
+            deferredDownloadKeys.keys.retainAll(desiredSet)
             isInternalPlaylistMutation = true
             try {
                 if (plan.removePrefixEndExclusive > plan.removePrefixStart) {
@@ -1212,6 +1225,7 @@ internal class Media3PlaybackEngine(
             streamRecoveryPolicy.reset()
             applyBackgroundVideoPolicy(disableVideo = false, lightweightVideo = false)
             deferredSourceFactories.clear()
+            deferredDownloadKeys.clear()
             endedNotified = false
             endSeekAutoTransitionMediaId = null
             source = null
@@ -1248,6 +1262,7 @@ internal class Media3PlaybackEngine(
         appHandler.removeCallbacksAndMessages(null)
         deferredRequests.clear()
         deferredSourceFactories.clear()
+        deferredDownloadKeys.clear()
         videoOutputRouter.releaseAll()
         attachedSurfaceView = null
         attachedTexture = null
@@ -1389,9 +1404,13 @@ internal class Media3PlaybackEngine(
             reconcileVideoSurfaceBinding()
         }
         publishState()
-        if ((!player.isPlaying && events.contains(Player.EVENT_IS_PLAYING_CHANGED)) ||
-            events.contains(Player.EVENT_POSITION_DISCONTINUITY) ||
-            player.playbackState == Player.STATE_ENDED
+        val positionReady = player.playbackState == Player.STATE_ENDED ||
+            player.playbackState == Player.STATE_READY ||
+            hasRenderedFirstFrame
+        if (!isInternalPlaylistMutation && positionReady &&
+            ((!player.isPlaying && events.contains(Player.EVENT_IS_PLAYING_CHANGED)) ||
+                events.contains(Player.EVENT_POSITION_DISCONTINUITY) ||
+                player.playbackState == Player.STATE_ENDED)
         ) {
             callbacks.onSavePositionRequested?.invoke()
         }

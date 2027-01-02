@@ -1647,6 +1647,60 @@ class VideoViewModelTest {
         assertEquals(listOf(LocalDiscoverFeedback.NONE, LocalDiscoverFeedback.DISLIKE), saved)
     }
 
+    @Test
+    fun `downloaded playback loads immediately offline and enriches detail online without resolving stream`() = runTest {
+        val localDetail = DETAIL.copy(cid = 99L, title = "离线缓存标题")
+        val localSource = PlaybackSource.Progressive(
+            parts = listOf(PlaybackPart(listOf("file:///storage/emulated/0/Download/SMDAF/v.mp4"), 60_000)),
+            qualityLabel = "1080P",
+        )
+        var resolveCalls = 0
+
+        val offlineVm = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { throw IOException("无网络") },
+            loadPlayback = {
+                resolveCalls += 1
+                SOURCE
+            },
+            loadFilteredComments = { CommentFilterResult(emptyList(), emptyList()) },
+            summarizeDiscussion = { CommentSummary("", 0, "") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadDownloadedPlayback = { localDetail to localSource },
+        )
+        advanceUntilIdle()
+
+        assertFalse(offlineVm.state.value.loading)
+        assertNull(offlineVm.state.value.error)
+        assertEquals("离线缓存标题", offlineVm.state.value.detail?.title)
+        assertEquals(99L, offlineVm.state.value.playbackCid)
+        assertEquals(localSource, offlineVm.state.value.playback)
+        assertEquals(0, resolveCalls)
+
+        val onlineVm = VideoViewModel(
+            bvid = DETAIL.bvid,
+            loadVideoDetail = { DETAIL.copy(title = "在线补全标题") },
+            loadPlayback = {
+                resolveCalls += 1
+                SOURCE
+            },
+            loadFilteredComments = { CommentFilterResult(emptyList(), emptyList()) },
+            summarizeDiscussion = { CommentSummary("", 0, "") },
+            followStates = MutableStateFlow(emptyMap()),
+            loadFollowState = { false },
+            setFollowing = { _, f -> f },
+            loadDownloadedPlayback = { localDetail to localSource },
+        )
+        advanceUntilIdle()
+
+        assertEquals("在线补全标题", onlineVm.state.value.detail?.title)
+        assertEquals(99L, onlineVm.state.value.selectedCid)
+        assertEquals(localSource, onlineVm.state.value.playback)
+        assertEquals(0, resolveCalls)
+    }
+
     private fun comment(id: Long) = DiscussionComment(
         id = id,
         author = "用户",

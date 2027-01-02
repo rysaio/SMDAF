@@ -1127,7 +1127,10 @@ private fun RifeStorageSection(tasks: RifeStorage) {
     var deleteKey by remember { mutableStateOf<String?>(null) }
     fun size(bytes: Long) = android.text.format.Formatter.formatFileSize(context, bytes)
 
-    LaunchedEffect(tasks) { playbackBytes = tasks.playbackCacheBytes() }
+    LaunchedEffect(tasks) {
+        tasks.refreshDownloads()
+        playbackBytes = tasks.playbackCacheBytes()
+    }
 
     SettingsGroupCard(title = "播放缓存") {
         StorageRow("普通播放临时缓存", playbackBytes?.let { size(it) }.orEmpty()) {
@@ -1144,20 +1147,22 @@ private fun RifeStorageSection(tasks: RifeStorage) {
             ) { Text("清除") }
         }
     }
-    SettingsGroupCard(title = "下载 · ${size(sources.values.sumOf { it.bytes })}") {
-        sources.values.forEachIndexed { index, source ->
-            if (index > 0) SettingsCardDivider()
-            StorageRow(
-                title = source.title,
-                detail = "${source.quality} · ${size(source.bytes)}",
-                status = when {
-                    source.error != null -> source.error
-                    !source.ready -> "下载中"
-                    source.inUse -> "使用中"
-                    else -> null
-                },
-            ) {
-                TextButton(enabled = !source.inUse, onClick = { deleteSourceKey = source.key }) { Text("删除") }
+    if (sources.isNotEmpty()) {
+        SettingsGroupCard(title = "下载 · ${size(sources.values.sumOf { it.bytes })}") {
+            sources.values.forEachIndexed { index, source ->
+                if (index > 0) SettingsCardDivider()
+                StorageRow(
+                    title = source.title,
+                    detail = "${source.quality} · ${size(source.bytes)}",
+                    status = when {
+                        source.error != null -> source.error
+                        !source.ready -> "下载中"
+                        source.inUse -> "使用中"
+                        else -> null
+                    },
+                ) {
+                    TextButton(enabled = !source.inUse, onClick = { deleteSourceKey = source.key }) { Text("删除") }
+                }
             }
         }
     }
