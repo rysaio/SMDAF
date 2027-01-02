@@ -114,7 +114,7 @@ fun DownloadsEntry(
                             Icon(
                                 imageVector = if (expanded) SmdafIcons.ChevronUp else SmdafIcons.ChevronDown,
                                 contentDescription = if (expanded) "收起分 P" else "展开分 P",
-                                modifier = Modifier.align(Alignment.CenterVertically).padding(horizontal = 8.dp).size(18.dp),
+                                modifier = Modifier.align(Alignment.Bottom).padding(horizontal = 8.dp).size(18.dp),
                                 tint = if (active) colors.primary else colors.onSurfaceVariant,
                             )
                         }
