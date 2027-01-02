@@ -73,7 +73,8 @@ internal class VideoSources(
     }
 
     private suspend fun publish(folder: File, source: VideoCacheState, video: File, audio: File?): VideoCacheState {
-        val file = store.publish(source.title, source.key, source.quality, video, audio)
+        val key = source.sourceKey ?: throw IOException("下载标识无效")
+        val file = store.publish(source.title, key, source.quality, video, audio)
         val saved = source.copy(
             ready = true, file = file, bytes = file.length(), hasAudio = audio != null,
             completedAt = source.completedAt.takeIf { it > 0L } ?: file.lastModified(),
@@ -110,6 +111,7 @@ internal class VideoSources(
             downloads[key]?.takeIf { it.isActive } ?: run {
                 val source = VideoCacheState(
                     key, title, video.qualityLabel, durationMs = durationMs, frameRate = video.frameRate,
+                    dynamicRange = video.dynamicRange,
                     coverUrl = factory.metadata.coverUrl, creatorName = factory.metadata.creatorName,
                     pageNumber = factory.metadata.pageNumber,
                     pageTitle = factory.metadata.pageTitle,

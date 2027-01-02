@@ -1,5 +1,6 @@
 package com.smdaf.app.feature.video.player.engine.rife
 
+import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.feature.video.player.engine.VideoCacheState
 import java.io.File
@@ -11,7 +12,6 @@ import java.util.Properties
 import java.util.concurrent.ConcurrentHashMap
 
 private const val SEGMENT_MS = 60_000L
-private val RESOLUTION_SEGMENT = Regex(":\\d+x\\d+(?::|\$)")
 private val infoLocks = ConcurrentHashMap<String, Any>()
 
 internal fun migrateRifeTasks(legacy: File, directory: File) {
@@ -71,11 +71,6 @@ internal data class CommittedCheckpoint(
             (!previous.hasTail && hasTail) ||
             durationMs > previous.durationMs ||
             cutFrames > previous.cutFrames
-}
-
-internal fun extractPartKey(sourceKey: String): String {
-    val match = RESOLUTION_SEGMENT.find(sourceKey)
-    return if (match != null) sourceKey.substring(0, match.range.first) else sourceKey.substringBeforeLast(':')
 }
 
 internal fun File.sourceFolder(key: String) = resolve("sources/v-${URLEncoder.encode(key, "UTF-8")}")
@@ -149,6 +144,7 @@ internal fun File.saveInfo(
             setProperty("userDownload", "true")
             setProperty("creatorName", source.creatorName)
             setProperty("frameRate", source.frameRate.toString())
+            setProperty("dynamicRange", source.dynamicRange.name)
             setProperty("coverUrl", source.coverUrl)
             setProperty("completedAt", source.completedAt.toString())
             if (source.pageNumber > 0) setProperty("pageNumber", source.pageNumber.toString())
@@ -212,14 +208,18 @@ internal fun restoreVideoSource(folder: File): VideoCacheState? {
     folder.cleanPendingInfo()
     folder.resolve("source.mp4.pending").delete()
     folder.resolve("audio.m4a.pending").delete()
+    val range = meta.getProperty("dynamicRange")
     return VideoCacheState(
-        meta.getProperty("key"), meta.getProperty("title"), meta.getProperty("quality"),
+        key = meta.getProperty("key") ?: return null,
+        title = meta.getProperty("title").orEmpty(),
+        quality = meta.getProperty("quality").orEmpty(),
         bytes = file.length(), ready = true, file = file,
         hasAudio = meta.getProperty("hasAudio").toBoolean(),
         coverUrl = meta.getProperty("coverUrl").orEmpty(),
         creatorName = meta.getProperty("creatorName").orEmpty(),
         durationMs = meta.getProperty("durationMs")?.toLongOrNull() ?: 0,
         frameRate = meta.getProperty("frameRate")?.toFloatOrNull() ?: 0f,
+        dynamicRange = VideoDynamicRange.entries.firstOrNull { it.name == range } ?: VideoDynamicRange.SDR,
         completedAt = meta.getProperty("completedAt")?.toLongOrNull() ?: file.lastModified(),
         pageNumber = meta.getProperty("pageNumber")?.toIntOrNull()?.coerceAtLeast(0) ?: 0,
         pageTitle = meta.getProperty("pageTitle").orEmpty(),

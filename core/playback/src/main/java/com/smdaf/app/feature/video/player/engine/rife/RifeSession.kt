@@ -65,13 +65,6 @@ internal fun PlaybackSource.Dash.cacheTrack(quality: String?): PlaybackTrack? {
     return preferred.ifEmpty { video.filter { it.urls.isNotEmpty() } }.maxByOrNull { it.bandwidth }
 }
 
-internal fun PlaybackTrack.cacheKey(id: String): String {
-    val base = "$id:${width}x$height"
-    return if (videoMimeType == StreamMimeTypes.VIDEO_H264 && frameRate in 1f..30.1f &&
-        dynamicRange == VideoDynamicRange.SDR
-    ) base else "$base:$codec:$qualityId:$bandwidth"
-}
-
 /** 任务与文件归应用持有，内核只绑定当前分 P 和正在播放的版本。 */
 internal class RifeSession(
     private val tasks: RifeTasks,
@@ -118,7 +111,7 @@ internal class RifeSession(
             .sortedWith(
                 compareByDescending<RifeEntry> { it.key == active?.key }
                     .thenByDescending { it.ready }
-                    .thenByDescending { resolutionPixels(it.sourceKey) }
+                    .thenByDescending { it.source?.pixels }
                     .thenBy { it.model.backend.ordinal }
                     .then(RIFE_QUEUE_COMPARATOR),
             )
@@ -178,9 +171,8 @@ internal class RifeSession(
     val quality get() = playing.value?.quality
 
     fun bind(source: PlaybackSource?, id: String, quality: String?, version: String? = null) {
-        val bvid = id.substringBefore(':')
         val next = (source as? PlaybackSource.Dash)?.let {
-            Video("$bvid:${it.partId}", it, quality, it.isLocalDownload())
+            Video(SourceKey.partKey(id, it.partId), it, quality, it.isLocalDownload())
         }
         if (partKey != next?.id) {
             playing.value = null
@@ -256,15 +248,5 @@ internal class RifeSession(
     fun release() {
         clear()
         scope.cancel()
-    }
-
-    private fun resolutionPixels(sourceKey: String): Long {
-        val part = extractPartKey(sourceKey)
-        val dims = sourceKey.substringAfter("$part:").substringBefore(':')
-        val parts = dims.split('x')
-        if (parts.size != 2) return 0L
-        val w = parts[0].toLongOrNull() ?: return 0L
-        val h = parts[1].toLongOrNull() ?: return 0L
-        return w * h
     }
 }

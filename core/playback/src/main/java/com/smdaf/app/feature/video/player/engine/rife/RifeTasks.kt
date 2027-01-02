@@ -63,6 +63,8 @@ internal val RIFE_QUEUE_COMPARATOR = compareByDescending<RifeEntry> { it.pinned 
     .thenByDescending { it.pinOrder }
     .thenBy { it.queueOrder }
 
+private fun String.rifeSourceKey() = substringBeforeLast(':')
+
 internal data class RifeEntry(
     override val key: String,
     override val title: String,
@@ -111,8 +113,9 @@ internal data class RifeEntry(
             paused && computing -> status
             else -> super.progressLabel
         }
-    override val sourceKey get() = key.substringBeforeLast(':')
-    override val partKey get() = extractPartKey(sourceKey)
+    override val sourceKey get() = key.rifeSourceKey()
+    val source by lazy { SourceKey.parse(sourceKey) }
+    override val partKey get() = source?.partKey.orEmpty()
     internal val original get() = folder.parentFile!!.rifeOriginalFolder(sourceKey).rifeOriginalFile()
     internal val prepared get() = folder.resolve("prepared.mp4")
 
@@ -253,8 +256,9 @@ internal class RifeTasks internal constructor(
                 if (existing?.error != null) jobs[req.key]?.join()
                 val latestExisting = items.value[req.key]
                 if (latestExisting?.ready == true || jobs[req.key]?.isActive == true) continue
+                val source = SourceKey.parse(req.key.rifeSourceKey()) ?: continue
                 val folder = latestExisting?.folder ?: directory.resolve(
-                    "${videoName(req.title, req.key, req.video.qualityLabel)} ${req.selected.version}",
+                    "${videoName(req.title, source, req.video.qualityLabel)} ${req.selected.version}",
                 )
                 val order = latestExisting?.queueOrder?.takeIf { it > 0L } ?: nextQueueOrder.incrementAndGet()
                 val entry = RifeEntry(
@@ -388,7 +392,7 @@ internal class RifeTasks internal constructor(
             runCatching {
                 java.util.Properties().apply { folder.resolve("info").inputStream().use { load(it) } }
                     .getProperty("key")
-                    ?.substringBeforeLast(':')
+                    ?.rifeSourceKey()
             }.getOrNull()
         }
         val legacySources = directory.resolve("sources")
@@ -648,9 +652,8 @@ internal class RifeTasks internal constructor(
             }
             saveLatestEntryMeta(key)
             withContext(ioDispatcher) {
-                val dims = ordered.sourceKey.substringAfter("${ordered.partKey}:").substringBefore(':')
-                val (width, height) = dims.split('x').map { it.toInt() }
-                compute(ordered, width, height)
+                val source = ordered.source ?: throw IOException("补帧原片标识无效")
+                compute(ordered, source)
                 if (ordered.prepared.length() == 0L) throw IOException("补帧失败")
             }
             withContext(ioDispatcher) {
@@ -817,7 +820,7 @@ internal class RifeTasks internal constructor(
         }
     }
 
-    private suspend fun compute(entry: RifeEntry, width: Int, height: Int) {
+    private suspend fun compute(entry: RifeEntry, source: SourceKey) {
         val key = entry.key
         var consecutiveStalls = 0
         var preferSoftwareEncoder = false
@@ -840,7 +843,7 @@ internal class RifeTasks internal constructor(
                 if (latest == null || latest.paused || latest.error != null) {
                     false
                 } else {
-                    prepareSegment(entry, width, height, preferSoftwareEncoder)
+                    prepareSegment(entry, source, preferSoftwareEncoder)
                 }
             } catch (stalled: RifeStalled) {
                 change(key) { it.copy(computing = false, preempted = false) }
@@ -894,19 +897,18 @@ internal class RifeTasks internal constructor(
 
     private suspend fun prepareSegment(
         entry: RifeEntry,
-        width: Int,
-        height: Int,
+        source: SourceKey,
         preferSoftwareEncoder: Boolean,
     ): Boolean {
         val key = entry.key
         val folder = entry.folder
         folder.resolve("prepared.mp4.pending").delete()
         folder.resolve("prepared.mp4.merging").delete()
-        if (usableSpaceFn(folder) < entry.requiredBytes(width.toLong() * height) + RESERVE) {
+        if (usableSpaceFn(folder) < entry.requiredBytes(source.pixels) + RESERVE) {
             throw IOException("空间不足")
         }
         change(key) { it.copy(queued = false, recovering = false, computing = true, progress = it.progress ?: 0) }
-        val divisor = if (maxOf(width, height) <= 1280) 3 else 4
+        val divisor = if (maxOf(source.width, source.height) <= 1280) 3 else 4
         val shouldYield = entries.map { map ->
             val current = map[key]
             current?.paused == true || current?.preempted == true || current?.error != null

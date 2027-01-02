@@ -16,6 +16,21 @@ class RifeTrackTest {
     )
 
     @Test
+    fun compactAndExtendedKeysKeepTheSamePartAndFileName() {
+        val part = "BVdemo:4294967296"
+        val compact = avc.cacheKey(part)
+        val extended = avc.copy(codec = "hev1.1.6.L120", qualityId = 64).cacheKey(part)
+        assertEquals("$part:1280x720", compact)
+        assertEquals("$part:1280x720:hev1.1.6.L120:64:800000", extended)
+        for (key in listOf(compact, extended)) {
+            val source = SourceKey.parse(key)!!
+            assertEquals(part, source.partKey)
+            assertEquals(1280L * 720, source.pixels)
+            assertEquals("视频 - 720P [BVdemo-4294967296]", videoName("视频", source, "720P"))
+        }
+    }
+
+    @Test
     fun standaloneCacheReusesInterpolationInputButAlsoAcceptsOtherTracks() {
         val highRate = avc.copy(qualityLabel = "1080P60", frameRate = 60f, codec = "hev1.1.6.L120")
         val source = PlaybackSource.Dash(listOf(avc, highRate), emptyList(), 5000)
