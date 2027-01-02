@@ -73,10 +73,9 @@ internal class MpvTrackPlanner(
         dash: MpvPlaybackPlan,
         prepared: File?,
         preparedQuality: String?,
-        cachedOriginal: (PlaybackTrack?) -> File?,
     ): MpvPlaybackPlan {
-        if (source !is PlaybackSource.Dash) return dash
-        if (prepared != null) return dash.copy(
+        if (source !is PlaybackSource.Dash || prepared == null) return dash
+        return dash.copy(
             videoUrl = prepared.absolutePath,
             localVideo = true,
             selectedQualityLabel = preparedQuality ?: dash.selectedQualityLabel,
@@ -85,8 +84,6 @@ internal class MpvTrackPlanner(
             selectedDynamicRange = VideoDynamicRange.SDR,
             selectedFrameRate = 0f,
         )
-        val cached = cachedOriginal(activeVideoTrack) ?: return dash
-        return dash.copy(videoUrl = cached.absolutePath, localVideo = true)
     }
 
     /** 尝试将当前失败的视频或音频轨道切换至下一个可用 CDN 备用镜像。 */

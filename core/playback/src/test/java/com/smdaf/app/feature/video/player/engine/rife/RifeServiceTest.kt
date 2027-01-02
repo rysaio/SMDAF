@@ -105,6 +105,13 @@ class RifeServiceTest {
         assertFalse(allPausedSnap.holdWakeLock)
         assertNull(allPausedSnap.notification)
 
+        // M2: RIFE 私有原片下载阶段点击暂停，下载仍在进行中时必须保活前台服务与唤醒锁
+        val pausedDownloadingA = recoveringA.copy(paused = true, downloading = true, computing = false, queued = false, recovering = false)
+        val pausedDownloadSnap = computeRifeServiceSnapshot(listOf(pausedDownloadingA), emptyList())
+        assertTrue(pausedDownloadSnap.keepServiceAlive)
+        assertTrue(pausedDownloadSnap.holdWakeLock)
+        assertNotNull(pausedDownloadSnap.notification)
+
         val computingA = recoveringA.copy(computing = true, queued = false, recovering = false, progress = 63, frames = 1200)
         val queuedB = recoveringA.copy(key = "BV1b:1:1280x720:4.25-lite", title = "视频 B", queued = true, recovering = false)
         val computingWithQueue = computeRifeServiceSnapshot(listOf(computingA, queuedB), emptyList())

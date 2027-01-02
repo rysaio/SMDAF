@@ -15,7 +15,9 @@ import com.smdaf.app.feature.video.VideoViewModel
 import com.smdaf.app.navigation.AppRoute
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 
 internal class PageViewModels(private val container: AppContainer) {
@@ -125,6 +127,19 @@ internal class PageViewModels(private val container: AppContainer) {
         interestedAction = container.discover::markInterested,
         notInterestedAction = container.discover::markNotInterested,
         blockCreatorAction = container.discover::blockCreator,
+        inAppRecommendFlow = container.settings.settings
+            .map { it.enableInAppRecommend }
+            .distinctUntilChanged(),
+        refreshWithModeAction = { force, inApp ->
+            val mode = if (inApp) com.smdaf.app.domain.DiscoverFeedMode.LOCAL_ENGINE else com.smdaf.app.domain.DiscoverFeedMode.BILIBILI_WEB
+            container.discover.refresh(force, mode)
+        },
+        loadMoreWithModeAction = { inApp ->
+            val mode = if (inApp) com.smdaf.app.domain.DiscoverFeedMode.LOCAL_ENGINE else com.smdaf.app.domain.DiscoverFeedMode.BILIBILI_WEB
+            container.discover.loadMore(mode)
+        },
+        onModeChangedAction = { container.discover.clearSession() },
+        sessionCleared = container.sessionCleared,
     )
 
     fun recommendLab() = RecommendLabViewModel(        configFlow = container.recommendPrefs.config,
@@ -157,12 +172,14 @@ internal class PageViewModels(private val container: AppContainer) {
 
     fun video(bvid: String, visit: Long, downloadKey: String? = null) = VideoViewModel(
         bvid = bvid,
+        downloadKey = downloadKey,
         loadDownloadedPlayback = downloadKey?.let { key ->
             { container.playbackRuntime.loadDownload(key)?.let { it.detail to it.source } }
         },
         loadVideoDetail = { id ->
             container.playbackResolver.resolveDetail(id).also { detail ->
-                container.rememberSeason(visit, detail.ugcSeason)
+                if (downloadKey == null) container.rememberSeason(visit, detail.ugcSeason)
+                runCatching { container.videoMetadata.recordDetail(detail) }
             }
         },
         loadPlayback = { detail ->
@@ -175,7 +192,10 @@ internal class PageViewModels(private val container: AppContainer) {
         setFollowing = container.authors::setFollowing,
         recordHistory = container.library::record,
         isFavoriteFlow = container.library.isFavorite(bvid),
-        saveFavorite = { video, enabled -> container.library.setFavorite(video, enabled) },
+        saveFavorite = { video, enabled ->
+            container.library.setFavorite(video, enabled)
+            if (enabled) runCatching { container.discover.observeExplicitSignal(video.bvid, video.creatorId, video.title, isPositive = true, weight = 1.6f) }
+        },
         settingsFlow = container.settings.settings,
         saveSingleLoop = container.settings::setPlayerSingleLoop,
         saveListLoop = container.settings::setPlayerListLoop,
@@ -187,10 +207,16 @@ internal class PageViewModels(private val container: AppContainer) {
         savePlayerVolume = container.settings::setPlayerVolume,
         saveVolumeEqualizerEnabled = container.settings::setVolumeEqualizerEnabled,
         isLikedFlow = container.library.isLiked(bvid),
-        saveLiked = container.library::setLiked,
+        saveLiked = { video, enabled ->
+            container.library.setLiked(video, enabled)
+            if (enabled) runCatching { container.discover.observeExplicitSignal(video.bvid, video.creatorId, video.title, isPositive = true, weight = 1.3f) }
+        },
         favoriteCategoryFlow = container.library.favoriteCategoryOf(bvid),
         favoriteCategoriesFlow = container.library.favoriteCategories,
-        saveFavoriteWithCategory = container.library::setFavorite,
+        saveFavoriteWithCategory = { video, enabled, category ->
+            container.library.setFavorite(video, enabled, category)
+            if (enabled) runCatching { container.discover.observeExplicitSignal(video.bvid, video.creatorId, video.title, isPositive = true, weight = 1.6f) }
+        },
         assignFavoriteCategoryAction = container.library::assignFavoriteCategory,
         createCategoryAction = container.library::createCategory,
         refreshPlayback = { detail ->
@@ -214,8 +240,18 @@ internal class PageViewModels(private val container: AppContainer) {
                 forceRefresh = force,
             )
         },
+        loadRecommendationsProgressive = { detail, force, onPreliminary ->
+            container.recommendations.recommendForVideo(
+                bvid = detail.bvid,
+                fallbackTitle = detail.title,
+                fallbackDurationSeconds = detail.durationSeconds,
+                fallbackCreatorMid = detail.creatorId,
+                forceRefresh = force,
+                onPreliminary = onPreliminary,
+            )
+        },
         loadPlaybackForCid = { detail, cid, forceRefresh ->
-            val local = if (!forceRefresh && downloadKey != null) {
+            val local = if (downloadKey != null) {
                 container.playbackRuntime.loadDownload(downloadKey)?.takeIf { it.detail.cid == cid }?.source
             } else {
                 null
@@ -223,10 +259,11 @@ internal class PageViewModels(private val container: AppContainer) {
             local ?: container.playbackResolver.resolve(detail.bvid, cid, forceRefresh = forceRefresh)
         },
         initialCid = {
+            val mediaKey = downloadKey?.takeIf { it.isNotBlank() } ?: bvid
             container.activePlayback.snapshot.value
-                .takeIf { it.bvid == bvid && it.cid > 0L }
+                .takeIf { it.bvid == bvid && it.downloadKey == downloadKey && it.cid > 0L }
                 ?.cid
-                ?: container.activePlayback.currentCid.takeIf { container.activePlayback.ownsSource(bvid) }
+                ?: container.activePlayback.currentCid.takeIf { container.activePlayback.ownsSource(mediaKey) }
                 ?: 0L
         },
         loadCommentsPage = { d, mode, offset, page -> container.discussions.loadCommentsPage(d, mode, offset, page) },
@@ -267,6 +304,7 @@ internal class PageViewModels(private val container: AppContainer) {
                 bvid = detail.bvid,
                 title = detail.title,
                 creatorId = detail.creatorId,
+                isVertical = detail.resolvedIsVertical,
                 feedback = feedback,
             )
         },
@@ -290,6 +328,7 @@ internal class PageViewModels(private val container: AppContainer) {
             withContext(Dispatchers.IO) { container.exportDiagnosticsFile(scope) }
         },
         appVersionName = container.appVersionName,
+        recommendPrefs = container.recommendPrefs,
     )
 
     fun library(savedState: SavedStateHandle) = LibraryViewModel(

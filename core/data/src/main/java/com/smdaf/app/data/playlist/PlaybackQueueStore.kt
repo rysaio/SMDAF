@@ -48,19 +48,19 @@ class PlaybackQueueStore {
         get() {
             val current = activePlaylist.value ?: return false
             val next = current.orderedItems().getOrNull(current.currentIndex + 1) ?: return false
-            return next.bvid in playNext
+            return next.itemKey in playNext
         }
 
     fun beginPlayback(item: PlaylistItem, collection: PlaybackPlaylist? = null) {
         if (item.bvid.isBlank()) return
-        if (base != null && activePlaylist.value?.currentItem()?.bvid == item.bvid) {
+        if (base != null && activePlaylist.value?.currentItem()?.itemKey == item.itemKey) {
             updateItemMetadata(item)
             return
         }
-        val selected = collection?.takeIf { list -> list.items.any { it.bvid == item.bvid } }
+        val selected = collection?.takeIf { list -> list.items.any { it.itemKey == item.itemKey } }
         val merged = cacheMetadata(item)
-        activate(selected?.updateItem(merged)?.jumpTo(item.bvid) ?: sessionQueue(listOf(merged)))
-        PlaybackDebugTrace.record("Queue") { "beginPlayback(${item.bvid}, col=${selected?.id}) -> ${debugSummary()}" }
+        activate(selected?.updateItem(merged)?.jumpTo(item.itemKey) ?: sessionQueue(listOf(merged)))
+        PlaybackDebugTrace.record("Queue") { "beginPlayback(${item.itemKey}, col=${selected?.id}) -> ${debugSummary()}" }
     }
 
     fun startPlaylist(
@@ -80,26 +80,27 @@ class PlaybackQueueStore {
     private fun activate(playlist: PlaybackPlaylist) {
         playingExtra = false
         val picked = playlist.currentItem() ?: return
-        val ordered = playlist.orderedItems().distinctBy { it.bvid }
-        val normalized = playlist.withOrder(ordered, picked.bvid)
+        val ordered = playlist.orderedItems().distinctBy { it.itemKey }
+        val normalized = playlist.withOrder(ordered, picked.itemKey)
         base = normalized
         mutableActiveNativeCollection.value = normalized.takeIf { it.sourceType.isNativeCollectionOrSeries }
         if (playNext.isEmpty()) {
             mutableActivePlaylist.value = normalized
             return
         }
-        val visible = ordered.filterNot { it.bvid in playNext && it.bvid != picked.bvid }.toMutableList()
-        val index = visible.indexOfFirst { it.bvid == picked.bvid }
-        visible.addAll(index + 1, playNext.values.filterNot { it.bvid == picked.bvid })
-        edit(normalized.withOrder(visible, picked.bvid))
+        val visible = ordered.filterNot { it.itemKey in playNext && it.itemKey != picked.itemKey }.toMutableList()
+        val index = visible.indexOfFirst { it.itemKey == picked.itemKey }
+        visible.addAll(index + 1, playNext.values.filterNot { it.itemKey == picked.itemKey })
+        edit(normalized.withOrder(visible, picked.itemKey))
     }
 
     fun enqueueNext(item: PlaylistItem): EnqueueNextResult {
         if (item.bvid.isBlank()) return EnqueueNextResult.IGNORED
+        val key = item.itemKey
         val current = activePlaylist.value
-        val existing = current?.items?.firstOrNull { it.bvid == item.bvid } ?: playNext[item.bvid]
+        val existing = current?.items?.firstOrNull { it.itemKey == key } ?: playNext[key]
         val merged = cacheMetadata(existing?.let { mergePlaylistItem(it, item) } ?: item)
-        if (base != null && current?.currentItem()?.bvid == item.bvid) {
+        if (base != null && current?.currentItem()?.itemKey == key) {
             updateItemMetadata(merged)
             return EnqueueNextResult.ALREADY_CURRENT
         }
@@ -109,69 +110,75 @@ class PlaybackQueueStore {
         } else {
             edit(current.insertAfterCurrent(merged))
         }
-        PlaybackDebugTrace.record("Queue") { "enqueueNext(${item.bvid}) -> ${debugSummary()}" }
+        PlaybackDebugTrace.record("Queue") { "enqueueNext($key) -> ${debugSummary()}" }
         return EnqueueNextResult.ADDED
     }
 
     private fun prependPlayNext(item: PlaylistItem) {
-        val remaining = playNext.values.filterNot { it.bvid == item.bvid }
+        val key = item.itemKey
+        val remaining = playNext.values.filterNot { it.itemKey == key }
         playNext.clear()
-        playNext[item.bvid] = item
-        remaining.associateByTo(playNext) { it.bvid }
+        playNext[key] = item
+        remaining.associateByTo(playNext) { it.itemKey }
     }
 
     fun recordVideoPlayed(item: PlaylistItem) {
         if (item.bvid.isBlank()) return
-        if (activePlaylist.value?.currentItem()?.bvid != item.bvid) return
+        val key = item.itemKey
+        if (activePlaylist.value?.currentItem()?.itemKey != key) return
         if (base == null) beginPlayback(item)
-        if (playNext.remove(item.bvid) != null && base?.items?.none { it.bvid == item.bvid } == true) {
+        if (playNext.remove(key) != null && base?.items?.none { it.itemKey == key } == true) {
             playingExtra = true
         }
         updateItemMetadata(item)
-        PlaybackDebugTrace.record("Queue") { "recordVideoPlayed(${item.bvid}) -> ${debugSummary()}" }
+        PlaybackDebugTrace.record("Queue") { "recordVideoPlayed($key) -> ${debugSummary()}" }
     }
 
     fun updateItemMetadata(item: PlaylistItem) {
         if (item.bvid.isBlank()) return
+        val key = item.itemKey
         val merged = cacheMetadata(item)
-        playNext[item.bvid]?.let { existing ->
-            playNext[item.bvid] = mergePlaylistItem(existing, merged)
+        playNext[key]?.let { existing ->
+            playNext[key] = mergePlaylistItem(existing, merged)
         }
         base = base?.updateItem(merged)
         mutableActiveNativeCollection.value = activeNativeCollection.value?.updateItem(merged)
         mutableActivePlaylist.value = activePlaylist.value?.updateItem(merged)
     }
 
-    fun jumpTo(bvid: String): PlaylistItem? {
+    fun jumpTo(key: String): PlaylistItem? {
         val current = activePlaylist.value ?: return null
-        val picked = current.items.firstOrNull { it.bvid == bvid } ?: return null
+        val picked = current.items.firstOrNull { it.itemKey == key }
+            ?: current.items.firstOrNull { it.bvid == key }
+            ?: return null
+        val targetKey = picked.itemKey
         if (base == null) {
             activate(sessionQueue(listOf(picked)))
-        } else if (current.currentItem()?.bvid != bvid) {
-            val selected = current.jumpTo(bvid)
+        } else if (current.currentItem()?.itemKey != targetKey) {
+            val selected = current.jumpTo(targetKey)
             val leavingExtra = playingExtra
             playingExtra = false
-            base = base?.jumpTo(bvid)
+            base = base?.jumpTo(targetKey)
             mutableActivePlaylist.value = if (leavingExtra) {
                 selected.removeItemAt(current.currentIndex)
             } else {
                 selected
             }
         }
-        PlaybackDebugTrace.record("Queue") { "jumpTo($bvid) -> ${debugSummary()}" }
+        PlaybackDebugTrace.record("Queue") { "jumpTo($key) -> ${debugSummary()}" }
         return picked
     }
 
     fun advanceNext(wrapAround: Boolean = false): PlaylistItem? {
         val current = activePlaylist.value ?: return null
         val next = current.nextIndex(wrapAround) ?: return null
-        return jumpTo(current.orderedItems()[next].bvid)
+        return jumpTo(current.orderedItems()[next].itemKey)
     }
 
     fun movePrevious(): PlaylistItem? {
         val current = activePlaylist.value ?: return null
         val previous = current.previousIndex() ?: return null
-        return jumpTo(current.orderedItems()[previous].bvid)
+        return jumpTo(current.orderedItems()[previous].itemKey)
     }
 
     fun moveItem(fromIndex: Int, toIndex: Int) {
@@ -184,7 +191,7 @@ class PlaybackQueueStore {
         val current = activePlaylist.value ?: return null
         val removed = current.orderedItems().getOrNull(index) ?: return null
         val removedCurrent = index == current.currentIndex
-        playNext.remove(removed.bvid)
+        playNext.remove(removed.itemKey)
         if (removedCurrent) playingExtra = false
         val updated = current.removeItemAt(index)
         if (updated == null) {
@@ -207,22 +214,22 @@ class PlaybackQueueStore {
             return
         }
         val ordered = playlist.orderedItems()
-        val pending = ordered.filter { it.bvid in playNext }
+        val pending = ordered.filter { it.itemKey in playNext }
         playNext.clear()
-        pending.associateByTo(playNext) { it.bvid }
+        pending.associateByTo(playNext) { it.itemKey }
         base = base?.let { original ->
-            val members = original.items.mapTo(mutableSetOf()) { it.bvid }
-            val edited = ordered.filter { it.bvid in members }
+            val members = original.items.mapTo(mutableSetOf()) { it.itemKey }
+            val edited = ordered.filter { it.itemKey in members }
             val prefixEnd = (playlist.currentIndex + 1).coerceIn(0, ordered.size)
-            val anchor = ordered.subList(0, prefixEnd).lastOrNull { it.bvid in members }
-            playlist.withOrder(edited, anchor?.bvid)
+            val anchor = ordered.subList(0, prefixEnd).lastOrNull { it.itemKey in members }
+            playlist.withOrder(edited, anchor?.itemKey)
         }
         mutableActivePlaylist.value = if (basePlaylist == null) playlist.copy(canWrapAround = false) else playlist
     }
 
     private fun PlaybackPlaylist.withOrder(ordered: List<PlaylistItem>, selected: String?): PlaybackPlaylist = copy(
         items = if (reverseOrder) ordered.asReversed() else ordered,
-        currentIndex = ordered.indexOfFirst { it.bvid == selected }.coerceAtLeast(0),
+        currentIndex = ordered.indexOfFirst { it.itemKey == selected }.coerceAtLeast(0),
     )
 
     fun endPlayback() {
@@ -241,8 +248,8 @@ class PlaybackQueueStore {
 
     fun debugSummary(): String {
         val active = activePlaylist.value
-        val activeIds = active?.orderedItems()?.map { it.bvid }.orEmpty()
-        val baseIds = base?.orderedItems()?.map { it.bvid }.orEmpty()
+        val activeIds = active?.orderedItems()?.map { it.itemKey }.orEmpty()
+        val baseIds = base?.orderedItems()?.map { it.itemKey }.orEmpty()
         return "active=$activeIds@${active?.currentIndex ?: -1} base=$baseIds@${base?.currentIndex ?: -1} " +
             "playNext=${playNext.keys.toList()} playingExtra=$playingExtra"
     }
@@ -257,8 +264,9 @@ class PlaybackQueueStore {
     )
 
     private fun cacheMetadata(item: PlaylistItem): PlaylistItem {
-        val merged = metadataCache[item.bvid]?.let { mergePlaylistItem(it, item) } ?: item
-        metadataCache[item.bvid] = merged
+        val key = item.itemKey
+        val merged = metadataCache[key]?.let { mergePlaylistItem(it, item) } ?: item
+        metadataCache[key] = merged
         return merged
     }
 

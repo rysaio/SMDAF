@@ -83,11 +83,12 @@ fun FullscreenPlayerSession(
     } else {
         null
     }
-    val onSelectRifeVersion = remember(rifeEngine, snapshot.bvid, snapshot.cid) { rifeEngine?.let { it::selectRifeVersion } }
-    val onGenerateRife = remember(rifeEngine, snapshot.bvid, snapshot.cid) { rifeEngine?.let { it::generateRife } }
+    val onSelectRifeVersion = remember(rifeEngine, snapshot.bvid, snapshot.cid, snapshot.downloadKey) { rifeEngine?.let { it::selectRifeVersion } }
+    val onGenerateRife = remember(rifeEngine, snapshot.bvid, snapshot.cid, snapshot.downloadKey) { rifeEngine?.let { it::generateRife } }
     var playbackQueueVisible by remember { mutableStateOf(false) }
     var pagesVisible by remember { mutableStateOf(false) }
     val activeBvid = snapshot.bvid.ifBlank { fallbackItem?.bvid.orEmpty() }
+    val activeMediaKey = snapshot.activeMediaKey.ifBlank { fallbackItem?.itemKey.orEmpty() }
     val effectiveAspectMode = activePlayback.aspectModeFor(activeBvid)
     var zoomState by remember { mutableStateOf(PlayerZoomState.Identity) }
     var lastZoomResetKey by remember { mutableStateOf(Triple(activeBvid, fullscreenPortrait, effectiveAspectMode)) }
@@ -125,11 +126,11 @@ fun FullscreenPlayerSession(
     // 注册在 SharedPlayerSurfaceHost（侧边栏）与 SmdafSheetHost（底部弹层）之前，确保返回键先关面板再退全屏
     BackHandler(enabled = true, onBack = onExitFullscreen)
 
-    val ownsSource = activeBvid.isNotBlank() && activePlayback.ownsSource(activeBvid)
-    val hasStartedCurrent = activeBvid.isNotBlank() && activePlayback.hasStartedVideo(activeBvid)
+    val ownsSource = activeMediaKey.isNotBlank() && activePlayback.ownsSource(activeMediaKey)
+    val hasStartedCurrent = activeMediaKey.isNotBlank() && activePlayback.hasStartedVideo(activeMediaKey)
     val isSwitchingOrPlaying = snapshot.playWhenReady || engineState.isTransitioningMediaItem
     val displayPlayer = hasStartedCurrent || isSwitchingOrPlaying
-    val effectiveSource = activePlayback.currentSourceFor(activeBvid)
+    val effectiveSource = activePlayback.currentSourceFor(activeMediaKey)
     val hasError = (ownsSource && engineState.failure != null) || !snapshot.error.isNullOrBlank()
     val fallbackQualityLabel = when (effectiveSource) {
         is PlaybackSource.Dash -> "自动"

@@ -90,13 +90,13 @@ fun FloatingMiniPlayerOverlay(
     modifier: Modifier = Modifier,
 ) {
     val snapshot by activePlayback.snapshot.collectAsStateWithLifecycle()
-    val shouldShow = visible && snapshot.active && activePlayback.canShowMini(snapshot.bvid)
+    val shouldShow = visible && snapshot.active && activePlayback.canShowMini(snapshot.activeMediaKey)
     if (!shouldShow) return
     val activeEngine = remember(activePlayback, activePlayback.engineVersion) {
         activePlayback.engineOrNull()
     }
     val engineState = activeEngine?.state?.collectAsStateWithLifecycle()?.value
-    val isPlayingControl = if (engineState != null && activePlayback.ownsSource(snapshot.bvid)) {
+    val isPlayingControl = if (engineState != null && activePlayback.ownsSource(snapshot.activeMediaKey)) {
         engineState.playWhenReady && !engineState.isEnded
     } else {
         snapshot.playWhenReady
@@ -134,9 +134,9 @@ fun FloatingMiniPlayerOverlay(
         var hasCustomPosition by remember { mutableStateOf(false) }
         var controlsVisible by remember { mutableStateOf(false) }
         var controlsInteractionId by remember { mutableIntStateOf(0) }
-        var lastMiniBvid by remember { mutableStateOf(snapshot.bvid) }
-        if (lastMiniBvid != snapshot.bvid) {
-            lastMiniBvid = snapshot.bvid
+        var lastMiniBvid by remember { mutableStateOf(snapshot.activeMediaKey) }
+        if (lastMiniBvid != snapshot.activeMediaKey) {
+            lastMiniBvid = snapshot.activeMediaKey
             controlsVisible = false
             controlsInteractionId = 0
         }
@@ -172,7 +172,7 @@ fun FloatingMiniPlayerOverlay(
         val shape = RoundedCornerShape(12.dp)
         val appDimAlpha = computeAppDimOverlayAlpha(LocalAppBrightness.current)
         val stage = LocalPlayerSurfaceStage.current
-        val hasStartedVideo = activePlayback.hasStartedVideo(snapshot.bvid)
+        val hasStartedVideo = activePlayback.hasStartedVideo(snapshot.activeMediaKey)
         val useSharedStage = stage != null && hasStartedVideo
         val miniSlot = remember(size, defaultRect, appDimAlpha) {
             MiniPlayerStageSlot(size, appDimAlpha) {

@@ -5,7 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.smdaf.app.core.security.SecretVault
 import com.smdaf.app.core.settings.SettingsStore
 import com.smdaf.app.data.bilibili.NavData
+import com.smdaf.app.data.recommend.PreferenceProfileStore
 import com.smdaf.app.domain.DeviceCodecReport
+import com.smdaf.app.domain.DiscoverPreferencePreset
 import com.smdaf.app.domain.LogExportScope
 import com.smdaf.app.domain.MiniPlayerMode
 import com.smdaf.app.domain.PlayerAspectMode
@@ -15,6 +17,7 @@ import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.UpdateChannel
+import com.smdaf.app.domain.UserPreferenceConfig
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoTransitionStyle
 import com.smdaf.app.feature.video.player.engine.RifeStorage
@@ -24,11 +27,13 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.emptyFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 
 data class SettingsUiState(
     val settings: SmdafSettings = SmdafSettings(),
+    val recommendConfig: UserPreferenceConfig = UserPreferenceConfig(),
     val deviceCodecReport: DeviceCodecReport = DeviceCodecReport.Fallback,
     val playerDiagnostics: PlayerDiagnosticsReport = PlayerDiagnosticsReport(),
     val hasAiKey: Boolean = false,
@@ -37,6 +42,42 @@ data class SettingsUiState(
     val accountName: String = "",
     val message: String? = null,
 )
+
+internal fun normalizeRecommendKeywords(raw: String): List<String> =
+    raw.split(',', '，', ';', '；', '\n', '、')
+        .map { it.trim().trim('#').trim() }
+        .filter { it.length >= 2 }
+        .distinctBy { it.lowercase() }
+
+internal interface RecommendPrefsGateway {
+    val config: Flow<UserPreferenceConfig>
+
+    suspend fun togglePreset(presetId: String)
+    suspend fun addCustomKeyword(keyword: String)
+    suspend fun removeCustomKeyword(keyword: String)
+    suspend fun addExcludedKeyword(keyword: String)
+    suspend fun removeExcludedKeyword(keyword: String)
+}
+
+private object NoOpRecommendPrefsGateway : RecommendPrefsGateway {
+    override val config: Flow<UserPreferenceConfig> = emptyFlow()
+    override suspend fun togglePreset(presetId: String) = Unit
+    override suspend fun addCustomKeyword(keyword: String) = Unit
+    override suspend fun removeCustomKeyword(keyword: String) = Unit
+    override suspend fun addExcludedKeyword(keyword: String) = Unit
+    override suspend fun removeExcludedKeyword(keyword: String) = Unit
+}
+
+private class StoreRecommendPrefsGateway(
+    private val store: PreferenceProfileStore,
+) : RecommendPrefsGateway {
+    override val config: Flow<UserPreferenceConfig> = store.config
+    override suspend fun togglePreset(presetId: String) = store.togglePreset(presetId)
+    override suspend fun addCustomKeyword(keyword: String) = store.addCustomKeyword(keyword)
+    override suspend fun removeCustomKeyword(keyword: String) = store.removeCustomKeyword(keyword)
+    override suspend fun addExcludedKeyword(keyword: String) = store.addExcludedKeyword(keyword)
+    override suspend fun removeExcludedKeyword(keyword: String) = store.removeExcludedKeyword(keyword)
+}
 
 internal interface SettingsGateway {
     val settings: Flow<SmdafSettings>
@@ -70,6 +111,7 @@ internal interface SettingsGateway {
     suspend fun setEnableWebPlayinfoFallback(enabled: Boolean)
     suspend fun setDiscoverDualColumn(enabled: Boolean)
     suspend fun setDiscoverAmbientStrength(strength: Float)
+    suspend fun setEnableInAppRecommend(enabled: Boolean)
     suspend fun setSponsorBlockEnabled(enabled: Boolean)
     suspend fun setSponsorBlockSkipMode(mode: SponsorBlockSkipMode)
     suspend fun setVideoTransitionStyle(style: VideoTransitionStyle)
@@ -192,6 +234,9 @@ private class StoreSettingsGateway(
     override suspend fun setDiscoverAmbientStrength(strength: Float) =
         store.setDiscoverAmbientStrength(strength)
 
+    override suspend fun setEnableInAppRecommend(enabled: Boolean) =
+        store.setEnableInAppRecommend(enabled)
+
     override suspend fun setSponsorBlockEnabled(enabled: Boolean) {
         store.setSponsorBlockEnabled(enabled)
     }
@@ -240,6 +285,7 @@ class SettingsViewModel internal constructor(
     private val clearPlayerDiagnosticsLog: () -> Unit = {},
     private val exportDiagnosticsLog: suspend (LogExportScope) -> File? = { null },
     val appVersionName: String = "",
+    private val recommendPrefs: RecommendPrefsGateway = NoOpRecommendPrefsGateway,
 ) : ViewModel() {
     constructor(
         settings: SettingsStore,
@@ -257,6 +303,7 @@ class SettingsViewModel internal constructor(
         clearPlayerDiagnosticsLog: () -> Unit = {},
         exportDiagnosticsLog: suspend (LogExportScope) -> File? = { null },
         appVersionName: String = "",
+        recommendPrefs: PreferenceProfileStore? = null,
     ) : this(
         StoreSettingsGateway(settings, secrets),
         readAccount,
@@ -272,6 +319,7 @@ class SettingsViewModel internal constructor(
         clearPlayerDiagnosticsLog,
         exportDiagnosticsLog,
         appVersionName,
+        recommendPrefs?.let(::StoreRecommendPrefsGateway) ?: NoOpRecommendPrefsGateway,
     )
 
     private val mutableState = MutableStateFlow(
@@ -289,6 +337,11 @@ class SettingsViewModel internal constructor(
         viewModelScope.launch {
             gateway.settings.collect { settings ->
                 mutableState.update { it.copy(settings = settings) }
+            }
+        }
+        viewModelScope.launch {
+            recommendPrefs.config.collect { config ->
+                mutableState.update { it.copy(recommendConfig = config) }
             }
         }
         refreshAccount()
@@ -561,6 +614,85 @@ class SettingsViewModel internal constructor(
         ) { gateway.setDiscoverAmbientStrength(value) }
     }
 
+    fun setEnableInAppRecommend(enabled: Boolean) {
+        updateSetting(
+            fallbackError = "应用内推送设置保存失败",
+            optimistic = { it.copy(enableInAppRecommend = enabled) },
+        ) { gateway.setEnableInAppRecommend(enabled) }
+    }
+
+    fun toggleRecommendPreset(preset: DiscoverPreferencePreset) {
+        val id = preset.id
+        updateRecommendConfig(
+            fallbackError = "推送偏好保存失败",
+            optimistic = { current ->
+                val exists = current.selectedPresets.any { it.equals(id, ignoreCase = true) }
+                val next = if (exists) {
+                    current.selectedPresets.filterNot { it.equals(id, ignoreCase = true) }
+                } else {
+                    (current.selectedPresets + id).distinctBy { it.lowercase() }
+                }
+                current.copy(selectedPresets = next)
+            },
+        ) { recommendPrefs.togglePreset(id) }
+    }
+
+    fun addRecommendKeyword(raw: String) {
+        val cleaned = normalizeRecommendKeywords(raw)
+        if (cleaned.isEmpty()) return
+        updateRecommendConfig(
+            fallbackError = "偏好关键词保存失败",
+            optimistic = { current ->
+                val next = (cleaned + current.customKeywords)
+                    .distinctBy { it.lowercase() }
+                    .take(MAX_CUSTOM_KEYWORDS)
+                val cleanedExcluded = current.excludedKeywords.filterNot { ex ->
+                    cleaned.any { it.equals(ex, ignoreCase = true) }
+                }
+                current.copy(customKeywords = next, excludedKeywords = cleanedExcluded)
+            },
+        ) { recommendPrefs.addCustomKeyword(raw) }
+    }
+
+    fun removeRecommendKeyword(keyword: String) {
+        val clean = keyword.trim()
+        if (clean.isEmpty()) return
+        updateRecommendConfig(
+            fallbackError = "偏好关键词更新失败",
+            optimistic = { current ->
+                current.copy(customKeywords = current.customKeywords.filterNot { it.equals(clean, ignoreCase = true) })
+            },
+        ) { recommendPrefs.removeCustomKeyword(clean) }
+    }
+
+    fun addExcludedKeyword(raw: String) {
+        val cleaned = normalizeRecommendKeywords(raw)
+        if (cleaned.isEmpty()) return
+        updateRecommendConfig(
+            fallbackError = "屏蔽关键词保存失败",
+            optimistic = { current ->
+                val next = (cleaned + current.excludedKeywords)
+                    .distinctBy { it.lowercase() }
+                    .take(MAX_EXCLUDED_KEYWORDS)
+                val cleanedCustom = current.customKeywords.filterNot { kw ->
+                    cleaned.any { it.equals(kw, ignoreCase = true) }
+                }
+                current.copy(excludedKeywords = next, customKeywords = cleanedCustom)
+            },
+        ) { recommendPrefs.addExcludedKeyword(raw) }
+    }
+
+    fun removeExcludedKeyword(keyword: String) {
+        val clean = keyword.trim()
+        if (clean.isEmpty()) return
+        updateRecommendConfig(
+            fallbackError = "屏蔽关键词更新失败",
+            optimistic = { current ->
+                current.copy(excludedKeywords = current.excludedKeywords.filterNot { it.equals(clean, ignoreCase = true) })
+            },
+        ) { recommendPrefs.removeExcludedKeyword(clean) }
+    }
+
     fun setSponsorBlockEnabled(enabled: Boolean) {
         updateSetting(
             fallbackError = "空降助手开关保存失败",
@@ -707,6 +839,32 @@ class SettingsViewModel internal constructor(
         }
     }
 
+    private fun updateRecommendConfig(
+        fallbackError: String,
+        optimistic: (UserPreferenceConfig) -> UserPreferenceConfig,
+        block: suspend () -> Unit,
+    ) {
+        val previous = mutableState.value.recommendConfig
+        val next = optimistic(previous)
+        if (next != previous) {
+            mutableState.update { it.copy(recommendConfig = next) }
+        }
+        viewModelScope.launch {
+            try {
+                block()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                mutableState.update { state ->
+                    state.copy(
+                        recommendConfig = if (state.recommendConfig == next) previous else state.recommendConfig,
+                        message = error.message ?: fallbackError,
+                    )
+                }
+            }
+        }
+    }
+
     fun saveAi(endpoint: String, model: String, apiKey: String) {
         viewModelScope.launch {
             try {
@@ -773,6 +931,11 @@ class SettingsViewModel internal constructor(
                 message = "已退出 B 站网页与 App 端授权会话",
             )
         }
+    }
+
+    private companion object {
+        const val MAX_CUSTOM_KEYWORDS = 24
+        const val MAX_EXCLUDED_KEYWORDS = 32
     }
 }
 

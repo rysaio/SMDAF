@@ -614,6 +614,105 @@ class PlaybackContinuationTest {
 
         // 独立全屏播放层活跃时，切集仅在播放层原地执行，绝不触发详情页路由重建
         assertFalse(shouldReplaceVideoRouteOnQueueTransition(videoA, pinnedMiniBvid = null, nextBvid = "B", inFullscreen = true))
+
+        // 同 BV 不同 downloadKey 分 P 切集必须同步替换详情路由，相同 (bvid, downloadKey) 不重复替换
+        val localP1 = AppRoute.Video(bvid = "BV1MULTI", downloadKey = "BV1MULTI:10:720p", visit = 3)
+        assertTrue(
+            shouldReplaceVideoRouteOnQueueTransition(
+                currentRoute = localP1,
+                pinnedMiniBvid = null,
+                nextBvid = "BV1MULTI",
+                nextDownloadKey = "BV1MULTI:40:720p",
+            ),
+        )
+        assertFalse(
+            shouldReplaceVideoRouteOnQueueTransition(
+                currentRoute = localP1,
+                pinnedMiniBvid = null,
+                nextBvid = "BV1MULTI",
+                nextDownloadKey = "BV1MULTI:10:720p",
+            ),
+        )
+        // B4: 小窗固定为同 BV 本地 P1 时，在同 BV 在线版路由上不得误认为同一条并劫持路由
+        val onlineSameBvid = AppRoute.Video(bvid = "BV1MULTI", downloadKey = null, visit = 4)
+        assertFalse(
+            shouldReplaceVideoRouteOnQueueTransition(
+                currentRoute = onlineSameBvid,
+                pinnedMiniBvid = "BV1MULTI:10:720p",
+                nextBvid = "BV1MULTI",
+                nextDownloadKey = "BV1MULTI:40:720p",
+            ),
+        )
+        assertTrue(
+            shouldReplaceVideoRouteOnQueueTransition(
+                currentRoute = localP1,
+                pinnedMiniBvid = "BV1MULTI:10:720p",
+                nextBvid = "BV1MULTI",
+                nextDownloadKey = "BV1MULTI:40:720p",
+            ),
+        )
+    }
+
+    @Test
+    fun `B1 B4 m4 local downloads preserve queue on online page switch use mediaKey for mini pin and allow same-bvid next`() {
+        val p1 = PlaylistItem("BV1MULTI", "多P · P1", "UP", 1L, "", downloadKey = "BV1MULTI:10:720p")
+        val p4 = PlaylistItem("BV1MULTI", "多P · P4", "UP", 1L, "", downloadKey = "BV1MULTI:40:720p")
+        val localPlaylist = PlaybackPlaylist(
+            id = "local-downloads",
+            title = "本地下载",
+            sourceType = PlaylistSourceType.LOCAL_DOWNLOADS,
+            items = listOf(p1, p4),
+            reverseOrder = false,
+            canWrapAround = true,
+        )
+
+        // B1: 本地队列同 BV 页内切到在线其他分 P（downloadKey == null）必须保留 LOCAL_DOWNLOADS 队列
+        assertTrue(shouldPreserveLocalDownloadsQueue(localPlaylist, localPlaylist, bvid = "BV1MULTI", downloadKey = null))
+        assertFalse(shouldPreserveLocalDownloadsQueue(localPlaylist, localPlaylist, bvid = "BV1OTHER", downloadKey = null))
+        assertFalse(shouldPreserveLocalDownloadsQueue(localPlaylist, localPlaylist, bvid = "BV1MULTI", downloadKey = p1.downloadKey))
+
+        // m4: 同 BV 不同 downloadKey 在本地队列内支持系统「下一首」切集
+        assertTrue(canSkipToNextInPlaybackQueue(p1.itemKey, localPlaylist, wrapAround = false))
+        assertTrue(canSkipToNextInPlaybackQueue(p4.itemKey, localPlaylist.jumpTo(p4.itemKey), wrapAround = true))
+
+        // B4: popWithVideoFrame 按 mediaKey 固定/冻结/判断独立小窗，同 BV 本地与在线互不串台
+        val localNav = AppNavigator()
+        localNav.openVideo("BV1MULTI", coverUrl = "", autoPlay = true, downloadKey = p1.downloadKey)
+        localNav.openVideo("BV1MULTI", coverUrl = "", autoPlay = false, downloadKey = null)
+        var pinnedKey: String? = null
+        val stoppedKeys = mutableListOf<String>()
+        // 退出同 BV 在线页（父页为本地 P1），且本地 P1 已经是活跃小窗时，不得误判同一视频或停掉本地 P1
+        pinnedKey = p1.itemKey
+        val popOnline = checkNotNull(
+            popWithVideoFrame(
+                navigator = localNav,
+                miniEnabled = true,
+                canShowMini = { it == p1.itemKey },
+                pinnedMiniBvid = pinnedKey,
+                keepMiniOnVideoParent = true,
+                onPinMini = { pinnedKey = it },
+                freezeAndStop = { stoppedKeys += it; it },
+            ),
+        )
+        assertFalse(popOnline.target.toMiniPlayer)
+        assertTrue(stoppedKeys.isEmpty())
+        assertEquals(p1.itemKey, pinnedKey)
+
+        // 回到本地 P1 页再退出到外层时，按 p1.itemKey（而非裸 bvid）固定小窗
+        pinnedKey = null
+        val popLocal = checkNotNull(
+            popWithVideoFrame(
+                navigator = localNav,
+                miniEnabled = true,
+                canShowMini = { it == p1.itemKey },
+                pinnedMiniBvid = null,
+                keepMiniOnVideoParent = true,
+                onPinMini = { pinnedKey = it },
+                freezeAndStop = { stoppedKeys += it; it },
+            ),
+        )
+        assertTrue(popLocal.target.toMiniPlayer)
+        assertEquals(p1.itemKey, pinnedKey)
     }
 
     @Test

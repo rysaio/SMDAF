@@ -1,5 +1,8 @@
 package com.smdaf.app.feature.video
 
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.font.FontWeight
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
@@ -145,5 +148,84 @@ class VideoDescriptionParserTest {
             computePlayingWaveBarFraction(0.25f + 1f / 3f, 1),
             0.0001f,
         )
+    }
+
+    @Test
+    fun `normalizes video description tags by trimming outer hashes and deduplicating case-insensitively`() {
+        val normalized = normalizeVideoDescriptionTags(
+            listOf("  #原神# ", "明日方舟", "# #", "  ", "##终末地##", "ACG", "acg", "#明日方舟"),
+        )
+        assertEquals(listOf("原神", "明日方舟", "终末地", "ACG"), normalized)
+    }
+
+    @Test
+    fun `builds description annotated string with double newline and contiguous blue tag links`() {
+        val linkBlue = Color(0xFF1A6FD1)
+        val tsColor = Color(0xFFFB7299)
+        val openedTags = mutableListOf<String>()
+        val openedUrls = mutableListOf<String>()
+        val seekedMs = mutableListOf<Long>()
+
+        val annotated = buildDescriptionAnnotatedString(
+            description = "00:30 片段 https://example.com/a   \n",
+            durationSeconds = 300L,
+            timestampLinkColor = tsColor,
+            urlLinkColor = linkBlue,
+            onSeekToTimestamp = { seekedMs += it },
+            onOpenUrl = { openedUrls += it },
+            tags = listOf("二游", "#明日方舟#", "终末地", "二游"),
+            onOpenTag = { openedTags += it },
+        )
+
+        assertEquals("00:30 片段 https://example.com/a\n\n#二游#明日方舟#终末地", annotated.text)
+
+        val links = annotated.getLinkAnnotations(0, annotated.length)
+        val tagLinks = links.filter { (it.item as? LinkAnnotation.Clickable)?.tag?.startsWith("tag_") == true }
+        assertEquals(3, tagLinks.size)
+        assertEquals(listOf("#二游", "#明日方舟", "#终末地"), tagLinks.map { annotated.text.substring(it.start, it.end) })
+        tagLinks.forEach { range ->
+            val clickable = range.item as LinkAnnotation.Clickable
+            assertEquals(linkBlue, clickable.styles?.style?.color)
+            assertEquals(FontWeight.Normal, clickable.styles?.style?.fontWeight)
+            clickable.linkInteractionListener?.onClick(clickable)
+        }
+        assertEquals(listOf("二游", "明日方舟", "终末地"), openedTags)
+
+        val urlLinks = links.filter { (it.item as? LinkAnnotation.Clickable)?.tag?.startsWith("url_") == true }
+        assertEquals(1, urlLinks.size)
+        val tsLinks = links.filter { (it.item as? LinkAnnotation.Clickable)?.tag?.startsWith("timestamp_") == true }
+        assertEquals(1, tsLinks.size)
+    }
+
+    @Test
+    fun `renders tags directly without leading newlines when description is blank and never misparses tags as timestamps or urls`() {
+        val linkBlue = Color(0xFF64AEFF)
+        val tsColor = Color(0xFFFB7299)
+        val openedTags = mutableListOf<String>()
+        val seekedMs = mutableListOf<Long>()
+        val openedUrls = mutableListOf<String>()
+
+        val annotated = buildDescriptionAnnotatedString(
+            description = "   ",
+            durationSeconds = 600L,
+            timestampLinkColor = tsColor,
+            urlLinkColor = linkBlue,
+            onSeekToTimestamp = { seekedMs += it },
+            onOpenUrl = { openedUrls += it },
+            tags = listOf("01:23", "www.example.com"),
+            onOpenTag = { openedTags += it },
+        )
+
+        assertEquals("#01:23#www.example.com", annotated.text)
+        val links = annotated.getLinkAnnotations(0, annotated.length)
+        assertEquals(2, links.size)
+        links.forEach { range ->
+            val clickable = range.item as LinkAnnotation.Clickable
+            assertTrue(clickable.tag.startsWith("tag_"))
+            clickable.linkInteractionListener?.onClick(clickable)
+        }
+        assertEquals(listOf("01:23", "www.example.com"), openedTags)
+        assertTrue(seekedMs.isEmpty())
+        assertTrue(openedUrls.isEmpty())
     }
 }

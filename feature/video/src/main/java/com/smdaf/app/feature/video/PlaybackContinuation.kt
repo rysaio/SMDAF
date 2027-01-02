@@ -33,6 +33,23 @@ fun PlaybackQueueStore.shouldPlaySuccessor(settings: SmdafSettings): Boolean =
         activePlaylist.value?.sourceType?.isNativeCollectionOrSeries == true || settings.autoPlayOnOpen
 
 /**
+ * 判定当前起播是否属于在已激活的 `LOCAL_DOWNLOADS` 队列同视频页内切到在线其他分 P：
+ * 此时 `downloadKey == null` 但当前队列项仍为同一 `bvid`，必须保留本地下载队列而不被单条在线 `SESSION_TRAIL` 覆盖。
+ */
+fun shouldPreserveLocalDownloadsQueue(
+    activePlaylist: PlaybackPlaylist?,
+    basePlaylist: PlaybackPlaylist?,
+    bvid: String,
+    downloadKey: String?,
+): Boolean {
+    if (!downloadKey.isNullOrBlank()) return false
+    val isLocalQueue = activePlaylist?.sourceType == PlaylistSourceType.LOCAL_DOWNLOADS ||
+        basePlaylist?.sourceType == PlaylistSourceType.LOCAL_DOWNLOADS
+    return isLocalQueue &&
+        (activePlaylist?.currentItem()?.bvid == bvid || basePlaylist?.currentItem()?.bvid == bvid)
+}
+
+/**
  * 判定在播放列表/合集内手动切换视频时是否自动起播：
  * - 全屏播放态切集直接起播以保持全屏连续观影；
  * - B 站原生合集或系列内，若上一视频正在播放，则无论「进入视频直接播放」是否开启均直接起播；
@@ -61,20 +78,20 @@ fun canSkipToNextInPlaybackQueue(
     if (playlist == null) return false
     val ordered = playlist.orderedItems()
     if (ordered.size <= 1) return false
-    val aligned = if (currentBvid.isNotBlank() && ordered.any { it.bvid == currentBvid }) {
+    val aligned = if (currentBvid.isNotBlank() && ordered.any { it.itemKey == currentBvid || it.bvid == currentBvid }) {
         playlist.jumpTo(currentBvid)
     } else {
         playlist
     }
     val nextIdx = aligned.nextIndex(wrapAround = wrapAround) ?: return false
     val nextItem = aligned.orderedItems()[nextIdx]
-    return currentBvid.isBlank() || nextItem.bvid != currentBvid
+    return currentBvid.isBlank() || nextItem.itemKey != currentBvid
 }
 
 /**
  * 判定 Media3 原生播放列表切集（系统弹窗下一集/上一集、后台或前台自动续播）时，是否应同步替换当前栈顶视频详情页：
  * - 独立全屏播放层活跃时不触发详情路由重建（播放层原地无缝切集，退出全屏时一次性追齐路由）；
- * - 当前栈顶必须是另一个视频详情页（`bvid != nextBvid`）；
+ * - 当前栈顶必须是另一个视频详情页（`bvid != nextBvid` 或 `downloadKey != nextDownloadKey`）；
  * - 若开启「进入新视频保持小窗」且存在属于其他视频的活跃悬浮小窗，则不劫持当前未播放的新视频详情页。
  */
 fun shouldReplaceVideoRouteOnQueueTransition(
@@ -82,11 +99,12 @@ fun shouldReplaceVideoRouteOnQueueTransition(
     pinnedMiniBvid: String?,
     nextBvid: String,
     inFullscreen: Boolean = false,
+    nextDownloadKey: String? = null,
 ): Boolean {
     if (inFullscreen || nextBvid.isBlank()) return false
     val videoRoute = currentRoute as? AppRoute.Video ?: return false
-    if (videoRoute.bvid == nextBvid) return false
-    val blockedByOtherMini = pinnedMiniBvid != null && pinnedMiniBvid != videoRoute.bvid
+    if (videoRoute.bvid == nextBvid && videoRoute.downloadKey == nextDownloadKey) return false
+    val blockedByOtherMini = pinnedMiniBvid != null && pinnedMiniBvid != videoRoute.mediaKey
     return !blockedByOtherMini
 }
 
@@ -108,17 +126,18 @@ fun skipToNextInPlaybackQueue(
     val ordered = playlist.orderedItems()
     if (ordered.size <= 1) return null
     if (currentBvid.isNotBlank() &&
-        playlist.currentItem()?.bvid != currentBvid &&
-        ordered.any { it.bvid == currentBvid }
+        playlist.currentItem()?.let { it.itemKey != currentBvid && it.bvid != currentBvid } != false &&
+        ordered.any { it.itemKey == currentBvid || it.bvid == currentBvid }
     ) {
         queue.jumpTo(currentBvid)
     }
     val aligned = queue.activePlaylist.value ?: return null
     val nextIdx = aligned.nextIndex(wrapAround = settings.playerListLoop) ?: return null
     val candidate = aligned.orderedItems()[nextIdx]
-    if (currentBvid.isNotBlank() && candidate.bvid == currentBvid) return null
+    if (currentBvid.isNotBlank() && candidate.itemKey == currentBvid) return null
     val next = queue.advanceNext(wrapAround = settings.playerListLoop) ?: return null
-    val onSameVideoRoute = route is AppRoute.Video && (currentBvid.isBlank() || route.bvid == currentBvid)
+    val routeKey = (route as? AppRoute.Video)?.let { it.downloadKey?.takeIf { k -> k.isNotBlank() } ?: it.bvid }
+    val onSameVideoRoute = route is AppRoute.Video && (currentBvid.isBlank() || routeKey == currentBvid || route.bvid == currentBvid)
     if (inBackground) {
         openMiniItem(next, true)
         if (onSameVideoRoute) {
@@ -145,23 +164,26 @@ fun continuePlaybackQueue(
     openFullscreenItem: ((PlaylistItem, Boolean) -> Unit)? = null,
 ) {
     val playlist = queue.activePlaylist.value ?: return
-    if (settings.playerSingleLoop || playlist.currentItem()?.bvid != endedBvid) return
+    val currentItem = playlist.currentItem() ?: return
+    if (settings.playerSingleLoop || (currentItem.itemKey != endedBvid && currentItem.bvid != endedBvid)) return
+    val endedKey = currentItem.itemKey
     val autoPlayNext = inBackground ||
         route?.isSettings == true ||
         inFullscreen ||
         queue.shouldPlaySuccessor(settings)
+    val routeKey = (route as? AppRoute.Video)?.let { it.downloadKey?.takeIf { k -> k.isNotBlank() } ?: it.bvid }
     if (inBackground) {
         // 退入后台（ON_STOP）时 Compose 路由层停止重组，必须由 ActivePlaybackHost 直接加载并续播下一集，
         // 同时若栈顶为当前视频页则同步推进导航栈，确保回到前台时无缝承接新剧集。
         if (!settings.backgroundPlayback) return
         if (route == AppRoute.Login) return
         val next = queue.advanceNext(wrapAround = settings.playerListLoop) ?: return
-        if (next.bvid == endedBvid) {
+        if (next.itemKey == endedKey) {
             replayCurrent()
             return
         }
         openMiniItem(next, autoPlayNext)
-        if (!inFullscreen && route is AppRoute.Video && route.bvid == endedBvid) {
+        if (!inFullscreen && route is AppRoute.Video && (routeKey == endedKey || route.bvid == endedBvid)) {
             openDetailItem(next, autoPlayNext)
         }
         return
@@ -169,7 +191,7 @@ fun continuePlaybackQueue(
     if (inFullscreen && route is AppRoute.Video) {
         // 独立全屏播放层活跃时直接在播放层切集，不重建详情路由
         val next = queue.advanceNext(wrapAround = settings.playerListLoop) ?: return
-        if (next.bvid == endedBvid) {
+        if (next.itemKey == endedKey) {
             replayCurrent()
         } else {
             (openFullscreenItem ?: openMiniItem)(next, autoPlayNext)
@@ -178,9 +200,9 @@ fun continuePlaybackQueue(
     }
     when (route) {
         is AppRoute.Video -> {
-            if (route.bvid != endedBvid) return
+            if (routeKey != endedKey && route.bvid != endedBvid) return
             val next = queue.advanceNext(wrapAround = settings.playerListLoop) ?: return
-            if (next.bvid == endedBvid) {
+            if (next.itemKey == endedKey) {
                 replayCurrent()
             } else {
                 openDetailItem(next, autoPlayNext)
@@ -191,7 +213,7 @@ fun continuePlaybackQueue(
             val canContinue = if (route == null) settings.backgroundPlayback else route.isSettings || settings.miniPlayerOnExit
             if (!canContinue) return
             val next = queue.advanceNext(wrapAround = settings.playerListLoop) ?: return
-            if (next.bvid == endedBvid) {
+            if (next.itemKey == endedKey) {
                 replayCurrent()
             } else {
                 openMiniItem(next, autoPlayNext)
@@ -263,20 +285,21 @@ fun <Frame : Any> popWithVideoFrame(
     val stack = navigator.routes.value
     val leaving = stack.last()
     val exit = if (leaving is AppRoute.Video) {
-        val hasOtherPinnedMini = pinnedMiniBvid != null && pinnedMiniBvid != leaving.bvid
+        val leavingKey = leaving.mediaKey
+        val hasOtherPinnedMini = pinnedMiniBvid != null && pinnedMiniBvid != leavingKey
         val target = videoCloseTarget(
             parent = stack.getOrNull(stack.lastIndex - 1),
-            hasMini = miniEnabled && canShowMini(leaving.bvid),
+            hasMini = miniEnabled && canShowMini(leavingKey),
             hasOtherPinnedMini = hasOtherPinnedMini,
             keepMiniOnVideoParent = keepMiniOnVideoParent,
         )
         val frame = when {
             target.toMiniPlayer -> {
-                onPinMini(leaving.bvid)
+                onPinMini(leavingKey)
                 null
             }
             hasOtherPinnedMini -> null
-            else -> freezeAndStop(leaving.bvid)
+            else -> freezeAndStop(leavingKey)
         }
         VideoExit(leaving, stack.dropLast(1), target, frame)
     } else null

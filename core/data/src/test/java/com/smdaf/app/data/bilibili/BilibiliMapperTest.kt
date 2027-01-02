@@ -797,6 +797,77 @@ class BilibiliMapperTest {
         assertTrue(page2.none { it.isDefault })
     }
 
+    @Test
+    fun `maps web recommend feed filtering ads and non-video items while preserving showlist tokens`() {
+        val page = mapWebRecommendFeed(
+            json.parseToJsonElement(
+                """
+                {
+                  "item": [
+                    {"id": 1001, "bvid": "BV1GOOD0001", "goto": "av", "title": "优质&amp;视频", "pic": "//i0.hdslb.com/1.jpg", "duration": 210, "pubdate": 1700000100, "owner": {"mid": 10, "name": "UP甲", "face": "//i0.hdslb.com/f1.jpg"}, "stat": {"view": 50000, "like": 3200, "danmaku": 120}, "is_followed": 1, "rcmd_reason": {"reason_type": 1, "content": "已关注"}},
+                    {"id": 1002, "bvid": "BV1AD000001", "goto": "av", "title": "推广", "business_info": {"is_ad_loc": true}, "owner": {"mid": 20, "name": "广告"}, "stat": {"view": 100}},
+                    {"id": 1003, "bvid": "", "goto": "live", "title": "直播间", "room_info": {"room_id": 1}},
+                    {"id": 1004, "bvid": "BV1OGV00001", "goto": "ogv", "title": "番剧", "ogv_info": {"season_id": 1}},
+                    {"id": 1005, "bvid": "BV1VERT0001", "goto": "vertical_av", "title": "竖屏推荐", "pic": "//i0.hdslb.com/2.jpg", "duration": 45, "owner": {"mid": 11, "name": "UP乙"}, "stat": {"view": 12000, "like": 900}}
+                  ]
+                }
+                """.trimIndent(),
+            ).jsonObject,
+        )
+        assertEquals(listOf("BV1GOOD0001", "BV1VERT0001"), page.items.map { it.bvid })
+        assertTrue(page.items[0].isFollowed && page.items[0].title == "优质&视频")
+        assertTrue(page.items[1].resolvedIsVertical)
+        assertEquals(listOf("av_1001", "av_1002", "live_1003", "ogv_1004", "vertical_av_1005"), page.showlistTokens)
+    }
+
+    @Test
+    fun `maps video tag entries, tag diffusion archives with rotated vertical dimensions, tag info, and search suggest`() {
+        val tags = mapVideoTagEntries(
+            json.parseToJsonElement(
+                """[
+                  {"tag_id": 101, "tag_name": "#编程vlog#", "tag_type": "old_channel"},
+                  {"tag_id": 102, "tag_name": "Rust", "tag_type": "topic"},
+                  {"tag_id": 103, "tag_name": "rust", "tag_type": "old_channel"},
+                  {"tag_id": 0, "tag_name": "BGM曲目", "tag_type": "bgm"}
+                ]""",
+            ) as kotlinx.serialization.json.JsonArray,
+        )
+        assertEquals(listOf("编程vlog", "Rust", "BGM曲目"), tags.map { it.name })
+        assertEquals(listOf(101L, 102L, 0L), tags.map { it.id })
+
+        val detail = mapVideoView(
+            data = json.parseToJsonElement(
+                """{"bvid":"BV1TAG00001","aid":1,"cid":2,"title":"竖屏测试","desc":"简介","owner":{"mid":9,"name":"甲"},"dimension":{"width":1920,"height":1080,"rotate":1}}""",
+            ).jsonObject,
+            tags = tags,
+        )
+        assertTrue(detail.resolvedIsVertical)
+        assertEquals(1080 to 1920, detail.width to detail.height)
+        assertEquals(listOf("编程vlog", "Rust", "BGM曲目"), detail.tagNames)
+
+        val topVideos = mapTagTopVideos(
+            json.parseToJsonElement(
+                """[{"bvid":"BV1TOP00001","aid":77,"title":"标签热门","owner":{"mid":3,"name":"丙"},"stat":{"view":8800,"like":600,"coin":120,"favorite":300},"duration":60,"tnamev2":"动画短片","dimension":{"width":720,"height":1280,"rotate":0}}]""",
+            ) as kotlinx.serialization.json.JsonArray,
+            seedTag = tags[1],
+        )
+        assertEquals(1, topVideos.size)
+        assertTrue(topVideos[0].resolvedIsVertical && topVideos[0].tname == "动画短片")
+        assertEquals(listOf("Rust"), topVideos[0].resolvedTagNames)
+
+        val info = mapTagInfo(
+            json.parseToJsonElement("""{"tag_id":2608443,"tag_name":"#Rust#","count":{"use":12345}}""").jsonObject,
+        )
+        assertEquals(2608443L, info?.first?.id)
+        assertEquals("Rust", info?.first?.name)
+        assertEquals(12345L, info?.second)
+
+        val suggest = mapSearchSuggestTerms(
+            json.parseToJsonElement("""{"code":0,"result":{"tag":[{"value":"rust教程"},{"term":"rust语言"},{"value":"RUST教程"}]}}""").jsonObject,
+        )
+        assertEquals(listOf("rust教程", "rust语言"), suggest)
+    }
+
     private fun fixture(name: String): JsonObject {
         val content = checkNotNull(javaClass.getResource("/fixtures/bilibili/$name")).readText()
         return json.parseToJsonElement(content).jsonObject

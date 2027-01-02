@@ -27,6 +27,31 @@ class AppNavigatorTest {
     }
 
     @Test
+    fun `same bvid with distinct download keys coexists and deduplicates exact pair`() {
+        val navigator = AppNavigator()
+        val p1Key = "BV1MULTI:10:1280x720"
+        val p4Key = "BV1MULTI:40:1280x720"
+
+        navigator.openVideo("BV1MULTI", coverUrl = "", autoPlay = null, downloadKey = p1Key)
+        navigator.openVideo("BV1MULTI", coverUrl = "", autoPlay = null, downloadKey = p1Key)
+        assertEquals(2, navigator.routes.value.size)
+        assertEquals(p1Key, (navigator.current as AppRoute.Video).downloadKey)
+
+        // 同 BV 不同分 P downloadKey 允许入栈与原地替换
+        navigator.openVideo("BV1MULTI", coverUrl = "", autoPlay = null, downloadKey = p4Key)
+        assertEquals(3, navigator.routes.value.size)
+        assertEquals(p4Key, (navigator.current as AppRoute.Video).downloadKey)
+
+        navigator.replaceTopVideo("BV1MULTI", coverUrl = "", autoPlay = true, downloadKey = p1Key)
+        assertEquals(3, navigator.routes.value.size)
+        assertEquals(p1Key, (navigator.current as AppRoute.Video).downloadKey)
+
+        // 同 BV 切回在线版（downloadKey = null）不被视为重复路由
+        navigator.replaceTopVideo("BV1MULTI", coverUrl = "", autoPlay = true, downloadKey = null)
+        assertNull((navigator.current as AppRoute.Video).downloadKey)
+    }
+
+    @Test
     fun `openAuthor ignores non positive mid deduplicates top and pops cleanly`() {
         val navigator = AppNavigator()
 
@@ -298,5 +323,29 @@ class AppNavigatorTest {
             assertTrue(navigator.back())
             assertEquals(AppRoute.Search, navigator.current)
         }
+    }
+
+    @Test
+    fun `updateVideoDownloadKey updates mediaKey in place without changing visit`() {
+        val navigator = AppNavigator()
+        val p1Key = "BV1MULTI:10:1280x720"
+        navigator.openVideo("BV1MULTI", coverUrl = "", autoPlay = true, downloadKey = p1Key)
+        val initial = navigator.current as AppRoute.Video
+        assertEquals(p1Key, initial.mediaKey)
+
+        navigator.updateVideoDownloadKey(initial.visit, null)
+        val switchedOnline = navigator.current as AppRoute.Video
+        assertEquals(initial.visit, switchedOnline.visit)
+        assertNull(switchedOnline.downloadKey)
+        assertEquals("BV1MULTI", switchedOnline.mediaKey)
+
+        navigator.updateVideoDownloadKey(initial.visit, p1Key)
+        val switchedBackLocal = navigator.current as AppRoute.Video
+        assertEquals(initial.visit, switchedBackLocal.visit)
+        assertEquals(p1Key, switchedBackLocal.mediaKey)
+
+        // 未知 visit 不影响栈内路由
+        navigator.updateVideoDownloadKey(initial.visit + 99L, null)
+        assertEquals(p1Key, (navigator.current as AppRoute.Video).downloadKey)
     }
 }

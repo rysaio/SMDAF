@@ -40,10 +40,12 @@ fun VideoEntry(
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
     onOpenSettings: () -> Unit,
     onLogin: () -> Unit = {},
+    onOpenSearch: (String) -> Unit = {},
     onSwitchVideo: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onOpenVideo: (String, String) -> Unit = { id, cover -> onSwitchVideo(id, cover, false) },
     onOpenPlaylist: ((PlaybackPlaylist, Int, Boolean) -> Unit)? = null,
     onSelectQueueItem: ((PlaylistItem, Boolean) -> Unit)? = null,
+    onDownloadKeyChanged: (String?) -> Unit = {},
 ) {
     VideoScreen(
         viewModel = viewModel,
@@ -73,9 +75,11 @@ fun VideoEntry(
         onOpenSettings = onOpenSettings,
         onOpenAuthor = onOpenAuthor,
         onLogin = onLogin,
+        onOpenSearch = onOpenSearch,
         onOpenVideo = onOpenVideo,
         onSwitchVideo = onSwitchVideo,
         onOpenPlaylist = onOpenPlaylist,
         onSelectQueueItem = onSelectQueueItem,
+        onDownloadKeyChanged = onDownloadKeyChanged,
     )
 }

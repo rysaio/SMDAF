@@ -14,10 +14,10 @@ import com.smdaf.app.feature.video.player.engine.RifeSessionState
 import com.smdaf.app.feature.video.player.engine.RifeTaskControls
 import com.smdaf.app.feature.video.player.engine.RifeVersionItem
 import com.smdaf.app.feature.video.player.engine.VideoCacheAction
+import com.smdaf.app.feature.video.player.engine.isLocalDownload
 import com.smdaf.app.feature.video.player.engine.media3.TrackDataSource
 import com.smdaf.app.feature.video.player.stream.StreamMimeTypes
 import com.smdaf.app.feature.video.player.stream.videoMimeType
-import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -90,29 +90,31 @@ internal class RifeSession(
 
     override val rifeControls: RifeTaskControls get() = tasks
 
-    private data class Video(val id: String, val dash: PlaybackSource.Dash, val quality: String?) {
-        val cacheTrack = dash.cacheTrack(quality)
+    private data class Video(
+        val id: String,
+        val dash: PlaybackSource.Dash,
+        val quality: String?,
+        val isLocal: Boolean,
+    ) {
+        val cacheTrack = if (isLocal) null else dash.cacheTrack(quality)
     }
 
     private val video = MutableStateFlow<Video?>(null)
     override val videoCacheAction = combine(video, tasks.sources) { current, sources ->
-        val track = current?.cacheTrack ?: return@combine null
+        if (current == null || current.isLocal) return@combine null
+        val track = current.cacheTrack ?: return@combine null
         VideoCacheAction(track.qualityLabel, sources[track.cacheKey(current.id)], ::cacheVideo)
     }.stateIn(scope, SharingStarted.Eagerly, null)
 
     private val playing = MutableStateFlow<RifeEntry?>(null)
     private val heldVersions = mutableSetOf<String>()
-    private val heldSources = mutableSetOf<String>()
-    private val failedOriginals = mutableSetOf<String>()
-    private var originalKey: String? = null
-    private var originalHasAudio = false
 
     private val config = combine(tasks.enabled, tasks.defaultModel) { on, model -> on to model }
 
     override val rifeSession = combine(video, config, tasks.entries, playing) { current, (enabled, defaultModel), entries, active ->
         val partId = current?.id ?: return@combine null
         val matchedEntries = entries.values
-            .filter { it.belongsToPart(partId) }
+            .filter { it.belongsToPart(partId) && (!current.isLocal || it.ready) }
             .sortedWith(
                 compareByDescending<RifeEntry> { it.key == active?.key }
                     .thenByDescending { it.ready }
@@ -130,7 +132,7 @@ internal class RifeSession(
                 playing = active?.key == entry.key,
             )
         }
-        val generateOptions = if (enabled) {
+        val generateOptions = if (enabled && !current.isLocal) {
             tasks.supportedModels.flatMap { model ->
                 current.dash.rifeTracks(model).map { track ->
                     val sourceKey = track.cacheKey(current.id)
@@ -150,7 +152,7 @@ internal class RifeSession(
             emptyList()
         }
         val effectiveDefaultModel = defaultModel.takeIf { it in tasks.supportedModels }
-        val defaultGenerate = if (enabled && effectiveDefaultModel != null) {
+        val defaultGenerate = if (enabled && !current.isLocal && effectiveDefaultModel != null) {
             current.dash.rifeTrack(current.quality, effectiveDefaultModel)?.let { track ->
                 val targetKey = "${track.cacheKey(current.id)}:${effectiveDefaultModel.version}"
                 generateOptions.firstOrNull { it.key == targetKey }
@@ -174,20 +176,14 @@ internal class RifeSession(
     private val partKey get() = video.value?.id
     val prepared get() = playing.value?.prepared
     val quality get() = playing.value?.quality
-    val usingDownload get() = originalHasAudio
-
-    fun hasDownloadedAudio(track: PlaybackTrack?): Boolean {
-        val key = partKey?.let { track?.cacheKey(it) } ?: return false
-        return key !in failedOriginals && tasks.sources.value[key]?.let { it.ready && it.hasAudio } == true
-    }
 
     fun bind(source: PlaybackSource?, id: String, quality: String?, version: String? = null) {
-        val next = (source as? PlaybackSource.Dash)?.let { Video("$id:${it.partId}", it, quality) }
+        val bvid = id.substringBefore(':')
+        val next = (source as? PlaybackSource.Dash)?.let {
+            Video("$bvid:${it.partId}", it, quality, it.isLocalDownload())
+        }
         if (partKey != next?.id) {
             playing.value = null
-            originalKey = null
-            originalHasAudio = false
-            failedOriginals.clear()
         }
         video.value = next
         if (version != null) selectVersion(version)
@@ -195,6 +191,7 @@ internal class RifeSession(
 
     private fun cacheVideo() {
         val current = video.value ?: return
+        if (current.isLocal) return
         val track = current.cacheTrack ?: return
         tasks.cache(track.cacheKey(current.id), title().ifBlank { current.id }, track, current.dash.durationMs, input(current.dash))
     }
@@ -212,42 +209,8 @@ internal class RifeSession(
         if (key == playingKey) return false
         val target = key?.let { readyVersion(it) ?: return false }
         if (key != null && heldVersions.add(key)) tasks.markInUse(key, true)
-        originalKey = null
-        originalHasAudio = false
         playing.value = target
         return true
-    }
-
-    fun downloadedFile(track: PlaybackTrack? = null): File? {
-        val key = playing.value?.sourceKey ?: partKey?.let { track?.cacheKey(it) }
-        return holdOriginal(key?.takeIf { tasks.sources.value[it]?.hasAudio == true })
-    }
-
-    fun downloadedFileByKey(key: String): File? =
-        holdOriginal(key.takeIf { tasks.sources.value[it]?.hasAudio == true })
-
-    fun cachedOriginal(track: PlaybackTrack?): File? = holdOriginal(partKey?.let { track?.cacheKey(it) })
-
-    fun rejectCurrentOriginal(): Boolean {
-        val key = originalKey ?: return false
-        failedOriginals.add(key)
-        originalKey = null
-        originalHasAudio = false
-        return true
-    }
-
-    private fun holdOriginal(key: String?): File? {
-        originalKey = null
-        originalHasAudio = false
-        if (key == null || key in failedOriginals) return null
-        val hasAudio = tasks.sources.value[key]?.hasAudio == true
-        val file = if (key in heldSources) tasks.cachedFile(key) else tasks.acquireSource(key)
-        if (file != null) {
-            heldSources.add(key)
-            originalKey = key
-            originalHasAudio = hasAudio
-        }
-        return file
     }
 
     /** 换源是异步操作，收到新文件就绪事件后才可释放上一版。 */
@@ -257,15 +220,11 @@ internal class RifeSession(
             heldVersions.remove(key)
             tasks.markInUse(key, false)
         }
-        for (key in heldSources.toList()) {
-            if (key == originalKey) continue
-            heldSources.remove(key)
-            tasks.releaseSource(key)
-        }
     }
 
     override fun generateRife(model: RifeModel, quality: String) {
         val current = video.value ?: return
+        if (current.isLocal) return
         if (model !in tasks.supportedModels) return
         val track = current.dash.rifeTracks(model).firstOrNull { it.qualityLabel == quality }
             ?: current.dash.rifeTrack(quality, model)
@@ -291,9 +250,6 @@ internal class RifeSession(
     fun clear() {
         video.value = null
         playing.value = null
-        originalKey = null
-        originalHasAudio = false
-        failedOriginals.clear()
         loaded()
     }
 

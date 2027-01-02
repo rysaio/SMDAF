@@ -6,6 +6,7 @@ import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.VideoCodecPreference
+import com.smdaf.app.feature.video.player.engine.localDownloadFile
 import com.smdaf.app.feature.video.player.engine.mpv.MpvConfig
 import com.smdaf.app.feature.video.player.engine.mpv.MpvQueueNavigation
 import com.smdaf.app.feature.video.player.engine.mpv.MpvTrackPlanner
@@ -284,7 +285,7 @@ class MpvEngineLogicTest {
         val planner = MpvTrackPlanner(source, capabilities)
         val original = checkNotNull(planner.plan(null, VideoCodecPreference.AUTO))
         val file = File("interpolated.mp4")
-        val local = planner.withLocalVideo(original, file, "720P") { error("unrelated original") }
+        val local = planner.withLocalVideo(original, file, "720P")
         assertEquals(file.absolutePath, local.videoUrl)
         assertEquals("720P", local.selectedQualityLabel)
         assertEquals(original.audioUrl, local.audioUrl)
@@ -301,15 +302,36 @@ class MpvEngineLogicTest {
         )
         val next = MpvTrackPlanner(refreshed, capabilities, planner.activeAudioTrack?.qualityId)
         val remote = checkNotNull(next.plan(null, VideoCodecPreference.AUTO))
-        val resumed = next.withLocalVideo(remote, file, "720P") { null }
+        val resumed = next.withLocalVideo(remote, file, "720P")
         assertEquals(local.videoUrl, resumed.videoUrl)
         assertEquals("$aac?fresh", resumed.audioUrl)
         assertEquals(refreshed.headers, resumed.headers)
-        val cached = File("original.m4s")
-        val restored = next.withLocalVideo(remote, null, null) { if (it == source.video.single()) cached else null }
-        assertEquals(cached.absolutePath, restored.videoUrl)
-        assertEquals(resumed.audioUrl, restored.audioUrl)
-        assertEquals(remote, next.withLocalVideo(remote, null, null) { null })
+        // 未启用 RIFE 补帧时在线播放保持纯在线流，不替换为任何本地原片
+        assertEquals(remote, next.withLocalVideo(remote, null, null))
+        assertNull(source.localDownloadFile())
+
+        // 本地下载 file: 源可提取真实文件路径供离线切换 RIFE 时复用本地音频
+        val localMp4 = PlaybackSource.Dash(
+            video = listOf(
+                PlaybackTrack(
+                    urls = listOf("file:///storage/emulated/0/Download/SMDAF/demo%20%5BBV1-4%5D.mp4"),
+                    qualityLabel = "720P",
+                    codec = "avc1",
+                    bandwidth = 900_000,
+                    width = 1280,
+                    height = 720,
+                    frameRate = 30f,
+                    index = null,
+                ),
+            ),
+            audio = emptyList(),
+            durationMs = 90_000L,
+            partId = 4L,
+        )
+        assertEquals(
+            File("/storage/emulated/0/Download/SMDAF/demo [BV1-4].mp4"),
+            localMp4.localDownloadFile(),
+        )
     }
 
     @Test

@@ -138,3 +138,11 @@ internal fun buildBilibiliShareText(title: String, bvid: String): String {
     val url = buildBilibiliVideoUrl(bvid)
     return if (cleanTitle.isNotEmpty()) "$cleanTitle $url" else url
 }
+
+/** 规范化视频简介内嵌标签：裁剪首尾空白与外层 `#`，去空并按忽略大小写保序去重。 */
+internal fun normalizeVideoDescriptionTags(tags: List<String>): List<String> =
+    tags.asSequence()
+        .map { it.trim { ch -> ch.isWhitespace() || ch == '#' } }
+        .filter { it.isNotEmpty() }
+        .distinctBy { it.lowercase() }
+        .toList()

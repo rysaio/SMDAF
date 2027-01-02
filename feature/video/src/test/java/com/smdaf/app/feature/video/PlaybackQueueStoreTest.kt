@@ -265,4 +265,63 @@ class PlaybackQueueStoreTest {
         assertNull(store.jumpTo(extra.bvid))
         assertNull(store.advanceNext())
     }
+
+    @Test
+    fun `local downloads playlist supports same bvid multi-part coexistence and itemKey operations`() {
+        val part1 = PlaylistItem(
+            bvid = "BV1MULTI",
+            title = "多P视频 · P1",
+            creatorName = "UP",
+            creatorId = 1L,
+            coverUrl = "",
+            downloadKey = "BV1MULTI:10:1280x720",
+        )
+        val part4 = PlaylistItem(
+            bvid = "BV1MULTI",
+            title = "多P视频 · P4",
+            creatorName = "UP",
+            creatorId = 1L,
+            coverUrl = "",
+            downloadKey = "BV1MULTI:40:1280x720",
+        )
+        val otherLocal = PlaylistItem(
+            bvid = "BV1OTHER",
+            title = "其他视频",
+            creatorName = "UP2",
+            creatorId = 2L,
+            coverUrl = "",
+            downloadKey = "BV1OTHER:99:1920x1080",
+        )
+        val localPlaylist = PlaybackPlaylist(
+            id = "local-downloads",
+            title = "本地下载",
+            sourceType = PlaylistSourceType.LOCAL_DOWNLOADS,
+            items = listOf(part1, part4, otherLocal),
+            reverseOrder = false,
+            canWrapAround = true,
+        )
+
+        val started = store.startPlaylist(localPlaylist, startIndex = 1)
+        assertEquals(part4, started)
+        assertEquals(listOf(part1.itemKey, part4.itemKey, otherLocal.itemKey), store.activePlaylist.value?.orderedItems()?.map { it.itemKey })
+        assertEquals(listOf(part1.itemKey, part4.itemKey, otherLocal.itemKey), uniqueQueueKeys(store.activePlaylist.value!!.orderedItems()))
+
+        // 队列前进/后退/精准按 downloadKey 跳转不混淆同 BV 不同分 P
+        assertEquals(otherLocal, store.advanceNext())
+        assertEquals(part1, store.advanceNext(wrapAround = true))
+        assertEquals(part4, store.jumpTo(part4.itemKey))
+        assertEquals(part1, store.movePrevious())
+
+        // 倒序对齐与拖拽/删除均按 itemKey 保持精确锚定
+        store.toggleReverseOrder()
+        assertEquals(part1, store.activePlaylist.value?.currentItem())
+        store.toggleReverseOrder()
+        assertEquals(part1, store.activePlaylist.value?.currentItem())
+
+        store.moveItem(1, 2)
+        assertEquals(listOf(part1.itemKey, otherLocal.itemKey, part4.itemKey), store.activePlaylist.value?.orderedItems()?.map { it.itemKey })
+        val removed = store.removeItemAt(2)
+        assertEquals(part4, removed?.removedItem)
+        assertEquals(listOf(part1.itemKey, otherLocal.itemKey), store.activePlaylist.value?.orderedItems()?.map { it.itemKey })
+    }
 }

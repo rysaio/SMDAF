@@ -3,6 +3,7 @@ package com.smdaf.app.feature.settings
 import com.smdaf.app.data.bilibili.NavData
 import com.smdaf.app.domain.CodecDecodeSupport
 import com.smdaf.app.domain.DeviceCodecReport
+import com.smdaf.app.domain.DiscoverPreferencePreset
 import com.smdaf.app.domain.LogExportScope
 import com.smdaf.app.domain.MiniPlayerMode
 import com.smdaf.app.domain.PlayerAspectMode
@@ -12,6 +13,7 @@ import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.SponsorBlockSkipMode
 import com.smdaf.app.domain.UpdateChannel
+import com.smdaf.app.domain.UserPreferenceConfig
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoTransitionStyle
 import com.smdaf.app.testing.MainDispatcherRule
@@ -512,6 +514,65 @@ class SettingsViewModelTest {
         }
     }
 
+    @Test
+    fun `enableInAppRecommend defaults to true and persists toggle`() = runTest {
+        val gateway = FakeSettingsGateway()
+        val viewModel = viewModel(gateway)
+        advanceUntilIdle()
+
+        assertTrue(viewModel.state.value.settings.enableInAppRecommend)
+
+        viewModel.setEnableInAppRecommend(false)
+        assertFalse(viewModel.state.value.settings.enableInAppRecommend)
+        advanceUntilIdle()
+        assertFalse(gateway.settings.value.enableInAppRecommend)
+
+        viewModel.setEnableInAppRecommend(true)
+        advanceUntilIdle()
+        assertTrue(gateway.settings.value.enableInAppRecommend)
+    }
+
+    @Test
+    fun `recommend presets support multi-select and keywords support batch add remove and mutual exclusion`() = runTest {
+        val gateway = FakeSettingsGateway()
+        val prefs = FakeRecommendPrefsGateway()
+        val viewModel = SettingsViewModel(
+            gateway = gateway,
+            readAccount = { NavData() },
+            clearSession = {},
+            recommendPrefs = prefs,
+        )
+        advanceUntilIdle()
+
+        assertEquals("二游", DiscoverPreferencePreset.ACG_GAME.label)
+        assertTrue(DiscoverPreferencePreset.entries.none { it.label == "自动" })
+        assertTrue(viewModel.state.value.recommendConfig.selectedPresets.isEmpty())
+
+        viewModel.toggleRecommendPreset(DiscoverPreferencePreset.ACG_GAME)
+        viewModel.toggleRecommendPreset(DiscoverPreferencePreset.TECH)
+        advanceUntilIdle()
+        assertEquals(listOf("acg_game", "tech"), viewModel.state.value.recommendConfig.selectedPresets)
+
+        viewModel.toggleRecommendPreset(DiscoverPreferencePreset.ACG_GAME)
+        advanceUntilIdle()
+        assertEquals(listOf("tech"), viewModel.state.value.recommendConfig.selectedPresets)
+
+        viewModel.addRecommendKeyword("明日方舟, #终末地#\nX")
+        advanceUntilIdle()
+        assertEquals(listOf("明日方舟", "终末地"), viewModel.state.value.recommendConfig.customKeywords)
+
+        viewModel.addExcludedKeyword("终末地，引战")
+        advanceUntilIdle()
+        assertEquals(listOf("终末地", "引战"), viewModel.state.value.recommendConfig.excludedKeywords)
+        assertEquals(listOf("明日方舟"), viewModel.state.value.recommendConfig.customKeywords)
+
+        viewModel.removeRecommendKeyword("明日方舟")
+        viewModel.removeExcludedKeyword("引战")
+        advanceUntilIdle()
+        assertTrue(viewModel.state.value.recommendConfig.customKeywords.isEmpty())
+        assertEquals(listOf("终末地"), viewModel.state.value.recommendConfig.excludedKeywords)
+    }
+
     private fun viewModel(
         gateway: FakeSettingsGateway,
         account: NavData = NavData(),
@@ -661,6 +722,10 @@ class SettingsViewModelTest {
             this.settings.value = this.settings.value.copy(discoverAmbientStrength = strength)
         }
 
+        override suspend fun setEnableInAppRecommend(enabled: Boolean) {
+            this.settings.value = this.settings.value.copy(enableInAppRecommend = enabled)
+        }
+
         override suspend fun setSponsorBlockEnabled(enabled: Boolean) {
             this.settings.value = this.settings.value.copy(sponsorBlockEnabled = enabled)
         }
@@ -694,5 +759,59 @@ class SettingsViewModelTest {
             this.apiKey = apiKey
         }
 
+    }
+
+    private class FakeRecommendPrefsGateway(
+        initial: UserPreferenceConfig = UserPreferenceConfig(),
+    ) : RecommendPrefsGateway {
+        override val config = MutableStateFlow(initial)
+
+        override suspend fun togglePreset(presetId: String) {
+            val clean = presetId.trim()
+            if (clean.isEmpty()) return
+            config.value = config.value.let { current ->
+                val exists = current.selectedPresets.any { it.equals(clean, ignoreCase = true) }
+                val next = if (exists) {
+                    current.selectedPresets.filterNot { it.equals(clean, ignoreCase = true) }
+                } else {
+                    (current.selectedPresets + clean).distinctBy { it.lowercase() }
+                }
+                current.copy(selectedPresets = next)
+            }
+        }
+
+        override suspend fun addCustomKeyword(keyword: String) {
+            val cleaned = normalizeRecommendKeywords(keyword)
+            if (cleaned.isEmpty()) return
+            config.value = config.value.let { current ->
+                current.copy(
+                    customKeywords = (cleaned + current.customKeywords).distinctBy { it.lowercase() },
+                    excludedKeywords = current.excludedKeywords.filterNot { ex -> cleaned.any { it.equals(ex, ignoreCase = true) } },
+                )
+            }
+        }
+
+        override suspend fun removeCustomKeyword(keyword: String) {
+            config.value = config.value.copy(
+                customKeywords = config.value.customKeywords.filterNot { it.equals(keyword, ignoreCase = true) },
+            )
+        }
+
+        override suspend fun addExcludedKeyword(keyword: String) {
+            val cleaned = normalizeRecommendKeywords(keyword)
+            if (cleaned.isEmpty()) return
+            config.value = config.value.let { current ->
+                current.copy(
+                    excludedKeywords = (cleaned + current.excludedKeywords).distinctBy { it.lowercase() },
+                    customKeywords = current.customKeywords.filterNot { kw -> cleaned.any { it.equals(kw, ignoreCase = true) } },
+                )
+            }
+        }
+
+        override suspend fun removeExcludedKeyword(keyword: String) {
+            config.value = config.value.copy(
+                excludedKeywords = config.value.excludedKeywords.filterNot { it.equals(keyword, ignoreCase = true) },
+            )
+        }
     }
 }

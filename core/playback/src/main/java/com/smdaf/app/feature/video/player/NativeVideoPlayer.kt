@@ -148,6 +148,7 @@ fun NativeVideoPlayer(
     onRequestManualTakeover: () -> Unit = {},
     exitFrame: ImageBitmap? = null,
     videoCid: Long = 0L,
+    downloadKey: String? = null,
     interactive: Boolean = true,
     minimizeOnBack: Boolean = false,
     singleLoop: Boolean = false,
@@ -218,9 +219,10 @@ fun NativeVideoPlayer(
         }
     } ?: playerSettingsCallbacks
 
+    val activeMediaKey = downloadKey?.takeIf { it.isNotBlank() } ?: videoBvid
     val hasStartedThis = activePlayback != null &&
-        videoBvid.isNotBlank() &&
-        activePlayback.hasStartedVideo(videoBvid)
+        activeMediaKey.isNotBlank() &&
+        activePlayback.hasStartedVideo(activeMediaKey)
     var playRequested by rememberSaveable(videoBvid, resetPositionKey) {
         mutableStateOf((autoPlay && !blockedByMiniPlayer) || hasStartedThis)
     }
@@ -296,10 +298,10 @@ fun NativeVideoPlayer(
             }
         }
     }
-    val resumePosition by key(videoBvid, videoCid, isTopRoute) {
+    val resumePosition by key(videoBvid, videoCid, downloadKey, isTopRoute) {
         produceState<Long?>(null, activePlayback) {
             if (isTopRoute && (activePlayback == null || videoCid > 0L)) {
-                value = activePlayback?.resumePosition(videoBvid, videoCid) ?: 0L
+                value = if (downloadKey != null) 0L else activePlayback?.resumePosition(videoBvid, videoCid) ?: 0L
             }
         }
     }
@@ -310,6 +312,7 @@ fun NativeVideoPlayer(
         activePlayback,
         videoBvid,
         videoCid,
+        downloadKey,
         source,
         revision,
         resetPositionKey,
@@ -338,6 +341,7 @@ fun NativeVideoPlayer(
                     source = source,
                     revision = revision,
                     autoPlay = effectiveAutoPlay,
+                    downloadKey = downloadKey,
                 )
             } else {
                 val sameVideo = loadedLocalVideo == resetPositionKey
@@ -360,8 +364,8 @@ fun NativeVideoPlayer(
         }
     }
 
-    val ownsSource = activePlayback?.ownsSource(videoBvid) ?: (loadedLocalVideo == resetPositionKey)
-    val ownsCurrentPart = activePlayback?.ownsSource(videoBvid, videoCid) ?: ownsSource
+    val ownsSource = activePlayback?.ownsSource(activeMediaKey) ?: (loadedLocalVideo == resetPositionKey)
+    val ownsCurrentPart = activePlayback?.ownsSource(videoBvid, videoCid, downloadKey) ?: ownsSource
     val videoCache = if (rifeEngine != null && ownsCurrentPart && playerSettingsVisible) {
         rifeEngine.videoCacheAction.collectAsStateWithLifecycle().value
     } else {
@@ -372,9 +376,9 @@ fun NativeVideoPlayer(
     } else {
         null
     }
-    val onSelectRifeVersion = remember(rifeEngine, videoBvid, videoCid) { rifeEngine?.let { it::selectRifeVersion } }
-    val onGenerateRife = remember(rifeEngine, videoBvid, videoCid) { rifeEngine?.let { it::generateRife } }
-    val effectiveSource = source ?: if (ownsCurrentPart) activePlayback?.currentSourceFor(videoBvid) else null
+    val onSelectRifeVersion = remember(rifeEngine, videoBvid, videoCid, downloadKey) { rifeEngine?.let { it::selectRifeVersion } }
+    val onGenerateRife = remember(rifeEngine, videoBvid, videoCid, downloadKey) { rifeEngine?.let { it::generateRife } }
+    val effectiveSource = source ?: if (ownsCurrentPart) activePlayback?.currentSourceFor(activeMediaKey) else null
     val displayPlayer = playRequested && ownsSource && ownsDisplay && !blockedByMiniPlayer && surfaceReady
     val hostSnapshot = activePlayback?.snapshot?.collectAsStateWithLifecycle()?.value
     val isPortraitVideo = if (engineState.videoWidth > 0 && engineState.videoHeight > 0) {
@@ -438,7 +442,7 @@ fun NativeVideoPlayer(
             onRequestManualTakeover()
         }
         playRequested = true
-        if (activePlayback?.ownsSource(videoBvid) ?: ownsSource) {
+        if (activePlayback?.ownsSource(activeMediaKey) ?: ownsSource) {
             if (engine.state.value.isEnded) engine.seekTo(0L)
             engine.play()
         }

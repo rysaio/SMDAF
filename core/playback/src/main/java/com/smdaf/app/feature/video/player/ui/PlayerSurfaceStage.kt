@@ -183,14 +183,14 @@ fun SharedPlayerSurfaceHost(
     val activeDetailSlot = stage.fullscreenSlot ?: stage.detailSlot
     val detail = if (effectiveDetailVisible) activeDetailSlot else null
     val mini = if (effectiveMiniVisible && detail == null) stage.miniSlot else null
-    val hasStartedCurrent = snapshot.active && activePlayback.hasStartedVideo(snapshot.bvid)
+    val hasStartedCurrent = snapshot.active && activePlayback.hasStartedVideo(snapshot.activeMediaKey)
     val engineType = activePlayback.selectedEngineType
     val isMpv = engineType == PlayerEngineType.LIBMPV
 
     var mountedOnce by remember { mutableStateOf(false) }
     // 续播解析期间小窗和详情槽可能同时为空，沿用屏外视口承接原表面。
     val keepForSwitch = mountedOnce && snapshot.playWhenReady &&
-        (activeDetailSlot != null || (isMpv && activePlayback.canShowMini(snapshot.bvid)))
+        (activeDetailSlot != null || (isMpv && activePlayback.canShowMini(snapshot.activeMediaKey)))
     val shouldMountSurface = shouldMountSharedPlayerSurface(
         snapshot.active, hasStartedCurrent, activeDetailSlot?.allowSurfaceMount == true,
         stage.miniSlot != null, keepForSwitch,
@@ -215,14 +215,14 @@ fun SharedPlayerSurfaceHost(
         return
     }
 
-    val handoverFallbackFrame = handoverLatch.fallbackFor(snapshot.bvid, handoverEligible)
+    val handoverFallbackFrame = handoverLatch.fallbackFor(snapshot.activeMediaKey, handoverEligible)
     val hasVisibleSurface = surfaceVisibleForDetail || mini != null || handoverFallbackFrame != null
     val zoomState = if (surfaceVisibleForDetail) detail.zoomState else PlayerZoomState.Identity
-    val keepTextureWhilePaused = !snapshot.playWhenReady && snapshot.bvid.isNotBlank() && bridgeTracker.lastBvid == snapshot.bvid
+    val keepTextureWhilePaused = !snapshot.playWhenReady && snapshot.activeMediaKey.isNotBlank() && bridgeTracker.lastBvid == snapshot.activeMediaKey
     val resolvedUseTextureView = resolveStageUseTextureView(
         hasVisibleSurface = hasVisibleSurface,
         detailUseTextureView = if (surfaceVisibleForDetail) detail.useTextureView else null,
-        handoverUseTextureView = if (mini == null) handoverLatch.fallbackUseTextureViewFor(snapshot.bvid, handoverEligible) else null,
+        handoverUseTextureView = if (mini == null) handoverLatch.fallbackUseTextureViewFor(snapshot.activeMediaKey, handoverEligible) else null,
         zoomActive = zoomState.isZoomed,
         previousUseTextureView = bridgeTracker.lastUseTextureView,
         keepTextureWhilePaused = keepTextureWhilePaused,
@@ -231,18 +231,18 @@ fun SharedPlayerSurfaceHost(
 
     if (!isMpv && shouldCaptureSurfaceSwitchBridge(
             shouldMountSurface && hasVisibleSurface, bridgeTracker.lastUseTextureView,
-            resolvedUseTextureView, bridgeTracker.lastBvid, snapshot.bvid,
+            resolvedUseTextureView, bridgeTracker.lastBvid, snapshot.activeMediaKey,
         )
     ) {
-        activePlayback.captureCurrentFrame(snapshot.bvid)?.let {
+        activePlayback.captureCurrentFrame(snapshot.activeMediaKey)?.let {
             bridgeFrame = it
             bridgeStartEpoch = currentSurfaceEpoch
         }
-    } else if (!shouldMountSurface || !hasVisibleSurface || (bridgeTracker.lastBvid.isNotEmpty() && bridgeTracker.lastBvid != snapshot.bvid)) {
+    } else if (!shouldMountSurface || !hasVisibleSurface || (bridgeTracker.lastBvid.isNotEmpty() && bridgeTracker.lastBvid != snapshot.activeMediaKey)) {
         if (bridgeFrame != null) bridgeFrame = null
     }
     bridgeTracker.lastUseTextureView = if (shouldMountSurface && hasVisibleSurface) resolvedUseTextureView else null
-    bridgeTracker.lastBvid = if (shouldMountSurface && hasVisibleSurface) snapshot.bvid else ""
+    bridgeTracker.lastBvid = if (shouldMountSurface && hasVisibleSurface) snapshot.activeMediaKey else ""
 
     LaunchedEffect(bridgeFrame, currentSurfaceEpoch) {
         if (bridgeFrame == null) return@LaunchedEffect
@@ -286,7 +286,7 @@ fun SharedPlayerSurfaceHost(
                 Modifier
                     .layout { measurable, c ->
                         val f = detail.resolveFrame(c.maxWidth.toFloat().coerceAtLeast(1f), c.maxHeight.toFloat().coerceAtLeast(1f))
-                        handoverLatch.record(snapshot.bvid, f, useTextureView = resolvedUseTextureView)
+                        handoverLatch.record(snapshot.activeMediaKey, f, useTextureView = resolvedUseTextureView)
                         val p = measurable.measure(Constraints.fixed(f.widthPx.roundToInt().coerceIn(1, c.maxWidth), f.heightPx.roundToInt().coerceIn(1, c.maxHeight)))
                         layout(c.maxWidth, c.maxHeight) { p.place(f.leftPx.roundToInt(), f.topPx.roundToInt()) }
                     }
@@ -294,7 +294,7 @@ fun SharedPlayerSurfaceHost(
             } else {
                 Modifier.viewportGraphicsLayer(maxWidth, baseHDp, screenW, baseHPx, screenW * 2f, zoomState.isZoomed, cornerCache) {
                     val raw = if (surfaceVisibleForDetail) detail.resolveFrame(screenW, screenH) else mini?.readFrame()
-                    if (raw != null && raw.isVisible) raw.also { handoverLatch.record(snapshot.bvid, it, resolvedUseTextureView) }
+                    if (raw != null && raw.isVisible) raw.also { handoverLatch.record(snapshot.activeMediaKey, it, resolvedUseTextureView) }
                     else handoverFallbackFrame
                 }
             }

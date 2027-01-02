@@ -222,3 +222,49 @@ data class CreatorGroupMemberEntity(
     @ColumnInfo(name = "creator_mid")
     val creatorMid: Long,
 )
+
+/** 本机视频标签与方向元数据缓存，为端侧图谱与神经排序提供真实标签及横竖屏信号。 */
+@Entity(
+    tableName = "video_metadata_cache",
+    indices = [Index(value = ["updated_at_sec"]), Index(value = ["is_vertical", "updated_at_sec"])],
+)
+data class VideoMetadataEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "bvid")
+    val bvid: String,
+    @ColumnInfo(name = "creator_id")
+    val creatorId: Long = 0L,
+    @ColumnInfo(name = "creator_name")
+    val creatorName: String = "",
+    @ColumnInfo(name = "title")
+    val title: String = "",
+    @ColumnInfo(name = "tname")
+    val tname: String = "",
+    @ColumnInfo(name = "tags_csv")
+    val tagsCsv: String = "",
+    @ColumnInfo(name = "tag_ids_csv")
+    val tagIdsCsv: String = "",
+    @ColumnInfo(name = "is_vertical")
+    val isVertical: Boolean = false,
+    @ColumnInfo(name = "duration_sec")
+    val durationSec: Long = 0L,
+    @ColumnInfo(name = "updated_at_sec")
+    val updatedAtSec: Long = 0L,
+)
+
+/** B 站标签名到 tag_id 的本地映射缓存，减少标签扩散时的重复名称解析请求。 */
+@Entity(
+    tableName = "tag_id_cache",
+    indices = [Index(value = ["updated_at_sec"])],
+)
+data class TagIdCacheEntity(
+    @PrimaryKey
+    @ColumnInfo(name = "tag_name")
+    val tagName: String,
+    @ColumnInfo(name = "tag_id")
+    val tagId: Long,
+    @ColumnInfo(name = "use_count")
+    val useCount: Long = 0L,
+    @ColumnInfo(name = "updated_at_sec")
+    val updatedAtSec: Long = 0L,
+)

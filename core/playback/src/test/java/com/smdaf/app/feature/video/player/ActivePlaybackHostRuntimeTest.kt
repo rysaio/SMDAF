@@ -694,11 +694,14 @@ class ActivePlaybackHostRuntimeTest {
     }
 
     @Test
-    fun `savePosition captures live snapshot position and opening local download switches from online stream`() {
+    fun `savePosition captures live snapshot position for online playback while local download starts at zero without touching Room or telemetry`() {
         val dispatcher = StandardTestDispatcher()
         val testScope = TestScope(dispatcher)
         val dao = FakeProgressDao()
         val fakeEngine = FakePlaybackEngine(PlayerEngineType.MEDIA3)
+        val telemetryCalls = mutableListOf<String>()
+        var chapterCalls = 0
+        var sponsorCalls = 0
         val host = ActivePlaybackHost(
             context = context,
             runtime = PlaybackRuntime(context),
@@ -706,10 +709,14 @@ class ActivePlaybackHostRuntimeTest {
             scope = testScope,
             loadMiniMedia = { bvid, _ -> makeDetail(bvid, cid = 77L) to makeSource(bvid) },
             onVideoEnded = {},
+            loadChapters = { _, _ -> chapterCalls += 1; emptyList() },
+            loadSponsorSegments = { _, _ -> sponsorCalls += 1; emptyList() },
+            onWatchProgress = { bvid, _, _, _, _, _ -> telemetryCalls += bvid },
         ).apply {
             ioDispatcher = dispatcher
             serviceConnector = { null }
             testEngineFactory = { fakeEngine }
+            setSponsorBlockConfig(enabled = true, skipMode = SponsorBlockSkipMode.AUTO)
         }
         val online = PlaybackSource.Dash(
             video = listOf(PlaybackTrack(listOf("https://upos.bilivideo.com/v.m4s"), "1080P", "avc1", 2_000_000, 1920, 1080, 30f, null, 80)),
@@ -717,6 +724,7 @@ class ActivePlaybackHostRuntimeTest {
             durationMs = 300_000L,
             partId = 77L,
         )
+        val localKey = "BV1DL:77:1920x1080"
         val local = PlaybackSource.Dash(
             video = listOf(PlaybackTrack(listOf("file:///storage/emulated/0/Download/SMDAF/v.mp4"), "1080P", "avc1", 2_000_000, 1920, 1080, 30f, null, 80)),
             audio = emptyList(),
@@ -724,20 +732,250 @@ class ActivePlaybackHostRuntimeTest {
             partId = 77L,
         )
 
+        // 1. 在线播放退出时保存实时进度并上报遥测
         host.ensureSourceLoaded("BV1DL", 77L, 0L, online, revision = 1, autoPlay = true)
+        testScope.runCurrent()
+        assertEquals(1, chapterCalls)
+        assertEquals(1, sponsorCalls)
         fakeEngine.livePositionOverrideMs = 92_000L
+        host.stopAndClear()
+        testScope.runCurrent()
+        assertEquals(92_000L, kotlinx.coroutines.runBlocking { dao.get("BV1DL", 77L)?.positionMs })
+        val telemetryBeforeLocal = telemetryCalls.size
 
-        // 同一分 P 从在线切到本地下载时，必须重载为本地源并承接实时播放进度
-        host.ensureSourceLoaded("BV1DL", 77L, 0L, local, revision = 1, autoPlay = true)
+        // 2. 本地下载播放强制从 0L 起播（无视 Room 中的 92_000L），不拉章节/空降，退出时不改写 Room 或上报遥测
+        host.ensureSourceLoaded(
+            bvid = "BV1DL",
+            cid = 77L,
+            resumePositionMs = 92_000L,
+            source = local,
+            revision = 1,
+            autoPlay = true,
+            downloadKey = localKey,
+        )
+        testScope.runCurrent()
         assertEquals(local, fakeEngine.currentSource)
-        assertEquals(92_000L, fakeEngine.lastOpenStartPositionMs)
+        assertEquals(localKey, fakeEngine.currentMediaId)
+        assertEquals(0L, fakeEngine.lastOpenStartPositionMs)
+        assertEquals(localKey, host.snapshot.value.downloadKey)
+        assertEquals(1, chapterCalls)
+        assertEquals(1, sponsorCalls)
 
-        // 退出停止时即使 state.value 未轮询更新，savePosition 仍应落盘实时进度
         fakeEngine.livePositionOverrideMs = 145_000L
         host.stopAndClear()
         testScope.runCurrent()
-        val saved = kotlinx.coroutines.runBlocking { dao.get("BV1DL", 77L) }
-        assertEquals(145_000L, saved?.positionMs)
+        assertEquals(92_000L, kotlinx.coroutines.runBlocking { dao.get("BV1DL", 77L)?.positionMs })
+        assertEquals(telemetryBeforeLocal, telemetryCalls.size)
+    }
+
+    @Test
+    fun `local downloads queue switches same-bvid parts using downloadKey without any online request`() {
+        val dispatcher = StandardTestDispatcher()
+        val testScope = TestScope(dispatcher)
+        val dao = FakeProgressDao()
+        val fakeEngine = FakePlaybackEngine(PlayerEngineType.LIBMPV)
+        val runtime = PlaybackRuntime(context)
+        val tasks = runtime.rifeTasks
+        val restoreDeadline = System.currentTimeMillis() + 5_000L
+        while (!tasks.restored.isCompleted && System.currentTimeMillis() < restoreDeadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertTrue("RifeTasks.restored should complete", tasks.restored.isCompleted)
+
+        val keyP1 = "BV1LOCALQ:101:1280x720"
+        val keyP4 = "BV1LOCALQ:104:1280x720"
+        val fileP1 = java.io.File(context.cacheDir, "test-local-p1.mp4").apply { writeText("mp4-p1") }
+        val fileP4 = java.io.File(context.cacheDir, "test-local-p4.mp4").apply { writeText("mp4-p4") }
+        val videosField = tasks.javaClass.getDeclaredField("videos").apply { isAccessible = true }
+        val videos = videosField.get(tasks)
+        val itemsField = videos.javaClass.getDeclaredField("items").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val sourceState = itemsField.get(videos) as MutableStateFlow<Map<String, com.smdaf.app.feature.video.player.engine.VideoCacheState>>
+        val previousSources = sourceState.value
+        sourceState.value = previousSources + mapOf(
+            keyP1 to com.smdaf.app.feature.video.player.engine.VideoCacheState(
+                key = keyP1, title = "多P教程", quality = "720P", bytes = fileP1.length(),
+                ready = true, file = fileP1, hasAudio = true, durationMs = 120_000L, pageNumber = 1,
+            ),
+            keyP4 to com.smdaf.app.feature.video.player.engine.VideoCacheState(
+                key = keyP4, title = "多P教程", quality = "720P", bytes = fileP4.length(),
+                ready = true, file = fileP4, hasAudio = true, durationMs = 180_000L, pageNumber = 4,
+            ),
+        )
+
+        var onlineRequests = 0
+        try {
+            val host = ActivePlaybackHost(
+                context = context,
+                runtime = runtime,
+                progressDao = dao,
+                scope = testScope,
+                loadMiniMedia = { _, _ -> onlineRequests += 1; error("本地队列切集不应发在线请求") },
+                onVideoEnded = {},
+                prefetchMedia = { _ -> onlineRequests += 1; error("本地队列不应触发在线预取") },
+            ).apply {
+                ioDispatcher = dispatcher
+                serviceConnector = { null }
+                testEngineFactory = { fakeEngine }
+                setPlayerEngine(PlayerEngineType.LIBMPV)
+            }
+            val itemP1 = PlaylistItem("BV1LOCALQ", "多P教程 · P1", "UP", 1L, "", downloadKey = keyP1)
+            val itemP4 = PlaylistItem("BV1LOCALQ", "多P教程 · P4", "UP", 1L, "", downloadKey = keyP4)
+            host.syncPlaybackQueue(listOf(itemP1, itemP4))
+
+            // 预存一份 Room 在线进度，验证本地切集绝不读取它
+            kotlinx.coroutines.runBlocking {
+                dao.upsert(PlaybackProgressEntity("BV1LOCALQ", 104L, 66_000L, 180_000L, 1L))
+            }
+
+            host.switchToQueueItem(itemP1, autoPlay = true)
+            val p1Deadline = System.currentTimeMillis() + 5_000L
+            while (fakeEngine.currentMediaId != keyP1 && System.currentTimeMillis() < p1Deadline) {
+                testScope.runCurrent()
+                Thread.sleep(10)
+            }
+            assertEquals(keyP1, fakeEngine.currentMediaId)
+            assertEquals(0L, fakeEngine.lastOpenStartPositionMs)
+            assertEquals(listOf(keyP1, keyP4), fakeEngine.syncedQueueKeys)
+            assertTrue("活跃播放中的本地下载应标记为使用中", tasks.sources.value.getValue(keyP1).inUse)
+
+            // 同 BV 切至第 4 P：零在线请求、从 0L 起播、释放旧文件使用锁并锁定新文件
+            host.switchToQueueItem(itemP4, autoPlay = true)
+            val p4Deadline = System.currentTimeMillis() + 5_000L
+            while (fakeEngine.currentMediaId != keyP4 && System.currentTimeMillis() < p4Deadline) {
+                testScope.runCurrent()
+                Thread.sleep(10)
+            }
+            assertEquals(0, onlineRequests)
+            assertEquals(keyP4, fakeEngine.currentMediaId)
+            assertEquals(keyP4, host.snapshot.value.downloadKey)
+            assertEquals(104L, host.currentCid)
+            assertEquals(0L, fakeEngine.lastOpenStartPositionMs)
+            assertFalse(tasks.sources.value.getValue(keyP1).inUse)
+            assertTrue(tasks.sources.value.getValue(keyP4).inUse)
+
+            host.stopAndClear()
+            assertFalse(tasks.sources.value.getValue(keyP4).inUse)
+            assertEquals(66_000L, kotlinx.coroutines.runBlocking { dao.get("BV1LOCALQ", 104L)?.positionMs })
+        } finally {
+            sourceState.value = previousSources
+            fileP1.delete()
+            fileP4.delete()
+        }
+    }
+
+    @Test
+    fun `B2 B3 B4 m2 media3 prebuffered local transition preserves source cid pinnedMiniKey and pageNumber`() {
+        val dispatcher = StandardTestDispatcher()
+        val testScope = TestScope(dispatcher)
+        val dao = FakeProgressDao()
+        val fakeEngine = FakePlaybackEngine(PlayerEngineType.MEDIA3)
+        val runtime = PlaybackRuntime(context)
+        val tasks = runtime.rifeTasks
+        val restoreDeadline = System.currentTimeMillis() + 5_000L
+        while (!tasks.restored.isCompleted && System.currentTimeMillis() < restoreDeadline) {
+            org.robolectric.Shadows.shadowOf(android.os.Looper.getMainLooper()).idle()
+            Thread.sleep(10)
+        }
+        assertTrue(tasks.restored.isCompleted)
+
+        val keyP1 = "BV1REV:101:1280x720"
+        val keyP4 = "BV1REV:104:1280x720"
+        val fileP1 = java.io.File(context.cacheDir, "rev-p1.mp4").apply { writeText("mp4-p1") }
+        val fileP4 = java.io.File(context.cacheDir, "rev-p4.mp4").apply { writeText("mp4-p4") }
+        val videosField = tasks.javaClass.getDeclaredField("videos").apply { isAccessible = true }
+        val videos = videosField.get(tasks)
+        val itemsField = videos.javaClass.getDeclaredField("items").apply { isAccessible = true }
+        @Suppress("UNCHECKED_CAST")
+        val sourceState = itemsField.get(videos) as MutableStateFlow<Map<String, com.smdaf.app.feature.video.player.engine.VideoCacheState>>
+        val previousSources = sourceState.value
+        sourceState.value = previousSources + mapOf(
+            keyP1 to com.smdaf.app.feature.video.player.engine.VideoCacheState(
+                key = keyP1, title = "多P教程", quality = "720P", bytes = fileP1.length(),
+                ready = true, file = fileP1, hasAudio = true, durationMs = 120_000L, pageNumber = 1,
+            ),
+            keyP4 to com.smdaf.app.feature.video.player.engine.VideoCacheState(
+                key = keyP4, title = "多P教程", quality = "720P", bytes = fileP4.length(),
+                ready = true, file = fileP4, hasAudio = true, durationMs = 180_000L, pageNumber = 4,
+            ),
+        )
+        try {
+            val host = ActivePlaybackHost(
+                context = context,
+                runtime = runtime,
+                progressDao = dao,
+                scope = testScope,
+                loadMiniMedia = { _, _ -> error("不应发起在线请求") },
+                onVideoEnded = {},
+            ).apply {
+                ioDispatcher = dispatcher
+                serviceConnector = { null }
+                testEngineFactory = { fakeEngine }
+            }
+
+            // B3: 多 P 在线视频在 P1 状态下手动切至 P4 后，传给 engine.open 的 EngineMediaMetadata.pageNumber 必须为 4（而非旧值 1）
+            val pages = listOf(
+                VideoPage(cid = 101L, page = 1, part = "P1", durationSeconds = 120L),
+                VideoPage(cid = 102L, page = 2, part = "P2", durationSeconds = 120L),
+                VideoPage(cid = 103L, page = 3, part = "P3", durationSeconds = 120L),
+                VideoPage(cid = 104L, page = 4, part = "P4", durationSeconds = 180L),
+            )
+            host.updateMetadata(bvid = "BV1REV", title = "多P教程", cid = 101L, pages = pages)
+            host.ensureSourceLoaded("BV1REV", 104L, 0L, makeSource("BV1REV-104"), revision = 1, autoPlay = true)
+            assertEquals(4, fakeEngine.lastOpenMetadata.pageNumber)
+            assertEquals(3, host.snapshot.value.pageIndex)
+
+            // B4: 严格按 mediaKey 区分同 BV 在线版与本地下载版
+            assertTrue(host.ownsSource("BV1REV"))
+            assertFalse(host.ownsSource(keyP1))
+            assertFalse(host.canShowMini(keyP1))
+
+            // 切至本地下载队列第 1 P，并按 mediaKey 固定小窗
+            val itemP1 = PlaylistItem("BV1REV", "多P教程 · P1", "UP", 1L, "", downloadKey = keyP1)
+            val itemP4 = PlaylistItem("BV1REV", "多P教程 · P4", "UP", 1L, "", downloadKey = keyP4)
+            host.syncPlaybackQueue(listOf(itemP1, itemP4))
+            val localP1 = makeSource("local-p1")
+            val localP4 = makeSource("local-p4")
+            host.ensureSourceLoaded("BV1REV", 101L, 0L, localP1, revision = 1, autoPlay = true, downloadKey = keyP1)
+            assertTrue(host.ownsSource(keyP1))
+            assertFalse("播放本地下载时裸 bvid 不得误认归属", host.ownsSource("BV1REV"))
+            assertTrue(host.pinMiniPlayer(keyP1))
+            assertEquals(keyP1, host.pinnedMiniBvid.value)
+
+            // B2: Media3 预缓冲完成下一条本地 P4 并发生原生切集：必须回填 loadedCid/loadedSource、调用 attachResolvedSource 并把 pinnedMiniBvid 推进为 keyP4
+            val p4Detail = makeDetail("BV1REV", cid = 104L, pages = listOf(VideoPage(104L, 4, "P4", 180L)))
+            fakeEngine.lastOnDeferredResolved?.invoke(keyP4, p4Detail, localP4)
+            fakeEngine.reusableDeferredIds += keyP4
+            fakeEngine.simulateNativeQueueTransition(
+                nextMediaId = keyP4,
+                reason = com.smdaf.app.feature.video.player.engine.EngineTransitionReason.AUTO,
+            )
+            testScope.runCurrent()
+
+            assertEquals(keyP4, host.snapshot.value.downloadKey)
+            assertEquals(104L, host.currentCid)
+            assertEquals(104L, host.snapshot.value.loadedCid)
+            assertEquals(localP4, fakeEngine.currentSource)
+            assertTrue(fakeEngine.attachedSources.contains(keyP4 to localP4))
+            assertEquals(keyP4, host.pinnedMiniBvid.value)
+
+            // m2: 当 pendingRouteSync 指向 keyP4 时，同 BV 在线版 ensureSourceLoaded 不得绕过门禁抢占
+            host.unpinMiniPlayer()
+            fakeEngine.simulateNativeQueueTransition(
+                nextMediaId = keyP1,
+                reason = com.smdaf.app.feature.video.player.engine.EngineTransitionReason.SEEK,
+            )
+            val beforeOnlineAttempt = fakeEngine.currentMediaId
+            host.ensureSourceLoaded("BV1REV", 101L, 0L, makeSource("online-hijack"), revision = 1, autoPlay = true, downloadKey = null)
+            assertEquals(beforeOnlineAttempt, fakeEngine.currentMediaId)
+
+            host.stopAndClear()
+        } finally {
+            sourceState.value = previousSources
+            fileP1.delete()
+            fileP4.delete()
+        }
     }
 
     private fun makeDetail(bvid: String, cid: Long, pages: List<VideoPage> = emptyList()) = VideoDetail(
@@ -807,6 +1045,8 @@ class ActivePlaybackHostRuntimeTest {
             private set
         var syncedQueueBvids: List<String> = emptyList()
             private set
+        var syncedQueueKeys: List<String> = emptyList()
+            private set
         var pauseCalls: Int = 0
             private set
         var stopAndResetCalls: Int = 0
@@ -814,6 +1054,12 @@ class ActivePlaybackHostRuntimeTest {
         var hotSwapCalls: Int = 0
             private set
         var lastOpenStartPositionMs: Long = -1L
+            private set
+        var lastOpenMetadata: EngineMediaMetadata = EngineMediaMetadata.EMPTY
+            private set
+        val attachedSources = mutableListOf<Pair<String, PlaybackSource>>()
+        val reusableDeferredIds = mutableSetOf<String>()
+        var lastOnDeferredResolved: ((String, VideoDetail, PlaybackSource) -> Unit)? = null
             private set
         var lastSeekPositionMs: Long = -1L
             private set
@@ -834,6 +1080,7 @@ class ActivePlaybackHostRuntimeTest {
             currentSource = source
             currentMediaId = mediaId
             lastOpenStartPositionMs = startPositionMs
+            lastOpenMetadata = metadata
             val next = mutableState.value.copy(
                 positionMs = startPositionMs,
                 durationMs = 300_000L,
@@ -852,6 +1099,7 @@ class ActivePlaybackHostRuntimeTest {
         override fun attachResolvedSource(mediaId: String, source: PlaybackSource) {
             currentMediaId = mediaId
             currentSource = source
+            attachedSources += mediaId to source
         }
 
         override fun refreshStreamUrlsInPlace(mediaId: String, source: PlaybackSource): Boolean {
@@ -869,9 +1117,20 @@ class ActivePlaybackHostRuntimeTest {
             onDeferredResolved: (String, VideoDetail, PlaybackSource) -> Unit,
         ) {
             syncedQueueBvids = items.map { it.bvid }
+            syncedQueueKeys = items.map { it.itemKey }
+            lastOnDeferredResolved = onDeferredResolved
         }
 
-        override fun canReuseDeferredItem(mediaId: String): Boolean = false
+        override fun canReuseDeferredItem(mediaId: String): Boolean = mediaId in reusableDeferredIds
+
+        fun simulateNativeQueueTransition(
+            nextMediaId: String,
+            reason: com.smdaf.app.feature.video.player.engine.EngineTransitionReason,
+        ) {
+            currentMediaId = nextMediaId
+            currentSource = null
+            callbacks.onMediaItemTransitioned?.invoke(nextMediaId, reason)
+        }
 
         override fun play() {
             val next = mutableState.value.copy(isPlaying = true, playWhenReady = true, isEnded = false, hasStartedPlayback = true)

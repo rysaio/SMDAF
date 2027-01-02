@@ -45,12 +45,15 @@ internal fun computeRifeServiceSnapshot(
     formatBytes: (Long) -> String = { "${it / (1024 * 1024)} MB" },
 ): RifeServiceSnapshot {
     val activeDownloads = sources.filter { !it.ready && it.error == null }
+    val activeRifeDownloads = entries
+        .filter { !it.ready && it.error == null && it.downloading }
+        .sortedWith(RIFE_QUEUE_COMPARATOR)
     val activeCompute = entries.firstOrNull { !it.ready && it.error == null && it.computing }
     val waitingTasks = entries
-        .filter { !it.ready && it.error == null && !it.paused && !it.computing }
+        .filter { !it.ready && it.error == null && !it.paused && !it.computing && !it.downloading }
         .sortedWith(RIFE_QUEUE_COMPARATOR)
 
-    val holdWakeLock = activeDownloads.isNotEmpty() || activeCompute != null
+    val holdWakeLock = activeDownloads.isNotEmpty() || activeRifeDownloads.isNotEmpty() || activeCompute != null
     val keepServiceAlive = holdWakeLock || waitingTasks.isNotEmpty()
     if (!keepServiceAlive) {
         return RifeServiceSnapshot(
@@ -62,7 +65,7 @@ internal fun computeRifeServiceSnapshot(
 
     val notification = when {
         activeCompute != null -> {
-            val others = waitingTasks.size
+            val others = waitingTasks.size + activeRifeDownloads.size
             val baseText = if (activeCompute.paused) {
                 "保存进度中"
             } else {
@@ -80,11 +83,23 @@ internal fun computeRifeServiceSnapshot(
         activeDownloads.isNotEmpty() -> {
             val download = activeDownloads.first()
             val bytesText = if (download.bytes > 0L) " · ${formatBytes(download.bytes)}" else ""
-            val waitingOutsideThisDownload = waitingTasks.count { it.sourceKey != download.key }
+            val waitingOutsideThisDownload = waitingTasks.size + activeRifeDownloads.size
             val extra = if (waitingOutsideThisDownload > 0) " · 另有 $waitingOutsideThisDownload 项排队" else ""
             RifeServiceNotification(
                 title = download.title,
                 label = "下载中$bytesText$extra",
+                progress = null,
+                indeterminate = true,
+            )
+        }
+        activeRifeDownloads.isNotEmpty() -> {
+            val task = activeRifeDownloads.first()
+            val others = waitingTasks.size + activeRifeDownloads.size - 1
+            val baseText = if (task.paused) "${task.model.label} · 暂停中" else "${task.model.label} · 下载中"
+            val text = if (others > 0) "$baseText · 另有 $others 项排队" else baseText
+            RifeServiceNotification(
+                title = task.title,
+                label = text,
                 progress = null,
                 indeterminate = true,
             )

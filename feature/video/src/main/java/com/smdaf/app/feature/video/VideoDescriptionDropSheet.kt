@@ -147,6 +147,7 @@ internal data class VideoDescriptionDisplayData(
     val publishedAtEpochSeconds: Long,
     val description: String,
     val durationSeconds: Long,
+    val tags: List<String> = emptyList(),
 )
 
 /**
@@ -186,6 +187,7 @@ internal fun VideoDescriptionDropSheet(
     onOpenUrl: (String) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenTag: (String) -> Unit = {},
 ) {
     var mounted by remember { mutableStateOf(visible) }
     if (visible && !mounted) {
@@ -454,6 +456,7 @@ internal fun VideoDescriptionDropSheet(
                 onOpenAuthor = onOpenAuthor,
                 onSeekToTimestamp = onSeekToTimestamp,
                 onOpenUrl = onOpenUrl,
+                onOpenTag = onOpenTag,
                 onDismiss = latestOnDismiss,
                 modifier = Modifier.fillMaxSize(),
             )
@@ -508,6 +511,7 @@ internal fun VideoDescriptionPanelContent(
     onOpenUrl: (String) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenTag: (String) -> Unit = {},
     slotMotion: VideoDescriptionSlotMotion = VideoDescriptionSlotMotion(),
     targetCallbacks: VideoDescriptionTargetCallbacks = VideoDescriptionTargetCallbacks(),
 ) {
@@ -522,6 +526,8 @@ internal fun VideoDescriptionPanelContent(
     val urlLinkColor = videoDetailLinkBlueColor()
     val latestOnSeek by rememberUpdatedState(onSeekToTimestamp)
     val latestOnOpenUrl by rememberUpdatedState(onOpenUrl)
+    val latestOnOpenTag by rememberUpdatedState(onOpenTag)
+    val normalizedTags = remember(data.tags) { normalizeVideoDescriptionTags(data.tags) }
     val canOpenAuthor = data.hasMultiStaff || (data.creatorId > 0L && data.creatorId != data.blockedAuthorMid)
     val dateParts = remember(data.publishedAtEpochSeconds) {
         formatDescriptionDateParts(data.publishedAtEpochSeconds)
@@ -686,7 +692,7 @@ internal fun VideoDescriptionPanelContent(
                     clipboard?.setPrimaryClip(ClipData.newPlainText("BV号", data.bvid))
                     Toast.makeText(context, "已复制 ${data.bvid}", Toast.LENGTH_SHORT).show()
                 }
-                if (data.description.isNotBlank()) {
+                if (data.description.isNotBlank() || normalizedTags.isNotEmpty()) {
                     Surface(
                         color = cardBg,
                         shape = RoundedCornerShape(14.dp),
@@ -701,6 +707,7 @@ internal fun VideoDescriptionPanelContent(
                         ) {
                             val annotatedDesc = remember(
                                 data.description,
+                                normalizedTags,
                                 data.durationSeconds,
                                 timestampColor,
                                 urlLinkColor,
@@ -712,6 +719,8 @@ internal fun VideoDescriptionPanelContent(
                                     urlLinkColor = urlLinkColor,
                                     onSeekToTimestamp = { targetMs -> latestOnSeek(targetMs) },
                                     onOpenUrl = { url -> latestOnOpenUrl(url) },
+                                    tags = normalizedTags,
+                                    onOpenTag = { tag -> latestOnOpenTag(tag) },
                                 )
                             }
                             Text(

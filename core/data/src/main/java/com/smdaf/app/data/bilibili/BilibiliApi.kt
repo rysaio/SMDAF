@@ -23,6 +23,7 @@ import com.smdaf.app.domain.SearchVideo
 import com.smdaf.app.domain.VideoChapter
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.domain.VideoInteractionState
+import com.smdaf.app.domain.VideoTag
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
@@ -53,6 +54,12 @@ import okhttp3.Response
 import java.io.IOException
 import kotlin.coroutines.resumeWithException
 
+/** B 站网页端登录首页推荐分页结果，附带上一批 `last_showlist` 去重令牌。 */
+data class WebRecommendPage(
+    val items: List<RecommendationCandidate>,
+    val showlistTokens: List<String> = emptyList(),
+)
+
 class BilibiliApi(
     private val client: OkHttpClient,
     private val json: Json,
@@ -73,8 +80,16 @@ class BilibiliApi(
         maxEntries = VIDEO_DETAIL_CACHE_MAX_ENTRIES,
         nowMs = nowMs,
     )
-    private val videoTagsCache = TtlLruCache<String, List<String>>(
+    private val videoTagsCache = TtlLruCache<String, List<VideoTag>>(
         maxEntries = VIDEO_DETAIL_CACHE_MAX_ENTRIES,
+        nowMs = nowMs,
+    )
+    private val tagInfoCache = TtlLruCache<String, Pair<VideoTag, Long>>(
+        maxEntries = TAG_INFO_CACHE_MAX_ENTRIES,
+        nowMs = nowMs,
+    )
+    private val suggestCache = TtlLruCache<String, List<String>>(
+        maxEntries = TAG_INFO_CACHE_MAX_ENTRIES,
         nowMs = nowMs,
     )
     private val followHintCache = TtlLruCache<Long, Boolean>(
@@ -362,15 +377,177 @@ class BilibiliApi(
         mapRelatedVideos(data)
     }
 
-    suspend fun videoTags(bvid: String): List<String> = withContext(Dispatchers.IO) {
+    suspend fun videoTags(bvid: String): List<String> =
+        videoTagEntries(bvid).map { it.name }
+
+    /** 获取视频完整原标签（含 `tag_id`、`tag_name`、`tag_type`），非破坏性缓存命中后回退 `view/detail/tag` 与 `x/tag/archive/tags`。 */
+    suspend fun videoTagEntries(bvid: String, cid: Long = 0L): List<VideoTag> = withContext(Dispatchers.IO) {
         val key = bvid.trim()
-        videoTagsCache.take(key)?.let { return@withContext it }
+        if (key.isBlank()) return@withContext emptyList()
+        videoTagsCache.get(key)?.let { return@withContext it }
+        val referer = "https://www.bilibili.com/video/$key/"
+        val entries = runCatching {
+            val query = buildMap {
+                put("bvid", key)
+                if (cid > 0L) put("cid", cid.toString())
+            }
+            mapVideoTagEntries(getDataArray("x/web-interface/view/detail/tag", query, referer))
+        }.getOrNull()?.takeIf { it.isNotEmpty() }
+            ?: runCatching {
+                mapVideoTagEntries(getDataArray("x/tag/archive/tags", mapOf("bvid" to key), referer))
+            }.getOrDefault(emptyList())
+        if (entries.isNotEmpty()) {
+            videoTagsCache.put(key, entries, VIDEO_DETAIL_CACHE_TTL_MS)
+        }
+        entries
+    }
+
+    /** B 站网页端登录首页推荐流（关闭应用内推送时使用；不附加任何播放/完播上报）。 */
+    suspend fun webRecommendFeed(
+        freshIdx: Int = 1,
+        freshIdx1h: Int = freshIdx,
+        pageSize: Int = 24,
+        freshType: Int = 3,
+        brush: Int = freshIdx,
+        fetchRow: Int = 1,
+        uniqId: String = "",
+        lastShowlist: List<String> = emptyList(),
+    ): WebRecommendPage = withContext(Dispatchers.IO) {
+        val idx = freshIdx.coerceAtLeast(1).toString()
+        val idx1h = freshIdx1h.coerceAtLeast(1).toString()
+        val query = buildMap {
+            put("web_location", "1430650")
+            put("version", "1")
+            put("y_num", "4")
+            put("last_y_num", "5")
+            put("homepage_ver", "1")
+            put("fresh_type", freshType.coerceIn(3, 4).toString())
+            put("feed_version", "V8")
+            put("fresh_idx_1h", idx1h)
+            put("fresh_idx", idx)
+            put("brush", brush.coerceAtLeast(1).toString())
+            put("fetch_row", fetchRow.coerceAtLeast(1).toString())
+            put("ps", pageSize.coerceIn(6, 30).toString())
+            if (uniqId.isNotBlank()) put("uniq_id", uniqId)
+            if (lastShowlist.isNotEmpty()) {
+                put("last_showlist", lastShowlist.take(30).joinToString(","))
+            }
+        }
+        val data = try {
+            getSignedDataObject(
+                path = "x/web-interface/wbi/index/top/feed/rcmd",
+                query = query,
+                referer = DEFAULT_REFERER,
+            )
+        } catch (error: LoginRequiredException) {
+            throw error
+        } catch (error: BilibiliApiException) {
+            if (error.cause is IOException) throw error
+            getDataObject(
+                path = "x/web-interface/index/top/rcmd",
+                query = mapOf(
+                    "fresh_type" to freshType.coerceIn(3, 4).toString(),
+                    "version" to "1",
+                    "ps" to pageSize.coerceIn(6, 30).toString(),
+                    "fresh_idx" to idx,
+                    "fresh_idx_1h" to idx1h,
+                ),
+                referer = DEFAULT_REFERER,
+            )
+        }
+        mapWebRecommendFeed(data)
+    }
+
+    /** 标签精选视频扩散（免 WBI，单次最多 50 条且自带真实视频维度）。 */
+    suspend fun tagTopVideos(
+        tagId: Long,
+        tagName: String = "",
+        page: Int = 1,
+        pageSize: Int = 50,
+    ): List<RecommendationCandidate> = withContext(Dispatchers.IO) {
+        if (tagId <= 0L) return@withContext emptyList()
         val data = getDataArray(
-            path = "x/tag/archive/tags",
-            query = mapOf("bvid" to key),
-            referer = "https://www.bilibili.com/video/$key/",
+            path = "x/web-interface/tag/top",
+            query = mapOf(
+                "tid" to tagId.toString(),
+                "pn" to page.coerceAtLeast(1).toString(),
+                "ps" to pageSize.coerceIn(10, 50).toString(),
+            ),
+            referer = DEFAULT_REFERER,
         )
-        mapVideoTags(data)
+        val seedTag = tagName.trim().takeIf { it.isNotEmpty() }?.let { VideoTag(id = tagId, name = it) }
+        mapTagTopVideos(data, seedTag)
+    }
+
+    /** 标签最新视频扩散（免 WBI，自带真实视频维度）。 */
+    suspend fun tagDetailLatestVideos(
+        tagId: Long,
+        tagName: String = "",
+        page: Int = 1,
+        pageSize: Int = 30,
+    ): List<RecommendationCandidate> = withContext(Dispatchers.IO) {
+        if (tagId <= 0L) return@withContext emptyList()
+        val data = getDataObject(
+            path = "x/tag/detail",
+            query = mapOf(
+                "tag_id" to tagId.toString(),
+                "pn" to page.coerceAtLeast(1).toString(),
+                "ps" to pageSize.coerceIn(10, 50).toString(),
+            ),
+            referer = DEFAULT_REFERER,
+        )
+        val seedTag = tagName.trim().takeIf { it.isNotEmpty() }?.let { VideoTag(id = tagId, name = it) }
+        mapTagDetailVideos(data, seedTag)
+    }
+
+    /** 解析标签名对应的 `tag_id` 与使用热度（免 WBI，带内存缓存）。 */
+    suspend fun resolveTagInfo(tagName: String): Pair<VideoTag, Long>? = withContext(Dispatchers.IO) {
+        val clean = normalizeBilibiliTagName(tagName)
+        if (clean.isBlank()) return@withContext null
+        val key = clean.lowercase()
+        tagInfoCache.get(key)?.let { return@withContext it }
+        val info = runCatching {
+            val data = getDataObject(
+                path = "x/tag/info",
+                query = mapOf("tag_name" to clean),
+                referer = DEFAULT_REFERER,
+            )
+            mapTagInfo(data)
+        }.getOrNull()
+        if (info != null) {
+            tagInfoCache.put(key, info, TAG_INFO_CACHE_TTL_MS)
+        }
+        info
+    }
+
+    /** 快速搜索联想词扩展（`s.search.bilibili.com/main/suggest`，免 WBI、免 Cookie）。 */
+    suspend fun searchSuggestTerms(term: String): List<String> = withContext(Dispatchers.IO) {
+        val clean = term.trim()
+        if (clean.length < 2) return@withContext emptyList()
+        val key = clean.lowercase()
+        suggestCache.get(key)?.let { return@withContext it }
+        val url = "https://s.search.bilibili.com/main/suggest".toHttpUrl().newBuilder()
+            .addQueryParameter("term", clean)
+            .addQueryParameter("main_ver", "v1")
+            .build()
+        val request = Request.Builder()
+            .url(url)
+            .get()
+            .header("User-Agent", USER_AGENT)
+            .header("Referer", "https://search.bilibili.com/")
+            .header("Accept", "application/json, text/plain, */*")
+            .build()
+        val terms = runCatching {
+            val body = awaitCall(client.newCall(request)) { response ->
+                if (!response.isSuccessful) "" else response.body?.string().orEmpty()
+            }
+            if (body.isBlank()) emptyList()
+            else mapSearchSuggestTerms(json.parseToJsonElement(body).jsonObject)
+        }.getOrDefault(emptyList())
+        if (terms.isNotEmpty()) {
+            suggestCache.put(key, terms, TAG_INFO_CACHE_TTL_MS)
+        }
+        terms
     }
 
     suspend fun searchRecommendationCandidates(
@@ -520,11 +697,9 @@ class BilibiliApi(
         val detail = if (bundleData != null) {
             val viewObj = bundleData["View"] as? JsonObject
             if (viewObj != null) {
-                val parsed = mapVideoView(viewObj)
-                (bundleData["Tags"] as? JsonArray)?.let { tagsArr ->
-                    val tags = mapVideoTags(tagsArr)
-                    if (tags.isNotEmpty()) videoTagsCache.put(key, tags, VIDEO_DETAIL_CACHE_TTL_MS)
-                }
+                val tags = (bundleData["Tags"] as? JsonArray)?.let(::mapVideoTagEntries).orEmpty()
+                if (tags.isNotEmpty()) videoTagsCache.put(key, tags, VIDEO_DETAIL_CACHE_TTL_MS)
+                val parsed = mapVideoView(viewObj, tags = tags)
                 (bundleData["Related"] as? JsonArray)?.let { relatedArr ->
                     val related = mapRelatedVideos(relatedArr)
                     if (related.isNotEmpty()) relatedVideosCache.put(key, related, VIDEO_DETAIL_CACHE_TTL_MS)
@@ -1298,6 +1473,8 @@ class BilibiliApi(
         private const val DEFAULT_REFERER = "https://www.bilibili.com/"
         private const val VIDEO_DETAIL_CACHE_MAX_ENTRIES = 48
         private const val VIDEO_DETAIL_CACHE_TTL_MS = 5 * 60_000L
+        private const val TAG_INFO_CACHE_MAX_ENTRIES = 256
+        private const val TAG_INFO_CACHE_TTL_MS = 30 * 60_000L
         private const val FOLLOW_HINT_CACHE_TTL_MS = 30_000L
         private val BILIBILI_API_BASE = "https://api.bilibili.com/".toHttpUrl()
     }

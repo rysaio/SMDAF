@@ -63,6 +63,7 @@ fun DiscoverScreen(
     bottomReselectNonce: Int = 0,
     onOpenVideo: (String, String) -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
+    onLogin: () -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val gridState = rememberLazyStaggeredGridState()
@@ -188,6 +189,25 @@ fun DiscoverScreen(
             .background(feedBackground),
     ) {
         when {
+            state.items.isEmpty() && !state.refreshing && state.requiresLogin -> {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(
+                            start = 16.dp,
+                            end = 16.dp,
+                            top = topContentPadding + 24.dp,
+                            bottom = contentPadding.calculateBottomPadding(),
+                        ),
+                ) {
+                    MessagePanel(
+                        title = "登录哔哩哔哩",
+                        detail = "登录后展示 B 站网页端推荐",
+                        actionLabel = "去登录",
+                        onAction = onLogin,
+                    )
+                }
+            }
             state.items.isEmpty() && !state.refreshing && state.error != null -> {
                 Box(
                     modifier = Modifier
@@ -248,7 +268,7 @@ fun DiscoverScreen(
                         transitionScene = "discover",
                         onClick = { onOpenVideo(video.bvid, video.coverUrl) },
                         onCreatorClick = if (video.creatorId > 0L) ({ onOpenAuthor(video.creatorId, video.creatorName, video.creatorAvatar) }) else null,
-                        onInterested = { viewModel.markInterested(item) },
+                        onInterested = if (state.inAppRecommendEnabled) ({ viewModel.markInterested(item) }) else null,
                         onNotInterested = { viewModel.markNotInterested(item) },
                         onBlockCreator = if (video.creatorId > 0L) ({ viewModel.blockCreator(video.creatorId, video.creatorName) }) else null,
                     )
@@ -310,7 +330,7 @@ fun DiscoverScreen(
                                         transitionScene = "discover",
                                         onOpenVideo = onOpenVideo,
                                         onOpenAuthor = onOpenAuthor,
-                                        onInterested = viewModel::markInterested,
+                                        onInterested = if (state.inAppRecommendEnabled) viewModel::markInterested else null,
                                         onNotInterested = viewModel::markNotInterested,
                                         onBlockCreator = viewModel::blockCreator,
                                         groupWidth = coverWidth,

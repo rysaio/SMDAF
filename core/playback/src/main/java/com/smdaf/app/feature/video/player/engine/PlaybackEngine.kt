@@ -1,5 +1,6 @@
 package com.smdaf.app.feature.video.player.engine
 
+import android.net.Uri
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.Modifier
@@ -12,6 +13,8 @@ import com.smdaf.app.domain.PlayerEngineType
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
+import java.io.File
+import java.net.URI
 import kotlinx.coroutines.flow.StateFlow
 
 internal const val LONG_PRESS_BOOST_SPEED = 2f
@@ -53,6 +56,26 @@ internal fun inferInitialVideoDimensions(source: PlaybackSource?): Pair<Int, Int
     val dash = source as? PlaybackSource.Dash ?: return null
     val track = dash.video.firstOrNull { it.width > 0 && it.height > 0 } ?: return null
     return track.width to track.height
+}
+
+internal fun PlaybackSource?.localDownloadUrl(): String? {
+    val dash = this as? PlaybackSource.Dash ?: return null
+    if (dash.video.isEmpty()) return null
+    val allLocal = dash.video.all { track ->
+        track.urls.isNotEmpty() && track.urls.all { it.startsWith("file:", ignoreCase = true) }
+    }
+    return if (allLocal) dash.video.first().urls.first() else null
+}
+
+internal fun PlaybackSource?.isLocalDownload(): Boolean = localDownloadUrl() != null
+
+internal fun PlaybackSource?.localDownloadFile(): File? {
+    val url = localDownloadUrl() ?: return null
+    val path = runCatching { Uri.parse(url).path }.getOrNull()
+        ?.takeIf { it.isNotBlank() }
+        ?: runCatching { URI(url).path }.getOrNull()?.takeIf { it.isNotBlank() }
+        ?: return null
+    return File(path)
 }
 
 /**
@@ -155,6 +178,7 @@ internal data class EngineMediaMetadata(
     val title: String = "",
     val creatorName: String = "",
     val coverUrl: String = "",
+    val pageNumber: Int = 0,
 ) {
     companion object {
         val EMPTY = EngineMediaMetadata()
