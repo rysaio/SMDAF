@@ -23,7 +23,7 @@ private val Context.settingsDataStore by preferencesDataStore(
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
-class SettingsStore(private val context: Context) {
+class SettingsStore(private val context: Context, defaultRifeModel: RifeModel = RifeModel.V4_25_LITE) {
     val settings: Flow<SmdafSettings> = context.settingsDataStore.data.map { values ->
         SmdafSettings(
             aiEndpoint = values[AI_ENDPOINT].orEmpty(),
@@ -52,7 +52,7 @@ class SettingsStore(private val context: Context) {
             playerEngine = parsePlayerEngine(values[PLAYER_ENGINE]),
             frameInterpolationEnabled = values[FRAME_INTERPOLATION_ENABLED] ?: false,
             rifeEnabled = values[RIFE_ENABLED] ?: false,
-            rifeModel = RifeModel.generationModels.firstOrNull { it.version == values[RIFE_MODEL] } ?: RifeModel.V4_25_LITE,
+            rifeModel = RifeModel.generationModels.firstOrNull { it.version == values[RIFE_MODEL] } ?: defaultRifeModel,
             showVideoFps = values[SHOW_VIDEO_FPS] ?: false,
             preferOfficialUposCdn = values[PREFER_OFFICIAL_UPOS_CDN] ?: false,
             enableWebPlayinfoFallback = values[ENABLE_WEB_PLAYINFO_FALLBACK] ?: false,

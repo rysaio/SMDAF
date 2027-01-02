@@ -287,19 +287,17 @@ class RifeModel private constructor(
     val label: String get() = if (backend == RifeBackend.QNN) "$family QNN" else family
     val displayLabel: String get() = "$family · ${backend.label}"
 
-    val preferredGenerationQuality: String?
-        get() = if (backend == RifeBackend.QNN) "720P" else null
-
-    fun supportsGenerationSize(width: Int, height: Int): Boolean = when (backend) {
-        RifeBackend.QNN -> height in 1..768 && width in height..1280
-        RifeBackend.VULKAN -> minOf(width, height) in 1..1080 && maxOf(width, height) <= 1920
-    }
+    fun supportsGenerationSize(width: Int, height: Int): Boolean =
+        minOf(width, height) in 1..1080 && maxOf(width, height) <= 1920
 
     companion object {
         val V4_25_LITE = RifeModel("V4_25_LITE", "4.25-lite", "4.25 Lite", RifeBackend.VULKAN)
-        val V4_25_LITE_QNN = RifeModel("V4_25_LITE_QNN", "4.25-lite-qnn", "4.25 Lite", RifeBackend.QNN)
-        val generationModels = listOf(V4_25_LITE, V4_25_LITE_QNN)
-        private val storedModels = generationModels + RifeModel("V4_6", "4.6", "4.6", RifeBackend.VULKAN)
+        val V4_25_QNN = RifeModel("V4_25_QNN", "4.25-qnn", "4.25", RifeBackend.QNN)
+        val generationModels = listOf(V4_25_QNN, V4_25_LITE)
+        private val storedModels = generationModels + listOf(
+            RifeModel("V4_25_LITE_QNN", "4.25-lite-qnn", "4.25 Lite", RifeBackend.QNN),
+            RifeModel("V4_6", "4.6", "4.6", RifeBackend.VULKAN),
+        )
 
         fun fromStorage(raw: String?): RifeModel? =
             storedModels.firstOrNull { it.name == raw || it.version == raw }

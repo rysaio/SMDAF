@@ -40,7 +40,38 @@ vec3 warp(vec2 xy, bool left) {
     return rgb;
 }
 
+// 16×16 工作组共用四角的梯度相关统计，插值后再判断固定字边。
+shared vec2 stats[256];
+
+vec2 lumaPair(ivec2 pos) {
+    pos = clamp(pos, ivec2(0), ivec2(p.w, p.h) - 1);
+    int i = pos.y * p.w + pos.x;
+    const vec3 y = vec3(.25, .5, .25);
+    return vec2(dot(unpackUnorm4x8(first[i]).rgb, y), dot(unpackUnorm4x8(second[i]).rgb, y));
+}
+
+float staticEdges() {
+    int i = int(gl_LocalInvocationIndex);
+    ivec2 corner = ivec2((i >> 6) & 1, i >> 7);
+    ivec2 samplePos = ivec2(i & 7, (i >> 3) & 7);
+    ivec2 pos = (ivec2(gl_WorkGroupID.xy) + corner) * 16 + samplePos * 2 - 8;
+    ivec2 stepXY = ((samplePos.x + samplePos.y) & 1) == 0 ? ivec2(2, 0) : ivec2(0, 2);
+    vec2 g = lumaPair(pos + stepXY) - lumaPair(pos);
+    stats[i] = vec2(2.0 * g.x * g.y, dot(g, g));
+    barrier();
+    if ((i & 7) == 0)
+        for (int j = 1; j < 8; ++j) stats[i] += stats[i + j];
+    barrier();
+    if ((i & 63) == 0)
+        for (int j = 8; j < 64; j += 8) stats[i] += stats[i + j];
+    barrier();
+    vec2 f = (vec2(gl_LocalInvocationID.xy) + .5) / 16.0;
+    vec2 s = mix(mix(stats[0], stats[64], f.x), mix(stats[128], stats[192], f.x), f.y);
+    return smoothstep(.72, .89, s.x / (s.y + .64));
+}
+
 void main() {
+    float hold = staticEdges();
     ivec2 pos = ivec2(gl_GlobalInvocationID.xy);
     if (pos.x >= p.w || pos.y >= p.h) return;
     vec2 xy = (vec2(pos) + 0.5) / float(p.divisor) - 0.5;
@@ -56,5 +87,14 @@ void main() {
     delta *= float(p.divisor);
     vec3 a = warp(vec2(pos) + delta.xy, true);
     vec3 b = warp(vec2(pos) + delta.zw, false);
-    result[pos.y * p.w + pos.x] = packUnorm4x8(vec4(mix(b, a, m), 1));
+    int i = pos.y * p.w + pos.x;
+    vec3 rgb = mix(b, a, m);
+    if (hold > 0.0) {
+        vec3 left = unpackUnorm4x8(first[i]).rgb;
+        vec3 right = unpackUnorm4x8(second[i]).rgb;
+        vec3 d = abs(left - right);
+        hold *= 1.0 - smoothstep(18./255., 96./255., max(max(d.r, d.g), d.b));
+        rgb = mix(rgb, mix(left, right, p.t), hold);
+    }
+    result[i] = packUnorm4x8(vec4(rgb, 1));
 }

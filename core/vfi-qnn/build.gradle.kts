@@ -7,9 +7,9 @@ plugins {
     alias(libs.plugins.kotlin.android)
 }
 
-val modelFile = rootProject.layout.projectDirectory.file("tmp/vfi/onnx/rife-4.25-lite-full-1280x768.sm8850.onnx")
+val htp = rootProject.layout.projectDirectory.dir("tmp/vfi/htp81")
 val bundleQnn = !providers.gradleProperty("skipVfiNative").orNull.toBoolean() &&
-    (providers.gradleProperty("vfiQnn").orNull?.toBoolean() ?: modelFile.asFile.isFile)
+    (providers.gradleProperty("vfiQnn").orNull?.toBoolean() ?: htp.file("models/1920x1088/block4.bin").asFile.isFile)
 
 android {
     namespace = "com.smdaf.app.vfi.qnn"
@@ -24,8 +24,6 @@ val nativeAars by configurations.creating {
 }
 
 dependencies {
-    nativeAars(libs.onnxruntime.android)
-    nativeAars(libs.qnn.ep)
     nativeAars(libs.qnn.runtime)
     nativeAars(libs.libmpv.android)
 }
@@ -33,7 +31,7 @@ dependencies {
 abstract class BuildQnn @Inject constructor(private val exec: ExecOperations) : DefaultTask() {
     @get:InputFiles @get:PathSensitive(PathSensitivity.NAME_ONLY)
     abstract val libraries: ConfigurableFileCollection
-    @get:InputFile @get:PathSensitive(PathSensitivity.NONE) abstract val model: RegularFileProperty
+    @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val bundle: DirectoryProperty
     @get:InputFile @get:PathSensitive(PathSensitivity.RELATIVE) abstract val api: RegularFileProperty
     @get:InputDirectory @get:PathSensitive(PathSensitivity.RELATIVE) abstract val sources: DirectoryProperty
     @get:Input abstract val compiler: Property<String>
@@ -44,18 +42,22 @@ abstract class BuildQnn @Inject constructor(private val exec: ExecOperations) : 
     @TaskAction
     fun build() {
         val libs = jniLibs.dir("arm64-v8a").get().asFile
-        val data = assets.dir("rife-v4.25-lite-qnn").get().asFile
+        val data = assets.dir("rife-v4.25-qnn").get().asFile
         val scratch = work.get().asFile
-        val runtime = setOf("libonnxruntime.so", "libonnxruntime_providers_qnn.so", "libQnnHtp.so",
-            "libQnnSystem.so", "libQnnHtpV81Stub.so")
-        model.get().asFile.copyTo(data.resolve("model.onnx"), overwrite = true)
+        val runtime = setOf("libQnnHtp.so", "libQnnSystem.so", "libQnnHtpV81Stub.so")
+        for (size in listOf("1280x768", "1920x1088")) {
+            for (block in listOf("head", "block0", "block1", "block2", "block3", "block4")) {
+                val path = "$size/$block.bin"
+                bundle.file("models/$path").get().asFile.copyTo(data.resolve(path), overwrite = true)
+            }
+        }
         libraries.forEach { file ->
             ZipFile(file).use { archive ->
                 for (entry in archive.entries()) {
                     if (entry.isDirectory) continue
                     val name = entry.name.substringAfterLast('/')
                     val target = when {
-                        entry.name.startsWith("headers/") || entry.name == "jni/arm64-v8a/libc++_shared.so" -> scratch.resolve(name)
+                        entry.name == "jni/arm64-v8a/libc++_shared.so" -> scratch.resolve(name)
                         entry.name == "jni/arm64-v8a/libQnnHtpV81Skel.so" -> data.resolve(name)
                         entry.name.startsWith("jni/arm64-v8a/") && name in runtime -> libs.resolve(name)
                         entry.name == "NOTICE.txt" || entry.name == "LICENSE.pdf" -> assets.file("rife-licenses/qnn-$name").get().asFile
@@ -71,8 +73,8 @@ abstract class BuildQnn @Inject constructor(private val exec: ExecOperations) : 
             environment(mapOf("TMP" to scratch, "TEMP" to scratch, "TMPDIR" to scratch))
             args("--target=aarch64-linux-android26", "-std=c++17", "-O3", "-fPIC", "-fvisibility=hidden",
                 "-shared", "-Wl,-soname,libsmdaf_vfi_qnn.so,-z,defs,-z,max-page-size=16384",
-                "-I$scratch", "-I${api.get().asFile.parent}", sources.file("qnn_rife.cpp").get().asFile,
-                "-L$libs", "-L$scratch", "-lonnxruntime", "-lc++_shared", "-llog", "-o", libs.resolve("libsmdaf_vfi_qnn.so"))
+                "-I${bundle.get().asFile}/include", "-I${api.get().asFile.parent}", sources.file("qnn_rife.cpp").get().asFile,
+                "-L$libs", "-L$scratch", "-lQnnHtp", "-lQnnSystem", "-lc++_shared", "-ldl", "-llog", "-o", libs.resolve("libsmdaf_vfi_qnn.so"))
         }
     }
 }
@@ -91,9 +93,9 @@ if (bundleQnn) {
         work.set(rootProject.layout.projectDirectory.dir("tmp/vfi/qnn-arm64"))
         sources.set(layout.projectDirectory.dir("src/main/cpp"))
         api.set(rootProject.layout.projectDirectory.file("core/vfi/src/main/cpp/rife_predictor.h"))
-        model.set(modelFile)
-        assets.set(layout.buildDirectory.dir("generated/qnn/assets"))
-        jniLibs.set(layout.buildDirectory.dir("generated/qnn/jniLibs"))
+        bundle.set(htp)
+        assets.set(layout.buildDirectory.dir("generated/htp81/assets"))
+        jniLibs.set(layout.buildDirectory.dir("generated/htp81/jniLibs"))
     }
     androidComponents.onVariants { variant ->
         variant.sources.assets?.addGeneratedSourceDirectory(buildQnn, BuildQnn::assets)

@@ -120,6 +120,7 @@ def compile_htp(path, shared=False):
         'backend_path': qnn.get_qnn_htp_path(), 'soc_model': '87', 'htp_arch': '81', 'vtcm_mb': '8',
         'enable_htp_fp16_precision': '1', 'offload_graph_io_quantization': '0',
         'enable_htp_shared_memory_allocator': '1' if shared else '0',
+        'htp_graph_finalization_optimization_mode': '3' if shared else '0',
     })
     compiler = ort.ModelCompiler(options, path, embed_compiled_data_into_model=True,
                                  graph_optimization_level=ort.GraphOptimizationLevel.ORT_ENABLE_BASIC)

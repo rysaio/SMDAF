@@ -9,7 +9,7 @@ import org.junit.Assert.assertNull
 import org.junit.Test
 
 class RifeTrackTest {
-    private val qnn = RifeModel.V4_25_LITE_QNN
+    private val qnn = RifeModel.V4_25_QNN
     private val avc = PlaybackTrack(
         listOf("https://example.org/video.m4s"), "720P", "avc1.64001f",
         800000, 1280, 720, 24f, null,
@@ -42,15 +42,15 @@ class RifeTrackTest {
     }
 
     @Test
-    fun switchingToQnnUsesAvailable720pWithoutChangingThe1080pCache() {
+    fun qnnFollowsSelectedSourceThroughFullHd() {
         val fullHd = avc.copy(width = 1920, height = 1080, qualityLabel = "1080P")
         val wide = avc.copy(height = 768, qualityLabel = "768P")
         val source = PlaybackSource.Dash(listOf(fullHd, wide, avc), emptyList(), 5000)
-        assertEquals(avc, source.rifeTrack("1080P", qnn))
+        assertEquals(fullHd, source.rifeTrack("1080P", qnn))
+        assertEquals(avc, source.rifeTrack("720P", qnn))
         assertEquals(fullHd, source.cacheTrack("1080P"))
         assertEquals(fullHd, source.rifeTrack("1080P", RifeModel.V4_25_LITE))
-        assertEquals(wide, source.copy(video = listOf(fullHd, wide)).rifeTrack("1080P", qnn))
-        assertNull(source.copy(video = listOf(fullHd)).rifeTrack("1080P", qnn))
+        assertNull(source.copy(video = listOf(fullHd)).rifeTrack("720P", qnn))
     }
 
     @Test
@@ -63,12 +63,14 @@ class RifeTrackTest {
     }
 
     @Test
-    fun qnnAcceptsSquareButDoesNotRotatePortraitOrResizeOversizedTracks() {
+    fun qnnAcceptsPortraitAndSquareWithinFullHd() {
         val square = avc.copy(width = 768, height = 768)
-        val tracks = listOf(avc.copy(width = 1281), avc.copy(height = 769), avc.copy(width = 540))
+        val portrait = avc.copy(width = 1080, height = 1920, qualityLabel = "1080P")
+        val tracks = listOf(avc.copy(width = 1921), avc.copy(height = 1081), portrait.copy(height = 1921))
         val source = PlaybackSource.Dash(tracks, emptyList(), 5000)
         assertNull(source.rifeTrack(model = qnn))
         assertEquals(square, source.copy(video = tracks + square).rifeTrack(model = qnn))
+        assertEquals(portrait, source.copy(video = tracks + portrait).rifeTrack(model = qnn))
     }
 
     @Test

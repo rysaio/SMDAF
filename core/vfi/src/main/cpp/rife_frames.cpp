@@ -37,6 +37,7 @@ struct Sequence {
     int64_t start = 0, previous_pts = 0, index = 0;
     Pixels previous, current, result;
     int64_t last_inferred = -1, pair_id = 0;
+    bool ready = engine != nullptr;
 
     int committed_frames() const { return cache ? (int)cache->committed_frames() : 0; }
 
@@ -52,6 +53,21 @@ struct Sequence {
     int emit(int64_t pts, float t, const RifeProgress *progress = nullptr, int64_t duration_us = 0) {
         int64_t begin = av_gettime_relative();
         if (t > 0 && t < 1) {
+            if (!ready) {
+                if (predictor) ready = predictor->initialize(width, height);
+                else {
+                    engine.reset(rife_open_video(directory, model, divisor));
+                    ready = engine != nullptr;
+                }
+                if (!ready) return RIFE_ERR_MODEL_INIT;
+#ifdef __ANDROID__
+                __android_log_print(ANDROID_LOG_INFO, "RifeVfi", "model=%s %dx%d init=%lldms",
+                                    model, width, height, (long long)((av_gettime_relative() - begin) / 1000));
+#endif
+                if (progress && *progress &&
+                    !(*progress)(pts - start, duration_us, (int)index, committed_frames(), RIFE_STAGE_INFERENCING))
+                    return AVERROR_EXIT;
+            }
             if (predictor) {
                 if (!rife_hold_frame(previous.data(), current.data(), width, height, result.data()) &&
                     !predictor->interpolate(previous.data(), current.data(), width, height, t, result.data(), pair_id)) {
@@ -62,28 +78,6 @@ struct Sequence {
                     return RIFE_ERR_INFERENCE;
                 }
             } else {
-                if (!engine) {
-                    if (progress && *progress &&
-                        !(*progress)(pts - start, duration_us, (int)index, committed_frames(), RIFE_STAGE_MODEL_INIT))
-                        return AVERROR_EXIT;
-                    int64_t initStart = av_gettime_relative();
-                    engine.reset(rife_open_video(directory, model, divisor));
-                    if (!engine) {
-#ifdef __ANDROID__
-                        __android_log_print(ANDROID_LOG_WARN, "RifeVfi", "vulkan model=%s %dx%d open failed",
-                                            model ? model : "", width, height);
-#endif
-                        return RIFE_ERR_MODEL_INIT;
-                    }
-#ifdef __ANDROID__
-                    __android_log_print(ANDROID_LOG_INFO, "RifeVfi", "vulkan model=%s %dx%d init=%lldms",
-                                        model ? model : "", width, height,
-                                        (long long)((av_gettime_relative() - initStart) / 1000));
-#endif
-                    if (progress && *progress &&
-                        !(*progress)(pts - start, duration_us, (int)index, committed_frames(), RIFE_STAGE_INFERENCING))
-                        return AVERROR_EXIT;
-                }
                 if (rife_step(engine.get(), previous.data(), current.data(), width, height, t, result.data(),
                               pair_id && last_inferred == pair_id - 1)) {
 #ifdef __ANDROID__
@@ -157,7 +151,7 @@ static int accept_frame(AVFrame *frame, void *opaque)
     }
     if (s.previous_pts == AV_NOPTS_VALUE && frame->pts > s.start + s.cadence.timestamp(s.index))
         return AVERROR_INVALIDDATA;
-    const int stage = (s.predictor || s.engine) ? RIFE_STAGE_INFERENCING : RIFE_STAGE_MODEL_INIT;
+    const int stage = s.ready ? RIFE_STAGE_INFERENCING : RIFE_STAGE_MODEL_INIT;
     if (video.progress &&
         !video.progress(s.cadence.timestamp(s.index), video.timing.duration_us, (int)s.index, s.committed_frames(), stage))
         return AVERROR_EXIT;

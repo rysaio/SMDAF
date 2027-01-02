@@ -134,7 +134,7 @@ class RifeTasksTest {
         val track = PlaybackTrack(listOf("local"), "720P", "avc1", 900_000, 1280, 720, 25f, null)
         val key = track.cacheKey("BVdemo:37")
         val versionVulkan = "$key:${RifeModel.V4_25_LITE.version}"
-        val versionQnn = "$key:${RifeModel.V4_25_LITE_QNN.version}"
+        val versionQnn = "$key:${RifeModel.V4_25_QNN.version}"
         val release = CompletableDeferred<Unit>()
         val requests = AtomicInteger()
         val input = object : TrackInput {
@@ -176,7 +176,7 @@ class RifeTasksTest {
                 assertTrue(privateOriginal.startsWith(root.resolve("originals")))
 
                 // 2. 启动同原片第二个模型任务（复用私有原片，仍不污染 sources）
-                tasks.start(versionQnn, "测试视频", track, 90_000L, RifeModel.V4_25_LITE_QNN, input)
+                tasks.start(versionQnn, "测试视频", track, 90_000L, RifeModel.V4_25_QNN, input)
                 release.complete(Unit)
                 tasks.entries.first { it[versionVulkan]?.ready == true && it[versionQnn]?.ready == true }
                 assertTrue(tasks.sources.value.isEmpty())
@@ -327,7 +327,7 @@ class RifeTasksTest {
         val root = temp.newFolder("rife-exhaust")
         val sourceA = "BV1a:1:1280x720"
         val sourceB = "BV1b:1:1280x720"
-        val keyA = "$sourceA:${RifeModel.V4_25_LITE_QNN.version}"
+        val keyA = "$sourceA:${RifeModel.V4_25_QNN.version}"
         val keyB = "$sourceB:${RifeModel.V4_25_LITE.version}"
         prepareSource(root, sourceA, "视频 A")
         prepareSource(root, sourceB, "视频 B")
@@ -337,7 +337,7 @@ class RifeTasksTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val tasks = newTasks(root = root, scope = scope) { req, _, onProgress ->
-                if (req.model == RifeModel.V4_25_LITE_QNN) {
+                if (req.model == RifeModel.V4_25_QNN) {
                     val n = attemptsA.incrementAndGet()
                     // 仅发心跳，不提交新段 -> 不应重置失败计数
                     onProgress(RifeProgressUpdate(n * 5, n * 50, 0, RifeStage.INFERENCING))
@@ -349,7 +349,7 @@ class RifeTasksTest {
                 }
             }
             tasks.restored.join()
-            val entryA = RifeEntry(keyA, "视频 A", "720P", RifeModel.V4_25_LITE_QNN, File(root, "a"), 60_000L, queueOrder = 1L)
+            val entryA = RifeEntry(keyA, "视频 A", "720P", RifeModel.V4_25_QNN, File(root, "a"), 60_000L, queueOrder = 1L)
             val entryB = RifeEntry(keyB, "视频 B", "720P", RifeModel.V4_25_LITE, File(root, "b"), 60_000L, queueOrder = 2L)
 
             val jobA = scope.launch { tasks.runTaskForTest(entryA) }
@@ -444,7 +444,7 @@ class RifeTasksTest {
         val root = temp.newFolder("rife-pin")
         val sourceA = "BV1a:1:1280x720"
         val sourceB = "BV1b:1:1280x720"
-        val keyA = "$sourceA:${RifeModel.V4_25_LITE_QNN.version}"
+        val keyA = "$sourceA:${RifeModel.V4_25_QNN.version}"
         val keyB = "$sourceB:${RifeModel.V4_25_LITE.version}"
         prepareSource(root, sourceA, "视频 A")
         prepareSource(root, sourceB, "视频 B")
@@ -455,7 +455,7 @@ class RifeTasksTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val tasks = newTasks(root = root, scope = scope) { req, pausedFlow, _ ->
-                if (req.model == RifeModel.V4_25_LITE_QNN) {
+                if (req.model == RifeModel.V4_25_QNN) {
                     val call = aCalls.incrementAndGet()
                     events.add("A-start-$call")
                     if (call == 1) {
@@ -478,7 +478,7 @@ class RifeTasksTest {
                 }
             }
             tasks.restored.join()
-            val entryA = RifeEntry(keyA, "视频 A", "720P", RifeModel.V4_25_LITE_QNN, File(root, "a"), 60_000L, queueOrder = 1L)
+            val entryA = RifeEntry(keyA, "视频 A", "720P", RifeModel.V4_25_QNN, File(root, "a"), 60_000L, queueOrder = 1L)
             val entryB = RifeEntry(keyB, "视频 B", "720P", RifeModel.V4_25_LITE, File(root, "b"), 60_000L, queueOrder = 2L)
 
             val jobA = scope.launch { tasks.runTaskForTest(entryA) }
@@ -557,15 +557,15 @@ class RifeTasksTest {
         prepareSource(root, s2, "普通队列任务")
         prepareSource(root, s3, "置顶任务")
 
-        val k1 = "$s1:${RifeModel.V4_25_LITE_QNN.version}"
-        val k2 = "$s2:${RifeModel.V4_25_LITE_QNN.version}"
+        val k1 = "$s1:${RifeModel.V4_25_QNN.version}"
+        val k2 = "$s2:${RifeModel.V4_25_QNN.version}"
         val k3 = "$s3:${RifeModel.V4_25_LITE.version}"
         File(root, "f1").apply {
-            saveInfo(k1, "暂停任务", "720P", RifeModel.V4_25_LITE_QNN, 60_000L, order = 1L, intent = RifeTaskIntent.PAUSED)
+            saveInfo(k1, "暂停任务", "720P", RifeModel.V4_25_QNN, 60_000L, order = 1L, intent = RifeTaskIntent.PAUSED)
             resolve("prepared.mp4.0").writeText("seg")
             resolve("prepared.mp4.0.cut").writeText("200 4000\n")
         }
-        File(root, "f2").saveInfo(k2, "普通队列任务", "720P", RifeModel.V4_25_LITE_QNN, 60_000L, order = 2L, intent = RifeTaskIntent.RUNNING)
+        File(root, "f2").saveInfo(k2, "普通队列任务", "720P", RifeModel.V4_25_QNN, 60_000L, order = 2L, intent = RifeTaskIntent.RUNNING)
         File(root, "f3").saveInfo(
             k3, "置顶任务", "720P", RifeModel.V4_25_LITE, 60_000L,
             order = 3L, pinned = true, pinOrder = 1L, intent = RifeTaskIntent.RUNNING,
@@ -881,7 +881,7 @@ class RifeTasksTest {
         val root = temp.newFolder("rife-timeout-preserves-paused")
         val sourceA = "BV1pa:1:1280x720"
         val sourceB = "BV1pb:1:1280x720"
-        val keyA = "$sourceA:${RifeModel.V4_25_LITE_QNN.version}"
+        val keyA = "$sourceA:${RifeModel.V4_25_QNN.version}"
         val keyB = "$sourceB:${RifeModel.V4_25_LITE.version}"
         prepareSource(root, sourceA, "视频 A")
         prepareSource(root, sourceB, "视频 B")
@@ -891,7 +891,7 @@ class RifeTasksTest {
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val tasks = newTasks(root = root, scope = scope) { req, pausedFlow, _ ->
-                if (req.model == RifeModel.V4_25_LITE_QNN) {
+                if (req.model == RifeModel.V4_25_QNN) {
                     aEntered.complete(Unit)
                     pausedFlow.first { it }
                     req.output.parentFile!!.resolve("prepared.mp4.0").writeText("a-seg")
@@ -904,7 +904,7 @@ class RifeTasksTest {
             }
             tasks.restored.join()
             val folderA = File(root, "a")
-            val entryA = RifeEntry(keyA, "视频 A", "720P", RifeModel.V4_25_LITE_QNN, folderA, 60_000L, queueOrder = 1L)
+            val entryA = RifeEntry(keyA, "视频 A", "720P", RifeModel.V4_25_QNN, folderA, 60_000L, queueOrder = 1L)
             val entryB = RifeEntry(keyB, "视频 B", "720P", RifeModel.V4_25_LITE, File(root, "b"), 60_000L, queueOrder = 2L)
 
             scope.launch { tasks.runTaskForTest(entryA) }
@@ -1143,21 +1143,21 @@ class RifeTasksTest {
     fun preservesSpecificEncoderAndInferenceInterruptReasonsWhenRetriesExhausted() = runBlocking {
         val root = temp.newFolder("rife-specific-errors")
         val sourceKey = "BV1se:1:1280x720"
-        val encKey = "$sourceKey:${RifeModel.V4_25_LITE_QNN.version}"
+        val encKey = "$sourceKey:${RifeModel.V4_25_QNN.version}"
         val infKey = "$sourceKey:${RifeModel.V4_25_LITE.version}"
         prepareSource(root, sourceKey)
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
             val tasks = newTasks(root = root, scope = scope) { req, _, _ ->
-                if (req.model == RifeModel.V4_25_LITE_QNN) {
+                if (req.model == RifeModel.V4_25_QNN) {
                     throw RifeStalled("编码中断", RifeStage.ENCODING)
                 } else {
                     throw RifeStalled("渲染中断", RifeStage.INFERENCING)
                 }
             }
             tasks.restored.join()
-            tasks.runTaskForTest(RifeEntry(encKey, "编码测试", "720P", RifeModel.V4_25_LITE_QNN, File(root, "enc"), 60_000L))
+            tasks.runTaskForTest(RifeEntry(encKey, "编码测试", "720P", RifeModel.V4_25_QNN, File(root, "enc"), 60_000L))
             tasks.runTaskForTest(RifeEntry(infKey, "推理测试", "720P", RifeModel.V4_25_LITE, File(root, "inf"), 60_000L))
 
             val encState = tasks.entries.value[encKey]!!

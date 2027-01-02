@@ -73,7 +73,8 @@ def prepare(abi, *versions):
                    cwd=ROOT, input=patch.encode(), check=True)
     for shader in (ROOT / "core/vfi/src/main/cpp").glob("motion_*.comp"):
         (dest / (shader.name + ".h")).write_text(
-            f'static const char {shader.stem}[] = R"glsl({shader.read_text()})glsl";\n')
+            f'static const char {shader.stem}[] = R"glsl({shader.read_text(encoding="utf-8")})glsl";\n',
+            encoding="utf-8")
     if not (WORK / "rife" / NCNN / abi / "lib/libncnn.so").exists():
         archive = fetch(f"https://github.com/Tencent/ncnn/releases/download/{NCNN_VERSION}/{NCNN}.zip",
                         WORK / "rife" / (NCNN + ".zip"))

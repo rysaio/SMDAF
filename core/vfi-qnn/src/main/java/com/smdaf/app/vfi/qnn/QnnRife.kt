@@ -7,12 +7,14 @@ object QnnRife {
         get() = BuildConfig.BUNDLED && Build.VERSION.SDK_INT >= 31 &&
             Build.SUPPORTED_ABIS.firstOrNull() == "arm64-v8a" && Build.SOC_MODEL.startsWith("SM8850", ignoreCase = true)
 
-    val files = listOf("model.onnx", "libQnnHtpV81Skel.so")
-
-    fun open(directory: String, nativeLibraries: String): Long {
-        System.loadLibrary("smdaf_vfi_qnn")
-        return create(directory, nativeLibraries)
+    val files = listOf("libQnnHtpV81Skel.so") + listOf("1280x768", "1920x1088").flatMap { size ->
+        listOf("head", "block0", "block1", "block2", "block3", "block4").map { "$size/$it.bin" }
     }
 
-    private external fun create(directory: String, nativeLibraries: String): Long
+    fun open(directory: String): Long {
+        System.loadLibrary("smdaf_vfi_qnn")
+        return create(directory)
+    }
+
+    private external fun create(directory: String): Long
 }

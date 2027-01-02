@@ -52,8 +52,6 @@ androidx-media3-test-utils-robolectric = { module = "androidx.media3:media3-test
 robolectric = { module = "org.robolectric:robolectric", version.ref = "robolectric" }
 androidx-test-core = { module = "androidx.test:core", version.ref = "androidxTestCore" }
 libmpv-android = { module = "dev.jdtech.mpv:libmpv", version.ref = "libmpv" }
-onnxruntime-android = { module = "com.microsoft.onnxruntime:onnxruntime-android", version.ref = "onnxruntime" }
-qnn-ep = { module = "com.qualcomm.qti:onnxruntime-android-qnn", version.ref = "qnnEp" }
 qnn-runtime = { module = "com.qualcomm.qti:qnn-runtime", version.ref = "qnnRuntime" }
 compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBom" }
 compose-ui = { module = "androidx.compose.ui:ui" }

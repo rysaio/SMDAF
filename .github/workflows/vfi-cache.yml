@@ -10,6 +10,7 @@ on:
       - 'scripts/research/prepare_rife.py'
       - 'scripts/research/build_vfi.py'
       - 'scripts/research/rife_onnx.py'
+      - 'scripts/research/rife_blocks.py'
 
 permissions:
   contents: read
