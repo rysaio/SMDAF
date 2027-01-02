@@ -42,6 +42,8 @@ internal fun RifeTasks.downloads() = combine(
             quality = source.quality,
             frameLabel = prepared[partKey],
             pageNumber = source.pageNumber,
+            pageTitle = source.pageTitle,
+            bytes = source.bytes,
         )
     }
 }.onStart { refreshDownloads() }.flowOn(Dispatchers.IO)
@@ -55,7 +57,7 @@ internal suspend fun RifeTasks.loadDownload(key: String): DownloadedPlayback? {
             VideoPage(
                 cid = local.partId,
                 page = local.pageNumber,
-                part = "P${local.pageNumber}",
+                part = local.pageTitle.ifBlank { "P${local.pageNumber}" },
                 durationSeconds = local.durationMs / 1000L,
             ),
         )

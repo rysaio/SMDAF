@@ -654,6 +654,17 @@ class PlaybackContinuationTest {
     }
 
     @Test
+    fun `local downloads continue in order independently of collection and open autoplay settings`() {
+        val downloads = items.map { it.copy(downloadKey = "${it.bvid}:1:720p") }
+        queue.startPlaylist(PlaybackPlaylist("downloads", "", sourceType = PlaylistSourceType.LOCAL_DOWNLOADS,
+            items = downloads, reverseOrder = false))
+        for (collection in listOf(true, false)) {
+            val prefs = settings.copy(autoPlayOnOpen = false, autoPlayCollection = collection, playerListLoop = false)
+            assertTrue(queue.shouldPlaySuccessor(prefs))
+        }
+    }
+
+    @Test
     fun `switching online from last downloaded part keeps the last queue position`() {
         val parts = listOf("1", "4").map { items.first().copy(downloadKey = "A:$it:720p") }
         queue.startPlaylist(PlaybackPlaylist("downloads", "", sourceType = PlaylistSourceType.LOCAL_DOWNLOADS,

@@ -51,17 +51,25 @@ class VideoViewModelTest {
     @Test
     fun `missing detail tags can load without delaying playback`() = runTest {
         val tags = CompletableDeferred<List<VideoTag>>()
+        val requests = mutableListOf<Boolean>()
         val vm = VideoViewModel(
             bvid = DETAIL.bvid, loadVideoDetail = { DETAIL }, loadPlayback = { SOURCE },
             loadFilteredComments = { emptyComments() }, summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
             followStates = MutableStateFlow(emptyMap()), loadFollowState = { false }, setFollowing = { _, f -> f },
             loadVideoTags = { _, _ -> tags.await() },
+            loadRecommendations = { detail, force ->
+                requests += force
+                RecommendationBatch(detail.bvid, emptyList())
+            },
         )
         runCurrent()
         assertEquals(SOURCE, vm.state.value.playback)
+        vm.retryRecommendations()
         tags.complete(listOf(VideoTag(9L, "物理")))
         advanceUntilIdle()
         assertEquals(listOf("物理"), vm.state.value.detail?.tagNames)
+        assertEquals(listOf(false), requests)
+        assertFalse(vm.state.value.recommendationsLoading)
     }
 
     @Test

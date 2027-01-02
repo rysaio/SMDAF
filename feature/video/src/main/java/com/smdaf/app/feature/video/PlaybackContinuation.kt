@@ -30,6 +30,7 @@ fun VideoSeasonInfo.asPlaybackPlaylist(
 
 fun PlaybackQueueStore.shouldPlaySuccessor(settings: SmdafSettings): Boolean =
     nextIsPlayNext || settings.playerListLoop ||
+        activePlaylist.value?.sourceType == PlaylistSourceType.LOCAL_DOWNLOADS ||
         activePlaylist.value?.sourceType?.isNativeCollectionOrSeries == true || settings.autoPlayOnOpen
 
 /**
@@ -60,7 +61,9 @@ fun shouldAutoPlayOnPlaylistSwitch(
     wasPreviousPlaying: Boolean,
     autoPlayOnOpen: Boolean,
     inFullscreen: Boolean = false,
-): Boolean = if (inFullscreen || (sourceType?.isNativeCollectionOrSeries == true && wasPreviousPlaying)) {
+): Boolean = if (inFullscreen || sourceType == PlaylistSourceType.LOCAL_DOWNLOADS ||
+    (sourceType?.isNativeCollectionOrSeries == true && wasPreviousPlaying)
+) {
     true
 } else {
     autoPlayOnOpen
@@ -75,14 +78,9 @@ fun canSkipToNextInPlaybackQueue(
     playlist: PlaybackPlaylist?,
     wrapAround: Boolean,
 ): Boolean {
-    if (playlist == null) return false
-    val ordered = playlist.orderedItems()
-    if (ordered.size <= 1) return false
-    val aligned = if (currentBvid.isNotBlank() && ordered.any { it.itemKey == currentBvid || it.bvid == currentBvid }) {
-        playlist.jumpTo(currentBvid)
-    } else {
-        playlist
-    }
+    val order = playlist?.playbackOrder() ?: return false
+    if (order.items.size <= 1) return false
+    val aligned = if (currentBvid.isBlank()) order else order.jumpTo(currentBvid)
     val nextIdx = aligned.nextIndex(wrapAround = wrapAround) ?: return false
     val nextItem = aligned.orderedItems()[nextIdx]
     return currentBvid.isBlank() || nextItem.itemKey != currentBvid
@@ -123,18 +121,8 @@ fun skipToNextInPlaybackQueue(
     inBackground: Boolean = false,
 ): PlaylistItem? {
     val playlist = queue.activePlaylist.value ?: return null
-    val ordered = playlist.orderedItems()
-    if (ordered.size <= 1) return null
-    if (currentBvid.isNotBlank() &&
-        playlist.currentItem()?.let { it.itemKey != currentBvid && it.bvid != currentBvid } != false &&
-        ordered.any { it.itemKey == currentBvid || it.bvid == currentBvid }
-    ) {
-        queue.jumpTo(currentBvid)
-    }
-    val aligned = queue.activePlaylist.value ?: return null
-    val nextIdx = aligned.nextIndex(wrapAround = settings.playerListLoop) ?: return null
-    val candidate = aligned.orderedItems()[nextIdx]
-    if (currentBvid.isNotBlank() && candidate.itemKey == currentBvid) return null
+    if (!canSkipToNextInPlaybackQueue(currentBvid, playlist, settings.playerListLoop)) return null
+    if (currentBvid.isNotBlank()) queue.jumpTo(currentBvid)
     val next = queue.advanceNext(wrapAround = settings.playerListLoop) ?: return null
     val routeKey = (route as? AppRoute.Video)?.let { it.downloadKey?.takeIf { k -> k.isNotBlank() } ?: it.bvid }
     val onSameVideoRoute = route is AppRoute.Video && (currentBvid.isBlank() || routeKey == currentBvid || route.bvid == currentBvid)

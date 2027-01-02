@@ -26,9 +26,16 @@ data class PlaylistItem(
     val publishedAtEpochSeconds: Long = 0L,
     val viewCount: Long = 0L,
     val downloadKey: String? = null,
+    val downloadParts: List<DownloadedVideo> = emptyList(),
 ) {
     val itemKey: String
         get() = downloadKey?.takeIf { it.isNotBlank() } ?: bvid
+
+    val hasDownloadParts: Boolean
+        get() = downloadParts.size > 1 || (downloadParts.firstOrNull()?.pageNumber ?: 0) > 0
+
+    fun selectPart(part: DownloadedVideo): PlaylistItem =
+        copy(downloadKey = part.key, durationText = part.video.durationText)
 }
 
 /**
@@ -84,6 +91,17 @@ data class PlaybackPlaylist(
         return ordered.getOrNull(currentIndex)
     }
 
+    /** 界面按母视频排序，内核和前后切换按每条视频已下载的分 P 顺序播放。 */
+    fun playbackOrder(): PlaybackPlaylist {
+        if (sourceType != PlaylistSourceType.LOCAL_DOWNLOADS) return this
+        val playing = currentItem()?.itemKey
+        val files = orderedItems().flatMap { item ->
+            if (item.downloadParts.size <= 1) listOf(item)
+            else item.downloadParts.map { item.copy(downloadKey = it.key, durationText = it.video.durationText, downloadParts = listOf(it)) }
+        }
+        return copy(items = files, currentIndex = files.indexOfFirst { it.itemKey == playing }.coerceAtLeast(0), reverseOrder = false)
+    }
+
     fun nextIndex(wrapAround: Boolean = false): Int? {
         val ordered = orderedItems()
         if (ordered.isEmpty()) return null
@@ -103,7 +121,7 @@ data class PlaybackPlaylist(
 
     fun indexOfItem(key: String): Int {
         val ordered = orderedItems()
-        return ordered.indexOfFirst { it.itemKey == key }
+        return ordered.indexOfFirst { it.itemKey == key || it.downloadParts.any { part -> part.key == key } }
             .takeIf { it >= 0 }
             ?: currentIndex.takeIf { ordered.getOrNull(it)?.bvid == key }
             ?: ordered.indexOfFirst { it.bvid == key }
@@ -111,7 +129,13 @@ data class PlaybackPlaylist(
 
     fun jumpTo(key: String): PlaybackPlaylist {
         val idx = indexOfItem(key)
-        return if (idx >= 0) copy(currentIndex = idx) else this
+        if (idx < 0) return this
+        val target = orderedItems()[idx]
+        val part = target.downloadParts.firstOrNull { it.key == key && it.key != target.downloadKey }
+            ?: return copy(currentIndex = idx)
+        val updated = items.toMutableList()
+        updated[if (reverseOrder) items.lastIndex - idx else idx] = target.selectPart(part)
+        return copy(items = updated, currentIndex = idx)
     }
 
     fun updateItem(item: PlaylistItem): PlaybackPlaylist {

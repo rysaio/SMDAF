@@ -697,10 +697,12 @@ fun SmdafApp(
                     )
                     AppRoute.Downloads -> {
                         val downloads by pages.downloads.collectAsStateWithLifecycle(emptyList())
+                        val active by container.activePlayback.snapshot.collectAsStateWithLifecycle()
                         DownloadsEntry(
                             downloads = downloads,
                             onBack = { navigator.back() },
-                            onOpenPlaylist = openPlaylist,
+                            onOpenPlaylist = { list, index -> openPlaylistWithAutoPlay(list, index, true) },
+                            currentDownloadKey = active.downloadKey,
                         )
                     }
                     is AppRoute.FavoriteFolder -> FavoriteFolderEntry(

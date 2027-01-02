@@ -1590,6 +1590,7 @@ internal class Media3PlaybackEngine(
         creatorName = incoming.creatorName.ifBlank { existing.creatorName },
         coverUrl = incoming.coverUrl.ifBlank { existing.coverUrl },
         pageNumber = if (incoming.pageNumber > 0) incoming.pageNumber else existing.pageNumber,
+        pageTitle = incoming.pageTitle.ifBlank { existing.pageTitle },
     )
 
     private fun buildCurrentMediaSource(builtMedia: Media3SourceFactory): MediaSource =

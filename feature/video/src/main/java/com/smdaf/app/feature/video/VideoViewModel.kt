@@ -437,6 +437,8 @@ class VideoViewModel(
                 it.copy(
                     detail = detail,
                     selectedCid = preferredCid,
+                    recommendationsLoading = autoLoadRecommendations &&
+                        (loadRecommendationsProgressive != null || loadRecommendations != null),
                     pageSwitching = false,
                     isFollowed = initialFollow,
                     staffFollowStates = initialStaffFollows,
@@ -1650,9 +1652,10 @@ class VideoViewModel(
     }
 
     internal fun resolveDisplayedCollection(reverseOrderOverride: Boolean? = null): PlaybackPlaylist? {
-        return state.value.activePlaylist?.takeIf {
+        val local = state.value.activePlaylist?.takeIf {
             it.sourceType == PlaylistSourceType.LOCAL_DOWNLOADS && it.currentItem()?.bvid == bvid
-        } ?: resolveNativeCollection(reverseOrderOverride)
+        }
+        return if (local != null || state.value.downloadKey != null) local else resolveNativeCollection(reverseOrderOverride)
     }
 
     fun activateSeasonPlaylist(reverseOrder: Boolean? = null): PlaybackPlaylist? {

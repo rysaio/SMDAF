@@ -152,6 +152,7 @@ internal fun File.saveInfo(
             setProperty("coverUrl", source.coverUrl)
             setProperty("completedAt", source.completedAt.toString())
             if (source.pageNumber > 0) setProperty("pageNumber", source.pageNumber.toString())
+            if (source.pageTitle.isNotBlank()) setProperty("pageTitle", source.pageTitle)
         }
         if (model != null) {
             setProperty("model", model.name)
@@ -221,6 +222,7 @@ internal fun restoreVideoSource(folder: File): VideoCacheState? {
         frameRate = meta.getProperty("frameRate")?.toFloatOrNull() ?: 0f,
         completedAt = meta.getProperty("completedAt")?.toLongOrNull() ?: file.lastModified(),
         pageNumber = meta.getProperty("pageNumber")?.toIntOrNull()?.coerceAtLeast(0) ?: 0,
+        pageTitle = meta.getProperty("pageTitle").orEmpty(),
     )
 }
 

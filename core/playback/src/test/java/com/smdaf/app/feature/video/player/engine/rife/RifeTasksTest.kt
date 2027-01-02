@@ -138,7 +138,9 @@ class RifeTasksTest {
         val release = CompletableDeferred<Unit>()
         val requests = AtomicInteger()
         val input = object : TrackInput {
-            override val metadata = EngineMediaMetadata(title = "测试视频", creatorName = "UP主", pageNumber = 4)
+            override val metadata = EngineMediaMetadata(
+                title = "测试视频", creatorName = "UP主", pageNumber = 4, pageTitle = "幕后花絮",
+            )
             override fun openTrack(url: String) = "picture".byteInputStream().also { requests.incrementAndGet() }
         }
         try {
@@ -185,11 +187,15 @@ class RifeTasksTest {
                 val downloaded = tasks.downloads().first { it.isNotEmpty() }.single()
                 assertEquals(37L, downloaded.partId)
                 assertEquals(4, downloaded.pageNumber)
+                assertEquals("幕后花絮", downloaded.pageTitle)
                 assertEquals("01:30", downloaded.video.durationText)
                 assertEquals("720P50", downloaded.frameLabel)
                 val userFile = tasks.cachedFile(key)!!
                 assertTrue(userFile.startsWith(downloads))
-                assertEquals(4, restoreVideoSource(root.sourceFolder(key))!!.pageNumber)
+                assertEquals(userFile.length(), downloaded.bytes)
+                val restored = restoreVideoSource(root.sourceFolder(key))!!
+                assertEquals(4, restored.pageNumber)
+                assertEquals("幕后花絮", restored.pageTitle)
 
                 // 4. 删除用户下载不影响 RIFE 任务与私有原片
                 tasks.removeSource(key)
@@ -1169,7 +1175,12 @@ class RifeTasksTest {
     }
 
     @Test
-    fun loadDownloadWaitsForRestoreBeforeResolvingLocalPlayback() = runBlocking {
+    fun loadDownloadWaitsForRestoreBeforeResolvingLocalPlayback() = verifyRestoredPage("", "P4")
+
+    @Test
+    fun loadDownloadRestoresPageTitleAfterRestart() = verifyRestoredPage("幕后花絮", "幕后花絮")
+
+    private fun verifyRestoredPage(pageTitle: String, expectedPart: String) = runBlocking {
         val root = temp.newFolder("rife-cold-download")
         val downloads = temp.newFolder("downloads-cold")
         val key = "BV1cold:42:1280x720"
@@ -1186,6 +1197,7 @@ class RifeTasksTest {
                 creatorName = "UP主",
                 durationMs = 95_000L,
                 pageNumber = 4,
+                pageTitle = pageTitle,
             ),
         )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -1207,7 +1219,7 @@ class RifeTasksTest {
             assertEquals("离线标题 · P4", loaded.detail.title)
             assertEquals(1, loaded.detail.pages.size)
             assertEquals(4, loaded.detail.pages.single().page)
-            assertEquals("P4", loaded.detail.pages.single().part)
+            assertEquals(expectedPart, loaded.detail.pages.single().part)
             assertEquals(95L, loaded.detail.durationSeconds)
             assertEquals(42L, loaded.source.partId)
             assertTrue(loaded.source.video.single().urls.single().startsWith("file:"))

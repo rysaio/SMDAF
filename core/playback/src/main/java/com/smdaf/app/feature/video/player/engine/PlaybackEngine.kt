@@ -179,6 +179,7 @@ internal data class EngineMediaMetadata(
     val creatorName: String = "",
     val coverUrl: String = "",
     val pageNumber: Int = 0,
+    val pageTitle: String = "",
 ) {
     companion object {
         val EMPTY = EngineMediaMetadata()
