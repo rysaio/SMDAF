@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.domain.RifeModel
+import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
 import com.smdaf.app.feature.video.player.engine.VideoCacheState
 import com.smdaf.app.feature.video.player.engine.media3.TrackDataSource
 import com.smdaf.app.vfi.RifeProgressUpdate
@@ -58,6 +59,12 @@ class RifeTasksTest {
         get() = ApplicationProvider.getApplicationContext()
 
     private fun prepareSource(root: File, sourceKey: String, title: String = "测试视频", quality: String = "720P") {
+        val file = root.rifeOriginalFolder(sourceKey).rifeOriginalFile()
+        file.parentFile!!.mkdirs()
+        file.writeText("source-bytes")
+    }
+
+    private fun prepareLegacySource(root: File, sourceKey: String, title: String = "测试视频", quality: String = "720P") {
         val folder = root.sourceFolder(sourceKey)
         folder.saveInfo(sourceKey, title, quality)
         folder.resolve("source.mp4").writeText("source-bytes")
@@ -92,7 +99,7 @@ class RifeTasksTest {
         val downloads = temp.newFolder("Downloads")
         val key = "BVdemo:42:1280x720"
         val version = "$key:${RifeModel.V4_25_LITE.version}"
-        prepareSource(old, key)
+        prepareLegacySource(old, key)
         old.resolve("paused").apply {
             saveInfo(version, "测试视频", "720P", RifeModel.V4_25_LITE, 60_000L, intent = RifeTaskIntent.PAUSED)
             resolve("prepared.mp4.0").writeText("first segment")
@@ -105,12 +112,12 @@ class RifeTasksTest {
                     downloadStore = VideoDownloadStore(app, downloads), legacyRoot = old,
                 )
                 tasks.restored.join()
-                val source = downloads.listFiles()!!.single()
-                assertEquals(source, tasks.cachedFile(key))
-                assertEquals("source-bytes", source.readText())
+                assertTrue("旧版补帧无声原片不应进入 Downloads 公开目录", downloads.listFiles().orEmpty().isEmpty())
+                assertTrue("旧版补帧无声原片不应混入 RifeStorage.sources", tasks.sources.value.isEmpty())
                 val entry = tasks.entries.value.getValue(version)
                 assertTrue(entry.paused)
-                assertEquals(source, entry.original)
+                assertTrue(entry.original.startsWith(root.resolve("originals")))
+                assertEquals("source-bytes", entry.original.readText())
                 assertEquals("first segment", entry.folder.resolve("prepared.mp4.0").readText())
             }
             assertFalse(old.exists())
@@ -120,47 +127,87 @@ class RifeTasksTest {
     }
 
     @Test
-    fun manualDownloadAndInterpolationShareOneFileAndShowOnlyCompletedVersions() = runBlocking {
+    fun rifeOriginalsStayIsolatedFromUserDownloadsAndCleanUpWhenLastTaskRemoved() = runBlocking {
         val root = temp.newFolder()
+        val downloads = temp.newFolder("Downloads-isolated")
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         val track = PlaybackTrack(listOf("local"), "720P", "avc1", 900_000, 1280, 720, 25f, null)
         val key = track.cacheKey("BVdemo:37")
-        val version = "$key:${RifeModel.V4_25_LITE.version}"
+        val versionVulkan = "$key:${RifeModel.V4_25_LITE.version}"
+        val versionQnn = "$key:${RifeModel.V4_25_LITE_QNN.version}"
         val release = CompletableDeferred<Unit>()
         val requests = AtomicInteger()
-        val input = TrackInput {
-            requests.incrementAndGet()
-            "picture".byteInputStream()
+        val input = object : TrackInput {
+            override val metadata = EngineMediaMetadata(title = "测试视频", creatorName = "UP主", pageNumber = 4)
+            override fun openTrack(url: String) = "picture".byteInputStream().also { requests.incrementAndGet() }
         }
         try {
-            val tasks = newTasks(root, scope) { request, _, _ ->
-                assertEquals("picture", request.input.readText())
-                release.await()
-                request.output.writeText("complete")
-                val format = MediaFormat.createVideoFormat("video/avc", 1280, 720)
-                format.setInteger(MediaFormat.KEY_FRAME_RATE, 50)
-                ShadowMediaExtractor.addTrack(DataSource.toDataSource(request.output.absolutePath), format, byteArrayOf(1))
-                true
-            }
+            val tasks = RifeTasks(
+                app = app,
+                directory = root,
+                downloadStore = VideoDownloadStore(app, downloads),
+                scope = scope,
+                ioDispatcher = Dispatchers.Default,
+                supportedModelsOverride = RifeModel.generationModels,
+                prepareFn = { request, _, _ ->
+                    assertEquals("picture", request.input.readText())
+                    if (request.model == RifeModel.V4_25_LITE) release.await()
+                    request.output.writeText("complete-${request.model.version}")
+                    val format = MediaFormat.createVideoFormat("video/avc", 1280, 720)
+                    format.setInteger(MediaFormat.KEY_FRAME_RATE, 50)
+                    ShadowMediaExtractor.addTrack(DataSource.toDataSource(request.output.absolutePath), format, byteArrayOf(1))
+                    true
+                },
+                requestForegroundFn = { true },
+                delayFn = {},
+                usableSpaceFn = { Long.MAX_VALUE / 2 },
+                autoResumeOnRestore = false,
+            )
             withTimeout(5_000) {
-                tasks.cache(key, "测试视频", track, 90_000L, input)
-                val first = tasks.downloads().first { it.isNotEmpty() }.single()
-                assertEquals(37L, first.partId)
-                assertEquals("01:30", first.video.durationText)
-                val file = tasks.cachedFile(key)!!
-                assertFalse(file.startsWith(root))
-                tasks.start(version, "测试视频", track, 90_000L, RifeModel.V4_25_LITE, input)
-                tasks.entries.first { it[version]?.computing == true }
-                assertNull(tasks.downloads().first().single().frameLabel)
+                // 1. 启动 RIFE 补帧：原片落在 RIFE/originals/，不进入 Downloads，也不进入 RifeStorage.sources
+                tasks.start(versionVulkan, "测试视频", track, 90_000L, RifeModel.V4_25_LITE, input)
+                tasks.entries.first { it[versionVulkan]?.computing == true }
+                assertTrue("补帧原片绝不应进入 RifeStorage.sources", tasks.sources.value.isEmpty())
+                assertTrue("补帧原片绝不应发布到 Downloads 目录", downloads.listFiles().orEmpty().isEmpty())
+                val privateOriginal = tasks.entries.value.getValue(versionVulkan).original
+                assertTrue(privateOriginal.isFile)
+                assertTrue(privateOriginal.startsWith(root.resolve("originals")))
+
+                // 2. 启动同原片第二个模型任务（复用私有原片，仍不污染 sources）
+                tasks.start(versionQnn, "测试视频", track, 90_000L, RifeModel.V4_25_LITE_QNN, input)
                 release.complete(Unit)
-                val done = tasks.downloads().first { it.single().frameLabel != null }.single()
-                assertEquals("720P50", done.frameLabel)
-                assertEquals(1, requests.get())
-                assertEquals(file, restoreVideoSource(root.sourceFolder(key))!!.file)
-                tasks.remove(version)
-                tasks.downloads().first { it.single().frameLabel == null }
-                assertTrue(file.delete())
-                assertTrue(tasks.downloads().first().isEmpty())
+                tasks.entries.first { it[versionVulkan]?.ready == true && it[versionQnn]?.ready == true }
+                assertTrue(tasks.sources.value.isEmpty())
+                assertEquals("同源两补帧任务应共享一次私有原片下载", 1, requests.get())
+
+                // 3. 用户主动下载：进入 Downloads 与 RifeStorage.sources，保存 pageNumber=4，且下载列表关联已有 RIFE 帧率标签
+                tasks.cache(key, "测试视频", track, 90_000L, input)
+                val downloaded = tasks.downloads().first { it.isNotEmpty() }.single()
+                assertEquals(37L, downloaded.partId)
+                assertEquals(4, downloaded.pageNumber)
+                assertEquals("01:30", downloaded.video.durationText)
+                assertEquals("720P50", downloaded.frameLabel)
+                val userFile = tasks.cachedFile(key)!!
+                assertTrue(userFile.startsWith(downloads))
+                assertEquals(4, restoreVideoSource(root.sourceFolder(key))!!.pageNumber)
+
+                // 4. 删除用户下载不影响 RIFE 任务与私有原片
+                tasks.removeSource(key)
+                tasks.sources.first { key !in it }
+                assertTrue(privateOriginal.isFile)
+                assertTrue(tasks.entries.value[versionVulkan]?.ready == true)
+
+                // 5. 删除一个 RIFE 任务时私有原片仍被另一任务引用；删除最后一个 RIFE 任务时清理私有原片
+                tasks.remove(versionVulkan)
+                tasks.entries.first { versionVulkan !in it }
+                assertTrue("仍有其他 RIFE 任务引用时应保留私有原片", privateOriginal.isFile)
+
+                tasks.remove(versionQnn)
+                tasks.entries.first { versionQnn !in it }
+                withTimeout(2_000) {
+                    while (privateOriginal.exists()) kotlinx.coroutines.delay(10)
+                }
+                assertFalse("删除最后一个 RIFE 任务后应清理私有原片", privateOriginal.exists())
             }
         } finally {
             scope.cancel()
@@ -188,11 +235,25 @@ class RifeTasksTest {
     @Test
     fun cachedOriginalStaysProtectedUntilLastReaderCloses() = runBlocking {
         val root = temp.newFolder()
+        val downloads = temp.newFolder("downloads-lock")
         val source = "video:1:1280x720"
-        prepareSource(root, source)
+        val file = downloads.resolve("video.mp4").apply { writeText("muxed-bytes") }
+        root.sourceFolder(source).saveSource(
+            VideoCacheState(source, "测试视频", "720P", bytes = file.length(), ready = true, file = file, hasAudio = true),
+        )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         try {
-            val tasks = newTasks(root, scope) { _, _, _ -> error("unexpected generation") }
+            val tasks = RifeTasks(
+                app = app,
+                directory = root,
+                downloadStore = VideoDownloadStore(app, downloads),
+                scope = scope,
+                ioDispatcher = Dispatchers.Unconfined,
+                supportedModelsOverride = RifeModel.generationModels,
+                prepareFn = { _, _, _ -> error("unexpected generation") },
+                requestForegroundFn = { true },
+                autoResumeOnRestore = false,
+            )
             tasks.restored.join()
             assertNotNull(tasks.acquireSource(source))
             assertNotNull(tasks.acquireSource(source))
@@ -750,11 +811,16 @@ class RifeTasksTest {
     }
 
     @Test
-    fun removingOriginalOfRestoredPausedTaskMarksMissingAndAllowsRecache() = runBlocking {
+    fun removingUserDownloadDoesNotBreakPausedRifeTaskWhileMissingPrivateOriginalMarksError() = runBlocking {
         val root = temp.newFolder("rife-del-src-paused")
+        val downloads = temp.newFolder("downloads-del-src")
         val sourceKey = "BV1ds:1:1280x720"
         val taskKey = "$sourceKey:${RifeModel.V4_25_LITE.version}"
         prepareSource(root, sourceKey, "测试视频", "720P")
+        val userMp4 = downloads.resolve("user.mp4").apply { writeText("user-muxed") }
+        root.sourceFolder(sourceKey).saveSource(
+            VideoCacheState(sourceKey, "测试视频", "720P", bytes = userMp4.length(), ready = true, file = userMp4, hasAudio = true),
+        )
 
         val taskFolder = File(root, "paused-task").apply {
             saveInfo(taskKey, "测试视频", "720P", RifeModel.V4_25_LITE, 60_000L, order = 1L, intent = RifeTaskIntent.PAUSED)
@@ -762,51 +828,45 @@ class RifeTasksTest {
             resolve("prepared.mp4.0.cut").writeText("300 6000\n")
         }
 
-        val (port, stopServer) = startStubHttpServer { ByteArray(2048) { 7 } }
-
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         try {
-            val tasks = newTasks(root = root, scope = scope) { req, _, _ ->
-                req.output.writeText("completed-after-recache")
-                true
-            }
+            val tasks = RifeTasks(
+                app = app,
+                directory = root,
+                downloadStore = VideoDownloadStore(app, downloads),
+                scope = scope,
+                ioDispatcher = Dispatchers.Default,
+                supportedModelsOverride = RifeModel.generationModels,
+                prepareFn = { req, _, _ ->
+                    req.output.writeText("completed")
+                    true
+                },
+                requestForegroundFn = { true },
+                delayFn = {},
+                usableSpaceFn = { Long.MAX_VALUE / 2 },
+                autoResumeOnRestore = false,
+            )
             tasks.restored.join()
             assertTrue(tasks.entries.value[taskKey]!!.paused)
             assertNull(tasks.entries.value[taskKey]!!.error)
 
+            // 删除用户下载不影响独立暂停中的 RIFE 任务
             tasks.removeSource(sourceKey)
+            withTimeout(5_000) { tasks.sources.first { sourceKey !in it } }
+            assertTrue(tasks.entries.value[taskKey]!!.paused)
+            assertNull(tasks.entries.value[taskKey]!!.error)
+
+            // 当私有原片缺失时，点击继续会识别原片已移除并保留已有分段
+            assertTrue(root.rifeOriginalFolder(sourceKey).rifeOriginalFile().delete())
+            tasks.pause(taskKey, false)
             val missingState = withTimeout(5_000) {
                 tasks.entries.first { it[taskKey]?.error == "原片已移除" }[taskKey]!!
             }
             assertFalse(missingState.paused)
             assertFalse(missingState.canRetry)
-            assertNull(tasks.cachedFile(sourceKey))
-
-            val track = PlaybackTrack(
-                urls = listOf("http://127.0.0.1:$port/video.m4s"),
-                qualityLabel = "720P",
-                codec = "avc1.64001f",
-                bandwidth = 900_000,
-                width = 1280,
-                height = 720,
-                frameRate = 24f,
-                index = null,
-            )
-            val dash = PlaybackSource.Dash(listOf(track), emptyList(), 60_000L, partId = 1L)
-            tasks.cache(sourceKey, "测试视频", track, 60_000L, TrackDataSource(dash))
-            withTimeout(5_000) {
-                tasks.entries.first { it[taskKey]?.canRetry == true }
-            }
-            assertTrue("重新缓存原片后应保留已有分段并允许续算", taskFolder.resolve("prepared.mp4.0").isFile)
-
-            tasks.retry(taskKey)
-            withTimeout(5_000) {
-                tasks.entries.first { it[taskKey]?.ready == true }
-            }
-            assertTrue(tasks.entries.value[taskKey]!!.ready)
+            assertTrue(taskFolder.resolve("prepared.mp4.0").isFile)
         } finally {
             scope.cancel()
-            stopServer()
         }
     }
 
@@ -1125,6 +1185,7 @@ class RifeTasksTest {
                 hasAudio = true,
                 creatorName = "UP主",
                 durationMs = 95_000L,
+                pageNumber = 4,
             ),
         )
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
@@ -1138,15 +1199,63 @@ class RifeTasksTest {
                 supportedModelsOverride = emptyList(),
                 autoResumeOnRestore = false,
             )
-            // 不预先 join restored，直接调用 loadDownload 验证冷启动恢复路径
+            // 不预先 join restored，直接调用 loadDownload 验证冷启动恢复路径与 pageNumber 保留
             val loaded = tasks.loadDownload(key)
             assertNotNull(loaded)
             assertEquals("BV1cold", loaded!!.detail.bvid)
             assertEquals(42L, loaded.detail.cid)
-            assertEquals("离线标题", loaded.detail.title)
+            assertEquals("离线标题 · P4", loaded.detail.title)
+            assertEquals(1, loaded.detail.pages.size)
+            assertEquals(4, loaded.detail.pages.single().page)
+            assertEquals("P4", loaded.detail.pages.single().part)
             assertEquals(95L, loaded.detail.durationSeconds)
             assertEquals(42L, loaded.source.partId)
             assertTrue(loaded.source.video.single().urls.single().startsWith("file:"))
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun pauseAndResumeDuringRifePrivateOriginalDownloadDoesNotFailAsMissingOriginal() = runBlocking {
+        val root = temp.newFolder("rife-pause-during-dl")
+        val sourceKey = "BV1dlpause:1:1280x720"
+        val taskKey = "$sourceKey:${RifeModel.V4_25_LITE.version}"
+        val downloadStarted = CompletableDeferred<Unit>()
+        val allowDownloadFinish = CompletableDeferred<Unit>()
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val tasks = newTasks(root = root, scope = scope) { req, _, _ ->
+                req.output.writeText("done")
+                true
+            }
+            tasks.restored.join()
+            val entry = RifeEntry(taskKey, "下载中暂停测试", "720P", RifeModel.V4_25_LITE, File(root, "dl-pause"), 60_000L)
+            val runJob = scope.launch {
+                tasks.runTaskForTest(entry) {
+                    downloadStarted.complete(Unit)
+                    allowDownloadFinish.await()
+                    entry.original.parentFile!!.mkdirs()
+                    entry.original.writeText("downloaded-private-original")
+                }
+            }
+
+            withTimeout(5_000) { downloadStarted.await() }
+            withTimeout(5_000) { tasks.entries.first { it[taskKey]?.downloading == true } }
+
+            // 原片尚未落地（original.length() == 0）时点击暂停再点继续，绝不可误报「原片已移除」
+            tasks.pause(taskKey, true)
+            withTimeout(5_000) { tasks.entries.first { it[taskKey]?.paused == true } }
+            tasks.pause(taskKey, false)
+            val resumed = tasks.entries.value[taskKey]!!
+            assertFalse(resumed.paused)
+            assertNull("原片下载阶段恢复不应误报错误", resumed.error)
+
+            allowDownloadFinish.complete(Unit)
+            withTimeout(5_000) { runJob.join() }
+            val finished = tasks.entries.value[taskKey]!!
+            assertTrue("原片下载完成后应继续完成补帧", finished.ready)
+            assertNull(finished.error)
         } finally {
             scope.cancel()
         }

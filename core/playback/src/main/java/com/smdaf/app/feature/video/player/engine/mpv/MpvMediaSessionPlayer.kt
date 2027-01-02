@@ -59,17 +59,17 @@ internal class MpvMediaSessionPlayer(
 
         val repeatMode = readRepeatMode()
         val navigation = MpvQueueNavigation(
-            index = queue.indexOfFirst { it.bvid == currentId && currentId.isNotBlank() },
+            index = queue.indexOfFirst { it.itemKey == currentId && currentId.isNotBlank() },
             size = queue.size,
             repeatAll = repeatMode == Player.REPEAT_MODE_ALL,
         )
         val items = if (navigation.index >= 0) {
             queue.map { item ->
-                val isCurrent = item.bvid == currentId
-                MediaItemData.Builder(item.bvid)
+                val isCurrent = item.itemKey == currentId
+                MediaItemData.Builder(item.itemKey)
                     .setMediaItem(
                         MediaItem.Builder()
-                            .setMediaId(item.bvid)
+                            .setMediaId(item.itemKey)
                             .setMediaMetadata(
                                 MediaMetadata.Builder()
                                     .apply {
@@ -165,8 +165,8 @@ internal class MpvMediaSessionPlayer(
     ): ListenableFuture<*> {
         val queue = readQueue()
         val currentId = readCurrentMediaId()
-        val targetId = if (queue.any { it.bvid == currentId }) {
-            queue.getOrNull(mediaItemIndex)?.bvid
+        val targetId = if (queue.any { it.itemKey == currentId }) {
+            queue.getOrNull(mediaItemIndex)?.itemKey
         } else {
             currentId.takeIf { it.isNotBlank() && mediaItemIndex == 0 }
         } ?: return Futures.immediateVoidFuture()

@@ -110,6 +110,9 @@ sealed interface AppRoute : NavKey {
         val visit: Long = 0,
         val downloadKey: String? = null,
     ) : AppRoute {
+        val mediaKey: String
+            get() = downloadKey?.takeIf { it.isNotBlank() } ?: bvid
+
         val effectiveCoverTransitionKey: String
             get() = transitionSeed.coverTransitionKey.ifBlank { sharedTransitionKey }
 
@@ -249,7 +252,7 @@ class AppNavigator(savedStack: String? = null) {
     ) {
         val pending = consumePendingVideoTransition(bvid)
         val active = current
-        if (active is AppRoute.Video && active.bvid == bvid) return
+        if (active is AppRoute.Video && active.bvid == bvid && active.downloadKey == downloadKey) return
         val parentAuthorMid = (active as? AppRoute.Author)?.mid
         val baseSeed = transitionSeed ?: pending ?: VideoTransitionSeed()
         val resolvedCoverKey = sharedTransitionKey.ifBlank { baseSeed.coverTransitionKey }
@@ -327,11 +330,12 @@ class AppNavigator(savedStack: String? = null) {
         coverUrl: String,
         autoPlay: Boolean?,
         transitionSeed: VideoTransitionSeed = VideoTransitionSeed(),
+        downloadKey: String? = null,
     ) {
         pendingVideoTransition = null
         val active = current
         if (active is AppRoute.Video) {
-            if (active.bvid == bvid) return
+            if (active.bvid == bvid && active.downloadKey == downloadKey) return
             val settledSeed = transitionSeed.copy(
                 cardTransitionKey = "",
                 coverTransitionKey = "",
@@ -348,9 +352,22 @@ class AppNavigator(savedStack: String? = null) {
                 initialCoverUrl = coverUrl,
                 autoPlay = autoPlay,
                 transitionSeed = settledSeed,
+                downloadKey = downloadKey,
             )
         } else {
-            openVideo(bvid, coverUrl, autoPlay = autoPlay)
+            openVideo(bvid, coverUrl, autoPlay = autoPlay, downloadKey = downloadKey)
+        }
+    }
+
+    /** 同视频页内在本地下载分 P 与在线分 P 间切换时，原地同步该访问条目的 downloadKey 而不变更 visit。 */
+    fun updateVideoDownloadKey(visit: Long, downloadKey: String?) {
+        val stack = backStack.value
+        val index = stack.indexOfLast { it is AppRoute.Video && it.visit == visit }
+        if (index < 0) return
+        val target = stack[index] as AppRoute.Video
+        if (target.downloadKey == downloadKey) return
+        backStack.value = stack.toMutableList().apply {
+            this[index] = target.copy(downloadKey = downloadKey)
         }
     }
 

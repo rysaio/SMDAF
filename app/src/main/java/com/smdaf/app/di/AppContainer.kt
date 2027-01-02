@@ -39,17 +39,21 @@ import com.smdaf.app.data.local.WatchTelemetryEntity
 import com.smdaf.app.data.playlist.PlaybackQueueStore
 import com.smdaf.app.data.recommend.DiscoverRepository
 import com.smdaf.app.data.recommend.DiscoverSeenStore
+import com.smdaf.app.data.recommend.LocalNeuralRanker
 import com.smdaf.app.data.recommend.PreferenceProfileStore
 import com.smdaf.app.data.recommend.RecommendationRepository
 import com.smdaf.app.data.recommend.RoomDiscoverLedgerStore
+import com.smdaf.app.data.recommend.RoomVideoMetadataStore
 import com.smdaf.app.data.sponsorblock.SponsorBlockClient
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.PlaylistSourceType
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.VideoSeasonInfo
 import com.smdaf.app.feature.video.asPlaybackPlaylist
 import com.smdaf.app.feature.video.continuePlaybackQueue
 import com.smdaf.app.feature.video.shouldPlaySuccessor
+import com.smdaf.app.feature.video.shouldPreserveLocalDownloadsQueue
 import com.smdaf.app.feature.video.shouldReplaceVideoRouteOnQueueTransition
 import com.smdaf.app.feature.video.player.ActivePlaybackHost
 import com.smdaf.app.feature.video.player.ActivePlaybackSnapshot
@@ -65,6 +69,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
@@ -123,8 +128,14 @@ class AppContainer(
     internal fun updatePlaybackRoutes(routes: List<AppRoute>) {
         val previous = playbackRoute as? AppRoute.Video
         val base = playbackQueue.basePlaylist
-        if (previous != null && base?.currentItem()?.bvid == previous.bvid &&
-            base.id != PlaybackQueueStore.SESSION_TRAIL_ID && previous in routes
+        val previousKey = previous?.let { it.downloadKey?.takeIf { k -> k.isNotBlank() } ?: it.bvid }
+        val matchesBaseItem = previous != null && base != null && (
+            base.currentItem()?.itemKey == previousKey ||
+                shouldPreserveLocalDownloadsQueue(base, base, previous.bvid, previous.downloadKey)
+            )
+        val previousStillInStack = previous != null && routes.any { it is AppRoute.Video && it.visit == previous.visit }
+        if (previous != null && base != null && matchesBaseItem &&
+            base.id != PlaybackQueueStore.SESSION_TRAIL_ID && previousStillInStack
         ) {
             rememberPlaylist(previous, base)
         }
@@ -223,10 +234,13 @@ class AppContainer(
         onPlaybackConfirmed = { snap ->
             playbackQueue.recordVideoPlayed(snap.toPlaylistItem())
             syncLoopMode()
-            playbackScope.launch {
-                runCatching {
-                    val detail = playbackResolver.resolveDetail(snap.bvid, forceRefresh = false)
-                    library.record(detail.toLibraryVideo(System.currentTimeMillis()))
+            if (snap.downloadKey == null) {
+                playbackScope.launch {
+                    runCatching {
+                        val detail = playbackResolver.resolveDetail(snap.bvid, forceRefresh = false)
+                        library.record(detail.toLibraryVideo(System.currentTimeMillis()))
+                        videoMetadata.recordDetail(detail)
+                    }
                 }
             }
         },
@@ -261,6 +275,7 @@ class AppContainer(
                         ),
                     )
                     watchTelemetryDao.trimToLimit(400)
+                    discover.observeWatchProgress(bvid, creatorId, title, posMs, durMs, completed)
                 }
             }
         },
@@ -270,12 +285,19 @@ class AppContainer(
         dao = database.discoverLedgerDao(),
         legacyStore = DiscoverSeenStore(context, json),
     )
+    val videoMetadata = RoomVideoMetadataStore(database.videoMetadataDao())
+    private val localNeuralRanker = LocalNeuralRanker()
+    private val recommendModelFile = java.io.File(context.filesDir, "smdaf_rec_model_v2.bin")
     val recommendations = RecommendationRepository(
         api = bilibiliApi,
         library = library,
         following = following,
         authors = authors,
         prefs = recommendPrefs,
+        seenStore = discoverSeen,
+        watchTelemetryDao = watchTelemetryDao,
+        metadataStore = videoMetadata,
+        neuralRanker = localNeuralRanker,
     )
     val discover = DiscoverRepository(
         api = bilibiliApi,
@@ -288,6 +310,16 @@ class AppContainer(
         appSearch = appSearch,
         creatorGroups = creatorGroups,
         watchTelemetryDao = watchTelemetryDao,
+        metadataStore = videoMetadata,
+        neuralRanker = localNeuralRanker,
+        modelFile = recommendModelFile,
+        modeProvider = {
+            if (latestSettings.enableInAppRecommend) {
+                com.smdaf.app.domain.DiscoverFeedMode.LOCAL_ENGINE
+            } else {
+                com.smdaf.app.domain.DiscoverFeedMode.BILIBILI_WEB
+            }
+        },
     )
     val commentFilter = CommentQualityFilter()
     val summarizer = AiCommentSummarizer(settings, secrets, httpClient.newBuilder().dns(Dns.SYSTEM).build(), json)
@@ -298,6 +330,11 @@ class AppContainer(
     init {
         secrets.retainOnly(setOf(SecretVault.AI_API_KEY))
         registerDnsInvalidation(context)
+        playbackScope.launch {
+            recommendPrefs.config.drop(1).collect {
+                discover.invalidatePreferenceContext()
+            }
+        }
         playbackScope.launch {
             var initialized = false
             settings.settings.collect { next ->
@@ -430,7 +467,9 @@ class AppContainer(
         )
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     fun finishLogin() {
+        mutableSessionCleared.resetReplayCache()
         cookieManager.flush()
         bilibiliApi.clearSessionHints()
         favoriteFolders.clear()
@@ -448,14 +487,28 @@ class AppContainer(
         coverUrl = coverUrl,
         durationText = if (durationMs > 0L) playerTime(durationMs) else "",
         publishedAtEpochSeconds = publishedAtEpochSeconds,
+        downloadKey = downloadKey,
     )
 
     private fun beginPlayback(snap: ActivePlaybackSnapshot) {
+        val activePlaylist = playbackQueue.activePlaylist.value
+        val basePlaylist = playbackQueue.basePlaylist
+        if (shouldPreserveLocalDownloadsQueue(activePlaylist, basePlaylist, snap.bvid, snap.downloadKey)) {
+            return
+        }
+        val isLocalQueue = activePlaylist?.sourceType == PlaylistSourceType.LOCAL_DOWNLOADS ||
+            basePlaylist?.sourceType == PlaylistSourceType.LOCAL_DOWNLOADS
         val item = snap.toPlaylistItem()
-        val visit = (playbackRoute as? AppRoute.Video)?.takeIf { it.bvid == snap.bvid }
+        val activeKey = item.itemKey
+        val visit = (playbackRoute as? AppRoute.Video)?.takeIf {
+            it.bvid == snap.bvid && it.downloadKey == snap.downloadKey
+        }
         val saved = visit?.let { visitPlaylists.remove(it.visit) }
-        val collection = saved ?: if (visit != null && latestSettings.autoPlayCollection &&
-            (playbackQueue.basePlaylist == null || playbackQueue.activePlaylist.value?.currentItem()?.bvid != snap.bvid)
+        val isLocalDownloadSession = snap.downloadKey != null ||
+            visit?.downloadKey != null ||
+            isLocalQueue
+        val collection = saved ?: if (!isLocalDownloadSession && visit != null && latestSettings.autoPlayCollection &&
+            (basePlaylist == null || activePlaylist?.currentItem()?.itemKey != activeKey)
         ) {
             visitSeasons[visit.visit]?.asPlaybackPlaylist(snap.creatorName, snap.bvid)
         } else null
@@ -483,42 +536,44 @@ class AppContainer(
     }
 
     private fun onQueueItemTransition(
-        @Suppress("UNUSED_PARAMETER") previousBvid: String,
-        nextBvid: String,
+        @Suppress("UNUSED_PARAMETER") previousKey: String,
+        nextKey: String,
         autoPlay: Boolean,
     ) {
-        val jumped = playbackQueue.jumpTo(nextBvid)
+        val jumped = playbackQueue.jumpTo(nextKey)
         val snap = activePlayback.snapshot.value
         val item = jumped ?: PlaylistItem(
-            bvid = nextBvid,
+            bvid = snap.bvid.ifBlank { nextKey.substringBefore(':') },
             title = snap.title,
             creatorName = snap.creatorName,
             creatorId = snap.creatorId,
             coverUrl = snap.coverUrl,
             publishedAtEpochSeconds = snap.publishedAtEpochSeconds,
+            downloadKey = snap.downloadKey,
         )
         if (shouldReplaceVideoRouteOnQueueTransition(
                 currentRoute = playbackRoute,
                 pinnedMiniBvid = activePlayback.pinnedMiniBvid.value,
-                nextBvid = nextBvid,
+                nextBvid = item.bvid,
                 inFullscreen = isFullscreenPlayback,
+                nextDownloadKey = item.downloadKey,
             )
         ) {
             playbackAdvance.trySend(PlaybackAdvance(item = item, autoPlay = autoPlay, expectedCurrentBvid = null))
         }
     }
 
-    private fun onVideoEnded(bvid: String) {
+    private fun onVideoEnded(mediaKey: String) {
         playbackScope.launch {
             val preferences = settings.settings.first()
-            if (!activePlayback.isAtEnd(bvid)) return@launch
+            if (!activePlayback.isAtEnd(mediaKey)) return@launch
             continuePlaybackQueue(
-                endedBvid = bvid,
+                endedBvid = mediaKey,
                 settings = preferences,
                 queue = playbackQueue,
                 route = playbackRoute,
                 openDetailItem = { item, autoPlay ->
-                    playbackAdvance.trySend(PlaybackAdvance(item = item, autoPlay = autoPlay, expectedCurrentBvid = bvid))
+                    playbackAdvance.trySend(PlaybackAdvance(item = item, autoPlay = autoPlay, expectedCurrentBvid = mediaKey))
                 },
                 openMiniItem = if (playbackRoute?.isSettings == true && activePlayback.pinnedMiniBvid.value == null) {
                     activePlayback::switchToQueueItem
@@ -526,7 +581,7 @@ class AppContainer(
                     activePlayback::openMiniItem
                 },
                 inBackground = activePlayback.isInBackground,
-                replayCurrent = { activePlayback.replayCurrent(bvid) },
+                replayCurrent = { activePlayback.replayCurrent(mediaKey) },
                 inFullscreen = isFullscreenPlayback,
                 openFullscreenItem = { item, autoPlay ->
                     activePlayback.switchToQueueItem(item, autoPlay = autoPlay)

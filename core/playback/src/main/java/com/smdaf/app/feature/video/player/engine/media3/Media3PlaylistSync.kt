@@ -136,8 +136,8 @@ internal fun PlaylistItem.toMedia3Metadata(): MediaMetadata =
 
 internal fun PlaylistItem.toQueueMediaItem(): MediaItem =
     MediaItem.Builder()
-        .setMediaId(bvid)
-        .setUri("$CANONICAL_VIDEO_URI_PREFIX$bvid")
+        .setMediaId(itemKey)
+        .setUri("$CANONICAL_VIDEO_URI_PREFIX$itemKey")
         .setMediaMetadata(toMedia3Metadata())
         .build()
 

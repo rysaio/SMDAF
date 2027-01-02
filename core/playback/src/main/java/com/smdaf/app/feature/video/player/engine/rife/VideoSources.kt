@@ -39,13 +39,11 @@ internal class VideoSources(
     private val store: VideoDownloadStore,
     private val scope: CoroutineScope,
     private val foreground: () -> Boolean,
-    private val changed: (String) -> Unit,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
 ) {
     private val items = MutableStateFlow<Map<String, VideoCacheState>>(emptyMap())
     val states = items.asStateFlow()
     private val downloads = ConcurrentHashMap<String, Job>()
-    private val standalone: MutableSet<String> = ConcurrentHashMap.newKeySet()
     private val removing = ConcurrentHashMap<String, Job>()
     private val lock = Any()
     private val downloadSlots = Semaphore(MAX_CONCURRENT_DOWNLOADS)
@@ -58,6 +56,7 @@ internal class VideoSources(
     suspend fun importSources(from: File): List<VideoCacheState> {
         val folders = from.resolve("sources").listFiles { file -> file.isDirectory && file.name.startsWith("v-") }
         return folders.orEmpty().mapNotNull { folder ->
+            if (folder.isLegacySilentRifeSource()) return@mapNotNull null
             val source = restoreVideoSource(folder) ?: return@mapNotNull null
             val legacy = folder.resolve("source.mp4")
             if (source.file != legacy) return@mapNotNull source
@@ -98,31 +97,28 @@ internal class VideoSources(
         val current = items.value[key] ?: return
         if (current.ready && file(key) == null) {
             items.update { map -> if (map[key]?.ready == true) map - key else map }
-            changed(key)
         }
     }
 
     suspend fun obtain(
         key: String, title: String, video: PlaybackTrack, durationMs: Long, factory: TrackInput,
-        independent: Boolean,
     ) {
         removing[key]?.join()
         if (file(key) != null) return
-        if (independent) standalone.add(key)
         stopReason.set(null)
         val task = synchronized(lock) {
             downloads[key]?.takeIf { it.isActive } ?: run {
                 val source = VideoCacheState(
                     key, title, video.qualityLabel, durationMs = durationMs, frameRate = video.frameRate,
                     coverUrl = factory.metadata.coverUrl, creatorName = factory.metadata.creatorName,
+                    pageNumber = factory.metadata.pageNumber,
                 )
                 items.update { it + (key to source) }
                 scope.launch {
                     val folder = root.sourceFolder(key)
-                    changed(key)
                     var failure = "下载中断"
                     try {
-                        if (independent && !foreground()) {
+                        if (!foreground()) {
                             throw IOException("需回到前台继续")
                         }
                         downloadSlots.withPermit {
@@ -137,11 +133,11 @@ internal class VideoSources(
                                 fun progress(bytes: Long) {
                                     items.update { map -> map[key]?.let { map + (key to it.copy(bytes = bytes)) } ?: map }
                                 }
-                                download(factory, video, pending, ::progress)
+                                downloadTrackToFile(factory, video, pending, ::progress)
                                 val pictureBytes = pending.length()
                                 val sound = audio?.let { track ->
                                     folder.resolve("audio.m4a.pending").also { target ->
-                                        download(factory, track, target) { progress(pictureBytes + it) }
+                                        downloadTrackToFile(factory, track, target) { progress(pictureBytes + it) }
                                     }
                                 }
                                 publish(folder, source, pending, sound)
@@ -161,10 +157,8 @@ internal class VideoSources(
                         synchronized(lock) {
                             downloads.remove(key, selfJob)
                         }
-                        standalone.remove(key)
                         if (!removing.containsKey(key)) {
                             items.update { it + (key to (saved ?: source.copy(error = failure))) }
-                            changed(key)
                         }
                     }
                 }.also { downloads[key] = it }
@@ -173,9 +167,8 @@ internal class VideoSources(
         task.join()
     }
 
-    fun remove(key: String, onlyAutomatic: Boolean = false) {
+    fun remove(key: String) {
         if (removing.containsKey(key) || items.value[key]?.inUse != false) return
-        if (onlyAutomatic && (!downloads.containsKey(key) || key in standalone)) return
         scope.launch {
             removing[key] = currentCoroutineContext().job
             items.update { map ->
@@ -185,14 +178,12 @@ internal class VideoSources(
                 }
                 map - key
             }
-            changed(key)
             downloads[key]?.cancelAndJoin()
             withContext(ioDispatcher) {
                 val folder = root.sourceFolder(key)
                 val file = folder.sourceFile()
                 if (file.isFile && file.parentFile != folder && !store.delete(file)) {
                     restoreVideoSource(folder)?.let { source -> items.update { it + (key to source) } }
-                    changed(key)
                 } else {
                     folder.deleteRecursively()
                 }
@@ -205,33 +196,33 @@ internal class VideoSources(
         stopReason.set(reason)
         downloads.values.toList().forEach { it.cancel() }
     }
+}
 
-    private suspend fun download(
-        factory: TrackInput, video: PlaybackTrack, pending: File, progress: (Long) -> Unit,
-    ) {
-        val buffer = ByteArray(128 * 1024)
-        for (url in video.urls) {
-            currentCoroutineContext().ensureActive()
-            try {
-                factory.openTrack(url).use { input ->
-                    pending.outputStream().use { output ->
-                        var bytes = 0L
-                        while (true) {
-                            currentCoroutineContext().ensureActive()
-                            val count = input.read(buffer)
-                            if (count < 0) break
-                            output.write(buffer, 0, count)
-                            bytes += count
-                            if (bytes % (1024 * 1024) < count) progress(bytes)
-                        }
-                        if (bytes == 0L) throw IOException("下载失败")
+internal suspend fun downloadTrackToFile(
+    factory: TrackInput, video: PlaybackTrack, pending: File, progress: (Long) -> Unit = {},
+) {
+    val buffer = ByteArray(128 * 1024)
+    for (url in video.urls) {
+        currentCoroutineContext().ensureActive()
+        try {
+            factory.openTrack(url).use { input ->
+                pending.outputStream().use { output ->
+                    var bytes = 0L
+                    while (true) {
+                        currentCoroutineContext().ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        output.write(buffer, 0, count)
+                        bytes += count
+                        if (bytes % (1024 * 1024) < count) progress(bytes)
                     }
+                    if (bytes == 0L) throw IOException("下载失败")
                 }
-                return
-            } catch (error: IOException) {
-                if (url == video.urls.last()) throw error
             }
+            return
+        } catch (error: IOException) {
+            if (url == video.urls.last()) throw error
         }
-        throw IOException("下载失败")
     }
+    throw IOException("下载失败")
 }

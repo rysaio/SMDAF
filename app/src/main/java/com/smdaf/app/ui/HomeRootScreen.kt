@@ -155,6 +155,7 @@ fun HomeRootScreen(
                     bottomReselectNonce = discoverBottomReselectNonce,
                     onOpenVideo = onOpenVideo,
                     onOpenAuthor = onOpenAuthor,
+                    onLogin = onLogin,
                 )
                 else -> HomeEntry(
                     viewModel = homeViewModel,

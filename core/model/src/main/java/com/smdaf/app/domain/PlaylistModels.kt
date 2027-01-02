@@ -7,6 +7,7 @@ enum class PlaylistSourceType(val label: String) {
     AUTHOR_SERIES("UP 主系列"),
     FAVORITE_FOLDER("收藏夹"),
     RECOMMENDED_MIX("推荐播放合集"),
+    LOCAL_DOWNLOADS("本地下载"),
     SESSION_TRAIL("播放队列");
 
     /** 是否属于 B 站原生合集或系列（非临时播放列表/推荐混播）。 */
@@ -24,7 +25,11 @@ data class PlaylistItem(
     val durationText: String = "",
     val publishedAtEpochSeconds: Long = 0L,
     val viewCount: Long = 0L,
-)
+    val downloadKey: String? = null,
+) {
+    val itemKey: String
+        get() = downloadKey?.takeIf { it.isNotBlank() } ?: bvid
+}
 
 /**
  * 将合集/系列条目按发布时间（`publishedAtEpochSeconds`）统一规整为「正序（从旧到新）」基准序列：
@@ -56,6 +61,7 @@ fun mergePlaylistItem(existing: PlaylistItem, incoming: PlaylistItem): PlaylistI
         publishedAtEpochSeconds = incoming.publishedAtEpochSeconds.takeIf { it > 0L }
             ?: existing.publishedAtEpochSeconds,
         viewCount = incoming.viewCount.takeIf { it > 0L } ?: existing.viewCount,
+        downloadKey = incoming.downloadKey?.takeIf { it.isNotBlank() } ?: existing.downloadKey,
     )
 
 /** YouTube 风格的顺序/合集播放队列（默认倒序，即最新发布在前）。 */
@@ -94,13 +100,16 @@ data class PlaybackPlaylist(
         return candidate.takeIf { it in ordered.indices }
     }
 
-    fun jumpTo(bvid: String): PlaybackPlaylist {
-        val idx = orderedItems().indexOfFirst { it.bvid == bvid }
+    fun jumpTo(key: String): PlaybackPlaylist {
+        val ordered = orderedItems()
+        val idx = ordered.indexOfFirst { it.itemKey == key }
+            .takeIf { it >= 0 }
+            ?: ordered.indexOfFirst { it.bvid == key }
         return if (idx >= 0) copy(currentIndex = idx) else this
     }
 
     fun updateItem(item: PlaylistItem): PlaybackPlaylist {
-        val idx = items.indexOfFirst { it.bvid == item.bvid }
+        val idx = items.indexOfFirst { it.itemKey == item.itemKey }
         if (idx < 0) return this
         val updated = mergePlaylistItem(items[idx], item)
         if (updated == items[idx]) return this
@@ -114,7 +123,7 @@ data class PlaybackPlaylist(
             return copy(items = listOf(item), currentIndex = 0)
         }
         val safeCurrent = currentIndex.coerceIn(0, ordered.lastIndex)
-        if (ordered[safeCurrent].bvid == item.bvid) {
+        if (ordered[safeCurrent].itemKey == item.itemKey) {
             ordered[safeCurrent] = mergePlaylistItem(ordered[safeCurrent], item)
             return copy(
                 items = if (reverseOrder) ordered.asReversed() else ordered,
@@ -122,7 +131,7 @@ data class PlaybackPlaylist(
             )
         }
         var adjustedCurrent = safeCurrent
-        val existingIdx = ordered.indexOfFirst { it.bvid == item.bvid }
+        val existingIdx = ordered.indexOfFirst { it.itemKey == item.itemKey }
         val resolvedItem = if (existingIdx >= 0) {
             val existing = ordered.removeAt(existingIdx)
             if (existingIdx < adjustedCurrent) adjustedCurrent -= 1
@@ -183,11 +192,11 @@ data class PlaybackPlaylist(
     }
 
     fun toggledReverse(): PlaybackPlaylist {
-        val activeBvid = currentItem()?.bvid
+        val activeKey = currentItem()?.itemKey
         val nextReverse = !reverseOrder
         val nextOrdered = if (nextReverse) items.asReversed() else items
-        val alignedIndex = activeBvid?.let { bvid ->
-            nextOrdered.indexOfFirst { it.bvid == bvid }.takeIf { it >= 0 }
+        val alignedIndex = activeKey?.let { key ->
+            nextOrdered.indexOfFirst { it.itemKey == key }.takeIf { it >= 0 }
         } ?: currentIndex.coerceIn(0, (nextOrdered.size - 1).coerceAtLeast(0))
         return copy(reverseOrder = nextReverse, currentIndex = alignedIndex)
     }

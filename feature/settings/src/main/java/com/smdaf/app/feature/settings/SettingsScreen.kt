@@ -26,6 +26,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -56,9 +59,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -66,6 +72,7 @@ import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.core.settings.SettingsStore
+import com.smdaf.app.domain.DiscoverPreferencePreset
 import com.smdaf.app.domain.MiniPlayerMode
 import com.smdaf.app.domain.PlayerAspectMode
 import com.smdaf.app.domain.PlayerEngineType
@@ -244,6 +251,12 @@ fun SettingsScreen(
                         )
                         SettingsCategory.DISCOVER -> DiscoverSettingsSection(
                             state = state,
+                            onToggleInAppRecommend = viewModel::setEnableInAppRecommend,
+                            onTogglePreset = viewModel::toggleRecommendPreset,
+                            onAddKeyword = viewModel::addRecommendKeyword,
+                            onRemoveKeyword = viewModel::removeRecommendKeyword,
+                            onAddExcludedKeyword = viewModel::addExcludedKeyword,
+                            onRemoveExcludedKeyword = viewModel::removeExcludedKeyword,
                             onToggleDualColumn = viewModel::setDiscoverDualColumn,
                             onAmbientStrengthChange = viewModel::setDiscoverAmbientStrength,
                         )
@@ -341,13 +354,21 @@ private fun NetworkSettingsSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DiscoverSettingsSection(
     state: SettingsUiState,
+    onToggleInAppRecommend: (Boolean) -> Unit,
+    onTogglePreset: (DiscoverPreferencePreset) -> Unit,
+    onAddKeyword: (String) -> Unit,
+    onRemoveKeyword: (String) -> Unit,
+    onAddExcludedKeyword: (String) -> Unit,
+    onRemoveExcludedKeyword: (String) -> Unit,
     onToggleDualColumn: (Boolean) -> Unit,
     onAmbientStrengthChange: (Float) -> Unit,
 ) {
     val settings = state.settings
+    val config = state.recommendConfig
     val colors = MaterialTheme.colorScheme
     var sliderStrength by remember { mutableFloatStateOf(settings.discoverAmbientStrength) }
     val setStrengthPreview = LocalDiscoverAmbientStrengthPreview.current
@@ -361,6 +382,67 @@ private fun DiscoverSettingsSection(
     val isDefaultStrength = abs(sliderStrength - SettingsStore.DEFAULT_DISCOVER_AMBIENT_STRENGTH) < 0.015f
 
     Column(modifier = Modifier.fillMaxWidth()) {
+        SettingsGroupCard(title = "推送") {
+            SettingsCardSwitchRow(
+                title = "应用内推送",
+                subtitle = "开启使用本地智能推送，关闭则展示 B 站网页端登录推送（不增加播放回传）",
+                checked = settings.enableInAppRecommend,
+                onCheckedChange = onToggleInAppRecommend,
+            )
+        }
+
+        AnimatedVisibility(visible = settings.enableInAppRecommend) {
+            SettingsGroupCard(title = "推送偏好") {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                ) {
+                    Text(
+                        text = "偏好方向",
+                        fontSize = 16.sp,
+                        color = colors.onSurface,
+                    )
+                    Text(
+                        text = "可多选，不选则仅按浏览与互动习惯学习",
+                        fontSize = 13.sp,
+                        lineHeight = 18.sp,
+                        color = colors.onSurfaceVariant,
+                        modifier = Modifier.padding(top = 3.dp, bottom = 10.dp),
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        DiscoverPreferencePreset.entries.forEach { preset ->
+                            val selected = config.selectedPresets.any { it.equals(preset.id, ignoreCase = true) }
+                            SmdafChoiceChip(
+                                label = preset.label,
+                                selected = selected,
+                                onClick = { onTogglePreset(preset) },
+                            )
+                        }
+                    }
+                }
+                SettingsCardDivider()
+                DiscoverKeywordPreferenceBlock(
+                    title = "偏好关键词",
+                    placeholder = "添加关键词，支持逗号分隔",
+                    keywords = config.customKeywords,
+                    onAdd = onAddKeyword,
+                    onRemove = onRemoveKeyword,
+                )
+                SettingsCardDivider()
+                DiscoverKeywordPreferenceBlock(
+                    title = "屏蔽关键词",
+                    placeholder = "添加屏蔽词，支持逗号分隔",
+                    keywords = config.excludedKeywords,
+                    onAdd = onAddExcludedKeyword,
+                    onRemove = onRemoveExcludedKeyword,
+                )
+            }
+        }
+
         SettingsGroupCard(title = "卡片与布局") {
             SettingsCardSwitchRow(
                 title = "发现页双列布局",
@@ -411,6 +493,146 @@ private fun DiscoverSettingsSection(
                         SettingsStore.MAX_DISCOVER_AMBIENT_STRENGTH,
                     modifier = Modifier.padding(top = 6.dp),
                 )
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DiscoverKeywordPreferenceBlock(
+    title: String,
+    placeholder: String,
+    keywords: List<String>,
+    onAdd: (String) -> Unit,
+    onRemove: (String) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val isDark = colors.background.luminance() < 0.5f
+    var draft by rememberSaveable(title) { mutableStateOf("") }
+    val canSubmit = remember(draft) { normalizeRecommendKeywords(draft).isNotEmpty() }
+    val submit = {
+        if (canSubmit) {
+            onAdd(draft)
+            draft = ""
+        }
+    }
+    val inputBg = if (isDark) Color.White.copy(alpha = 0.06f) else Color.Black.copy(alpha = 0.04f)
+    val inputBorder = if (isDark) Color.White.copy(alpha = 0.12f) else Color.Black.copy(alpha = 0.08f)
+    val chipBg = if (isDark) Color.White.copy(alpha = 0.09f) else colors.surfaceVariant.copy(alpha = 0.72f)
+    val chipBorder = if (isDark) Color.White.copy(alpha = 0.15f) else colors.outline.copy(alpha = 0.75f)
+
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Text(
+            text = title,
+            fontSize = 16.sp,
+            color = colors.onSurface,
+        )
+        Spacer(Modifier.height(10.dp))
+        Surface(
+            color = inputBg,
+            shape = RoundedCornerShape(12.dp),
+            border = BorderStroke(0.5.dp, inputBorder),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 12.dp, end = 6.dp, top = 5.dp, bottom = 5.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(vertical = 5.dp),
+                    contentAlignment = Alignment.CenterStart,
+                ) {
+                    if (draft.isEmpty()) {
+                        Text(
+                            text = placeholder,
+                            fontSize = 14.sp,
+                            lineHeight = 19.sp,
+                            color = colors.onSurfaceVariant.copy(alpha = 0.65f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    BasicTextField(
+                        value = draft,
+                        onValueChange = { draft = it },
+                        maxLines = 2,
+                        textStyle = TextStyle(
+                            fontSize = 14.sp,
+                            lineHeight = 19.sp,
+                            color = colors.onSurface,
+                        ),
+                        cursorBrush = SolidColor(colors.onSurface),
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                        keyboardActions = KeyboardActions(onDone = { submit() }),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                Surface(
+                    color = if (canSubmit) colors.onSurface else colors.onSurface.copy(alpha = 0.08f),
+                    contentColor = if (canSubmit) colors.surface else colors.onSurfaceVariant.copy(alpha = 0.45f),
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(enabled = canSubmit, onClick = submit),
+                ) {
+                    Text(
+                        text = "添加",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                    )
+                }
+            }
+        }
+        if (keywords.isNotEmpty()) {
+            Spacer(Modifier.height(10.dp))
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                keywords.forEach { keyword ->
+                    Surface(
+                        color = chipBg,
+                        contentColor = colors.onSurface,
+                        shape = CircleShape,
+                        border = BorderStroke(0.5.dp, chipBorder),
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable { onRemove(keyword) },
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 11.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp),
+                        ) {
+                            Text(
+                                text = keyword,
+                                fontSize = 13.sp,
+                                lineHeight = 17.sp,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(
+                                imageVector = SmdafIcons.Close,
+                                contentDescription = "移除 $keyword",
+                                tint = colors.onSurfaceVariant,
+                                modifier = Modifier.size(13.dp),
+                            )
+                        }
+                    }
+                }
             }
         }
     }

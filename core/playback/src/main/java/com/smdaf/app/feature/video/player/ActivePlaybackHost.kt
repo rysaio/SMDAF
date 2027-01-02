@@ -50,6 +50,7 @@ import com.smdaf.app.feature.video.player.engine.mpv.MpvPlaybackEngine
 import com.smdaf.app.feature.video.player.engine.playOnSourceLoad
 import com.smdaf.app.feature.video.player.engine.shouldReuseLoadedStream
 import com.smdaf.app.feature.video.player.host.PlaybackPositions
+import java.io.IOException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
@@ -93,9 +94,13 @@ data class ActivePlaybackSnapshot(
     val videoHeight: Int = 0,
     val pixelWidthHeightRatio: Float = 1f,
     val error: String? = null,
+    val downloadKey: String? = null,
 ) {
     val active: Boolean
         get() = bvid.isNotBlank()
+
+    val activeMediaKey: String
+        get() = downloadKey?.takeIf { it.isNotBlank() } ?: bvid
 
     val isPortraitVideo: Boolean
         get() = videoWidth > 0 && videoHeight > 0 && videoHeight > videoWidth * pixelWidthHeightRatio
@@ -163,6 +168,10 @@ class ActivePlaybackHost(
     private val mediaSessionListeners = LinkedHashSet<(Player) -> Unit>()
     private var loadedBvid by mutableStateOf("")
     private var loadedCid = 0L
+    private var loadedDownloadKey: String? by mutableStateOf(null)
+    private var heldDownloadKey: String? = null
+    private val activeMediaKey: String
+        get() = loadedDownloadKey?.takeIf { it.isNotBlank() } ?: loadedBvid
     private var hasStartedLoadedVideo by mutableStateOf(false)
     private var sessionEpoch: Long = 0L
     private var confirmedEpoch: Long = -1L
@@ -190,6 +199,10 @@ class ActivePlaybackHost(
     private val resolveCacheLock = Any()
     private val resolvedCache = object : LinkedHashMap<Pair<String, Long>, CachedResolvedMedia>(12, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<Pair<String, Long>, CachedResolvedMedia>?): Boolean =
+            size > MAX_RESOLVED_CACHE
+    }
+    private val deferredLocalMedia = object : LinkedHashMap<String, Pair<VideoDetail, PlaybackSource>>(12, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Pair<VideoDetail, PlaybackSource>>?): Boolean =
             size > MAX_RESOLVED_CACHE
     }
     private val inFlightDeferredResolves = HashMap<Pair<String, Long>, Deferred<Pair<VideoDetail, PlaybackSource>>>()
@@ -304,13 +317,13 @@ class ActivePlaybackHost(
         created.setDefaultPlaybackSpeed(defaultPlaybackSpeed, applyImmediately = true)
         created.setVideoCodecPreference(videoCodecPreference)
         (created as? FrameInterpolationCapable)?.setFrameInterpolationEnabled(frameInterpolationEnabled)
-        fun isCurrent() = created === engineInstance && ownsSource(created.currentMediaId)
+        fun isCurrent() = created === engineInstance && ownsEngineMedia(created.currentMediaId)
         created.callbacks.onPlaybackStarted = { if (isCurrent()) notifyPlaybackStarted() }
         created.callbacks.onPlaybackConfirmed = {
             val current = mutableSnapshot.value
-            if (isCurrent() && current.bvid == loadedBvid && current.isPlaying && confirmedEpoch != sessionEpoch) {
+            if (isCurrent() && current.activeMediaKey == activeMediaKey && current.isPlaying && confirmedEpoch != sessionEpoch) {
                 confirmedEpoch = sessionEpoch
-                PlaybackDebugTrace.record("Host") { "playbackConfirmed bvid=${current.bvid} pos=${current.positionMs}" }
+                PlaybackDebugTrace.record("Host") { "playbackConfirmed key=$activeMediaKey pos=${current.positionMs}" }
                 onPlaybackConfirmed(current)
             }
         }
@@ -320,7 +333,7 @@ class ActivePlaybackHost(
                     created.pause()
                     clearSleepTimerInternal()
                     syncProgressFromPlayer()
-                    PlaybackDebugTrace.record("Host") { "sleepTimerStoppedEndOfVideo bvid=$loadedBvid cid=$loadedCid" }
+                    PlaybackDebugTrace.record("Host") { "sleepTimerStoppedEndOfVideo key=$activeMediaKey cid=$loadedCid" }
                 } else {
                     val nextPage = if (!singleLoopEnabled) nextPageAfterLoaded() else null
                     if (nextPage != null) {
@@ -330,8 +343,8 @@ class ActivePlaybackHost(
                         PlaybackDebugTrace.record("Host") { "autoAdvanceNextPage bvid=$endedBvid fromCid=$endedCid toCid=${nextPage.cid}" }
                         switchPage(nextPage.cid, autoPlay = true)
                     } else {
-                        PlaybackDebugTrace.record("Host") { "playbackEnded bvid=$loadedBvid cid=$loadedCid" }
-                        onVideoEnded(loadedBvid)
+                        PlaybackDebugTrace.record("Host") { "playbackEnded key=$activeMediaKey cid=$loadedCid" }
+                        onVideoEnded(activeMediaKey)
                     }
                 }
             }
@@ -345,14 +358,14 @@ class ActivePlaybackHost(
             if (created === engineInstance) syncSnapshotFromEngineState(state)
         }
         created.callbacks.onExpiredUrlRefresh = {
-            if (created === engineInstance) {
+            if (created === engineInstance && loadedDownloadKey == null) {
                 val engineMediaId = created.currentMediaId
-                if (ownsSource(engineMediaId)) {
+                if (ownsEngineMedia(engineMediaId)) {
                     refreshActiveStream()
-                } else if (engineMediaId.isNotBlank() && latestQueueItems.any { it.bvid == engineMediaId }) {
+                } else if (engineMediaId.isNotBlank() && latestQueueItems.any { it.itemKey == engineMediaId && it.downloadKey == null }) {
                     // 捕获 Media3 onMediaItemTransition 尚未 post 落位前即抛出的切集首错，先同步接管目标条目再刷新流，避免静默丢弃错误导致卡死
                     PlaybackDebugTrace.record("Host") {
-                        "recoverTransitionError prev=$loadedBvid next=$engineMediaId"
+                        "recoverTransitionError prev=$activeMediaKey next=$engineMediaId"
                     }
                     handleMediaItemTransition(engineMediaId, EngineTransitionReason.AUTO)
                     refreshActiveStream()
@@ -406,7 +419,7 @@ class ActivePlaybackHost(
             clearSponsorBlockState()
             return
         }
-        if (!wasEnabled && loadedBvid.isNotEmpty() && loadedCid > 0L) {
+        if (!wasEnabled && loadedDownloadKey == null && loadedBvid.isNotEmpty() && loadedCid > 0L) {
             scheduleLoadSponsorSegments(loadedBvid, loadedCid)
         } else if (wasEnabled && modeChanged) {
             engineInstance?.state?.value?.let(::evaluateSponsorBlock)
@@ -451,30 +464,32 @@ class ActivePlaybackHost(
         if (selectedEngineType == engineType) return
         selectedEngineType = engineType
         val previous = engineInstance ?: return
-        val currentBvid = previous.currentMediaId.takeIf(::ownsSource).orEmpty()
+        val currentMedia = previous.currentMediaId.takeIf(::ownsEngineMedia).orEmpty()
         val currentSource = previous.currentSource ?: loadedSource
         val selection = previous.selection
         val prevState = previous.refreshPositionSnapshot()
         val savedPosition = prevState.positionMs.coerceAtLeast(0L)
         val shouldResume = prevState.playWhenReady && !prevState.isEnded && (!inBackground || backgroundPlaybackEnabled)
-        if (currentBvid.isNotEmpty()) savePosition()
+        if (currentMedia.isNotEmpty()) savePosition(prevState)
         previous.callbacks.onExpiredUrlRefresh = null
         engineInstance = null
 
         val next = obtainEngine()
         previous.release()
-        if (currentBvid.isEmpty()) return
+        if (currentMedia.isEmpty()) return
         if (currentSource == null) {
             val preservedCid = loadedCid.takeIf { it > 0L } ?: mutableSnapshot.value.cid
-            val item = latestQueueItems.firstOrNull { it.bvid == currentBvid }
+            val item = latestQueueItems.firstOrNull { it.itemKey == currentMedia }
                 ?: mutableSnapshot.value.toPlaylistItem()
             loadedBvid = ""
             loadedCid = 0L
+            loadedDownloadKey = null
+            updateHeldDownloadKey(null)
             miniItem = item
             loadMiniItem(item, refresh = false, startPositionMs = savedPosition, targetCid = preservedCid)
         } else {
             loadedSource = currentSource
-            val meta = mutableSnapshot.value.takeIf { it.bvid == currentBvid }?.toEngineMetadata()
+            val meta = mutableSnapshot.value.takeIf { it.activeMediaKey == currentMedia }?.toEngineMetadata()
                 ?: EngineMediaMetadata.EMPTY
             applyAudioPreferences(next)
             next.selectPlaybackSpeed(prevState.playbackSpeed)
@@ -484,7 +499,7 @@ class ActivePlaybackHost(
                 autoPlay = shouldResume,
                 metadata = meta,
                 resetForNewVideo = false,
-                mediaId = currentBvid,
+                mediaId = currentMedia,
                 selection = selection,
             )
             if (inBackground) next.background()
@@ -629,8 +644,10 @@ class ActivePlaybackHost(
         pendingRouteSyncBvid = null
     }
 
-    fun hasPendingRouteSyncFor(bvid: String): Boolean =
-        bvid.isNotBlank() && pendingRouteSyncBvid == bvid
+    fun hasPendingRouteSyncFor(bvid: String, downloadKey: String? = null): Boolean {
+        val targetKey = downloadKey?.takeIf { it.isNotBlank() } ?: bvid
+        return targetKey.isNotBlank() && pendingRouteSyncBvid == targetKey
+    }
 
     private fun getCachedResolved(bvid: String, cid: Long = 0L): Pair<VideoDetail, PlaybackSource>? {
         val now = wallClockMs()
@@ -680,7 +697,7 @@ class ActivePlaybackHost(
         loadPartMedia?.invoke(bvid, cid, refresh) ?: loadMiniMedia(bvid, refresh)
 
     private fun nextPageAfterLoaded(): VideoPage? {
-        if (activePages.size <= 1 || loadedCid <= 0L) return null
+        if (loadedDownloadKey != null || activePages.size <= 1 || loadedCid <= 0L) return null
         val index = activePages.indexOfFirst { it.cid == loadedCid }
         return if (index >= 0) activePages.getOrNull(index + 1) else null
     }
@@ -695,10 +712,20 @@ class ActivePlaybackHost(
         cancelNextItemPrefetch()
         val activeJobs = synchronized(resolveCacheLock) {
             resolvedCache.clear()
+            deferredLocalMedia.clear()
             inFlightDeferredResolves.values.toList().also { inFlightDeferredResolves.clear() }
         }
         activeJobs.forEach { it.cancel() }
     }
+
+    private fun putDeferredLocalMedia(downloadKey: String, value: Pair<VideoDetail, PlaybackSource>) {
+        synchronized(resolveCacheLock) {
+            deferredLocalMedia[downloadKey] = value
+        }
+    }
+
+    private fun getDeferredLocalMedia(downloadKey: String): Pair<VideoDetail, PlaybackSource>? =
+        synchronized(resolveCacheLock) { deferredLocalMedia[downloadKey] }
 
     private suspend fun resolveDeferredMedia(
         bvid: String,
@@ -726,6 +753,20 @@ class ActivePlaybackHost(
         return deferred.await()
     }
 
+    private suspend fun resolveQueueItemMedia(
+        mediaKey: String,
+        onOnlineMiss: suspend (String) -> Pair<VideoDetail, PlaybackSource> = prefetchMedia ?: { loadMiniMedia(it, false) },
+    ): Pair<VideoDetail, PlaybackSource> {
+        val queueItem = latestQueueItems.firstOrNull { it.itemKey == mediaKey }
+        val downloadKey = queueItem?.downloadKey?.takeIf { it.isNotBlank() }
+        if (downloadKey != null) {
+            val loaded = runtime.loadDownload(downloadKey)
+                ?: throw IOException("本地下载文件不可用")
+            return loaded.detail to loaded.source
+        }
+        return resolveDeferredMedia(queueItem?.bvid ?: mediaKey, onOnlineMiss)
+    }
+
     private fun cancelNextItemPrefetch() {
         nextPrefetchJob?.cancel()
         nextPrefetchJob = null
@@ -733,10 +774,10 @@ class ActivePlaybackHost(
     }
 
     private fun scheduleNextItemPrefetch(immediate: Boolean = false) {
-        if (prefetchMedia == null || loadedBvid.isEmpty()) return
+        if (prefetchMedia == null || activeMediaKey.isEmpty()) return
         if (mutableSleepTimer.value is SleepTimerState.EndOfVideo || nextPageAfterLoaded() != null) return
         if (inBackground && !backgroundPlaybackEnabled) return
-        val currentIdx = latestQueueItems.indexOfFirst { it.bvid == loadedBvid }
+        val currentIdx = latestQueueItems.indexOfFirst { it.itemKey == activeMediaKey }
         if (currentIdx < 0) {
             cancelNextItemPrefetch()
             return
@@ -747,7 +788,11 @@ class ActivePlaybackHost(
             } else {
                 null
             }
-        val nextBvid = nextItem?.bvid?.takeIf { it.isNotBlank() && it != loadedBvid }
+        if (nextItem == null || !nextItem.downloadKey.isNullOrBlank()) {
+            cancelNextItemPrefetch()
+            return
+        }
+        val nextBvid = nextItem.bvid.takeIf { it.isNotBlank() && nextItem.itemKey != activeMediaKey }
         if (nextBvid == null) {
             cancelNextItemPrefetch()
             return
@@ -764,7 +809,7 @@ class ActivePlaybackHost(
             if (!immediate) {
                 delay(NEXT_PREFETCH_DELAY_MS)
             }
-            if (!isActive || epoch != sessionEpoch || loadedBvid.isEmpty() || nextPrefetchBvid != nextBvid) return@launch
+            if (!isActive || epoch != sessionEpoch || activeMediaKey.isEmpty() || nextPrefetchBvid != nextBvid) return@launch
             if (inBackground && !backgroundPlaybackEnabled) return@launch
             PlaybackDebugTrace.record("Host") { "prefetchStart next=$nextBvid immediate=$immediate" }
             val startMs = System.currentTimeMillis()
@@ -784,17 +829,17 @@ class ActivePlaybackHost(
 
     private fun syncQueueToEngine() {
         val engine = engineInstance ?: return
-        if (!ownsSource(engine.currentMediaId)) return
+        if (!ownsEngineMedia(engine.currentMediaId)) return
         applyEffectiveLoopMode()
         val truncateForPageOrTimer = mutableSleepTimer.value is SleepTimerState.EndOfVideo || nextPageAfterLoaded() != null
         val syncedItems = filterQueueForEngineSync(
             items = latestQueueItems,
-            loadedBvid = loadedBvid,
+            loadedBvid = activeMediaKey,
             truncateAfterCurrent = truncateForPageOrTimer,
         )
         engine.syncQueue(
             items = syncedItems,
-            resolveMedia = { resolveDeferredMedia(it) },
+            resolveMedia = { resolveQueueItemMedia(it) },
             onDeferredResolved = { id, detail, source ->
                 if (engine === engineInstance) handleDeferredResolved(id, detail, source)
             },
@@ -803,21 +848,43 @@ class ActivePlaybackHost(
     }
 
     private fun handleDeferredResolved(
-        bvid: String,
+        mediaKey: String,
         detail: VideoDetail,
         source: PlaybackSource,
     ) {
-        putCachedResolved(bvid, detail.cid, detail to source)
-        if (loadedBvid != bvid) return
+        val queueItem = latestQueueItems.firstOrNull { it.itemKey == mediaKey }
+        val dlKey = queueItem?.downloadKey?.takeIf { it.isNotBlank() } ?: mediaKey.takeIf { ':' in it }
+        if (dlKey == null) {
+            putCachedResolved(detail.bvid, detail.cid, detail to source)
+        } else {
+            putDeferredLocalMedia(dlKey, detail to source)
+        }
+        if (activeMediaKey != mediaKey) return
         loadedCid = detail.cid
         activePages = detail.pages
         loadedSource = source
         loadedRevision = 1
-        engineInstance?.attachResolvedSource(bvid, source)
-        scheduleProactiveRefresh(bvid, detail.cid, source)
-        scheduleLoadChapters(bvid, detail.cid)
-        scheduleLoadSponsorSegments(bvid, detail.cid)
-        applyResolvedDetailToSnapshot(bvid, detail, detail.cid, detail.pages, createIfMissing = true)
+        updateHeldDownloadKey(dlKey)
+        engineInstance?.attachResolvedSource(mediaKey, source)
+        if (dlKey == null) {
+            scheduleProactiveRefresh(detail.bvid, detail.cid, source)
+            scheduleLoadChapters(detail.bvid, detail.cid)
+            scheduleLoadSponsorSegments(detail.bvid, detail.cid)
+        } else {
+            proactiveRefreshJob?.cancel()
+            proactiveRefreshJob = null
+            proactiveRefreshTargetEpochMs = 0L
+            clearChaptersState()
+            clearSponsorBlockState()
+        }
+        applyResolvedDetailToSnapshot(
+            bvid = detail.bvid,
+            detail = detail,
+            effectiveCid = detail.cid,
+            pages = detail.pages,
+            createIfMissing = true,
+            downloadKey = dlKey,
+        )
         syncProgressFromPlayer()
         syncQueueToEngine()
     }
@@ -828,17 +895,21 @@ class ActivePlaybackHost(
         effectiveCid: Long,
         pages: List<VideoPage>,
         createIfMissing: Boolean = false,
+        downloadKey: String? = loadedDownloadKey,
     ) {
+        val normalizedDlKey = downloadKey?.takeIf { it.isNotBlank() }
+        val targetMediaKey = normalizedDlKey ?: bvid
         val (pageIdx, pageTitle) = resolvePageDisplay(pages, effectiveCid)
         mutableSnapshot.update { current ->
             val base = when {
-                current.bvid == bvid -> current
-                createIfMissing -> ActivePlaybackSnapshot(bvid = bvid)
+                current.activeMediaKey == targetMediaKey -> current
+                createIfMissing -> ActivePlaybackSnapshot(bvid = bvid, downloadKey = normalizedDlKey)
                 else -> return@update current
             }
             base.copy(
                 cid = effectiveCid,
-                loadedCid = loadedCid.takeIf { loadedBvid == bvid } ?: 0L,
+                loadedCid = loadedCid.takeIf { activeMediaKey == targetMediaKey } ?: 0L,
+                downloadKey = normalizedDlKey,
                 title = detail.title.ifBlank { base.title },
                 creatorName = detail.creatorName.ifBlank { base.creatorName },
                 creatorId = detail.creatorId.takeIf { it > 0L } ?: base.creatorId,
@@ -854,13 +925,17 @@ class ActivePlaybackHost(
         }
     }
 
-    private fun handleMediaItemTransition(nextBvid: String, reason: EngineTransitionReason) {
+    private fun handleMediaItemTransition(nextMediaKey: String, reason: EngineTransitionReason) {
         val engine = engineInstance ?: return
+        val previousMediaKey = activeMediaKey
         val previousBvid = loadedBvid
-        if (previousBvid.isEmpty() || nextBvid.isBlank() || previousBvid == nextBvid) return
-        val queueItem = latestQueueItems.firstOrNull { it.bvid == nextBvid } ?: return
-        val nativeTransition = engine.currentMediaId == nextBvid
-        if (!nativeTransition && (engine.engineType != PlayerEngineType.LIBMPV || !ownsSource(engine.currentMediaId))) return
+        val previousDownloadKey = loadedDownloadKey
+        if (previousMediaKey.isEmpty() || nextMediaKey.isBlank() || previousMediaKey == nextMediaKey) return
+        val queueItem = latestQueueItems.firstOrNull { it.itemKey == nextMediaKey } ?: return
+        val nextBvid = queueItem.bvid
+        val nextDownloadKey = queueItem.downloadKey?.takeIf { it.isNotBlank() }
+        val nativeTransition = engine.currentMediaId == nextMediaKey
+        if (!nativeTransition && (engine.engineType != PlayerEngineType.LIBMPV || !ownsEngineMedia(engine.currentMediaId))) return
         val engineState = engine.state.value
         val stoppedBySleepTimer = reason == EngineTransitionReason.AUTO &&
             mutableSleepTimer.value is SleepTimerState.EndOfVideo
@@ -869,27 +944,29 @@ class ActivePlaybackHost(
         }
         val shouldPlay = !stoppedBySleepTimer && engineState.playWhenReady && when {
             inBackground -> backgroundPlaybackEnabled
-            reason == EngineTransitionReason.AUTO -> shouldAutoPlayAutoTransition(nextBvid)
+            reason == EngineTransitionReason.AUTO -> shouldAutoPlayAutoTransition(nextMediaKey)
             else -> true
         }
         PlaybackDebugTrace.record("Host") {
-            "mediaTransition prev=$previousBvid next=$nextBvid reason=$reason native=$nativeTransition " +
-                "shouldPlay=$shouldPlay cached=${getCachedResolved(nextBvid) != null}"
+            "mediaTransition prev=$previousMediaKey next=$nextMediaKey reason=$reason native=$nativeTransition " +
+                "shouldPlay=$shouldPlay cached=${nextDownloadKey == null && getCachedResolved(nextBvid) != null}"
         }
         leaveMiniQueue()
         if (nativeTransition) {
             sessionEpoch += 1
             cancelStreamRefreshJobs()
-            if (reason == EngineTransitionReason.AUTO) {
-                saveEndedPosition(previousBvid, loadedCid)
-            } else {
-                val prevSnap = mutableSnapshot.value.takeIf { it.bvid == previousBvid }
-                saveSnapshotPosition(
-                    bvid = previousBvid,
-                    cid = loadedCid,
-                    positionMs = prevSnap?.positionMs ?: 0L,
-                    durationMs = prevSnap?.durationMs ?: 0L,
-                )
+            if (previousDownloadKey == null) {
+                if (reason == EngineTransitionReason.AUTO) {
+                    saveEndedPosition(previousBvid, loadedCid)
+                } else {
+                    val prevSnap = mutableSnapshot.value.takeIf { it.activeMediaKey == previousMediaKey }
+                    saveSnapshotPosition(
+                        bvid = previousBvid,
+                        cid = loadedCid,
+                        positionMs = prevSnap?.positionMs ?: 0L,
+                        durationMs = prevSnap?.durationMs ?: 0L,
+                    )
+                }
             }
         } else {
             // 非原生切集（如 libmpv 队列切换）不得先 stopAndReset/clearMediaItems，防止后台前台服务因空时间线被立刻降级
@@ -898,21 +975,31 @@ class ActivePlaybackHost(
             miniItem = queueItem
         }
         val epoch = sessionEpoch
-        val resolved = getCachedResolved(nextBvid, 0L)
+        val resolved = if (nextDownloadKey == null) {
+            getCachedResolved(nextBvid, 0L)
+        } else {
+            getDeferredLocalMedia(nextDownloadKey)
+        }
         val nextPages = resolved?.first?.pages.orEmpty()
         val nextCid = resolved?.first?.cid ?: 0L
         val (nextPageIdx, nextPageTitle) = resolvePageDisplay(nextPages, nextCid)
         activePages = nextPages
         if (nativeTransition) {
             loadedBvid = nextBvid
+            loadedDownloadKey = nextDownloadKey
             loadedCid = nextCid
             loadedSource = resolved?.second
             loadedRevision = 1
+            updateHeldDownloadKey(nextDownloadKey)
+            if (nextDownloadKey != null) {
+                clearChaptersState()
+                clearSponsorBlockState()
+            }
         }
         aspectSession = aspectSession.clearIfNotMatching(nextBvid)
-        pendingRouteSyncBvid = if (mutablePinnedMiniBvid.value == null) nextBvid else null
+        pendingRouteSyncBvid = if (mutablePinnedMiniBvid.value == null) nextMediaKey else null
         if (mutablePinnedMiniBvid.value != null) {
-            mutablePinnedMiniBvid.value = nextBvid
+            mutablePinnedMiniBvid.value = nextMediaKey
         }
         val detail = resolved?.first
         val initialDims = inferInitialVideoDimensions(resolved?.second)
@@ -941,45 +1028,68 @@ class ActivePlaybackHost(
             videoWidth = nextW,
             videoHeight = nextH,
             pixelWidthHeightRatio = nextPar,
+            downloadKey = nextDownloadKey,
         )
         suppressQueueSync = true
         try {
-            onQueueItemTransition(previousBvid, nextBvid, shouldPlay)
+            onQueueItemTransition(previousMediaKey, nextMediaKey, shouldPlay)
         } finally {
             suppressQueueSync = false
         }
-        if (epoch != sessionEpoch || mutableSnapshot.value.bvid != nextBvid) return
+        if (epoch != sessionEpoch || mutableSnapshot.value.activeMediaKey != nextMediaKey) return
         if (!nativeTransition) {
             if (resolved == null) {
                 loadMiniItem(queueItem, refresh = false, startPositionMs = 0L)
             } else {
-                ensureSourceLoaded(nextBvid, resolved.first.cid, 0L, resolved.second, 1, shouldPlay)
+                ensureSourceLoaded(
+                    bvid = nextBvid,
+                    cid = resolved.first.cid,
+                    resumePositionMs = 0L,
+                    source = resolved.second,
+                    revision = 1,
+                    autoPlay = shouldPlay,
+                    downloadKey = nextDownloadKey,
+                )
             }
             return
         }
         if (engine !== engineInstance) return
         if (!shouldPlay) engine.pauseAwaitingManualStart()
         if (resolved != null) {
-            engine.attachResolvedSource(nextBvid, resolved.second)
-            scheduleProactiveRefresh(nextBvid, resolved.first.cid, resolved.second)
-            scheduleLoadChapters(nextBvid, resolved.first.cid)
-            scheduleLoadSponsorSegments(nextBvid, resolved.first.cid)
+            engine.attachResolvedSource(nextMediaKey, resolved.second)
+            if (nextDownloadKey == null) {
+                scheduleProactiveRefresh(nextBvid, resolved.first.cid, resolved.second)
+                scheduleLoadChapters(nextBvid, resolved.first.cid)
+                scheduleLoadSponsorSegments(nextBvid, resolved.first.cid)
+            }
+        } else if (nextDownloadKey != null && engine.canReuseDeferredItem(nextMediaKey)) {
+            scope.launch {
+                val loaded = runCatching { runtime.loadDownload(nextDownloadKey) }.getOrNull() ?: return@launch
+                if (epoch != sessionEpoch || activeMediaKey != nextMediaKey) return@launch
+                putDeferredLocalMedia(nextDownloadKey, loaded.detail to loaded.source)
+                handleDeferredResolved(nextMediaKey, loaded.detail, loaded.source)
+            }
         }
         applyAudioPreferences(engine)
         syncProgressFromPlayer()
         syncQueueToEngine()
-        // 若懒解析源在切集落位前已失败导致播放器处于 STATE_IDLE，立即走流刷新兜底恢复，避免后台静默停播
-        if (shouldPlay && !engine.canReuseDeferredItem(nextBvid)) {
-            PlaybackDebugTrace.record("Host") { "transitionedIdleRecover bvid=$nextBvid" }
-            refreshActiveStream()
+        // 若懒解析源在切集落位前已失败导致播放器处于 STATE_IDLE，立即走兜底恢复，避免后台静默停播
+        if (shouldPlay && !engine.canReuseDeferredItem(nextMediaKey)) {
+            PlaybackDebugTrace.record("Host") { "transitionedIdleRecover key=$nextMediaKey" }
+            if (nextDownloadKey != null) {
+                miniItem = queueItem
+                loadMiniItem(queueItem, refresh = false, startPositionMs = 0L)
+            } else {
+                refreshActiveStream()
+            }
         }
     }
 
     private fun notifyPlaybackStarted() {
-        val bvid = loadedBvid
-        if (bvid.isEmpty()) return
-        val snap = mutableSnapshot.value.takeIf { it.bvid == bvid }
-            ?: ActivePlaybackSnapshot(bvid = bvid)
+        val mediaKey = activeMediaKey
+        if (mediaKey.isEmpty()) return
+        val snap = mutableSnapshot.value.takeIf { it.activeMediaKey == mediaKey }
+            ?: ActivePlaybackSnapshot(bvid = loadedBvid, downloadKey = loadedDownloadKey)
         onVideoStarted(snap)
         syncQueueToEngine()
     }
@@ -1012,9 +1122,9 @@ class ActivePlaybackHost(
     }
 
     /** 新画布覆盖到位后先在静音态停掉旧视频再恢复音量，避免尾音泄漏。 */
-    fun finishTransitionHandoff(nextBvid: String) {
-        val clean = nextBvid.trim()
-        if (loadedBvid.isNotEmpty() && loadedBvid != clean) {
+    fun finishTransitionHandoff(nextMediaKey: String) {
+        val clean = nextMediaKey.trim()
+        if (activeMediaKey.isNotEmpty() && activeMediaKey != clean) {
             clearLoadedSource()
         }
         restoreTransitionMute()
@@ -1128,33 +1238,39 @@ class ActivePlaybackHost(
         viewCount: Long = 0L,
         cid: Long = 0L,
         pages: List<VideoPage> = emptyList(),
+        downloadKey: String? = null,
     ) {
         val cleanBvid = bvid.trim()
         if (cleanBvid.isBlank()) return
+        val normalizedDlKey = downloadKey?.takeIf { it.isNotBlank() }
+        val targetMediaKey = normalizedDlKey ?: cleanBvid
         val pendingSync = pendingRouteSyncBvid
         if (pendingSync != null) {
-            if (cleanBvid == pendingSync) {
+            if (targetMediaKey == pendingSync) {
                 pendingRouteSyncBvid = null
             } else {
                 // 系统或全屏播放层刚切至新集且详情页路由尚未追齐，忽略旧详情页的延迟元信息回调，防止误清空活跃播放器
                 return
             }
         }
-        if (miniItem?.bvid != cleanBvid || miniLoad?.isActive != true) leaveMiniQueue()
+        if (miniItem?.itemKey != targetMediaKey || miniLoad?.isActive != true) leaveMiniQueue()
         aspectSession = aspectSession.clearIfNotMatching(cleanBvid)
-        if (loadedBvid.isNotEmpty() && loadedBvid != cleanBvid) clearLoadedSource()
+        if (activeMediaKey.isNotEmpty() && activeMediaKey != targetMediaKey) {
+            clearLoadedSource()
+        }
         val hadNextPage = nextPageAfterLoaded() != null
         val effectivePages = when {
             pages.isNotEmpty() -> pages
-            mutableSnapshot.value.bvid == cleanBvid -> activePages
+            mutableSnapshot.value.activeMediaKey == targetMediaKey -> activePages
             else -> emptyList()
         }
         activePages = effectivePages
         mutableSnapshot.update { previous ->
-            val current = if (previous.bvid == cleanBvid) {
+            val current = if (previous.activeMediaKey == targetMediaKey) {
                 previous
             } else {
                 ActivePlaybackSnapshot(
+                    downloadKey = normalizedDlKey,
                     videoWidth = previous.videoWidth,
                     videoHeight = previous.videoHeight,
                     pixelWidthHeightRatio = previous.pixelWidthHeightRatio,
@@ -1162,14 +1278,15 @@ class ActivePlaybackHost(
             }
             val effectiveCid = cid.takeIf { it > 0L }
                 ?: current.cid.takeIf { it > 0L }
-                ?: loadedCid.takeIf { loadedBvid == cleanBvid && it > 0L }
+                ?: loadedCid.takeIf { activeMediaKey == targetMediaKey && it > 0L }
                 ?: effectivePages.firstOrNull()?.cid
                 ?: 0L
             val (pageIdx, pageTitle) = resolvePageDisplay(effectivePages, effectiveCid)
             current.copy(
                 bvid = cleanBvid,
                 cid = effectiveCid,
-                loadedCid = loadedCid.takeIf { loadedBvid == cleanBvid } ?: 0L,
+                loadedCid = loadedCid.takeIf { activeMediaKey == targetMediaKey } ?: 0L,
+                downloadKey = normalizedDlKey,
                 error = null,
                 title = title.ifBlank { current.title },
                 creatorName = creatorName.ifBlank { current.creatorName },
@@ -1185,8 +1302,8 @@ class ActivePlaybackHost(
             )
         }
         val latest = mutableSnapshot.value
-        if (loadedBvid == cleanBvid && latest.bvid == cleanBvid) {
-            engineInstance?.updateMediaMetadata(latest.toEngineMetadata(), mediaId = cleanBvid)
+        if (activeMediaKey == targetMediaKey && latest.activeMediaKey == targetMediaKey) {
+            engineInstance?.updateMediaMetadata(latest.toEngineMetadata(), mediaId = targetMediaKey)
             if (hadNextPage != (nextPageAfterLoaded() != null)) {
                 syncQueueToEngine()
             }
@@ -1194,10 +1311,10 @@ class ActivePlaybackHost(
     }
 
     internal suspend fun resumePosition(bvid: String, cid: Long): Long {
-        if (ownsSource(bvid) && cid > 0L && loadedCid == cid) {
+        if (loadedDownloadKey == null && ownsSource(bvid) && cid > 0L && loadedCid == cid) {
             return obtainEngine().refreshPositionSnapshot().positionMs
         }
-        if (ownsSource(bvid) && loadedCid == 0L && (activePages.isEmpty() || activePages.firstOrNull()?.cid == cid)) {
+        if (loadedDownloadKey == null && ownsSource(bvid) && loadedCid == 0L && (activePages.isEmpty() || activePages.firstOrNull()?.cid == cid)) {
             return obtainEngine().refreshPositionSnapshot().positionMs
         }
         return positions.resume(bvid, cid)
@@ -1211,27 +1328,35 @@ class ActivePlaybackHost(
         revision: Int,
         autoPlay: Boolean,
         reloadForSettings: Boolean = false,
+        downloadKey: String? = null,
     ) {
+        val normalizedDlKey = downloadKey?.takeIf { it.isNotBlank() }
+        val targetMediaKey = normalizedDlKey ?: bvid
         val pendingSync = pendingRouteSyncBvid
-        if ((pendingSync != null && bvid != pendingSync) || miniItem?.let { it.bvid != bvid } == true) {
+        if ((pendingSync != null && targetMediaKey != pendingSync) ||
+            miniItem?.let { it.itemKey != targetMediaKey } == true
+        ) {
             return
         }
         val engine = obtainEngine()
         if (backgroundPlaybackEnabled) {
             ensureServiceConnected()
         }
-        val currentMeta = mutableSnapshot.value.takeIf { it.bvid == bvid }?.toEngineMetadata()
+        fun latestEngineMetadata(): EngineMediaMetadata = mutableSnapshot.value
+            .takeIf { it.activeMediaKey == targetMediaKey || (normalizedDlKey == null && it.bvid == bvid) }
+            ?.toEngineMetadata()
             ?: EngineMediaMetadata.EMPTY
         val canStartNow = !inBackground || backgroundPlaybackEnabled
         // 若该视频已由 Media3 原生队列切入且 DeferredBilibiliMediaSource 正在播/缓冲，且目标分 P 与默认首 P 一致，零中断直接承接
-        val deferredMatchesPart = activePages.isEmpty() || cid <= 0L || activePages.firstOrNull()?.cid == cid
+        val deferredMatchesPart = normalizedDlKey != null || activePages.isEmpty() || cid <= 0L || activePages.firstOrNull()?.cid == cid
         val activeDeferredSameVideo = loadedBvid == bvid &&
+            loadedDownloadKey == normalizedDlKey &&
             loadedCid == 0L &&
             deferredMatchesPart &&
-            engine.canReuseDeferredItem(bvid) &&
+            engine.canReuseDeferredItem(targetMediaKey) &&
             revision <= 1
         if (activeDeferredSameVideo && !reloadForSettings) {
-            val pendingSeekMs = pendingSeekTarget?.takeIf { it.first == bvid }?.second
+            val pendingSeekMs = pendingSeekTarget?.takeIf { it.first == targetMediaKey || it.first == bvid }?.second
             if (pendingSeekMs != null) {
                 pendingSeekTarget = null
                 engine.seekTo(pendingSeekMs)
@@ -1239,34 +1364,43 @@ class ActivePlaybackHost(
             loadedCid = cid
             loadedSource = source
             loadedRevision = revision
+            updateHeldDownloadKey(normalizedDlKey)
             val (pageIdx, pageTitle) = resolvePageDisplay(activePages, cid)
             mutableSnapshot.update { current ->
-                if (current.bvid != bvid) current else current.copy(
+                if (current.activeMediaKey != targetMediaKey) current else current.copy(
                     cid = cid,
                     loadedCid = cid,
+                    downloadKey = normalizedDlKey,
                     pageIndex = pageIdx,
                     pageTitle = pageTitle,
                     error = null,
                 )
             }
-            if (pendingRouteSyncBvid == bvid) pendingRouteSyncBvid = null
-            engine.attachResolvedSource(bvid, source)
-            engine.updateMediaMetadata(currentMeta, mediaId = bvid)
+            if (pendingRouteSyncBvid == targetMediaKey) pendingRouteSyncBvid = null
+            engine.attachResolvedSource(targetMediaKey, source)
+            engine.updateMediaMetadata(latestEngineMetadata(), mediaId = targetMediaKey)
             applyAudioPreferences(engine)
             if (autoPlay && canStartNow && !engine.state.value.playWhenReady) {
                 engine.play()
             }
-            scheduleProactiveRefresh(bvid, cid, source)
-            scheduleLoadChapters(bvid, cid)
-            scheduleLoadSponsorSegments(bvid, cid)
+            if (normalizedDlKey == null) {
+                scheduleProactiveRefresh(bvid, cid, source)
+                scheduleLoadChapters(bvid, cid)
+                scheduleLoadSponsorSegments(bvid, cid)
+            } else {
+                proactiveRefreshJob?.cancel()
+                proactiveRefreshJob = null
+                proactiveRefreshTargetEpochMs = 0L
+                clearChaptersState()
+                clearSponsorBlockState()
+            }
             syncQueueToEngine()
             syncProgressFromPlayer()
             return
         }
-        val sameVideo = loadedBvid == bvid && loadedCid == cid
+        val sameVideo = loadedBvid == bvid && loadedCid == cid && loadedDownloadKey == normalizedDlKey
         val currentState = engine.state.value
-        val switchingToLocalDownload = sameVideo && source.isLocalDownload() && !loadedSource.isLocalDownload()
-        val reuseStream = !switchingToLocalDownload && shouldReuseLoadedStream(
+        val reuseStream = shouldReuseLoadedStream(
             sameVideo = sameVideo,
             hasCurrentSource = engine.currentSource != null,
             hasFailure = currentState.failure != null,
@@ -1274,57 +1408,66 @@ class ActivePlaybackHost(
             loadedRevision = loadedRevision,
         )
         if (reuseStream && !reloadForSettings) {
-            val pendingSeekMs = pendingSeekTarget?.takeIf { it.first == bvid }?.second
+            val pendingSeekMs = pendingSeekTarget?.takeIf { it.first == targetMediaKey || it.first == bvid }?.second
             if (pendingSeekMs != null) {
                 pendingSeekTarget = null
                 engine.seekTo(pendingSeekMs)
             }
             loadedRevision = revision
-            engine.updateMediaMetadata(currentMeta, mediaId = bvid)
+            engine.updateMediaMetadata(latestEngineMetadata(), mediaId = targetMediaKey)
             applyAudioPreferences(engine)
             if (autoPlay && canStartNow && !currentState.hasStartedPlayback) {
                 engine.play()
             }
-            if (proactiveRefreshJob?.isActive != true) {
-                scheduleProactiveRefresh(bvid, cid, loadedSource ?: source)
+            if (normalizedDlKey == null) {
+                if (proactiveRefreshJob?.isActive != true) {
+                    scheduleProactiveRefresh(bvid, cid, loadedSource ?: source)
+                }
+                scheduleLoadChapters(bvid, cid)
+                scheduleLoadSponsorSegments(bvid, cid)
             }
-            scheduleLoadChapters(bvid, cid)
-            scheduleLoadSponsorSegments(bvid, cid)
             syncQueueToEngine()
             syncProgressFromPlayer()
             return
         }
-        val pendingSeekMs = pendingSeekTarget?.takeIf { it.first == bvid }?.second
+        val pendingSeekMs = pendingSeekTarget?.takeIf { it.first == targetMediaKey || it.first == bvid }?.second
         if (pendingSeekMs != null) {
             pendingSeekTarget = null
         }
         val position = when {
             pendingSeekMs != null -> {
-                if (!sameVideo) prepareForSourceSwitch(bvid)
+                if (!sameVideo) prepareForSourceSwitch(targetMediaKey)
                 pendingSeekMs
             }
             sameVideo -> {
                 val livePos = engine.refreshPositionSnapshot().positionMs
-                if (reloadForSettings || livePos > 0L) livePos else resumePositionMs
+                when {
+                    reloadForSettings || livePos > 0L -> livePos
+                    normalizedDlKey != null -> 0L
+                    else -> resumePositionMs
+                }
             }
             else -> {
-                prepareForSourceSwitch(bvid)
-                resumePositionMs
+                prepareForSourceSwitch(targetMediaKey)
+                if (normalizedDlKey != null) 0L else resumePositionMs
             }
         }
         val isRefreshRecovery = sameVideo && (currentState.failure != null || (revision > 1 && revision != loadedRevision))
         loadedBvid = bvid
         loadedCid = cid
+        loadedDownloadKey = normalizedDlKey
         loadedSource = source
         loadedRevision = revision
+        updateHeldDownloadKey(normalizedDlKey)
         val (pageIdx, pageTitle) = resolvePageDisplay(activePages, cid)
         val initialDims = inferInitialVideoDimensions(source)
         mutableSnapshot.update { current ->
-            val base = if (current.bvid == bvid) {
+            val base = if (current.activeMediaKey == targetMediaKey) {
                 current
             } else {
                 ActivePlaybackSnapshot(
                     bvid = bvid,
+                    downloadKey = normalizedDlKey,
                     videoWidth = current.videoWidth,
                     videoHeight = current.videoHeight,
                     pixelWidthHeightRatio = current.pixelWidthHeightRatio,
@@ -1333,6 +1476,7 @@ class ActivePlaybackHost(
             base.copy(
                 cid = cid,
                 loadedCid = cid,
+                downloadKey = normalizedDlKey,
                 pages = activePages.ifEmpty { base.pages },
                 pageIndex = pageIdx,
                 pageTitle = pageTitle,
@@ -1352,22 +1496,51 @@ class ActivePlaybackHost(
             source = source,
             startPositionMs = position,
             autoPlay = shouldPlay,
-            metadata = currentMeta,
+            metadata = latestEngineMetadata(),
             resetForNewVideo = !sameVideo,
-            mediaId = bvid,
+            mediaId = targetMediaKey,
         )
         if (!canStartNow) engine.background()
-        scheduleProactiveRefresh(bvid, cid, source)
-        scheduleLoadChapters(bvid, cid)
-        scheduleLoadSponsorSegments(bvid, cid)
+        if (normalizedDlKey == null) {
+            scheduleProactiveRefresh(bvid, cid, source)
+            scheduleLoadChapters(bvid, cid)
+            scheduleLoadSponsorSegments(bvid, cid)
+        } else {
+            proactiveRefreshJob?.cancel()
+            proactiveRefreshJob = null
+            proactiveRefreshTargetEpochMs = 0L
+            clearChaptersState()
+            clearSponsorBlockState()
+        }
         syncQueueToEngine()
         syncProgressFromPlayer()
     }
 
-    fun ownsSource(bvid: String) = bvid.isNotEmpty() && loadedBvid == bvid
+    private fun ownsEngineMedia(mediaId: String): Boolean =
+        mediaId.isNotEmpty() && mediaId == activeMediaKey
+
+    private fun updateHeldDownloadKey(nextKey: String?) {
+        val normalized = nextKey?.takeIf { it.isNotBlank() }
+        if (heldDownloadKey == normalized) return
+        heldDownloadKey?.let(runtime.rifeTasks::releaseSource)
+        heldDownloadKey = null
+        if (normalized != null && runtime.rifeTasks.acquireSource(normalized) != null) {
+            heldDownloadKey = normalized
+        }
+    }
+
+    fun ownsSource(mediaKey: String) = mediaKey.isNotEmpty() && activeMediaKey == mediaKey
 
     fun ownsSource(bvid: String, cid: Long): Boolean =
-        ownsSource(bvid) && (cid <= 0L || loadedCid == cid)
+        bvid.isNotEmpty() && loadedBvid == bvid && (cid <= 0L || loadedCid == cid)
+
+    fun ownsSource(bvid: String, cid: Long, downloadKey: String?): Boolean {
+        val normalized = downloadKey?.takeIf { it.isNotBlank() }
+        return bvid.isNotEmpty() &&
+            loadedBvid == bvid &&
+            loadedDownloadKey == normalized &&
+            (cid <= 0L || loadedCid == cid)
+    }
 
     val currentCid: Long
         get() = loadedCid
@@ -1439,8 +1612,8 @@ class ActivePlaybackHost(
     fun hasStartedVideo(bvid: String): Boolean =
         ownsSource(bvid) && (hasStartedLoadedVideo || engineInstance?.state?.value?.hasStartedPlayback == true)
 
-    fun canShowMini(bvid: String) =
-        miniItem?.bvid == bvid || hasStartedVideo(bvid)
+    fun canShowMini(mediaKey: String) =
+        mediaKey.isNotEmpty() && (miniItem?.itemKey == mediaKey || hasStartedVideo(mediaKey))
 
     fun isAtEnd(bvid: String) =
         ownsSource(bvid) && engineInstance?.state?.value?.isEnded == true
@@ -1452,11 +1625,12 @@ class ActivePlaybackHost(
 
     fun openMiniItem(item: PlaylistItem, autoPlay: Boolean) {
         leaveMiniQueue()
-        if (pendingRouteSyncBvid != item.bvid) pendingRouteSyncBvid = null
+        val itemKey = item.itemKey
+        if (pendingRouteSyncBvid != itemKey) pendingRouteSyncBvid = null
         cancelStreamRefreshJobs()
-        if (loadedBvid.isNotEmpty() && loadedBvid != item.bvid) {
+        if (activeMediaKey.isNotEmpty() && activeMediaKey != itemKey) {
             // 保留播放器现有时间线直至新流 open() 原子替换，禁止在后台先 clearMediaItems() 导致前台服务掉活被系统拦截重拉
-            prepareForSourceSwitch(item.bvid)
+            prepareForSourceSwitch(itemKey)
             activePages = emptyList()
             if (!inBackground && engineInstance?.state?.value?.isPlaying == true) {
                 engineInstance?.pause()
@@ -1464,12 +1638,12 @@ class ActivePlaybackHost(
         }
         miniItem = item
         if (mutablePinnedMiniBvid.value != null) {
-            mutablePinnedMiniBvid.value = item.bvid
+            mutablePinnedMiniBvid.value = itemKey
         }
         mutableSnapshot.value = ActivePlaybackSnapshot(
             bvid = item.bvid, title = item.title, creatorName = item.creatorName, creatorId = item.creatorId,
             publishedAtEpochSeconds = item.publishedAtEpochSeconds, coverUrl = item.coverUrl,
-            playWhenReady = autoPlay,
+            playWhenReady = autoPlay, downloadKey = item.downloadKey,
         )
         loadMiniItem(item, refresh = false)
     }
@@ -1482,7 +1656,8 @@ class ActivePlaybackHost(
     fun switchToQueueItem(item: PlaylistItem, autoPlay: Boolean = true) {
         val targetBvid = item.bvid.trim()
         if (targetBvid.isBlank()) return
-        if (ownsSource(targetBvid) &&
+        val targetKey = item.itemKey
+        if (activeMediaKey == targetKey &&
             mutableSnapshot.value.error == null &&
             engineInstance?.state?.value?.failure == null
         ) {
@@ -1495,15 +1670,15 @@ class ActivePlaybackHost(
             return
         }
         val engine = engineInstance
-        if (engine != null && engine.seekToQueueItem(targetBvid, autoPlay = autoPlay)) {
+        if (engine != null && engine.seekToQueueItem(targetKey, autoPlay = autoPlay)) {
             if (mutablePinnedMiniBvid.value == null) {
-                pendingRouteSyncBvid = targetBvid
+                pendingRouteSyncBvid = targetKey
             }
             return
         }
         openMiniItem(item, autoPlay)
         if (mutablePinnedMiniBvid.value == null) {
-            pendingRouteSyncBvid = targetBvid
+            pendingRouteSyncBvid = targetKey
         }
     }
 
@@ -1512,15 +1687,17 @@ class ActivePlaybackHost(
         val snap = mutableSnapshot.value
         val targetBvid = snap.bvid.ifBlank { fallbackItem?.bvid.orEmpty() }.trim()
         if (targetBvid.isBlank()) return
-        if (ownsSource(targetBvid)) {
+        val targetDlKey = snap.downloadKey ?: fallbackItem?.downloadKey
+        val targetKey = targetDlKey?.takeIf { it.isNotBlank() } ?: targetBvid
+        if (activeMediaKey == targetKey) {
             val engine = obtainEngine()
             if (engine.state.value.isEnded) engine.seekTo(0L)
             engine.play()
             syncProgressFromPlayer()
             return
         }
-        val target = latestQueueItems.firstOrNull { it.bvid == targetBvid }
-            ?: fallbackItem?.takeIf { it.bvid == targetBvid }
+        val target = latestQueueItems.firstOrNull { it.itemKey == targetKey }
+            ?: fallbackItem?.takeIf { it.itemKey == targetKey }
             ?: PlaylistItem(
                 bvid = targetBvid,
                 title = snap.title,
@@ -1528,6 +1705,7 @@ class ActivePlaybackHost(
                 creatorId = snap.creatorId,
                 coverUrl = snap.coverUrl,
                 publishedAtEpochSeconds = snap.publishedAtEpochSeconds,
+                downloadKey = targetDlKey,
             )
         switchToQueueItem(target, autoPlay = true)
     }
@@ -1537,8 +1715,10 @@ class ActivePlaybackHost(
         val snap = mutableSnapshot.value
         val targetBvid = snap.bvid.ifBlank { fallbackItem?.bvid.orEmpty() }.trim()
         if (targetBvid.isBlank()) return
-        val target = latestQueueItems.firstOrNull { it.bvid == targetBvid }
-            ?: fallbackItem?.takeIf { it.bvid == targetBvid }
+        val targetDlKey = loadedDownloadKey ?: snap.downloadKey ?: fallbackItem?.downloadKey
+        val targetKey = targetDlKey?.takeIf { it.isNotBlank() } ?: targetBvid
+        val target = latestQueueItems.firstOrNull { it.itemKey == targetKey }
+            ?: fallbackItem?.takeIf { it.itemKey == targetKey }
             ?: PlaylistItem(
                 bvid = targetBvid,
                 title = snap.title,
@@ -1546,11 +1726,12 @@ class ActivePlaybackHost(
                 creatorId = snap.creatorId,
                 coverUrl = snap.coverUrl,
                 publishedAtEpochSeconds = snap.publishedAtEpochSeconds,
+                downloadKey = targetDlKey,
             )
         leaveMiniQueue()
-        val preservedCid = loadedCid.takeIf { it > 0L && loadedBvid == targetBvid } ?: snap.cid
+        val preservedCid = loadedCid.takeIf { it > 0L && activeMediaKey == targetKey } ?: snap.cid
         miniItem = target
-        mutableSnapshot.update { it.copy(bvid = targetBvid, playWhenReady = true, error = null) }
+        mutableSnapshot.update { it.copy(bvid = targetBvid, downloadKey = targetDlKey, playWhenReady = true, error = null) }
         loadMiniItem(target, refresh = true, targetCid = preservedCid)
     }
 
@@ -1562,23 +1743,45 @@ class ActivePlaybackHost(
     ) {
         miniLoad?.cancel()
         val epoch = sessionEpoch
+        val itemDownloadKey = item.downloadKey?.takeIf { it.isNotBlank() }
+        val itemKey = item.itemKey
         miniLoad = scope.launch {
             try {
-                val (detail, source) = fetchWithBgLock {
-                    when {
-                        targetCid > 0L -> resolvePartMedia(item.bvid, targetCid, refresh)
-                        refresh -> loadMiniMedia(item.bvid, true)
-                        else -> resolveDeferredMedia(item.bvid) { loadMiniMedia(it, false) }
+                val (detail, source) = if (itemDownloadKey != null) {
+                    val loaded = runtime.loadDownload(itemDownloadKey)
+                        ?: throw IOException("本地下载文件不可用")
+                    loaded.detail to loaded.source
+                } else {
+                    fetchWithBgLock {
+                        when {
+                            targetCid > 0L -> resolvePartMedia(item.bvid, targetCid, refresh)
+                            refresh -> loadMiniMedia(item.bvid, true)
+                            else -> resolveDeferredMedia(item.bvid) { loadMiniMedia(it, false) }
+                        }
                     }
                 }
-                if (!isActive || epoch != sessionEpoch || miniItem?.bvid != item.bvid) return@launch
+                if (!isActive || epoch != sessionEpoch || miniItem?.itemKey != itemKey) return@launch
                 activePages = detail.pages
-                val effectiveCid = targetCid
-                    .takeIf { cid -> cid > 0L && (detail.pages.isEmpty() || detail.pages.any { it.cid == cid }) }
-                    ?: detail.cid
-                val position = startPositionMs ?: resumePosition(detail.bvid, effectiveCid)
-                if (!isActive || epoch != sessionEpoch || miniItem?.bvid != item.bvid) return@launch
-                applyResolvedDetailToSnapshot(detail.bvid, detail, effectiveCid, detail.pages)
+                val effectiveCid = if (itemDownloadKey != null) {
+                    detail.cid
+                } else {
+                    targetCid
+                        .takeIf { cid -> cid > 0L && (detail.pages.isEmpty() || detail.pages.any { it.cid == cid }) }
+                        ?: detail.cid
+                }
+                val position = when {
+                    itemDownloadKey != null -> startPositionMs ?: 0L
+                    startPositionMs != null -> startPositionMs
+                    else -> resumePosition(detail.bvid, effectiveCid)
+                }
+                if (!isActive || epoch != sessionEpoch || miniItem?.itemKey != itemKey) return@launch
+                applyResolvedDetailToSnapshot(
+                    bvid = detail.bvid,
+                    detail = detail,
+                    effectiveCid = effectiveCid,
+                    pages = detail.pages,
+                    downloadKey = itemDownloadKey,
+                )
                 ensureSourceLoaded(
                     bvid = detail.bvid,
                     cid = effectiveCid,
@@ -1586,11 +1789,12 @@ class ActivePlaybackHost(
                     source = source,
                     revision = if (refresh) (loadedRevision ?: 1) + 1 else 1,
                     autoPlay = snapshot.value.playWhenReady,
+                    downloadKey = itemDownloadKey,
                 )
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (error: Exception) {
-                if (!isActive || epoch != sessionEpoch || miniItem?.bvid != item.bvid) return@launch
+                if (!isActive || epoch != sessionEpoch || miniItem?.itemKey != itemKey) return@launch
                 mutableSnapshot.update { it.copy(playWhenReady = false, error = error.message ?: "下一集加载失败") }
             }
         }
@@ -1610,6 +1814,7 @@ class ActivePlaybackHost(
      * 由宿主直接拉取最新签名流并原位续播，防止后台播放因 URL 过期或切网断流而卡死。
      */
     private fun refreshActiveStream(reloadForSettings: Boolean = false) {
+        if (loadedDownloadKey != null) return
         val targetBvid = loadedBvid.takeIf { it.isNotBlank() }
             ?: mutableSnapshot.value.bvid.trim()
         if (targetBvid.isBlank()) return
@@ -1948,7 +2153,7 @@ class ActivePlaybackHost(
             loadMiniItem(item, refresh = true, targetCid = preservedCid)
             return
         }
-        if (item != null && !ownsSource(item.bvid)) {
+        if (item != null && !ownsSource(item.itemKey)) {
             mutableSnapshot.update { it.copy(playWhenReady = !it.playWhenReady) }
             return
         }
@@ -1986,16 +2191,16 @@ class ActivePlaybackHost(
     }
 
     private fun syncSnapshotFromEngineState(engineState: EnginePlaybackState) {
-        if (engineInstance?.currentMediaId != loadedBvid) return
+        if (engineInstance?.currentMediaId != activeMediaKey) return
         if (activeSurfaceRenderEpoch != engineState.surfaceRenderEpoch) {
             activeSurfaceRenderEpoch = engineState.surfaceRenderEpoch
         }
-        val startedNow = loadedBvid.isNotEmpty() && engineState.hasStartedPlayback
+        val startedNow = activeMediaKey.isNotEmpty() && engineState.hasStartedPlayback
         if (hasStartedLoadedVideo != startedNow) {
             hasStartedLoadedVideo = startedNow
         }
         mutableSnapshot.update { current ->
-            if (!ownsSource(current.bvid)) {
+            if (current.activeMediaKey != activeMediaKey) {
                 current
             } else {
                 current.copy(
@@ -2014,9 +2219,11 @@ class ActivePlaybackHost(
                 )
             }
         }
-        evaluateSponsorBlock(engineState)
-        if (!engineState.isEnded && (engineState.isPlaying || engineState.playWhenReady)) {
-            reconcileProactiveRefreshOnActive()
+        if (loadedDownloadKey == null) {
+            evaluateSponsorBlock(engineState)
+            if (!engineState.isEnded && (engineState.isPlaying || engineState.playWhenReady)) {
+                reconcileProactiveRefreshOnActive()
+            }
         }
     }
 
@@ -2082,17 +2289,11 @@ class ActivePlaybackHost(
         positions.save(PlaybackProgressEntity(bvid, cid, safePos, safeDur, System.currentTimeMillis()))
     }
 
-    private fun PlaybackSource?.isLocalDownload(): Boolean {
-        val dash = this as? PlaybackSource.Dash ?: return false
-        return dash.video.isNotEmpty() && dash.video.all { track ->
-            track.urls.isNotEmpty() && track.urls.all { it.startsWith("file:", ignoreCase = true) }
-        }
-    }
-
-    private fun savePosition() {
+    private fun savePosition(snapshot: EnginePlaybackState? = null) {
+        if (loadedDownloadKey != null) return
         val engine = engineInstance ?: return
-        if (!ownsSource(engine.currentMediaId) || loadedCid <= 0L || engine.currentSource == null) return
-        val s = engine.refreshPositionSnapshot()
+        if (!ownsEngineMedia(engine.currentMediaId) || loadedCid <= 0L || engine.currentSource == null) return
+        val s = snapshot ?: engine.refreshPositionSnapshot()
         val safeDur = s.durationMs.coerceAtLeast(0L)
         reportWatchProgress(loadedBvid, s.positionMs, safeDur, completed = s.isEnded)
         positions.save(PlaybackProgressEntity(loadedBvid, loadedCid, (if (s.isEnded) 0L else s.positionMs).coerceAtLeast(0L), safeDur, System.currentTimeMillis()))
@@ -2109,12 +2310,18 @@ class ActivePlaybackHost(
         }
         aspectSession = aspectSession.clearIfNotMatching(nextBvid)
         hasStartedLoadedVideo = false
-        if (loadedBvid.isEmpty()) return
+        if (loadedBvid.isEmpty()) {
+            loadedDownloadKey = null
+            updateHeldDownloadKey(null)
+            return
+        }
         savePosition()
         loadedBvid = ""
         loadedCid = 0L
+        loadedDownloadKey = null
         loadedSource = null
         loadedRevision = null
+        updateHeldDownloadKey(null)
         if (mutedForTransition) {
             mutedForTransition = false
             engineInstance?.setPlayerVolume(playerVolume)
@@ -2128,13 +2335,19 @@ class ActivePlaybackHost(
         clearSponsorBlockState()
         hasStartedLoadedVideo = false
         activePages = emptyList()
-        if (loadedBvid.isEmpty()) return
+        if (loadedBvid.isEmpty()) {
+            loadedDownloadKey = null
+            updateHeldDownloadKey(null)
+            return
+        }
         savePosition()
         pendingRouteSyncBvid = null
         loadedBvid = ""
         loadedCid = 0L
+        loadedDownloadKey = null
         loadedSource = null
         loadedRevision = null
+        updateHeldDownloadKey(null)
         engineInstance?.stopAndReset()
         if (mutedForTransition) {
             mutedForTransition = false
@@ -2158,10 +2371,12 @@ class ActivePlaybackHost(
         }
         loadedBvid = ""
         loadedCid = 0L
+        loadedDownloadKey = null
         activePages = emptyList()
         loadedSource = null
         loadedRevision = null
         hasStartedLoadedVideo = false
+        updateHeldDownloadKey(null)
         clearCachedResolved()
         engineInstance?.stopAndReset()
         restoreTransitionMute()
@@ -2252,6 +2467,7 @@ private fun ActivePlaybackSnapshot.toPlaylistItem() = PlaylistItem(
     creatorId = creatorId,
     coverUrl = coverUrl,
     publishedAtEpochSeconds = publishedAtEpochSeconds,
+    downloadKey = downloadKey,
 )
 
 private fun ActivePlaybackSnapshot.toEngineMetadata(): EngineMediaMetadata =
@@ -2259,6 +2475,11 @@ private fun ActivePlaybackSnapshot.toEngineMetadata(): EngineMediaMetadata =
         title = title,
         creatorName = creatorName,
         coverUrl = coverUrl,
+        pageNumber = if (pages.size > 1) {
+            pages.getOrNull(pageIndex)?.page?.takeIf { it > 0 } ?: (pageIndex + 1)
+        } else {
+            0
+        },
     )
 
 /**
@@ -2273,7 +2494,7 @@ internal fun filterQueueForEngineSync(
     truncateAfterCurrent: Boolean,
 ): List<PlaylistItem> {
     if (loadedBvid.isBlank()) return emptyList()
-    val currentIdx = items.indexOfFirst { it.bvid == loadedBvid }
+    val currentIdx = items.indexOfFirst { it.itemKey == loadedBvid }
     if (currentIdx < 0) return emptyList()
     return if (truncateAfterCurrent) items.subList(0, currentIdx + 1) else items
 }

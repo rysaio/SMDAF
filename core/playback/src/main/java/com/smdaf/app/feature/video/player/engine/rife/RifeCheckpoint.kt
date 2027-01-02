@@ -27,6 +27,17 @@ internal fun migrateRifeTasks(legacy: File, directory: File) {
             pending.deleteRecursively()
         }
     }
+    val legacySources = legacy.resolve("sources").listFiles { file -> file.isDirectory && file.name.startsWith("v-") }.orEmpty()
+    for (folder in legacySources) {
+        if (!folder.isLegacySilentRifeSource()) continue
+        val key = runCatching { folder.readInfo().getProperty("key") }.getOrNull() ?: continue
+        val src = folder.sourceFile()
+        if (src.isFile && src.length() > 0L) {
+            val target = directory.rifeOriginalFolder(key).rifeOriginalFile()
+            if (!moveOrCopyFileAtomically(src, target)) continue
+        }
+        folder.deleteRecursively()
+    }
     staging.delete()
     legacy.resolve("sources").delete()
     legacy.delete()
@@ -69,6 +80,40 @@ internal fun extractPartKey(sourceKey: String): String {
 
 internal fun File.sourceFolder(key: String) = resolve("sources/v-${URLEncoder.encode(key, "UTF-8")}")
 
+internal fun File.rifeOriginalFolder(key: String) = resolve("originals/v-${URLEncoder.encode(key, "UTF-8")}")
+
+internal fun File.rifeOriginalFile(): File = resolve("source.mp4")
+
+internal fun moveOrCopyFileAtomically(src: File, target: File): Boolean {
+    val expectedLen = src.length()
+    if (!src.isFile || expectedLen <= 0L) return false
+    if (target.isFile && target.length() == expectedLen) return true
+    target.parentFile?.mkdirs()
+    if (src.renameTo(target) && target.isFile && target.length() == expectedLen) return true
+    val pending = target.parentFile!!.resolve("${target.name}.pending")
+    return try {
+        Files.copy(src.toPath(), pending.toPath(), StandardCopyOption.REPLACE_EXISTING)
+        if (pending.length() != expectedLen) {
+            pending.delete()
+            false
+        } else {
+            Files.move(pending.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+            target.isFile && target.length() == expectedLen
+        }
+    } catch (_: IOException) {
+        pending.delete()
+        false
+    }
+}
+
+internal fun File.isLegacySilentRifeSource(): Boolean {
+    if (!resolve("info").isFile) return false
+    val meta = runCatching { readInfo() }.getOrNull() ?: return false
+    val hasAudio = meta.getProperty("hasAudio").toBoolean()
+    val userDownload = meta.getProperty("userDownload").toBoolean()
+    return !hasAudio && !userDownload
+}
+
 internal fun File.sourceFile(): File {
     val path = if (resolve("info").isFile) readInfo().getProperty("path") else null
     return path?.let(::File) ?: resolve("source.mp4")
@@ -101,10 +146,12 @@ internal fun File.saveInfo(
         if (source != null) {
             setProperty("path", requireNotNull(source.file).absolutePath)
             setProperty("hasAudio", source.hasAudio.toString())
+            setProperty("userDownload", "true")
             setProperty("creatorName", source.creatorName)
             setProperty("frameRate", source.frameRate.toString())
             setProperty("coverUrl", source.coverUrl)
             setProperty("completedAt", source.completedAt.toString())
+            if (source.pageNumber > 0) setProperty("pageNumber", source.pageNumber.toString())
         }
         if (model != null) {
             setProperty("model", model.name)
@@ -173,6 +220,7 @@ internal fun restoreVideoSource(folder: File): VideoCacheState? {
         durationMs = meta.getProperty("durationMs")?.toLongOrNull() ?: 0,
         frameRate = meta.getProperty("frameRate")?.toFloatOrNull() ?: 0f,
         completedAt = meta.getProperty("completedAt")?.toLongOrNull() ?: file.lastModified(),
+        pageNumber = meta.getProperty("pageNumber")?.toIntOrNull()?.coerceAtLeast(0) ?: 0,
     )
 }
 
@@ -232,9 +280,10 @@ internal fun restoreRifeEntry(folder: File, interruption: String = "补帧中断
     if (legacy.length() > 0) {
         if (entry.original.length() > 0) legacy.delete()
         else {
-            val source = folder.parentFile!!.sourceFolder(entry.sourceKey)
-            source.saveInfo(entry.sourceKey, entry.title, entry.quality, durationMs = entry.durationMs)
-            legacy.renameTo(source.resolve("source.mp4"))
+            entry.original.parentFile?.mkdirs()
+            if (!legacy.renameTo(entry.original)) {
+                runCatching { Files.move(legacy.toPath(), entry.original.toPath(), StandardCopyOption.REPLACE_EXISTING) }
+            }
         }
     }
     val hasOriginal = entry.original.length() > 0

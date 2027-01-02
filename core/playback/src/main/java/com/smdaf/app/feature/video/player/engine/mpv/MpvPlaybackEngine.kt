@@ -38,6 +38,7 @@ import com.smdaf.app.feature.video.player.engine.PlaybackWakeLocks
 import com.smdaf.app.feature.video.player.engine.StreamRecoveryPolicy
 import com.smdaf.app.feature.video.player.engine.inferInitialVideoDimensions
 import com.smdaf.app.feature.video.player.engine.isRecoverableStreamHttpStatus
+import com.smdaf.app.feature.video.player.engine.localDownloadFile
 import com.smdaf.app.feature.video.player.engine.resolveLongPressPlaybackSpeed
 import com.smdaf.app.feature.video.player.engine.shouldSelfHealRenderedFirstFrame
 import com.smdaf.app.feature.video.player.engine.rife.RifeSession
@@ -681,12 +682,16 @@ internal class MpvPlaybackEngine(
     }
 
     private fun localPlan(plan: MpvPlaybackPlan): MpvPlaybackPlan {
-        val selected = planner?.withLocalVideo(plan, rife.prepared, rife.quality, rife::cachedOriginal) ?: plan
+        val localFile = source.localDownloadFile()
         if (rife.active) {
-            val original = rife.downloadedFile() ?: return selected
-            return selected.copy(audioUrl = original.absolutePath)
+            val selected = planner?.withLocalVideo(plan, rife.prepared, rife.quality) ?: plan
+            return if (localFile != null) selected.copy(audioUrl = localFile.absolutePath) else selected
         }
-        return if (rife.usingDownload) selected.copy(audioUrl = null) else selected
+        return if (localFile != null) {
+            plan.copy(videoUrl = localFile.absolutePath, audioUrl = null, localVideo = true)
+        } else {
+            plan
+        }
     }
 
     private fun loadPlan(
@@ -746,9 +751,9 @@ internal class MpvPlaybackEngine(
     private fun reloadCurrentPlanIfChanged() {
         val engine = mpv ?: return
         val currentPlanner = planner ?: return
-        val nextPlan = currentPlanner.plan(preferredQuality, codecPreference) ?: return
+        val nextPlan = localPlan(currentPlanner.plan(preferredQuality, codecPreference) ?: return)
         val current = activePlan
-        if (!rife.active && current != null &&
+        if (current != null &&
             current.videoUrl == nextPlan.videoUrl &&
             current.audioUrl == nextPlan.audioUrl
         ) {
@@ -757,7 +762,7 @@ internal class MpvPlaybackEngine(
             return
         }
         val resumeMs = refreshPositionSnapshot().positionMs
-        loadPlan(engine, localPlan(nextPlan), resumeMs)
+        loadPlan(engine, nextPlan, resumeMs)
     }
 
     private fun handleSurfaceAttached(surface: Surface, width: Int, height: Int) {
@@ -1080,17 +1085,6 @@ internal class MpvPlaybackEngine(
         val engine = mpv ?: return
         val plan = activePlan ?: return
         syncLivePositionFromMpv()
-        if (rife.active && rife.usingDownload) {
-            val remoteAudio = planner?.plan(preferredQuality, codecPreference)?.audioUrl
-            if (remoteAudio != null && rife.rejectCurrentOriginal()) {
-                val retry = plan.copy(
-                    audioUrl = remoteAudio,
-                    selectedAudioMimeType = planner?.activeAudioTrack?.audioMimeType,
-                )
-                loadPlan(engine, retry, positionMs)
-                return
-            }
-        }
         val next = planner?.advanceAudioOnMissingOrFailedTrack(lastHttpErrorCode)
         if (next != null) {
             val retry = plan.copy(audioUrl = next, selectedAudioMimeType = planner?.activeAudioTrack?.audioMimeType)
@@ -1124,12 +1118,6 @@ internal class MpvPlaybackEngine(
         if (activePlan?.localVideo == true) {
             if (statusCode != null && activePlan?.audioUrl != null) return recoverExternalAudio()
             if (rife.active) return rife.selectRifeVersion(null)
-            val remote = currentPlanner?.plan(preferredQuality, codecPreference)
-            if (remote != null && !remote.videoUrl.startsWith("file:", ignoreCase = true)) {
-                rife.rejectCurrentOriginal()
-                loadPlan(engine, remote, positionMs)
-                return
-            }
         }
         val fallbackByCdn = currentPlanner?.advanceCdnOnLoadFailure(
             statusCode = statusCode,

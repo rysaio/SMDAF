@@ -30,9 +30,10 @@ internal typealias QueueReorderState = LazyListReorderState
 internal fun uniqueQueueKeys(items: List<PlaylistItem>): List<String> {
     val seen = HashMap<String, Int>(items.size)
     return items.map { item ->
-        val count = seen[item.bvid] ?: 0
-        seen[item.bvid] = count + 1
-        if (count == 0) item.bvid else "${item.bvid}#$count"
+        val base = item.itemKey
+        val count = seen[base] ?: 0
+        seen[base] = count + 1
+        if (count == 0) base else "$base#$count"
     }
 }
 

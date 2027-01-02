@@ -127,6 +127,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.smdaf.app.domain.LocalDiscoverFeedback
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.PlaylistSourceType
 import com.smdaf.app.domain.VideoTransitionStyle
 import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.domain.VideoStaffMember
@@ -266,10 +267,12 @@ fun VideoScreen(
     onOpenSettings: () -> Unit,
     onOpenAuthor: (Long, String, String) -> Unit = { _, _, _ -> },
     onLogin: () -> Unit = {},
+    onOpenSearch: (String) -> Unit = {},
     onSwitchVideo: (String, String, Boolean) -> Unit = { _, _, _ -> },
     onOpenVideo: (String, String) -> Unit = { id, cover -> onSwitchVideo(id, cover, false) },
     onOpenPlaylist: ((PlaybackPlaylist, Int, Boolean) -> Unit)? = null,
     onSelectQueueItem: ((PlaylistItem, Boolean) -> Unit)? = null,
+    onDownloadKeyChanged: (String?) -> Unit = {},
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -377,12 +380,41 @@ fun VideoScreen(
         targetBvid = viewModel.videoBvid,
         source = matchedPlaybackSource,
     )
+    val activeMediaKey = state.downloadKey?.takeIf { it.isNotBlank() } ?: viewModel.videoBvid
     val isCurrentVideoPlaying = hostSnapshot != null &&
-        hostSnapshot.bvid == viewModel.videoBvid &&
+        hostSnapshot.activeMediaKey == activeMediaKey &&
         hostSnapshot.isPlaying
     val hasDetailPages = activePages.size > 1
+    val latestOnDownloadKeyChanged by rememberUpdatedState(onDownloadKeyChanged)
+    LaunchedEffect(
+        isTopRoute,
+        blockedByMiniPlayer,
+        deferPlaybackTakeover,
+        state.downloadKey,
+        hostSnapshot?.bvid,
+        hostSnapshot?.downloadKey,
+    ) {
+        if (!isTopRoute || blockedByMiniPlayer || deferPlaybackTakeover) return@LaunchedEffect
+        val pendingSync = hostSnapshot != null &&
+            activePlayback.hasPendingRouteSyncFor(hostSnapshot.bvid, hostSnapshot.downloadKey)
+        if (pendingSync) return@LaunchedEffect
+        latestOnDownloadKeyChanged(state.downloadKey)
+    }
     if (hostSnapshot != null) {
-        LaunchedEffect(hostSnapshot.bvid, hostSnapshot.loadedCid, viewModel.videoBvid, hasDetailPages) {
+        LaunchedEffect(
+            hostSnapshot.bvid,
+            hostSnapshot.loadedCid,
+            hostSnapshot.downloadKey,
+            viewModel.videoBvid,
+            hasDetailPages,
+            isTopRoute,
+            blockedByMiniPlayer,
+            deferPlaybackTakeover,
+        ) {
+            if (!isTopRoute || blockedByMiniPlayer || deferPlaybackTakeover) return@LaunchedEffect
+            if (activePlayback.hasPendingRouteSyncFor(hostSnapshot.bvid, hostSnapshot.downloadKey)) {
+                return@LaunchedEffect
+            }
             val targetCid = resolveExternalSyncedCid(
                 videoBvid = viewModel.videoBvid,
                 snapshotBvid = hostSnapshot.bvid,
@@ -391,18 +423,19 @@ fun VideoScreen(
                 pages = viewModel.state.value.detail?.pages.orEmpty(),
             )
             if (targetCid != null) {
-                viewModel.syncExternalCid(targetCid)
+                viewModel.syncExternalCid(targetCid, externalDownloadKey = hostSnapshot.downloadKey)
             }
         }
     }
     val handleSelectPage: (VideoPage) -> Unit = { page ->
-        if (page.cid == activeCid && activePlayback?.ownsSource(viewModel.videoBvid, page.cid) == true) {
-            if (activePlayback.isAtEnd(viewModel.videoBvid)) {
-                activePlayback.replayCurrent(viewModel.videoBvid)
+        val pageMediaKey = state.downloadKey?.takeIf { it.isNotBlank() } ?: viewModel.videoBvid
+        if (page.cid == activeCid && activePlayback?.ownsSource(viewModel.videoBvid, page.cid, state.downloadKey) == true) {
+            if (activePlayback.isAtEnd(pageMediaKey)) {
+                activePlayback.replayCurrent(pageMediaKey)
             }
         } else {
             viewModel.selectPage(page.cid)
-            if (activePlayback?.hasStartedVideo(viewModel.videoBvid) != true) {
+            if (activePlayback?.hasStartedVideo(pageMediaKey) != true) {
                 playStartSignal += 1
             }
         }
@@ -424,10 +457,11 @@ fun VideoScreen(
         activeCid,
         activePages,
         state.pageSwitching,
+        state.downloadKey,
     ) {
         if (isTopRoute && activePlayback != null && !blockedByMiniPlayer && !deferPlaybackTakeover) {
             val confirmedCid = if (!state.pageSwitching &&
-                (!activePlayback.ownsSource(viewModel.videoBvid) || activePlayback.ownsSource(viewModel.videoBvid, activeCid))
+                (!activePlayback.ownsSource(activeMediaKey) || activePlayback.ownsSource(viewModel.videoBvid, activeCid, state.downloadKey))
             ) {
                 activeCid
             } else {
@@ -444,6 +478,7 @@ fun VideoScreen(
                 viewCount = displayViewCount,
                 cid = confirmedCid,
                 pages = activePages,
+                downloadKey = state.downloadKey,
             )
         }
     }
@@ -494,6 +529,8 @@ fun VideoScreen(
         }
     }
 
+    val currentItemKey = state.downloadKey?.takeIf { it.isNotBlank() } ?: viewModel.videoBvid
+    val isLocalDownloadsQueue = state.activePlaylist?.sourceType == PlaylistSourceType.LOCAL_DOWNLOADS
     val nativeCollection = remember(
         state.detail?.bvid,
         state.detail?.ugcSeason,
@@ -502,6 +539,7 @@ fun VideoScreen(
     ) {
         viewModel.resolveNativeCollection(collectionReverseOverride)
     }
+    val displayedCollection = if (isLocalDownloadsQueue) state.activePlaylist else nativeCollection
 
     val settingsAnchorTopPx = if (fullscreen) {
         null
@@ -512,8 +550,9 @@ fun VideoScreen(
     val handleSelectQueueItem = remember(viewModel, activePlayback, onSelectQueueItem, onSwitchVideo) {
         { item: PlaylistItem ->
             val currentState = viewModel.state.value
-            if (item.bvid != currentState.detail?.bvid && item.bvid != viewModel.videoBvid) {
-                val wasPreviousPlaying = activePlayback?.isActivelyPlaying(viewModel.videoBvid) == true
+            val activeItemKey = currentState.downloadKey?.takeIf { it.isNotBlank() } ?: viewModel.videoBvid
+            if (item.itemKey != activeItemKey) {
+                val wasPreviousPlaying = activePlayback?.isActivelyPlaying(activeItemKey) == true
                 val shouldAutoPlay = shouldAutoPlayOnPlaylistSwitch(
                     sourceType = currentState.activePlaylist?.sourceType,
                     wasPreviousPlaying = wasPreviousPlaying,
@@ -533,9 +572,10 @@ fun VideoScreen(
             val result = viewModel.removeQueueItem(index)
             val replacement = result?.replacementCurrent
             if (result != null && result.removedCurrent && replacement != null) {
-                if (result.removedItem.bvid == viewModel.videoBvid) {
+                val activeItemKey = viewModel.state.value.downloadKey?.takeIf { it.isNotBlank() } ?: viewModel.videoBvid
+                if (result.removedItem.itemKey == activeItemKey) {
                     handleSelectQueueItem(replacement)
-                } else if (activePlayback != null && activePlayback.snapshot.value.bvid == result.removedItem.bvid) {
+                } else if (activePlayback != null && activePlayback.snapshot.value.activeMediaKey == result.removedItem.itemKey) {
                     val wasPlaying = activePlayback.snapshot.value.playWhenReady
                     activePlayback.openMiniItem(replacement, autoPlay = wasPlaying)
                 }
@@ -546,8 +586,9 @@ fun VideoScreen(
     val handleSeekToTimestamp: (Long) -> Unit = { targetMs ->
         val host = activePlayback
         if (host != null) {
-            host.seekVideo(viewModel.videoBvid, targetMs, autoPlay = true)
-            if (!host.hasStartedVideo(viewModel.videoBvid)) {
+            val targetKey = state.downloadKey?.takeIf { it.isNotBlank() } ?: viewModel.videoBvid
+            host.seekVideo(targetKey, targetMs, autoPlay = true)
+            if (!host.hasStartedVideo(targetKey)) {
                 playStartSignal += 1
             }
             Toast.makeText(context, "已跳转至 ${playerTime(targetMs)}", Toast.LENGTH_SHORT).show()
@@ -715,6 +756,7 @@ fun VideoScreen(
                 onRequestManualTakeover = onRequestManualTakeover,
                 exitFrame = exitFrame,
                 videoCid = activeCid,
+                downloadKey = state.downloadKey,
                 interactive = isTopRoute && !folding && !delegatedFullscreenActive,
                 minimizeOnBack = state.miniPlayerOnExit && allowMinimizeOnBack,
                 singleLoop = state.playerSingleLoop,
@@ -747,6 +789,7 @@ fun VideoScreen(
                     PlaybackQueueSidebar(
                         visible = playbackQueueVisible,
                         playlist = queueState.activePlaylist,
+                        currentItemKey = queueState.downloadKey?.takeIf { it.isNotBlank() } ?: viewModel.videoBvid,
                         onSelectItem = handleSelectQueueItem,
                         onMoveItem = viewModel::moveQueueItem,
                         onRemoveItem = handleRemoveQueueItem,
@@ -828,7 +871,8 @@ fun VideoScreen(
                             displayCreatorAvatar = displayCreatorAvatar,
                             displayPublishedAt = displayPublishedAt,
                             displayViewCount = displayViewCount,
-                            nativeCollection = nativeCollection,
+                            nativeCollection = displayedCollection,
+                            currentItemKey = currentItemKey,
                             playlistExpanded = playlistExpanded,
                             scroll = detailScroll,
                             blockedAuthorMid = blockedAuthorMid,
@@ -861,10 +905,21 @@ fun VideoScreen(
                                 playlistExpanded = !playlistExpanded
                             },
                             onTogglePlaylistReverse = {
-                                val currentReverse = nativeCollection?.reverseOrder ?: true
-                                collectionReverseOverride = !currentReverse
+                                if (isLocalDownloadsQueue) {
+                                    viewModel.togglePlaylistReverse()
+                                } else {
+                                    val currentReverse = nativeCollection?.reverseOrder ?: true
+                                    collectionReverseOverride = !currentReverse
+                                }
                             },
                             onPlayCollectionInCurrentOrder = {
+                                if (isLocalDownloadsQueue) {
+                                    if (activePlayback?.hasStartedVideo(currentItemKey) != true) {
+                                        playStartSignal += 1
+                                    }
+                                    playlistExpanded = false
+                                    return@YouTubeVideoDetailFeed
+                                }
                                 val collection = nativeCollection ?: return@YouTubeVideoDetailFeed
                                 viewModel.activateNativeCollection(collection)
                                 if (activePlayback?.hasStartedVideo(viewModel.videoBvid) != true) {
@@ -875,6 +930,13 @@ fun VideoScreen(
                                 playlistExpanded = false
                             },
                             onSelectPlaylistItem = { item ->
+                                if (isLocalDownloadsQueue) {
+                                    playlistExpanded = false
+                                    if (item.itemKey != currentItemKey) {
+                                        handleSelectQueueItem(item)
+                                    }
+                                    return@YouTubeVideoDetailFeed
+                                }
                                 val collection = nativeCollection ?: return@YouTubeVideoDetailFeed
                                 if (item.bvid == state.detail?.bvid || item.bvid == viewModel.videoBvid) {
                                     viewModel.activateNativeCollection(collection)
@@ -922,6 +984,7 @@ fun VideoScreen(
                                 publishedAtEpochSeconds = displayPublishedAt,
                                 description = state.detail?.description?.trim().orEmpty(),
                                 durationSeconds = state.detail?.durationSeconds ?: 0L,
+                                tags = state.detail?.tagNames.orEmpty(),
                             )
                             val handleOpenDescriptionAuthor = {
                                 descriptionSheetVisible = false
@@ -929,6 +992,13 @@ fun VideoScreen(
                                     staffSheetVisible = true
                                 } else if (displayCreatorId > 0L && displayCreatorId != blockedAuthorMid) {
                                     onOpenAuthor(displayCreatorId, displayCreatorName, displayCreatorAvatar)
+                                }
+                            }
+                            val handleOpenTag: (String) -> Unit = { tag ->
+                                val query = tag.trim()
+                                if (query.isNotEmpty()) {
+                                    descriptionSheetVisible = false
+                                    onOpenSearch(query)
                                 }
                             }
                             if (state.animatedDescriptionExpand) {
@@ -941,6 +1011,7 @@ fun VideoScreen(
                                     onOpenAuthor = handleOpenDescriptionAuthor,
                                     onSeekToTimestamp = handleSeekToTimestamp,
                                     onOpenUrl = handleOpenUrl,
+                                    onOpenTag = handleOpenTag,
                                     onDismiss = { descriptionSheetVisible = false },
                                     modifier = Modifier.fillMaxSize(),
                                 )
@@ -952,6 +1023,7 @@ fun VideoScreen(
                                     onOpenAuthor = handleOpenDescriptionAuthor,
                                     onSeekToTimestamp = handleSeekToTimestamp,
                                     onOpenUrl = handleOpenUrl,
+                                    onOpenTag = handleOpenTag,
                                     onDismiss = { descriptionSheetVisible = false },
                                     modifier = Modifier.fillMaxSize(),
                                 )
@@ -968,6 +1040,7 @@ fun VideoScreen(
         val isPortraitFullscreen = localUiFullscreen && fullscreenPortrait == true
         PlaybackQueueSheet(
             playlist = state.activePlaylist,
+            currentItemKey = currentItemKey,
             darkSurface = isPortraitFullscreen,
             anchorTopPx = if (isPortraitFullscreen) null else settingsAnchorTopPx,
             heightFraction = if (isPortraitFullscreen) 0.5f else null,
@@ -1085,6 +1158,7 @@ private fun YouTubeVideoDetailFeed(
     displayPublishedAt: Long,
     displayViewCount: Long,
     nativeCollection: PlaybackPlaylist?,
+    currentItemKey: String,
     playlistExpanded: Boolean,
     scroll: LazyListState,
     blockedAuthorMid: Long?,
@@ -1204,7 +1278,7 @@ private fun YouTubeVideoDetailFeed(
                 item(key = "intro-playlist", contentType = "playlist") {
                     VideoPlaylistCard(
                         playlist = activeNativeCollection,
-                        currentBvid = state.detail?.bvid ?: bvid,
+                        currentItemKey = currentItemKey,
                         expanded = playlistExpanded,
                         onToggleExpanded = onTogglePlaylistExpanded,
                         onSelectItem = onSelectPlaylistItem,
@@ -1318,7 +1392,7 @@ private fun YouTubeVideoDetailFeed(
                 if (activeNativeCollection != null) {
                     VideoPlaylistCard(
                         playlist = activeNativeCollection,
-                        currentBvid = state.detail?.bvid ?: bvid,
+                        currentItemKey = currentItemKey,
                         expanded = playlistExpanded,
                         onToggleExpanded = onTogglePlaylistExpanded,
                         onSelectItem = onSelectPlaylistItem,
@@ -2575,46 +2649,81 @@ internal fun buildDescriptionAnnotatedString(
     urlLinkColor: Color,
     onSeekToTimestamp: (Long) -> Unit,
     onOpenUrl: (String) -> Unit,
+    tags: List<String> = emptyList(),
+    onOpenTag: (String) -> Unit = {},
 ): AnnotatedString = buildAnnotatedString {
-    append(description)
+    val normalizedTags = normalizeVideoDescriptionTags(tags)
+    val hasDescription = description.isNotBlank()
+    val body = if (hasDescription && normalizedTags.isNotEmpty()) {
+        description.trimEnd()
+    } else if (hasDescription) {
+        description
+    } else {
+        ""
+    }
     val urlLinkStyles = TextLinkStyles(
         style = SpanStyle(
             color = urlLinkColor,
             fontWeight = FontWeight.Normal,
         ),
     )
-    val urls = parseDescriptionUrls(description)
-    urls.forEach { link ->
-        addLink(
-            clickable = LinkAnnotation.Clickable(
-                tag = "url_${link.start}_${link.end}",
-                styles = urlLinkStyles,
-                linkInteractionListener = { onOpenUrl(link.url) },
-            ),
-            start = link.start,
-            end = link.end,
-        )
-    }
 
-    val timestampStyles = TextLinkStyles(
-        style = SpanStyle(
-            color = timestampLinkColor,
-            fontWeight = FontWeight.Medium,
-        ),
-    )
-    parseDescriptionTimestamps(description, durationSeconds)
-        .filter { ts -> urls.none { url -> ts.start < url.end && ts.end > url.start } }
-        .forEach { ts ->
+    if (body.isNotEmpty()) {
+        append(body)
+        val urls = parseDescriptionUrls(body)
+        urls.forEach { link ->
             addLink(
                 clickable = LinkAnnotation.Clickable(
-                    tag = "timestamp_${ts.positionMs}",
-                    styles = timestampStyles,
-                    linkInteractionListener = { onSeekToTimestamp(ts.positionMs) },
+                    tag = "url_${link.start}_${link.end}",
+                    styles = urlLinkStyles,
+                    linkInteractionListener = { onOpenUrl(link.url) },
                 ),
-                start = ts.start,
-                end = ts.end,
+                start = link.start,
+                end = link.end,
             )
         }
+
+        val timestampStyles = TextLinkStyles(
+            style = SpanStyle(
+                color = timestampLinkColor,
+                fontWeight = FontWeight.Medium,
+            ),
+        )
+        parseDescriptionTimestamps(body, durationSeconds)
+            .filter { ts -> urls.none { url -> ts.start < url.end && ts.end > url.start } }
+            .forEach { ts ->
+                addLink(
+                    clickable = LinkAnnotation.Clickable(
+                        tag = "timestamp_${ts.positionMs}",
+                        styles = timestampStyles,
+                        linkInteractionListener = { onSeekToTimestamp(ts.positionMs) },
+                    ),
+                    start = ts.start,
+                    end = ts.end,
+                )
+            }
+    }
+
+    if (normalizedTags.isNotEmpty()) {
+        if (body.isNotEmpty()) {
+            append("\n\n")
+        }
+        normalizedTags.forEachIndexed { index, tagName ->
+            val start = length
+            append('#')
+            append(tagName)
+            val end = length
+            addLink(
+                clickable = LinkAnnotation.Clickable(
+                    tag = "tag_${index}_$tagName",
+                    styles = urlLinkStyles,
+                    linkInteractionListener = { onOpenTag(tagName) },
+                ),
+                start = start,
+                end = end,
+            )
+        }
+    }
 }
 
 private val VIDEO_DETAIL_LATIN_RUN_REGEX = Regex("[\\x21-\\x7E]*[A-Za-z0-9][\\x21-\\x7E]*")

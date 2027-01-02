@@ -55,6 +55,7 @@ data class DownloadedVideo(
     val partId: Long,
     val quality: String,
     val frameLabel: String?,
+    val pageNumber: Int = 0,
 )
 
 data class VideoPage(
@@ -113,6 +114,13 @@ data class SponsorSegment(
     val actionType: String = "skip",
 )
 
+@kotlinx.serialization.Serializable
+data class VideoTag(
+    val id: Long = 0L,
+    val name: String,
+    val type: String = "",
+)
+
 data class VideoDetail(
     val bvid: String,
     val aid: Long,
@@ -127,10 +135,20 @@ data class VideoDetail(
     val coverUrl: String,
     val tname: String = "",
     val stat: VideoStat = VideoStat(),
+    val tags: List<VideoTag> = emptyList(),
+    val width: Int = 0,
+    val height: Int = 0,
+    val isVertical: Boolean = false,
     val ugcSeason: VideoSeasonInfo? = null,
     val pages: List<VideoPage> = emptyList(),
     val staff: List<VideoStaffMember> = emptyList(),
 ) {
+    val resolvedIsVertical: Boolean
+        get() = isVertical || (width > 0 && height > 0 && height > width)
+
+    val tagNames: List<String>
+        get() = tags.mapNotNull { it.name.trim().takeIf(String::isNotEmpty) }.distinctBy { it.lowercase() }
+
     val hasMultiplePages: Boolean
         get() = pages.size > 1
 
@@ -430,6 +448,7 @@ data class SmdafSettings(
     val enableWebPlayinfoFallback: Boolean = false,
     val discoverDualColumn: Boolean = false,
     val discoverAmbientStrength: Float = 1.00f,
+    val enableInAppRecommend: Boolean = true,
     val sponsorBlockEnabled: Boolean = false,
     val sponsorBlockSkipMode: SponsorBlockSkipMode = SponsorBlockSkipMode.AUTO,
     val videoTransitionStyle: VideoTransitionStyle = VideoTransitionStyle.DEFAULT,

@@ -98,7 +98,6 @@ import com.smdaf.app.feature.video.player.stream.preferredVideoMimeTypes
 import com.smdaf.app.feature.video.player.stream.rankVideoCandidates
 import com.smdaf.app.feature.video.player.stream.rankedVideoTracks
 import com.smdaf.app.feature.video.player.stream.selectAutoVideoCandidate
-import com.smdaf.app.feature.video.player.stream.selectTargetVideoTrack
 import com.smdaf.app.feature.video.player.stream.shortVideoCodecLabel
 import com.smdaf.app.feature.video.player.stream.videoMimeType
 import kotlin.math.roundToInt
@@ -336,13 +335,7 @@ internal class Media3PlaybackEngine(
     override val selection get() = PlaybackSelection(preferredQuality, audioQualityId, rife.playingKey)
     override val rife: RifeSession = RifeSession(
         appContext, runtime,
-        metadata = {
-            EngineMediaMetadata(
-                currentMetadata.title?.toString().orEmpty(),
-                currentMetadata.artist?.toString().orEmpty(),
-                currentMetadata.artworkUri?.toString().orEmpty(),
-            )
-        },
+        metadata = { currentEngineMetadata },
         reload = {
             reconcileVideoSurfaceBinding()
             sourceFactory?.let(::reloadCurrentSource)
@@ -369,13 +362,13 @@ internal class Media3PlaybackEngine(
     private var source: PlaybackSource? = null
     private var activeMediaId: String = ""
     private var currentMetadata: MediaMetadata = MediaMetadata.EMPTY
+    private var currentEngineMetadata: EngineMediaMetadata = EngineMediaMetadata.EMPTY
     private var sourceFactory: Media3SourceFactory? = null
     private val deferredRequests = mutableMapOf<String, Any>()
     private val deferredSourceFactories = object : LinkedHashMap<String, Media3SourceFactory>(8, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Media3SourceFactory>?): Boolean =
             size > MAX_DEFERRED_FACTORIES
     }
-    private val deferredDownloadKeys = mutableMapOf<String, String>()
     private val excludedVideoCodecs = mutableSetOf<String>()
     private val excludedAudioCodecs = mutableSetOf<String>()
     private val excludedDynamicRanges = mutableSetOf<VideoDynamicRange>()
@@ -716,6 +709,7 @@ internal class Media3PlaybackEngine(
         this.source = source
         activeMediaId = mediaId
         currentMetadata = metadata.toMedia3Metadata()
+        currentEngineMetadata = metadata
         val builtMedia = Media3SourceFactory(source, runtime)
         sourceFactory = builtMedia
         excludedVideoCodecs.clear()
@@ -728,7 +722,6 @@ internal class Media3PlaybackEngine(
         progress.reset()
         deferredRequests.clear()
         deferredSourceFactories.clear()
-        deferredDownloadKeys.clear()
         hasRenderedFirstFrame = false
         isTransitioningMediaItem = false
         hasStartedPlayback = hasStartedPlayback || autoPlay
@@ -752,16 +745,11 @@ internal class Media3PlaybackEngine(
         activeMediaId = mediaId
         this.source = source
         sourceFactory = deferredSourceFactories[mediaId] ?: Media3SourceFactory(source, runtime)
-        deferredDownloadKeys.remove(mediaId)?.let(rife::downloadedFileByKey)
         applyInitialVideoDimensions(inferInitialVideoDimensions(source))
         excludedVideoCodecs.clear()
         excludedAudioCodecs.clear()
         excludedDynamicRanges.clear()
         failure = null
-        if (rife.usingDownload) {
-            qualities = directDashQualityLabels()
-            if (preferredQuality !in qualities) preferredQuality = null
-        }
         publishState()
     }
 
@@ -785,6 +773,7 @@ internal class Media3PlaybackEngine(
         if (count == 0) {
             if (mediaId.isBlank() || mediaId == activeMediaId) {
                 currentMetadata = incoming
+                currentEngineMetadata = mergeEngineMetadataPreferIncoming(currentEngineMetadata, metadata)
             }
             return
         }
@@ -797,6 +786,7 @@ internal class Media3PlaybackEngine(
         val merged = mergeMediaMetadataPreferIncoming(existing.mediaMetadata, incoming)
         if (targetIndex == player.currentMediaItemIndex) {
             currentMetadata = merged
+            currentEngineMetadata = mergeEngineMetadataPreferIncoming(currentEngineMetadata, metadata)
         }
         if (existing.mediaMetadata != merged) {
             isInternalPlaylistMutation = true
@@ -818,7 +808,7 @@ internal class Media3PlaybackEngine(
     ) {
         if (playerListenerDepth > 0) {
             pendingQueueSync = PendingQueueSync(items, resolveMedia, onDeferredResolved)
-            PlaybackDebugTrace.record("Media3") { "syncQueue deferred(depth=$playerListenerDepth) desired=${items.map { it.bvid }}" }
+            PlaybackDebugTrace.record("Media3") { "syncQueue deferred(depth=$playerListenerDepth) desired=${items.map { it.itemKey }}" }
             schedulePendingMutationsFlush()
             return
         }
@@ -828,7 +818,6 @@ internal class Media3PlaybackEngine(
         val currentIdx = player.currentMediaItemIndex
         if (items.isEmpty()) {
             deferredRequests.clear()
-            deferredDownloadKeys.clear()
             if (count > 1 && currentIdx in 0 until count) {
                 isInternalPlaylistMutation = true
                 try {
@@ -844,27 +833,25 @@ internal class Media3PlaybackEngine(
             }
             return
         }
-        val existingBvids = List(count) { player.getMediaItemAt(it).mediaId }
-        val desiredBvids = items.map { it.bvid }
-        val plan = planQueuePlaylistSync(existingBvids, currentIdx, desiredBvids) ?: return
+        val existingIds = List(count) { player.getMediaItemAt(it).mediaId }
+        val desiredIds = items.map { it.itemKey }
+        val plan = planQueuePlaylistSync(existingIds, currentIdx, desiredIds) ?: return
 
         fun createDeferred(item: PlaylistItem): MediaSource {
+            val itemId = item.itemKey
             val request = Any()
-            deferredRequests[item.bvid] = request
-            deferredSourceFactories.remove(item.bvid)
-            deferredDownloadKeys.remove(item.bvid)
+            deferredRequests[itemId] = request
+            deferredSourceFactories.remove(itemId)
             return DeferredBilibiliMediaSource(
-                bvid = item.bvid,
+                mediaId = itemId,
                 initialMediaItem = item.toQueueMediaItem(),
                 runtime = runtime,
                 codecPreferenceProvider = { codecPreference },
                 resolveScope = scope,
                 resolveMedia = resolveMedia,
-                onResolved = { id, detail, resolved, factory, downloadKey ->
+                onResolved = { id, detail, resolved, factory ->
                     if (deferredRequests[id] === request) {
                         deferredSourceFactories[id] = factory
-                        if (downloadKey != null) deferredDownloadKeys[id] = downloadKey
-                        else deferredDownloadKeys.remove(id)
                         if (activeMediaId == id) sourceFactory = factory
                         onDeferredResolved(id, detail, resolved)
                     }
@@ -874,13 +861,12 @@ internal class Media3PlaybackEngine(
 
         if (plan.hasStructuralChanges) {
             PlaybackDebugTrace.record("Media3") {
-                "syncQueue apply existing=$existingBvids@$currentIdx desired=$desiredBvids " +
+                "syncQueue apply existing=$existingIds@$currentIdx desired=$desiredIds " +
                     "rmPre=[${plan.removePrefixStart},${plan.removePrefixEndExclusive}) addPre=${plan.insertPrefixIndices} " +
                     "rmSuf=[${plan.removeSuffixStart},${plan.removeSuffixEndExclusive}) addSuf=${plan.insertSuffixIndices}"
             }
-            val desiredSet = desiredBvids.toSet()
+            val desiredSet = desiredIds.toSet()
             deferredRequests.keys.retainAll(desiredSet)
-            deferredDownloadKeys.keys.retainAll(desiredSet)
             isInternalPlaylistMutation = true
             try {
                 if (plan.removePrefixEndExclusive > plan.removePrefixStart) {
@@ -906,7 +892,7 @@ internal class Media3PlaybackEngine(
             try {
                 for (i in items.indices) {
                     val existing = player.getMediaItemAt(i)
-                    if (existing.mediaId != items[i].bvid) continue
+                    if (existing.mediaId != items[i].itemKey) continue
                     val merged = mergeMediaMetadata(existing.mediaMetadata, items[i].toMedia3Metadata())
                     if (merged != existing.mediaMetadata) {
                         player.replaceMediaItem(i, existing.buildUpon().setMediaMetadata(merged).build())
@@ -1024,11 +1010,7 @@ internal class Media3PlaybackEngine(
             rife.selectRifeVersion(null)
             return
         }
-        if (rife.active) {
-            publishState()
-            return
-        }
-        if (isDirectDashMergeSource() || rife.hasDownloadedAudio(targetVideoTrack())) {
+        if (isDirectDashMergeSource()) {
             sourceFactory?.let(::reloadCurrentSource)
             publishState()
             return
@@ -1047,7 +1029,7 @@ internal class Media3PlaybackEngine(
             publishState()
             return
         }
-        if (isDirectDashMergeSource() || rife.hasDownloadedAudio(targetVideoTrack())) {
+        if (isDirectDashMergeSource()) {
             qualities = directDashQualityLabels()
             if (preferredQuality !in qualities) preferredQuality = null
             sourceFactory?.let(::reloadCurrentSource)
@@ -1225,13 +1207,13 @@ internal class Media3PlaybackEngine(
             streamRecoveryPolicy.reset()
             applyBackgroundVideoPolicy(disableVideo = false, lightweightVideo = false)
             deferredSourceFactories.clear()
-            deferredDownloadKeys.clear()
             endedNotified = false
             endSeekAutoTransitionMediaId = null
             source = null
             sourceFactory = null
             activeMediaId = ""
             currentMetadata = MediaMetadata.EMPTY
+            currentEngineMetadata = EngineMediaMetadata.EMPTY
             excludedVideoCodecs.clear()
             excludedAudioCodecs.clear()
             excludedDynamicRanges.clear()
@@ -1262,7 +1244,6 @@ internal class Media3PlaybackEngine(
         appHandler.removeCallbacksAndMessages(null)
         deferredRequests.clear()
         deferredSourceFactories.clear()
-        deferredDownloadKeys.clear()
         videoOutputRouter.releaseAll()
         attachedSurfaceView = null
         attachedTexture = null
@@ -1310,7 +1291,7 @@ internal class Media3PlaybackEngine(
             endedNotified = false
             return@inPlayerListener
         }
-        if (rife.active || rife.usingDownload) {
+        if (rife.active) {
             val oldId = activeMediaId
             val original = sourceFactory?.let(::buildCurrentMediaSource)
             appHandler.post {
@@ -1349,6 +1330,11 @@ internal class Media3PlaybackEngine(
         sourceFactory = null
         activeMediaId = nextId
         currentMetadata = mediaItem?.mediaMetadata ?: MediaMetadata.EMPTY
+        currentEngineMetadata = EngineMediaMetadata(
+            title = currentMetadata.title?.toString().orEmpty(),
+            creatorName = currentMetadata.artist?.toString().orEmpty(),
+            coverUrl = currentMetadata.artworkUri?.toString().orEmpty(),
+        )
         val token = ++pendingTransitionToken
         PlaybackDebugTrace.record("Media3") {
             "onMediaItemTransition next=$nextId reason=$reason mapped=$mappedReason idx=${player.currentMediaItemIndex}/${player.mediaItemCount}"
@@ -1489,10 +1475,6 @@ internal class Media3PlaybackEngine(
                 refresh()
                 return@inPlayerListener
             }
-            if (rife.usingDownload && builtMedia != null && hasRemoteAudioFallback()) {
-                scheduleReload { rife.active && rife.rejectCurrentOriginal() }
-                return@inPlayerListener
-            }
             appHandler.post {
                 if (token == pendingTransitionToken && rife.active && player.playerError === error) {
                     rife.selectRifeVersion(null)
@@ -1508,10 +1490,6 @@ internal class Media3PlaybackEngine(
                 failure = null
                 player.prepare()
             }
-            return@inPlayerListener
-        }
-        if (rife.usingDownload && builtMedia != null && hasRemoteVideoFallback()) {
-            scheduleReload(rife::rejectCurrentOriginal)
             return@inPlayerListener
         }
         val dash = source as? PlaybackSource.Dash
@@ -1595,7 +1573,7 @@ internal class Media3PlaybackEngine(
 
     private fun isDirectDashMergeSource(): Boolean {
         val dash = source as? PlaybackSource.Dash ?: return false
-        return rife.usingDownload || dash.video.isNotEmpty() && dash.video.all { it.index == null }
+        return dash.video.isNotEmpty() && dash.video.all { it.index == null }
     }
 
     private fun rankedDashVideoTracks(): List<PlaybackTrack> = (source as? PlaybackSource.Dash)
@@ -1604,14 +1582,15 @@ internal class Media3PlaybackEngine(
 
     private fun directDashQualityLabels() = rankedDashVideoTracks().map { it.qualityLabel }.distinct()
 
-    private fun targetVideoTrack(): PlaybackTrack? =
-        rankedDashVideoTracks().selectTargetVideoTrack(preferredQuality, deviceCapabilities, codecPreference)
-
-    private fun hasRemoteVideoFallback(): Boolean = (source as? PlaybackSource.Dash)
-        ?.video.orEmpty().any { track -> track.urls.any { !it.startsWith("file:", ignoreCase = true) } }
-
-    private fun hasRemoteAudioFallback(): Boolean = (source as? PlaybackSource.Dash)
-        ?.audio.orEmpty().any { track -> track.urls.any { !it.startsWith("file:", ignoreCase = true) } }
+    private fun mergeEngineMetadataPreferIncoming(
+        existing: EngineMediaMetadata,
+        incoming: EngineMediaMetadata,
+    ): EngineMediaMetadata = EngineMediaMetadata(
+        title = incoming.title.ifBlank { existing.title },
+        creatorName = incoming.creatorName.ifBlank { existing.creatorName },
+        coverUrl = incoming.coverUrl.ifBlank { existing.coverUrl },
+        pageNumber = if (incoming.pageNumber > 0) incoming.pageNumber else existing.pageNumber,
+    )
 
     private fun buildCurrentMediaSource(builtMedia: Media3SourceFactory): MediaSource =
         builtMedia.create(
@@ -1625,14 +1604,9 @@ internal class Media3PlaybackEngine(
             mediaId = activeMediaId,
         )
 
-    private fun selectedMediaSource(factory: Media3SourceFactory): MediaSource {
-        rife.prepared?.let {
-            return factory.localVideo(it, currentMetadata, activeMediaId, audioQualityId, rife.downloadedFile())
-        }
-        val original = rife.downloadedFile(targetVideoTrack())
-        return if (original != null) factory.download(original, currentMetadata, activeMediaId)
-        else buildCurrentMediaSource(factory)
-    }
+    private fun selectedMediaSource(factory: Media3SourceFactory): MediaSource =
+        rife.prepared?.let { factory.localVideo(it, currentMetadata, activeMediaId, audioQualityId) }
+            ?: buildCurrentMediaSource(factory)
 
     private fun prepareSingleSourceAt(builtMedia: Media3SourceFactory, position: Long) {
         isInternalPlaylistMutation = true

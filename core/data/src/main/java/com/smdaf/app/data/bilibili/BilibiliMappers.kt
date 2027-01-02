@@ -31,6 +31,7 @@ import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.domain.VideoSeasonInfo
 import com.smdaf.app.domain.VideoStaffMember
 import com.smdaf.app.domain.VideoStat
+import com.smdaf.app.domain.VideoTag
 import com.smdaf.app.domain.normalizeChronologicalOrder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
@@ -98,7 +99,10 @@ internal fun mapFollowingFeed(data: JsonObject): FeedPage {
     )
 }
 
-internal fun mapVideoView(data: JsonObject): VideoDetail {
+internal fun mapVideoView(
+    data: JsonObject,
+    tags: List<VideoTag> = emptyList(),
+): VideoDetail {
     val owner = data.obj("owner") ?: JsonObject(emptyMap())
     val creatorName = owner.string("name")
     val creatorId = owner.long("mid")
@@ -108,6 +112,9 @@ internal fun mapVideoView(data: JsonObject): VideoDetail {
     val pages = mapVideoPages(data["pages"] as? JsonArray)
     val staff = mapVideoStaff(data["staff"] as? JsonArray)
     val resolvedCid = data.long("cid").takeIf { it > 0L } ?: pages.firstOrNull()?.cid ?: 0L
+    val (dimW, dimH) = extractVideoDimensions(data)
+    val isStory = data["is_story"]?.jsonPrimitive?.booleanOrNull == true
+    val isVertical = isStory || (dimW > 0 && dimH > 0 && dimH > dimW)
     return VideoDetail(
         bvid = data.string("bvid"),
         aid = data.long("aid"),
@@ -120,8 +127,12 @@ internal fun mapVideoView(data: JsonObject): VideoDetail {
         publishedAtEpochSeconds = data.long("pubdate"),
         durationSeconds = data.long("duration"),
         coverUrl = normalizeUrl(data.string("pic")),
-        tname = data.string("tname"),
+        tname = data.string("tname").ifBlank { data.string("tname_v2") },
         stat = mapVideoStat(data.obj("stat")),
+        tags = tags,
+        width = dimW,
+        height = dimH,
+        isVertical = isVertical,
         ugcSeason = season,
         pages = pages,
         staff = staff,
@@ -246,14 +257,54 @@ internal fun mapCollectionArchives(
     }.distinctBy { it.bvid }.normalizeChronologicalOrder()
 
 internal fun mapRelatedVideos(items: JsonArray): List<RecommendationCandidate> =
-    items.mapNotNull { (it as? JsonObject)?.let(::mapArchiveCandidate) }
+    items.mapNotNull { (it as? JsonObject)?.let { obj -> mapArchiveCandidate(obj, RecallSource.RELATED) } }
         .distinctBy { it.bvid }
 
-/** 映射 B 站标准稿件 JSON（`archive/related`）。 */
-private fun mapArchiveCandidate(item: JsonObject): RecommendationCandidate? {
+internal fun mapTagTopVideos(items: JsonArray, seedTag: VideoTag? = null): List<RecommendationCandidate> =
+    items.mapNotNull { (it as? JsonObject)?.let { obj -> mapArchiveCandidate(obj, RecallSource.TAG_DIFFUSION, seedTag) } }
+        .distinctBy { it.bvid }
+
+internal fun mapTagDetailVideos(data: JsonObject, seedTag: VideoTag? = null): List<RecommendationCandidate> {
+    val archives = (data.obj("news")?.get("archives") as? JsonArray).orEmpty()
+    val infoObj = data.obj("info")
+    val resolvedTag = seedTag ?: infoObj?.let { info ->
+        val name = normalizeBilibiliTagName(info.string("tag_name"))
+        val id = info.long("tag_id")
+        if (name.isNotEmpty() && id > 0L) VideoTag(id = id, name = name) else null
+    }
+    return archives.mapNotNull { (it as? JsonObject)?.let { obj -> mapArchiveCandidate(obj, RecallSource.TAG_DIFFUSION, resolvedTag) } }
+        .distinctBy { it.bvid }
+}
+
+internal fun mapTagInfo(data: JsonObject): Pair<VideoTag, Long>? {
+    val id = data.long("tag_id")
+    val name = normalizeBilibiliTagName(data.string("tag_name"))
+    if (id <= 0L || name.isBlank()) return null
+    val useCount = data.obj("count")?.long("use") ?: 0L
+    return VideoTag(id = id, name = name) to useCount
+}
+
+internal fun mapSearchSuggestTerms(root: JsonObject): List<String> {
+    val resultObj = root.obj("result") ?: root.obj("data")?.obj("result") ?: return emptyList()
+    val tags = (resultObj["tag"] as? JsonArray).orEmpty()
+    return tags.mapNotNull { el ->
+        val obj = el as? JsonObject ?: return@mapNotNull null
+        cleanHtml(obj.string("value").ifBlank { obj.string("term") }.ifBlank { obj.string("name") })
+            .trim()
+            .takeIf { it.length >= 2 }
+    }.distinctBy { it.lowercase() }
+}
+
+/** 映射 B 站标准稿件 JSON（`archive/related`、`tag/top`、`tag/detail` 共用）。 */
+private fun mapArchiveCandidate(
+    item: JsonObject,
+    recallSource: RecallSource = RecallSource.RELATED,
+    seedTag: VideoTag? = null,
+): RecommendationCandidate? {
     val bvid = item.string("bvid").trim()
     val title = cleanHtml(item.string("title")).trim()
     if (bvid.isBlank()) return null
+    if (item["is_ogv"]?.jsonPrimitive?.booleanOrNull == true) return null
     val owner = item.obj("owner") ?: JsonObject(emptyMap())
     val officialVerify = item.obj("official_verify") ?: owner.obj("official_verify")
     val officialTitle = officialVerify?.string("desc").orEmpty()
@@ -264,9 +315,10 @@ private fun mapArchiveCandidate(item: JsonObject): RecommendationCandidate? {
     val creatorName = owner.string("name").trim()
     val (dimW, dimH) = extractVideoDimensions(item)
     val statObj = item.obj("stat")
-    val tname = item.string("tname").trim()
+    val tname = item.string("tnamev2").ifBlank { item.string("tname_v2") }.ifBlank { item.string("tname") }.trim()
     val rcmdReason = (item.obj("rcmd_reason")?.string("content")
         ?: item["rcmd_reason"]?.jsonPrimitive?.contentOrNull.orEmpty()).trim()
+    val seedTags = if (seedTag != null && seedTag.name.isNotBlank()) listOf(seedTag) else emptyList()
     return RecommendationCandidate(
         bvid = bvid,
         aid = item.long("aid"),
@@ -282,8 +334,9 @@ private fun mapArchiveCandidate(item: JsonObject): RecommendationCandidate? {
         publishedAtEpochSeconds = item.long("pubdate"),
         tname = tname,
         stat = mapVideoStat(statObj),
-        tags = emptyList(),
-        recallSource = RecallSource.RELATED,
+        tags = seedTags.map { it.name },
+        tagEntries = seedTags,
+        recallSource = recallSource,
         width = dimW,
         height = dimH,
         isVertical = dimW > 0 && dimH > 0 && dimH > dimW,
@@ -294,11 +347,23 @@ private fun mapArchiveCandidate(item: JsonObject): RecommendationCandidate? {
     )
 }
 
-internal fun mapVideoTags(items: JsonArray): List<String> =
+internal fun normalizeBilibiliTagName(raw: String): String =
+    cleanHtml(raw).trim().trim('#').trim()
+
+internal fun mapVideoTagEntries(items: JsonArray): List<VideoTag> =
     items.mapNotNull { element ->
         val obj = element as? JsonObject ?: return@mapNotNull null
-        obj.string("tag_name").trim().takeIf { it.isNotBlank() }
-    }.distinct()
+        val name = normalizeBilibiliTagName(obj.string("tag_name"))
+        if (name.isBlank()) return@mapNotNull null
+        VideoTag(
+            id = obj.long("tag_id").coerceAtLeast(0L),
+            name = name,
+            type = obj.string("tag_type").trim(),
+        )
+    }.distinctBy { it.name.lowercase() }
+
+internal fun mapVideoTags(items: JsonArray): List<String> =
+    mapVideoTagEntries(items).map { it.name }
 
 internal fun mapSearchRecommendationCandidates(
     data: JsonObject,
@@ -315,8 +380,9 @@ internal fun mapSearchRecommendationCandidates(
         val durationSec = parseDurationSeconds(rawDuration)
         val rawTags = item.string("tag")
             .split(',', '，')
-            .map { it.trim() }
+            .map(::normalizeBilibiliTagName)
             .filter { it.isNotBlank() }
+            .distinctBy { it.lowercase() }
         val creatorName = item.string("author")
         val danmaku = item.long("danmaku").takeIf { it > 0L } ?: item.long("video_review")
         RecommendationCandidate(
@@ -340,6 +406,7 @@ internal fun mapSearchRecommendationCandidates(
                 danmaku = danmaku,
             ),
             tags = rawTags,
+            tagEntries = rawTags.map { VideoTag(name = it) },
             recallSource = recallSource,
             hasLikeStat = item["like"] != null,
             hasSaveStat = item["favorites"] != null || item["coin"] != null,
@@ -1127,6 +1194,80 @@ private fun JsonObject.int(key: String): Int =
 private fun JsonObject.obj(key: String): JsonObject? = this[key] as? JsonObject
 
 private val HTML_TAG_REGEX = Regex("<[^>]+>")
+
+internal fun mapWebRecommendFeed(data: JsonObject): WebRecommendPage {
+    val items = (data["item"] as? JsonArray).orEmpty()
+    val out = ArrayList<RecommendationCandidate>(items.size)
+    val showlist = ArrayList<String>(items.size)
+    for (el in items) {
+        val obj = el as? JsonObject ?: continue
+        val goto = obj.string("goto")
+        val id = obj.long("id")
+        if (goto.isNotEmpty() && id > 0L) {
+            showlist += "${goto}_$id"
+        }
+        if (goto.isNotEmpty() && goto != "av" && goto != "vertical_av") continue
+        if (obj["is_ad"]?.jsonPrimitive?.booleanOrNull == true) continue
+        if ((obj["business_info"] as? JsonObject)?.isNotEmpty() == true) continue
+        if ((obj["ad_info"] as? JsonObject)?.isNotEmpty() == true) continue
+        if ((obj["room_info"] as? JsonObject)?.isNotEmpty() == true) continue
+        if ((obj["ogv_info"] as? JsonObject)?.isNotEmpty() == true) continue
+        val owner = obj.obj("owner") ?: continue
+        val stat = obj.obj("stat") ?: continue
+        val bvid = obj.string("bvid").trim()
+        val title = cleanHtml(obj.string("title")).trim()
+        if (bvid.isBlank() || title.isBlank()) continue
+        val durationSec = obj.long("duration").coerceAtLeast(0L)
+        val (dimW, dimH) = extractVideoDimensions(obj)
+        val rcmdReasonObj = obj.obj("rcmd_reason")
+        val rcmdReason = (rcmdReasonObj?.string("content")
+            ?: obj["rcmd_reason"]?.jsonPrimitive?.contentOrNull.orEmpty()).trim()
+        val reasonType = rcmdReasonObj?.int("reason_type") ?: 0
+        val isFollowed = obj.int("is_followed") == 1 || reasonType == 1 || rcmdReason.contains("已关注")
+        val uri = obj.string("uri")
+        val isVertical = goto == "vertical_av" ||
+            (dimW > 0 && dimH > 0 && dimH > dimW) ||
+            uri.contains("story", ignoreCase = true) ||
+            rcmdReason.contains("竖屏")
+        val tname = obj.string("tname").trim()
+        val creatorName = owner.string("name").trim()
+        out += RecommendationCandidate(
+            bvid = bvid,
+            aid = id,
+            title = title,
+            creatorName = creatorName,
+            creatorId = owner.long("mid"),
+            creatorAvatar = normalizeUrl(owner.string("face")),
+            isOfficialAccount = creatorName.contains("官方"),
+            coverUrl = normalizeUrl(obj.string("pic")),
+            durationSeconds = durationSec,
+            durationText = formatDurationText(durationSec),
+            publishedAtEpochSeconds = obj.long("pubdate"),
+            tname = tname,
+            stat = VideoStat(
+                view = stat.long("view"),
+                like = stat.long("like"),
+                coin = stat.long("coin"),
+                favorite = stat.long("favorite"),
+                danmaku = stat.long("danmaku"),
+            ),
+            tags = if (tname.isNotEmpty()) listOf(tname) else emptyList(),
+            recallSource = RecallSource.WEB_FEED,
+            width = dimW,
+            height = dimH,
+            isVertical = isVertical,
+            copyright = obj.int("copyright"),
+            rcmdReason = rcmdReason,
+            isFollowed = isFollowed,
+            hasLikeStat = stat["like"] != null,
+            hasSaveStat = stat["favorite"] != null || stat["coin"] != null,
+        )
+    }
+    return WebRecommendPage(
+        items = out.distinctBy { it.bvid },
+        showlistTokens = showlist.distinct(),
+    )
+}
 
 internal fun cleanHtml(input: String): String =
     input

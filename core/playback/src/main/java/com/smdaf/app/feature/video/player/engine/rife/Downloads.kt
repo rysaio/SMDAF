@@ -8,6 +8,7 @@ import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.domain.DownloadedVideo
 import com.smdaf.app.domain.LibraryVideo
 import com.smdaf.app.domain.VideoDetail
+import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.feature.video.player.DownloadedPlayback
 import com.smdaf.app.feature.video.player.engine.VideoCacheState
 import com.smdaf.app.feature.video.player.ui.formatClockTimeMs
@@ -22,7 +23,7 @@ import kotlinx.coroutines.withContext
 
 internal fun RifeTasks.downloads() = combine(
     sources.map { map -> map.values.filter { it.ready }.sortedByDescending { it.completedAt } }.distinctUntilChanged(),
-    entries.map { map -> map.values.filter { it.ready }.groupBy({ it.sourceKey }, { it.prepared }) }
+    entries.map { map -> map.values.filter { it.ready }.groupBy({ it.partKey }, { it.prepared }) }
         .distinctUntilChanged()
         .map { files -> files.mapValues { (_, versions) -> versions.firstNotNullOfOrNull { it.frameLabel() } } },
 ) { originals, prepared ->
@@ -33,7 +34,15 @@ internal fun RifeTasks.downloads() = combine(
             creatorId = 0L, coverUrl = source.coverUrl,
             durationText = if (source.durationMs > 0) formatClockTimeMs(source.durationMs) else "",
         )
-        DownloadedVideo(source.key, video, source.partId, source.quality, prepared[source.key])
+        val partKey = extractPartKey(source.key)
+        DownloadedVideo(
+            key = source.key,
+            video = video,
+            partId = source.partId,
+            quality = source.quality,
+            frameLabel = prepared[partKey],
+            pageNumber = source.pageNumber,
+        )
     }
 }.onStart { refreshDownloads() }.flowOn(Dispatchers.IO)
 
@@ -41,11 +50,28 @@ internal suspend fun RifeTasks.loadDownload(key: String): DownloadedPlayback? {
     restored.join()
     val local = sources.value[key] ?: return null
     val source = withContext(Dispatchers.IO) { local.localPlayback() } ?: return null
+    val localPages = if (local.pageNumber > 0) {
+        listOf(
+            VideoPage(
+                cid = local.partId,
+                page = local.pageNumber,
+                part = "P${local.pageNumber}",
+                durationSeconds = local.durationMs / 1000L,
+            ),
+        )
+    } else {
+        emptyList()
+    }
+    val offlineTitle = if (local.pageNumber > 0) {
+        if (local.title.isBlank()) "P${local.pageNumber}" else "${local.title} · P${local.pageNumber}"
+    } else {
+        local.title
+    }
     val detail = VideoDetail(
         bvid = local.bvid,
         aid = 0L,
         cid = local.partId,
-        title = local.title,
+        title = offlineTitle,
         description = "",
         creatorName = local.creatorName,
         creatorId = 0L,
@@ -53,6 +79,7 @@ internal suspend fun RifeTasks.loadDownload(key: String): DownloadedPlayback? {
         publishedAtEpochSeconds = 0L,
         durationSeconds = local.durationMs / 1000L,
         coverUrl = local.coverUrl,
+        pages = localPages,
     )
     return DownloadedPlayback(detail, source)
 }

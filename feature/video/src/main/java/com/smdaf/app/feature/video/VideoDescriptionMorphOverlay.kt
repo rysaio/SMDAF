@@ -160,6 +160,7 @@ internal fun VideoDescriptionMorphOverlay(
     onOpenUrl: (String) -> Unit,
     onDismiss: () -> Unit,
     modifier: Modifier = Modifier,
+    onOpenTag: (String) -> Unit = {},
 ) {
     val morph = remember { Animatable(if (visible) 1f else 0f) }
     var containerHeightPx by remember { mutableIntStateOf(0) }
@@ -340,6 +341,7 @@ internal fun VideoDescriptionMorphOverlay(
             onOpenAuthor = onOpenAuthor,
             onSeekToTimestamp = onSeekToTimestamp,
             onOpenUrl = onOpenUrl,
+            onOpenTag = onOpenTag,
             onDismiss = latestOnDismiss,
             slotMotion = slotMotion,
             targetCallbacks = targetCallbacks,

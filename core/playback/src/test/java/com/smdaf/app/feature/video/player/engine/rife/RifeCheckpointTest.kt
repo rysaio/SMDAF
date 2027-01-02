@@ -1,6 +1,7 @@
 package com.smdaf.app.feature.video.player.engine.rife
 
 import com.smdaf.app.domain.RifeModel
+import com.smdaf.app.feature.video.player.engine.VideoCacheState
 import java.util.concurrent.Callable
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
@@ -26,7 +27,7 @@ class RifeCheckpointTest {
     @Test
     fun discardsIncompleteDownload() {
         val entry = task()
-        val folder = entry.original.parentFile!!
+        val folder = entry.folder.parentFile!!.sourceFolder(entry.sourceKey)
         folder.saveInfo(entry.sourceKey, entry.title, entry.quality)
         folder.resolve("source.mp4.pending").writeText("partial")
         assertNull(restoreVideoSource(folder))
@@ -34,17 +35,32 @@ class RifeCheckpointTest {
     }
 
     @Test
-    fun cachesVideoWithoutStartingInterpolation() {
+    fun cachesVideoWithoutStartingInterpolationAndPersistsPageNumber() {
         val entry = task()
-        val folder = entry.original.parentFile!!
-        folder.saveInfo(entry.sourceKey, entry.title, entry.quality)
-        entry.original.writeText("source")
+        val root = entry.folder.parentFile!!
+        val folder = root.sourceFolder(entry.sourceKey)
+        val mp4 = root.resolve("video-p4.mp4").apply { writeText("source") }
+        folder.saveSource(
+            VideoCacheState(
+                key = entry.sourceKey,
+                title = entry.title,
+                quality = entry.quality,
+                bytes = mp4.length(),
+                ready = true,
+                file = mp4,
+                hasAudio = true,
+                pageNumber = 4,
+            ),
+        )
+        assertFalse(folder.isLegacySilentRifeSource())
         val source = restoreVideoSource(folder)!!
         assertTrue(source.ready)
+        assertTrue(source.hasAudio)
         assertEquals("video:part:1280x720", source.key)
         assertEquals(6L, source.bytes)
+        assertEquals(4, source.pageNumber)
         assertNull(restoreRifeEntry(entry.folder))
-        assertTrue(entry.original.isFile)
+        assertTrue(mp4.isFile)
     }
 
     @Test
@@ -87,7 +103,7 @@ class RifeCheckpointTest {
         assertTrue(restoreRifeEntry(entry.folder)!!.ready)
         assertFalse(restoreRifeEntry(other.folder)!!.canRetry)
         assertEquals("segment", other.folder.resolve("prepared.mp4.0").readText())
-        other.original.parentFile!!.saveInfo(other.sourceKey, other.title, other.quality)
+        other.original.parentFile!!.mkdirs()
         other.original.writeText("downloaded")
         assertTrue(restoreRifeEntry(other.folder)!!.canRetry)
     }
@@ -167,5 +183,28 @@ class RifeCheckpointTest {
             "不应残留临时 pending 文件",
             entry.folder.listFiles().orEmpty().none { it.name == "pending" || it.name.endsWith(".pending") },
         )
+    }
+
+    @Test
+    fun legacySilentRifeMigrationPreservesSourceFolderWhenTargetCopyFails() {
+        val legacyRoot = temp.newFolder("legacy-rife-fail")
+        val targetRoot = temp.newFolder("target-rife-fail")
+        val sourceKey = "BV1mig:1:1280x720"
+        val legacyFolder = legacyRoot.sourceFolder(sourceKey)
+        legacyFolder.mkdirs()
+        val srcFile = legacyFolder.resolve("source.mp4").apply { writeText("silent-original-bytes") }
+        legacyFolder.resolve("info").writeText("key=$sourceKey\ntitle=旧视频\nquality=720P\nhasAudio=false\n")
+
+        // 预先在目标文件位置放置非空目录，强制 renameTo 与原子 move 失败
+        val blockingTarget = targetRoot.rifeOriginalFolder(sourceKey).rifeOriginalFile()
+        blockingTarget.mkdirs()
+        blockingTarget.resolve("blocker").writeText("busy")
+
+        migrateRifeTasks(legacyRoot, targetRoot)
+
+        assertTrue("复制失败时必须保留旧原片文件", srcFile.isFile)
+        assertEquals("silent-original-bytes", srcFile.readText())
+        assertTrue("复制失败时必须保留旧原片目录", legacyFolder.isDirectory)
+        assertFalse("失败后不应残留 .pending 临时文件", targetRoot.rifeOriginalFolder(sourceKey).resolve("source.mp4.pending").exists())
     }
 }

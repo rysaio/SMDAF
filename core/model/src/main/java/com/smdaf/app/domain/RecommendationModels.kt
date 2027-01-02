@@ -14,11 +14,12 @@ data class VideoStat(
 
 /** 候选视频召回渠道。 */
 enum class RecallSource {
+    WEB_FEED,
     RELATED,
+    TAG_DIFFUSION,
     TAG_SEARCH,
     PREFERRED_CREATOR,
     OFFICIAL_TOPIC,
-    STORY_FEED,
     DYNAMIC_SEARCH,
     CREATOR_SPACE,
 }
@@ -55,6 +56,7 @@ data class RecommendationCandidate(
     val tname: String = "",
     val stat: VideoStat = VideoStat(),
     val tags: List<String> = emptyList(),
+    val tagEntries: List<VideoTag> = emptyList(),
     val recallSource: RecallSource = RecallSource.RELATED,
     val width: Int = 0,
     val height: Int = 0,
@@ -67,9 +69,19 @@ data class RecommendationCandidate(
 ) {
     val resolvedIsVertical: Boolean
         get() = isVertical || (width > 0 && height > 0 && height > width)
+
+    val resolvedTagNames: List<String>
+        get() = if (tagEntries.isEmpty()) {
+            tags
+        } else {
+            (tagEntries.map { it.name } + tags)
+                .map { it.trim().trim('#').trim() }
+                .filter { it.isNotEmpty() }
+                .distinctBy { it.lowercase() }
+        }
 }
 
-/** 主题加权规则（例如针对「崩坏：星穹铁道」定向提升喜好主播与官方账号比例）。 */
+/** 主题加权规则（默认置空，由用户按需在设置或测试页配置）。 */
 @Serializable
 data class TopicBoostRule(
     val id: String,
@@ -81,29 +93,7 @@ data class TopicBoostRule(
     val enabled: Boolean = true,
 ) {
     companion object {
-        val DEFAULT_RULES: List<TopicBoostRule> = listOf(
-            TopicBoostRule(
-                id = "star_rail",
-                name = "崩坏：星穹铁道",
-                keywords = listOf(
-                    "崩坏：星穹铁道",
-                    "星穹铁道",
-                    "崩铁",
-                    "星铁",
-                    "Honkai: Star Rail",
-                    "HSR",
-                ),
-                officialKeywords = listOf(
-                    "崩坏星穹铁道",
-                    "米哈游",
-                    "miHoYo",
-                    "帕姆",
-                ),
-                preferredCreatorRatio = 0.40f,
-                officialRatio = 0.25f,
-                enabled = true,
-            ),
-        )
+        val DEFAULT_RULES: List<TopicBoostRule> = emptyList()
     }
 }
 
@@ -118,6 +108,9 @@ data class UserPreferenceConfig(
     val favoriteCreatorMids: List<Long> = emptyList(),
     val favoriteCreatorNames: Map<Long, String> = emptyMap(),
     val topicRules: List<TopicBoostRule> = TopicBoostRule.DEFAULT_RULES,
+    val selectedPresets: List<String> = emptyList(),
+    val customKeywords: List<String> = emptyList(),
+    val excludedKeywords: List<String> = emptyList(),
 )
 
 /** 从历史/收藏/点赞/关注/种子视频抽取出的端侧兴趣画像。 */

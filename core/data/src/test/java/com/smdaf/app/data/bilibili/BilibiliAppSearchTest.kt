@@ -463,33 +463,7 @@ class BilibiliAppSearchTest {
     }
 
     @Test
-    fun `parseStoryFeed and parseSpaceArchiveCursor map vertical stats and cursor pagination`() {
-        val story = BilibiliAppSearchClient.parseStoryFeed(
-            json.parseToJsonElement(
-                """
-                {
-                  "items": [
-                    {
-                      "goto": "vertical_av",
-                      "param": "455017605",
-                      "title": "鸣潮竖屏手书",
-                      "cover": "//fixture.invalid/story.jpg",
-                      "duration": 42,
-                      "dimension": {"width": 1080, "height": 1920, "rotate": 0},
-                      "owner": {"mid": 700, "name": "画师", "face": "//fixture.invalid/face.jpg"},
-                      "stat": {"view": 90000, "like": 9200, "coin": 1500, "favorite": 3200, "danmaku": 210},
-                      "tname": "动画"
-                    }
-                  ]
-                }
-                """.trimIndent(),
-            ) as kotlinx.serialization.json.JsonObject,
-        )
-        assertEquals(1, story.size)
-        assertTrue(story.single().resolvedIsVertical)
-        assertEquals(9200L, story.single().stat.like)
-        assertTrue(story.single().hasLikeStat && story.single().hasSaveStat)
-
+    fun `parseSpaceArchiveCursor maps vertical stats and cursor pagination`() {
         val space = BilibiliAppSearchClient.parseSpaceArchiveCursor(
             json.parseToJsonElement(
                 """
@@ -520,89 +494,6 @@ class BilibiliAppSearchTest {
         assertEquals(455017605L, space.nextAid)
         assertTrue(space.items.single().isOfficialAccount)
         assertEquals(1_800_000L, space.items.single().stat.view)
-    }
-
-    @Test
-    fun `guest feed denial does not retry the same guest request`() = runBlocking {
-        val requests = AtomicInteger()
-        val client = OkHttpClient.Builder().addInterceptor { chain ->
-            requests.incrementAndGet()
-            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                .body("""{"code":-403}""".toResponseBody("application/json".toMediaType())).build()
-        }.build()
-        val sessions = object : BilibiliAppSessionStorage {
-            override fun read(): BilibiliAppSession? = null
-            override fun save(session: BilibiliAppSession?) = Unit
-        }
-        val result = runCatching { BilibiliAppSearchClient(client, json, sessions).fetchStoryFeed() }
-        assertEquals(-403, (result.exceptionOrNull() as BilibiliApiException).code)
-        assertEquals(1, requests.get())
-    }
-
-    @Test
-    fun `fetchStoryFeed falls back to guest and skips login probe during cooldown until expiry`() = runTest {
-        var now = 100_000L
-        val withAccessKey = mutableListOf<Boolean>()
-        val sessionStore = object : BilibiliAppSessionStorage {
-            override fun read(): BilibiliAppSession = BilibiliAppSession(accessKey = "app_token_1")
-            override fun save(session: BilibiliAppSession?) = Unit
-        }
-        val feedBody = """
-            {
-              "code": 0,
-              "data": {
-                "items": [
-                  {
-                    "goto": "vertical_av",
-                    "param": "170001",
-                    "title": "竖屏视频",
-                    "cover": "http://fixture.invalid/cover.jpg",
-                    "duration": 40,
-                    "owner": {"mid": 42, "name": "测试UP"}
-                  }
-                ]
-              }
-            }
-        """.trimIndent()
-        val client = OkHttpClient.Builder()
-            .addInterceptor { chain ->
-                val req = chain.request()
-                assertTrue(req.url.encodedPath.endsWith("/x/v2/feed/index/story"))
-                val hasAccessKey = req.url.queryParameter("access_key") != null
-                withAccessKey += hasAccessKey
-                val body = if (hasAccessKey) {
-                    """{"code":-101,"message":"账号未登录"}"""
-                } else {
-                    feedBody
-                }
-                Response.Builder()
-                    .request(req).protocol(Protocol.HTTP_1_1).code(200).message("OK")
-                    .body(body.toResponseBody("application/json".toMediaType()))
-                    .build()
-            }
-            .build()
-        val appSearch = BilibiliAppSearchClient(
-            client = client,
-            json = json,
-            sessionStore = sessionStore,
-            nowSeconds = { now },
-        )
-
-        val first = appSearch.fetchStoryFeed()
-        assertEquals(1, first.size)
-        assertEquals(listOf(true, false), withAccessKey.toList())
-
-        // 冷却期内直接走游客请求，不再先打登录请求
-        withAccessKey.clear()
-        val second = appSearch.fetchStoryFeed(displayId = 2)
-        assertEquals(1, second.size)
-        assertEquals(listOf(false), withAccessKey.toList())
-
-        // 冷却过期后重新先尝试登录
-        withAccessKey.clear()
-        now += 301L
-        appSearch.fetchStoryFeed(displayId = 3)
-        assertEquals(listOf(true, false), withAccessKey.toList())
     }
 
     @Test

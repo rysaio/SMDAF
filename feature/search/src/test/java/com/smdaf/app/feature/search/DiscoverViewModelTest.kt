@@ -7,6 +7,7 @@ import com.smdaf.app.testing.MainDispatcherRule
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.advanceTimeBy
@@ -203,5 +204,153 @@ class DiscoverViewModelTest {
         runCurrent()
         assertFalse(vm.state.value.refreshing)
         assertEquals(listOf("BV_3"), vm.state.value.items.map { it.candidate.bvid })
+    }
+
+    @Test
+    fun `toggling inAppRecommendFlow clears feed and automatically reloads with new mode`() = runTest {
+        val modeFlow = MutableStateFlow(true)
+        var refreshCalls = 0
+        val vm = DiscoverViewModel(
+            refreshAction = {
+                refreshCalls++
+                if (modeFlow.value) {
+                    DiscoverFeedBatch(items = listOf(item("BV_LOCAL_$refreshCalls")), hasMore = true)
+                } else {
+                    DiscoverFeedBatch(items = listOf(item("BV_WEB_$refreshCalls")), hasMore = true)
+                }
+            },
+            loadMoreAction = { DiscoverFeedBatch(emptyList(), hasMore = false) },
+            inAppRecommendFlow = modeFlow,
+        )
+
+        vm.ensureLoaded()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.inAppRecommendEnabled)
+        assertEquals(listOf("BV_LOCAL_1"), vm.state.value.items.map { it.candidate.bvid })
+        assertEquals(1, vm.state.value.singleColumnEntries.size)
+
+        modeFlow.value = false
+        advanceUntilIdle()
+        assertFalse(vm.state.value.inAppRecommendEnabled)
+        assertEquals(listOf("BV_WEB_2"), vm.state.value.items.map { it.candidate.bvid })
+        assertEquals(1, vm.state.value.refreshGeneration)
+
+        modeFlow.value = true
+        advanceUntilIdle()
+        assertTrue(vm.state.value.inAppRecommendEnabled)
+        assertEquals(listOf("BV_LOCAL_3"), vm.state.value.items.map { it.candidate.bvid })
+        assertEquals(2, vm.state.value.refreshGeneration)
+    }
+
+    @Test
+    fun `requiresLogin propagates cleanly and onSessionChanged reloads web mode after login or logout`() = runTest {
+        val modeFlow = MutableStateFlow(false)
+        var loggedIn = false
+        var refreshCalls = 0
+        var loadMoreCalls = 0
+        val vm = DiscoverViewModel(
+            refreshAction = {
+                refreshCalls++
+                if (!modeFlow.value && !loggedIn) {
+                    DiscoverFeedBatch(items = emptyList(), hasMore = false, requiresLogin = true)
+                } else {
+                    DiscoverFeedBatch(items = listOf(item("BV_WEB_AUTH_$refreshCalls")), hasMore = true)
+                }
+            },
+            loadMoreAction = {
+                loadMoreCalls++
+                DiscoverFeedBatch(emptyList(), hasMore = false)
+            },
+            inAppRecommendFlow = modeFlow,
+        )
+
+        vm.ensureLoaded()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.requiresLogin)
+        assertTrue(vm.state.value.items.isEmpty())
+        assertFalse(vm.state.value.hasMore)
+
+        vm.loadMore(forceRetry = true)
+        advanceUntilIdle()
+        assertEquals(0, loadMoreCalls)
+
+        loggedIn = true
+        vm.onSessionChanged()
+        advanceUntilIdle()
+        assertFalse(vm.state.value.requiresLogin)
+        assertEquals(listOf("BV_WEB_AUTH_2"), vm.state.value.items.map { it.candidate.bvid })
+
+        loggedIn = false
+        vm.onSessionChanged()
+        advanceUntilIdle()
+        assertTrue(vm.state.value.requiresLogin)
+        assertTrue(vm.state.value.items.isEmpty())
+        assertTrue(vm.state.value.singleColumnEntries.isEmpty())
+
+        // 切回本地推送且无需登录态时，onSessionChanged 不打断当前推荐流
+        modeFlow.value = true
+        advanceUntilIdle()
+        val callsBeforeSessionEvent = refreshCalls
+        vm.onSessionChanged()
+        advanceUntilIdle()
+        assertEquals(callsBeforeSessionEvent, refreshCalls)
+    }
+
+    @Test
+    fun `cold start waits for first mode emission and sessionCleared sets requiresLogin without probing network`() = runTest {
+        val modeFlow = kotlinx.coroutines.flow.MutableSharedFlow<Boolean>(replay = 0)
+        val clearedFlow = kotlinx.coroutines.flow.MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+        val seenModes = mutableListOf<Boolean>()
+        val vm = DiscoverViewModel(
+            refreshAction = { DiscoverFeedBatch(emptyList()) },
+            loadMoreAction = { DiscoverFeedBatch(emptyList()) },
+            inAppRecommendFlow = modeFlow,
+            refreshWithModeAction = { _, inApp ->
+                seenModes += inApp
+                DiscoverFeedBatch(items = listOf(item("BV_M_${if (inApp) "L" else "W"}")), hasMore = true)
+            },
+            sessionCleared = clearedFlow,
+        )
+
+        vm.ensureLoaded()
+        advanceUntilIdle()
+        assertTrue("Must wait for DataStore initial mode before fetching", seenModes.isEmpty())
+
+        modeFlow.emit(false)
+        advanceUntilIdle()
+        assertEquals(listOf(false), seenModes)
+        assertEquals(listOf("BV_M_W"), vm.state.value.items.map { it.candidate.bvid })
+
+        clearedFlow.emit(Unit)
+        advanceUntilIdle()
+        assertTrue(vm.state.value.requiresLogin)
+        assertTrue(vm.state.value.items.isEmpty())
+        assertEquals("Logout must not trigger a network refresh race", listOf(false), seenModes)
+    }
+
+    @Test
+    fun `cold start manual refresh defers until initial mode emission and uses emitted mode`() = runTest {
+        val modeFlow = kotlinx.coroutines.flow.MutableSharedFlow<Boolean>(replay = 0)
+        val calls = mutableListOf<Pair<Boolean, Boolean>>()
+        val vm = DiscoverViewModel(
+            refreshAction = { DiscoverFeedBatch(emptyList()) },
+            loadMoreAction = { DiscoverFeedBatch(emptyList()) },
+            minRefreshDurationMs = 0L,
+            inAppRecommendFlow = modeFlow,
+            refreshWithModeAction = { force, inApp ->
+                calls += force to inApp
+                DiscoverFeedBatch(items = listOf(item("BV_FORCE_${if (inApp) "L" else "W"}")), hasMore = true)
+            },
+        )
+
+        vm.refresh(force = true)
+        vm.loadMore()
+        advanceUntilIdle()
+        assertTrue("Must not hit local mode before initial preference loads", calls.isEmpty())
+
+        modeFlow.emit(false)
+        advanceUntilIdle()
+        assertEquals(listOf(true to false), calls)
+        assertEquals(listOf("BV_FORCE_W"), vm.state.value.items.map { it.candidate.bvid })
     }
 }

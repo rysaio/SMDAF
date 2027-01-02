@@ -52,9 +52,9 @@ class RifeSessionTest {
     )
 
     private fun writeSource(root: File, sourceKey: String, quality: String) {
-        val folder = root.sourceFolder(sourceKey)
-        folder.saveInfo(sourceKey, "测试视频", quality)
-        folder.resolve("source.mp4").writeText("src-$quality")
+        val file = root.rifeOriginalFolder(sourceKey).rifeOriginalFile()
+        file.parentFile!!.mkdirs()
+        file.writeText("src-$quality")
     }
 
     private fun writeReadyEntry(root: File, folderName: String, key: String, quality: String, model: RifeModel) {
@@ -119,7 +119,6 @@ class RifeSessionTest {
 
             val hevc = track720.copy(codec = "hev1.1.6.L120", urls = listOf("https://example.org/hevc.m4s"))
             session.bind(dashBoth.copy(video = listOf(hevc)), "video", "720P")
-            assertNull(session.cachedOriginal(hevc))
             assertFalse(session.rifeSession.value!!.canGenerate)
             session.selectRifeVersion(keyQnn)
             session.bind(dashBoth, "video", null)
@@ -177,7 +176,6 @@ class RifeSessionTest {
             assertFalse(tasks.entries.value[keyVulkan]!!.inUse)
             assertTrue(tasks.entries.value[keyQnn]!!.inUse)
             session.selectRifeVersion(null)
-            assertEquals("src-720P", session.cachedOriginal(track720)?.readText())
             session.loaded()
             assertNull(session.rifeSession.value!!.playingKey)
             assertFalse(tasks.entries.value[keyQnn]!!.inUse)
@@ -255,14 +253,18 @@ class RifeSessionTest {
     }
 
     @Test
-    fun usingDownloadSurvivesExternalDeletionUntilSessionClears() = runBlocking {
-        val root = temp.newFolder("rife-session-download")
-        val downloads = temp.newFolder("downloads")
+    fun localDownloadPlaybackHidesCacheAndGenerateOptionsButExposesReadyVersions() = runBlocking {
+        val root = temp.newFolder("rife-session-local")
+        val downloads = temp.newFolder("downloads-local")
         val src720 = "video:7:1280x720"
-        val file = downloads.resolve("video.mp4").apply { writeText("muxed") }
+        val readyKey = "$src720:${RifeModel.V4_25_LITE.version}"
+        val incompleteKey = "$src720:${RifeModel.V4_25_LITE_QNN.version}"
+        val file = downloads.resolve("video-720.mp4").apply { writeText("muxed-720") }
         root.sourceFolder(src720).saveSource(
             VideoCacheState(src720, "测试视频", "720P", bytes = file.length(), ready = true, file = file, hasAudio = true),
         )
+        writeReadyEntry(root, "ready", readyKey, "720P", RifeModel.V4_25_LITE)
+        File(root, "pending").saveInfo(incompleteKey, "测试视频", "720P", RifeModel.V4_25_LITE_QNN, 60_000L, intent = RifeTaskIntent.PAUSED)
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val tasks = RifeTasks(
@@ -276,20 +278,30 @@ class RifeSessionTest {
             autoResumeOnRestore = false,
         )
         tasks.restored.join()
-        val session = newSession(tasks)
+        var reloads = 0
+        val session = newSession(tasks) { reloads++ }
         try {
-            session.bind(PlaybackSource.Dash(listOf(track720), emptyList(), 60_000L, partId = 7L), "video", "720P")
-            assertEquals(file, session.downloadedFile(track720))
-            assertTrue(session.usingDownload)
-            assertTrue(tasks.sources.value.getValue(src720).inUse)
+            tasks.configure(enabled = true, selected = RifeModel.V4_25_LITE)
+            val localSource = tasks.loadDownload(src720)!!.source
+            // 传入 downloadKey 作为 mediaId 时，仍能按 bvid:partId 精准匹配到就绪补帧版本
+            session.bind(localSource, src720, "720P")
 
-            assertTrue(file.delete())
-            tasks.refreshDownloads()
-            assertNull(tasks.sources.value[src720])
-            assertTrue(session.usingDownload)
+            assertNull("本地下载播放不应暴露再次下载入口", session.videoCacheAction.value)
+            val state = session.rifeSession.first { it != null }!!
+            assertFalse("本地下载播放不应暴露在线补帧生成项", state.canGenerate)
+            assertTrue(state.generateOptions.isEmpty())
+            assertNull(state.defaultGenerate)
+            assertEquals(listOf(readyKey), state.versions.map { it.key })
 
-            session.clear()
-            assertFalse(session.usingDownload)
+            session.selectRifeVersion(readyKey)
+            assertEquals(1, reloads)
+            assertEquals(readyKey, session.playingKey)
+            assertTrue(session.active)
+            assertEquals("prepared-ready", session.prepared?.readText())
+
+            // 本地播放下调用 generateRife 不会触发任务创建
+            session.generateRife(RifeModel.V4_25_LITE_QNN, "720P")
+            assertFalse(tasks.entries.value[incompleteKey]?.ready == true)
         } finally {
             session.release()
             scope.cancel()
@@ -297,11 +309,11 @@ class RifeSessionTest {
     }
 
     @Test
-    fun downloadedFileMatchesOnlySelectedTrackAndFallsBackAfterRejection() = runBlocking {
-        val root = temp.newFolder("rife-session-target-match")
-        val downloads = temp.newFolder("downloads-target-match")
-        val src720 = "video:7:1280x720"
-        val file = downloads.resolve("video-720.mp4").apply { writeText("muxed-720") }
+    fun localDownloadWithoutReadyRifeHidesSessionMenuCompletely() = runBlocking {
+        val root = temp.newFolder("rife-session-local-empty")
+        val downloads = temp.newFolder("downloads-local-empty")
+        val src720 = "video:9:1280x720"
+        val file = downloads.resolve("video-9.mp4").apply { writeText("muxed") }
         root.sourceFolder(src720).saveSource(
             VideoCacheState(src720, "测试视频", "720P", bytes = file.length(), ready = true, file = file, hasAudio = true),
         )
@@ -320,25 +332,12 @@ class RifeSessionTest {
         tasks.restored.join()
         val session = newSession(tasks)
         try {
-            val dash = PlaybackSource.Dash(listOf(track60fps, track1080, track720), emptyList(), 60_000L, partId = 7L)
-            session.bind(dash, "video", null)
-            assertFalse(session.hasDownloadedAudio(track60fps))
-            assertNull(session.downloadedFile(track60fps))
-            assertFalse(session.usingDownload)
+            tasks.configure(enabled = true, selected = RifeModel.V4_25_LITE)
+            val localSource = tasks.loadDownload(src720)!!.source
+            session.bind(localSource, src720, "720P")
 
-            assertTrue(session.hasDownloadedAudio(track720))
-            assertEquals(file, session.downloadedFile(track720))
-            assertTrue(session.usingDownload)
-
-            assertTrue(session.rejectCurrentOriginal())
-            assertFalse(session.usingDownload)
-            assertFalse(session.hasDownloadedAudio(track720))
-            assertNull(session.downloadedFile(track720))
-            assertNull(session.cachedOriginal(track720))
-
-            session.bind(dash.copy(partId = 8L), "video", null)
-            session.bind(dash, "video", null)
-            assertTrue(session.hasDownloadedAudio(track720))
+            assertNull(session.videoCacheAction.value)
+            assertNull(session.rifeSession.value)
         } finally {
             session.release()
             scope.cancel()

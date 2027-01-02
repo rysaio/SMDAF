@@ -9,7 +9,6 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSource
-import androidx.media3.datasource.DataSpec
 import androidx.media3.datasource.FileDataSource
 import androidx.media3.datasource.HttpDataSource
 import androidx.media3.exoplayer.dash.DashMediaSource
@@ -35,7 +34,8 @@ import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.feature.video.player.engine.inferInitialVideoDimensions
-import com.smdaf.app.feature.video.player.engine.rife.cacheKey
+import com.smdaf.app.feature.video.player.engine.localDownloadFile
+import com.smdaf.app.feature.video.player.engine.localDownloadUrl
 import com.smdaf.app.feature.video.player.stream.CdnRoutes
 import com.smdaf.app.feature.video.player.stream.VideoDeviceCapabilities
 import com.smdaf.app.feature.video.player.stream.audioMimeType
@@ -106,34 +106,7 @@ internal class Media3SourceFactory(
     }
     private val progressive = ProgressiveMediaSource.Factory(data).setLoadErrorHandlingPolicy(policy)
 
-    private fun videoData(dash: PlaybackSource.Dash, mediaId: String): DataSource.Factory {
-        val runtime = runtime ?: return data
-        val keys = dash.video.associate { it.urls.firstOrNull() to it.cacheKey("$mediaId:${dash.partId}") }
-        val upstream = runtime.mediaCache.withLocalFiles(data)
-        return DataSource.Factory {
-            val input = upstream.createDataSource()
-            object : DataSource by input {
-                private var reading: String? = null
-
-                override fun open(dataSpec: DataSpec): Long {
-                    val key = keys[dataSpec.uri.toString()] ?: return input.open(dataSpec)
-                    if (runtime.rifeTasks.sources.value[key]?.hasAudio == true) return input.open(dataSpec)
-                    val file = runtime.rifeTasks.acquireSource(key) ?: return input.open(dataSpec)
-                    reading = key
-                    return input.open(dataSpec.withUri(file.toUri()))
-                }
-
-                override fun close() {
-                    try {
-                        input.close()
-                    } finally {
-                        reading?.let(runtime.rifeTasks::releaseSource)
-                        reading = null
-                    }
-                }
-            }
-        }
-    }
+    private fun videoData(): DataSource.Factory = runtime?.mediaCache?.withLocalFiles(data) ?: data
 
     fun download(video: File, metadata: MediaMetadata, id: String): MediaSource {
         val item = mediaItem(video.toUri().toString(), metadata, id)
@@ -144,8 +117,9 @@ internal class Media3SourceFactory(
         video: File, metadata: MediaMetadata, id: String, audioQualityId: Int?, original: File? = null,
     ): MediaSource {
         val picture = download(video, metadata, id)
-        if (original != null) {
-            val sound = FilteringMediaSource(download(original, metadata, id), C.TRACK_TYPE_AUDIO)
+        val localAudioFile = original ?: source.localDownloadFile()
+        if (localAudioFile != null) {
+            val sound = FilteringMediaSource(download(localAudioFile, metadata, id), C.TRACK_TYPE_AUDIO)
             return MergingMediaSource(true, picture, sound)
         }
         val dash = source as? PlaybackSource.Dash ?: return picture
@@ -173,32 +147,38 @@ internal class Media3SourceFactory(
                 }.build()
         }
         is PlaybackSource.Dash -> {
-            val rankedVideos = source.rankedVideoTracks(deviceCapabilities, codecPreference, excludedVideoMimeTypes, excludedDynamicRanges)
-            val playableAudio = rankAudioTracks(source.audio, excludedAudioMimeTypes)
-
-            val videoSets = videoAdaptationSets(rankedVideos)
-            val audioSets = audioAdaptationSets(playableAudio)
-            if (source.durationMs > 0 && videoSets.isNotEmpty() && (playableAudio.isEmpty() || audioSets.isNotEmpty())) {
-                val period = Period(null, 0, videoSets + audioSets)
-                val unset = C.TIME_UNSET
-                val manifest = DashManifest(
-                    unset, source.durationMs, 0, false, unset, unset, unset, unset,
-                    null, null, null, listOf(period), emptyList(),
-                )
-                DashMediaSource.Factory(videoData(source, mediaId))
-                    .setLoadErrorHandlingPolicy(policy)
-                    .createMediaSource(manifest, canonicalMediaItem(mediaId, mediaMetadata))
+            val localUrl = source.localDownloadUrl()
+            if (localUrl != null) {
+                ProgressiveMediaSource.Factory(FileDataSource.Factory())
+                    .createMediaSource(mediaItem(localUrl, mediaMetadata, mediaId))
             } else {
-                val chosenVideo = rankedVideos.selectTargetVideoTrack(
-                    preferredQualityLabel = preferredQualityLabel,
-                    capabilities = deviceCapabilities,
-                    codecPreference = codecPreference,
-                ) ?: rankedVideos.first()
-                val video = ProgressiveMediaSource.Factory(videoData(source, mediaId))
-                    .setLoadErrorHandlingPolicy(policy)
-                    .createMediaSource(mediaItem(chosenVideo.urls.first(), mediaMetadata, mediaId))
-                val audio = playableAudio.firstOrNull()
-                if (audio == null) video else MergingMediaSource(video, file(audio.urls.first()))
+                val rankedVideos = source.rankedVideoTracks(deviceCapabilities, codecPreference, excludedVideoMimeTypes, excludedDynamicRanges)
+                val playableAudio = rankAudioTracks(source.audio, excludedAudioMimeTypes)
+
+                val videoSets = videoAdaptationSets(rankedVideos)
+                val audioSets = audioAdaptationSets(playableAudio)
+                if (source.durationMs > 0 && videoSets.isNotEmpty() && (playableAudio.isEmpty() || audioSets.isNotEmpty())) {
+                    val period = Period(null, 0, videoSets + audioSets)
+                    val unset = C.TIME_UNSET
+                    val manifest = DashManifest(
+                        unset, source.durationMs, 0, false, unset, unset, unset, unset,
+                        null, null, null, listOf(period), emptyList(),
+                    )
+                    DashMediaSource.Factory(videoData())
+                        .setLoadErrorHandlingPolicy(policy)
+                        .createMediaSource(manifest, canonicalMediaItem(mediaId, mediaMetadata))
+                } else {
+                    val chosenVideo = rankedVideos.selectTargetVideoTrack(
+                        preferredQualityLabel = preferredQualityLabel,
+                        capabilities = deviceCapabilities,
+                        codecPreference = codecPreference,
+                    ) ?: rankedVideos.first()
+                    val video = ProgressiveMediaSource.Factory(videoData())
+                        .setLoadErrorHandlingPolicy(policy)
+                        .createMediaSource(mediaItem(chosenVideo.urls.first(), mediaMetadata, mediaId))
+                    val audio = playableAudio.firstOrNull()
+                    if (audio == null) video else MergingMediaSource(video, file(audio.urls.first()))
+                }
             }
         }
     }

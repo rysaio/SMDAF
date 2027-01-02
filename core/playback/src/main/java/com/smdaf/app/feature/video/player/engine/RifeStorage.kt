@@ -19,6 +19,7 @@ data class VideoCacheState(
     val durationMs: Long = 0,
     val frameRate: Float = 0f,
     val completedAt: Long = 0,
+    val pageNumber: Int = 0,
 ) {
     val bvid get() = key.substringBefore(':')
     val partId get() = key.substringAfter(':').substringBefore(':').toLongOrNull() ?: 0L

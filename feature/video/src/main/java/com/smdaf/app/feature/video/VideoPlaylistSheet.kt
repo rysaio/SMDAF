@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.PlaylistSourceType
 import com.smdaf.app.feature.video.player.ui.PlayerOverlaySidebar
 import com.smdaf.app.ui.components.FadingTitle
 import com.smdaf.app.ui.components.SizedAsyncImage
@@ -82,7 +83,7 @@ private val QueueDraggedShape = RoundedCornerShape(8.dp)
 @Composable
 internal fun VideoPlaylistCard(
     playlist: PlaybackPlaylist,
-    currentBvid: String,
+    currentItemKey: String,
     expanded: Boolean,
     onToggleExpanded: () -> Unit,
     onSelectItem: (PlaylistItem) -> Unit,
@@ -93,9 +94,12 @@ internal fun VideoPlaylistCard(
     val ordered = playlist.orderedItems()
     if (ordered.isEmpty()) return
 
-    val activeIndex = ordered.indexOfFirst { it.bvid == currentBvid }
+    val activeIndex = ordered.indexOfFirst { it.itemKey == currentItemKey }
         .takeIf { it >= 0 }
+        ?: ordered.indexOfFirst { it.bvid == currentItemKey }
+            .takeIf { it >= 0 }
         ?: playlist.currentIndex.coerceIn(0, ordered.lastIndex)
+    val isLocalDownloads = playlist.sourceType == PlaylistSourceType.LOCAL_DOWNLOADS
 
     val colors = MaterialTheme.colorScheme
     val motion = LocalSmdafDesignTokens.current.motion
@@ -139,7 +143,7 @@ internal fun VideoPlaylistCard(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 FadingTitle(
-                    text = "合集 · ${playlist.title}",
+                    text = if (isLocalDownloads) playlist.title else "合集 · ${playlist.title}",
                     fontSize = 15.sp,
                     lineHeight = 20.sp,
                     fontWeight = FontWeight.Medium,
@@ -222,30 +226,32 @@ internal fun VideoPlaylistCard(
                                 color = colors.onSurface,
                             )
                         }
-                        Surface(
-                            color = colors.primary.copy(alpha = if (isDark) 0.14f else 0.09f),
-                            shape = RoundedCornerShape(8.dp),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .clickable(onClick = onPlayInCurrentOrder),
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        if (!isLocalDownloads) {
+                            Surface(
+                                color = colors.primary.copy(alpha = if (isDark) 0.14f else 0.09f),
+                                shape = RoundedCornerShape(8.dp),
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .clickable(onClick = onPlayInCurrentOrder),
                             ) {
-                                Icon(
-                                    imageVector = SmdafIcons.Play,
-                                    contentDescription = null,
-                                    tint = colors.primary,
-                                    modifier = Modifier.size(13.dp),
-                                )
-                                Text(
-                                    text = "按当前顺序播放",
-                                    fontSize = 12.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = colors.primary,
-                                )
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                ) {
+                                    Icon(
+                                        imageVector = SmdafIcons.Play,
+                                        contentDescription = null,
+                                        tint = colors.primary,
+                                        modifier = Modifier.size(13.dp),
+                                    )
+                                    Text(
+                                        text = "按当前顺序播放",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = colors.primary,
+                                    )
+                                }
                             }
                         }
                     }
@@ -262,7 +268,7 @@ internal fun VideoPlaylistCard(
                 ) {
                     itemsIndexed(
                         items = ordered,
-                        key = { idx, item -> "${playlist.id}-$idx-${item.bvid}" },
+                        key = { idx, item -> "${playlist.id}-$idx-${item.itemKey}" },
                     ) { index, item ->
                         PlaylistEpisodeRow(
                             index = index,
@@ -293,6 +299,7 @@ fun PlaybackQueueSheet(
     onMoveItem: (Int, Int) -> Unit,
     onRemoveItem: ((Int) -> Unit)? = null,
     onDismiss: () -> Unit,
+    currentItemKey: String? = null,
 ) {
     SmdafBottomSheet(
         onDismissRequest = onDismiss,
@@ -304,6 +311,7 @@ fun PlaybackQueueSheet(
     ) {
         PlaybackQueueContent(
             playlist = playlist,
+            currentItemKey = currentItemKey,
             darkSurface = darkSurface,
             visible = true,
             onSelectItem = { item ->
@@ -328,6 +336,7 @@ fun PlaybackQueueSidebar(
     onMoveItem: (Int, Int) -> Unit,
     onRemoveItem: ((Int) -> Unit)? = null,
     onDismiss: () -> Unit,
+    currentItemKey: String? = null,
 ) {
     PlayerOverlaySidebar(
         visible = visible,
@@ -337,6 +346,7 @@ fun PlaybackQueueSidebar(
     ) {
         PlaybackQueueContent(
             playlist = playlist,
+            currentItemKey = currentItemKey,
             darkSurface = true,
             visible = visible,
             onSelectItem = { item ->
@@ -353,6 +363,7 @@ fun PlaybackQueueSidebar(
 @Composable
 private fun PlaybackQueueContent(
     playlist: PlaybackPlaylist?,
+    currentItemKey: String?,
     darkSurface: Boolean,
     visible: Boolean,
     onSelectItem: (PlaylistItem) -> Unit,
@@ -361,6 +372,13 @@ private fun PlaybackQueueContent(
     modifier: Modifier = Modifier,
 ) {
     val ordered = playlist?.orderedItems().orEmpty()
+    val activeIndex = if (ordered.isEmpty() || playlist == null) {
+        0
+    } else {
+        currentItemKey?.takeIf { it.isNotBlank() }?.let { key ->
+            ordered.indexOfFirst { it.itemKey == key }.takeIf { it >= 0 }
+        } ?: playlist.currentIndex.coerceIn(0, ordered.lastIndex)
+    }
     val canEdit = ordered.isNotEmpty() && onRemoveItem != null
     var editing by remember { mutableStateOf(false) }
     LaunchedEffect(visible, canEdit) {
@@ -390,9 +408,9 @@ private fun PlaybackQueueContent(
     val subtitle = when {
         playlist == null || ordered.isEmpty() -> ""
         editing -> ""
-        playlist.sourceType.isNativeCollectionOrSeries ->
-            "${playlist.title} · ${playlist.currentIndex.coerceIn(0, ordered.lastIndex) + 1} / ${ordered.size}"
-        else -> "${playlist.currentIndex.coerceIn(0, ordered.lastIndex) + 1} / ${ordered.size} 个视频"
+        playlist.sourceType.isNativeCollectionOrSeries || playlist.sourceType == PlaylistSourceType.LOCAL_DOWNLOADS ->
+            "${playlist.title} · ${activeIndex + 1} / ${ordered.size}"
+        else -> "${activeIndex + 1} / ${ordered.size} 个视频"
     }
 
     Column(modifier = modifier) {
@@ -450,8 +468,8 @@ private fun PlaybackQueueContent(
         }
         val itemKeys = remember(ordered) { uniqueQueueKeys(ordered) }
         LaunchedEffect(playlist.id) {
-            if (!reorderState.isDragging && playlist.currentIndex in ordered.indices) {
-                listState.scrollToItem((playlist.currentIndex - 1).coerceAtLeast(0))
+            if (!reorderState.isDragging && activeIndex in ordered.indices) {
+                listState.scrollToItem((activeIndex - 1).coerceAtLeast(0))
             }
         }
 
@@ -509,7 +527,7 @@ private fun PlaybackQueueContent(
                     PlaylistEpisodeRow(
                         index = index,
                         item = item,
-                        active = index == playlist.currentIndex,
+                        active = index == activeIndex,
                         activeBg = activeRowBg,
                         primaryText = primaryText,
                         mutedText = mutedText,

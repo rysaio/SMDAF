@@ -41,6 +41,7 @@ data class VideoUiState(
     val detail: VideoDetail? = null,
     val selectedCid: Long = 0L,
     val playbackCid: Long = 0L,
+    val downloadKey: String? = null,
     val pageSwitching: Boolean = false,
     val playback: PlaybackSource? = null,
     val playbackRevision: Int = 0,
@@ -175,6 +176,7 @@ class VideoViewModel(
     private val loadLocalRecommendFeedback: (suspend (String) -> LocalDiscoverFeedback)? = null,
     private val setLocalRecommendFeedback: (suspend (VideoDetail, LocalDiscoverFeedback) -> Unit)? = null,
     private val loadDownloadedPlayback: (suspend () -> Pair<VideoDetail, PlaybackSource>?)? = null,
+    private val downloadKey: String? = null,
 ) : ViewModel() {
     constructor(
         bvid: String,
@@ -214,10 +216,11 @@ class VideoViewModel(
         recordHistory = {},
     )
 
-    private val mutableState = MutableStateFlow(VideoUiState())
+    private val mutableState = MutableStateFlow(VideoUiState(downloadKey = downloadKey))
     val state: StateFlow<VideoUiState> = mutableState.asStateFlow()
     val videoBvid: String
         get() = bvid
+    private var localDownloadCid: Long = 0L
     private var loadJob: Job? = null
     private var playbackJob: Job? = null
     private var followJob: Job? = null
@@ -366,6 +369,7 @@ class VideoViewModel(
             mutableState.update { current ->
                 VideoUiState(
                     loading = true,
+                    downloadKey = downloadKey,
                     isFavorite = current.isFavorite,
                     isLiked = current.isLiked,
                     isDisliked = current.isDisliked,
@@ -393,12 +397,14 @@ class VideoViewModel(
             val local = loadDownloadedPlayback?.let { runCatching { it() }.getOrNull() }
             if (local != null) {
                 val (localDetail, localSource) = local
+                localDownloadCid = localDetail.cid
                 mutableState.update {
                     it.copy(
                         loading = false,
                         detail = localDetail,
                         selectedCid = localDetail.cid,
                         playbackCid = localDetail.cid,
+                        downloadKey = downloadKey,
                         playback = localSource,
                         playbackError = null,
                         playbackRevision = it.playbackRevision + 1,
@@ -434,19 +440,21 @@ class VideoViewModel(
                     staffFollowStates = initialStaffFollows,
                 )
             }
-            updatePlaylistMetadata(
-                PlaylistItem(
-                    bvid = detail.bvid,
-                    title = detail.title,
-                    creatorName = detail.creatorName,
-                    creatorId = detail.creatorId,
-                    coverUrl = detail.coverUrl,
-                    durationText = if (detail.durationSeconds > 0) playerTime(detail.durationSeconds * 1000L) else "",
-                    publishedAtEpochSeconds = detail.publishedAtEpochSeconds,
-                ),
-            )
-            launch {
-                runCatching { recordHistory(detail.toLibraryVideo(System.currentTimeMillis())) }
+            if (downloadKey == null && local == null) {
+                updatePlaylistMetadata(
+                    PlaylistItem(
+                        bvid = detail.bvid,
+                        title = detail.title,
+                        creatorName = detail.creatorName,
+                        creatorId = detail.creatorId,
+                        coverUrl = detail.coverUrl,
+                        durationText = if (detail.durationSeconds > 0) playerTime(detail.durationSeconds * 1000L) else "",
+                        publishedAtEpochSeconds = detail.publishedAtEpochSeconds,
+                    ),
+                )
+                launch {
+                    runCatching { recordHistory(detail.toLibraryVideo(System.currentTimeMillis())) }
+                }
             }
             if (loadVideoRelation != null) {
                 launch {
@@ -1192,16 +1200,22 @@ class VideoViewModel(
     }
 
     /** 全屏选集或播完自动连播下一 P 时同步当前分 P 高亮状态，并清空旧分 P 流引用避免退全屏时误回放旧分 P。 */
-    fun syncExternalCid(cid: Long) {
+    fun syncExternalCid(cid: Long, externalDownloadKey: String? = null) {
         val current = mutableState.value
         val detail = current.detail ?: return
         if (cid <= 0L || cid == current.selectedCid) return
         if (detail.pages.none { it.cid == cid }) return
+        if (!externalDownloadKey.isNullOrBlank() && (externalDownloadKey != downloadKey || cid != localDownloadCid)) {
+            return
+        }
         playbackJob?.cancel()
+        val matchedDownloadKey = externalDownloadKey
+            ?.takeIf { it.isNotBlank() && it == downloadKey && cid == localDownloadCid }
         mutableState.update {
             it.copy(
                 selectedCid = cid,
                 playbackCid = cid,
+                downloadKey = matchedDownloadKey,
                 playback = null,
                 pageSwitching = false,
                 playbackError = null,
@@ -1228,7 +1242,13 @@ class VideoViewModel(
         val effectiveCid = targetCid.takeIf { it > 0L } ?: detail.cid
         val effectiveDetail = if (effectiveCid == detail.cid) detail else detail.copy(cid = effectiveCid)
         try {
-            val source = loadPlaybackForCid?.invoke(detail, effectiveCid, forceRefresh)
+            val localSource = if (downloadKey != null && effectiveCid == localDownloadCid) {
+                loadDownloadedPlayback?.let { runCatching { it() }.getOrNull() }?.second
+            } else {
+                null
+            }
+            val source = localSource
+                ?: loadPlaybackForCid?.invoke(detail, effectiveCid, forceRefresh)
                 ?: if (forceRefresh) refreshPlayback(effectiveDetail) else loadPlayback(effectiveDetail)
             if (mutableState.value.selectedCid.let { it > 0L && it != effectiveCid }) return
             mutableState.update {
@@ -1237,6 +1257,7 @@ class VideoViewModel(
                     pageSwitching = false,
                     selectedCid = effectiveCid,
                     playbackCid = effectiveCid,
+                    downloadKey = if (localSource != null) downloadKey else null,
                     playback = source,
                     playbackError = null,
                     playbackRevision = it.playbackRevision + 1,

@@ -16,16 +16,20 @@ import com.smdaf.app.vfi.RifeStage
 import com.smdaf.app.vfi.RifeStalled
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.currentCoroutineContext
@@ -44,7 +48,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 
 internal const val RESERVE = 256L * 1024 * 1024
@@ -67,6 +73,7 @@ internal data class RifeEntry(
     override val canRetry: Boolean = false,
     override val progress: Int? = null,
     override val paused: Boolean = false,
+    val downloading: Boolean = false,
     override val computing: Boolean = false,
     val queued: Boolean = false,
     val recovering: Boolean = false,
@@ -89,6 +96,7 @@ internal data class RifeEntry(
             ready -> if (inUse) "播放中" else "已完成"
             paused && computing -> "保存进度中"
             paused -> "已暂停"
+            downloading -> "下载中"
             recovering -> "等待恢复"
             queued -> "等待补帧"
             progress == null -> "下载中"
@@ -105,7 +113,7 @@ internal data class RifeEntry(
         }
     override val sourceKey get() = key.substringBeforeLast(':')
     override val partKey get() = extractPartKey(sourceKey)
-    internal val original get() = folder.parentFile!!.sourceFolder(sourceKey).sourceFile()
+    internal val original get() = folder.parentFile!!.rifeOriginalFolder(sourceKey).rifeOriginalFile()
     internal val prepared get() = folder.resolve("prepared.mp4")
 
     internal fun belongsToPart(targetPartKey: String): Boolean =
@@ -132,7 +140,7 @@ internal class RifeTasks internal constructor(
     private val delayFn: suspend (Long) -> Unit = ::delay,
     private val usableSpaceFn: (File) -> Long = File::getUsableSpace,
     private val autoResumeOnRestore: Boolean = true,
-    downloadStore: VideoDownloadStore = VideoDownloadStore(app),
+    private val downloadStore: VideoDownloadStore = VideoDownloadStore(app),
     legacyRoot: File? = null,
 ) : RifeStorage {
     internal val playbackCache by lazy { VideoMediaCache(app) }
@@ -162,6 +170,7 @@ internal class RifeTasks internal constructor(
 
     private val jobs = ConcurrentHashMap<String, Job>()
     private val metaLocks = ConcurrentHashMap<String, Mutex>()
+    private val originalLocks = ConcurrentHashMap<String, Mutex>()
     private val schedulerMutex = Mutex()
     private val activeComputeKey = MutableStateFlow<String?>(null)
     private val computeWaiters = MutableStateFlow<Set<String>>(emptySet())
@@ -172,8 +181,13 @@ internal class RifeTasks internal constructor(
 
     private fun metaLock(key: String) = metaLocks.computeIfAbsent(key) { Mutex() }
 
+    private fun originalLock(sourceKey: String) = originalLocks.computeIfAbsent(sourceKey) { Mutex() }
+
     private val sourceReaders = mutableMapOf<String, Int>()
-    private val videos = VideoSources(directory, downloadStore, scope, ::ensureForeground, ::syncSource, ioDispatcher)
+    private val originalDownloadsLock = Any()
+    private val originalDownloads = HashMap<String, Deferred<Unit>>()
+    private val originalDownloadSlots = Semaphore(2)
+    private val videos = VideoSources(directory, downloadStore, scope, ::ensureForeground, ioDispatcher)
     override val sources = videos.states
 
     internal val restored = scope.launch {
@@ -184,10 +198,15 @@ internal class RifeTasks internal constructor(
                 }
             }
             if (legacyRoot?.isDirectory == true) {
-                videos.importSources(legacyRoot)
                 migrateRifeTasks(legacyRoot, directory)
+                videos.importSources(legacyRoot)
             }
-            directory.listFiles().orEmpty().filter { it.resolve("info").isFile }
+            val entryFolders = directory.listFiles().orEmpty().filter { it.resolve("info").isFile }
+            migrateLegacyRifeOriginals(directory, entryFolders, downloadStore)
+            directory.resolve("originals").listFiles { file -> file.isDirectory && file.name.startsWith("v-") }
+                .orEmpty()
+                .forEach { it.resolve("source.mp4.pending").delete() }
+            entryFolders
                 .mapNotNull { restoreRifeEntry(it) }
                 .sortedWith(RIFE_QUEUE_COMPARATOR)
         }
@@ -198,7 +217,7 @@ internal class RifeTasks internal constructor(
         for (entry in saved) {
             maxOrder = maxOf(maxOrder, entry.queueOrder)
             maxPin = maxOf(maxPin, entry.pinOrder)
-            val sourceReady = sources.value[entry.sourceKey]?.ready == true
+            val sourceReady = entry.original.length() > 0L
             val canRun = !entry.ready && entry.model in supportedModels && sourceReady
             restoredMap[entry.key] = when {
                 entry.ready -> entry
@@ -254,7 +273,7 @@ internal class RifeTasks internal constructor(
                 scope.launch {
                     try {
                         runTask(entry, preRegistered = registered) {
-                            videos.obtain(entry.sourceKey, req.title, req.video, req.durationMs, req.factory, independent = false)
+                            obtainRifeOriginal(entry.sourceKey, req.video, req.durationMs, req.factory)
                         }
                     } finally {
                         registered.complete(Unit)
@@ -300,46 +319,100 @@ internal class RifeTasks internal constructor(
     internal fun cache(key: String, title: String, video: PlaybackTrack, durationMs: Long, factory: TrackInput) {
         scope.launch {
             restored.join()
-            videos.obtain(key, title, video, durationMs, factory, independent = true)
+            videos.obtain(key, title, video, durationMs, factory)
         }
     }
 
-    private fun syncSource(key: String) {
-        val source = sources.value[key]
-        val available = source?.ready == true
-        val missing = source == null || source.error != null
-        val affected = mutableListOf<String>()
-        items.update { map ->
-            map.mapValues { (_, entry) ->
-                val activeUnpaused = jobs[entry.key]?.isActive == true && (!entry.paused || entry.computing)
-                when {
-                    entry.sourceKey != key || entry.ready -> entry
-                    missing && !activeUnpaused && (entry.paused || entry.error == null) -> {
-                        affected += entry.key
-                        entry.copy(
-                            paused = false,
-                            canRetry = false,
-                            error = source?.error ?: "原片已移除",
-                        )
+    private suspend fun obtainRifeOriginal(
+        sourceKey: String,
+        video: PlaybackTrack,
+        durationMs: Long,
+        factory: TrackInput,
+    ) {
+        val folder = directory.rifeOriginalFolder(sourceKey)
+        val target = folder.rifeOriginalFile()
+        val alreadyReady = originalLock(sourceKey).withLock { target.isFile && target.length() > 0L }
+        if (alreadyReady) return
+        val deferred = synchronized(originalDownloadsLock) {
+            originalDownloads[sourceKey]?.takeIf { it.isActive } ?: scope.async(ioDispatcher) {
+                originalDownloadSlots.withPermit {
+                    originalLock(sourceKey).withLock {
+                        if (target.isFile && target.length() > 0L) return@withLock
+                        folder.mkdirs()
+                        val needed = 2L * video.bandwidth.toLong() / 8L * durationMs / 1000L + RESERVE
+                        if (usableSpaceFn(folder) < needed) {
+                            throw IOException("空间不足")
+                        }
+                        val pending = folder.resolve("source.mp4.pending")
+                        try {
+                            downloadTrackToFile(factory, video, pending)
+                            Files.move(pending.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                        } finally {
+                            pending.delete()
+                        }
                     }
-                    entry.error != null -> entry.copy(canRetry = available && entry.model in supportedModels)
-                    else -> entry
+                }
+            }.also { job ->
+                originalDownloads[sourceKey] = job
+                job.invokeOnCompletion {
+                    synchronized(originalDownloadsLock) {
+                        if (originalDownloads[sourceKey] === job) originalDownloads.remove(sourceKey)
+                    }
                 }
             }
         }
-        affected.forEach(::persistEntryMeta)
-        updateSourceUsage(key)
+        deferred.await()
+    }
+
+    private suspend fun deleteRifeOriginalIfUnused(sourceKey: String) {
+        if (items.value.values.any { it.sourceKey == sourceKey }) return
+        val activeDownload = synchronized(originalDownloadsLock) {
+            if (items.value.values.any { it.sourceKey == sourceKey }) null
+            else originalDownloads.remove(sourceKey)
+        }
+        activeDownload?.cancelAndJoin()
+        originalLock(sourceKey).withLock {
+            if (items.value.values.any { it.sourceKey == sourceKey }) return@withLock
+            withContext(ioDispatcher) {
+                directory.rifeOriginalFolder(sourceKey).deleteRecursively()
+            }
+        }
+    }
+
+    private fun migrateLegacyRifeOriginals(
+        directory: File,
+        entryFolders: List<File>,
+        store: VideoDownloadStore,
+    ) {
+        val referenced = entryFolders.mapNotNullTo(HashSet()) { folder ->
+            runCatching {
+                java.util.Properties().apply { folder.resolve("info").inputStream().use { load(it) } }
+                    .getProperty("key")
+                    ?.substringBeforeLast(':')
+            }.getOrNull()
+        }
+        val legacySources = directory.resolve("sources")
+            .listFiles { file -> file.isDirectory && file.name.startsWith("v-") }
+            .orEmpty()
+        for (folder in legacySources) {
+            if (!folder.isLegacySilentRifeSource()) continue
+            val source = restoreVideoSource(folder) ?: continue
+            val oldFile = source.file
+            if (source.key in referenced && oldFile != null && oldFile.isFile && oldFile.length() > 0L) {
+                val target = directory.rifeOriginalFolder(source.key).rifeOriginalFile()
+                if (!moveOrCopyFileAtomically(oldFile, target)) continue
+            }
+            if (oldFile != null && oldFile.isFile && oldFile.parentFile != folder) {
+                store.delete(oldFile)
+            }
+            folder.deleteRecursively()
+        }
     }
 
     private fun updateSourceUsage(key: String, delta: Int = 0) = synchronized(sourceReaders) {
         val readers = (sourceReaders[key] ?: 0) + delta
         if (readers > 0) sourceReaders[key] = readers else sourceReaders.remove(key)
-        videos.markInUse(
-            key,
-            readers > 0 || items.value.values.any {
-                it.sourceKey == key && jobs[it.key]?.isActive == true && (!it.paused || it.computing)
-            },
-        )
+        videos.markInUse(key, readers > 0)
     }
 
     fun configure(enabled: Boolean, selected: RifeModel) {
@@ -403,8 +476,7 @@ internal class RifeTasks internal constructor(
             return
         }
         timedOutKeys.remove(key)
-        if (cachedFile(current.sourceKey) == null) {
-            videos.invalidateIfMissing(current.sourceKey)
+        if (current.original.length() == 0L && !current.downloading && jobs[key]?.isActive != true) {
             if (current.paused || current.error == null) {
                 change(key) { it.copy(paused = false, canRetry = false, error = "原片已移除") }
                 persistEntryMeta(key)
@@ -456,15 +528,15 @@ internal class RifeTasks internal constructor(
     override fun cancel(key: String) {
         val entry = items.value[key] ?: return
         if (jobs.containsKey(key) || (!entry.ready && !entry.inUse)) {
-            removeTask(key, includeSource = false, cancelDownload = true)
+            removeTask(key, includeSource = false)
         }
     }
 
     override fun removeSource(key: String) = videos.remove(key)
 
-    override fun remove(key: String, includeSource: Boolean) = removeTask(key, includeSource, cancelDownload = false)
+    override fun remove(key: String, includeSource: Boolean) = removeTask(key, includeSource)
 
-    private fun removeTask(key: String, includeSource: Boolean, cancelDownload: Boolean) {
+    private fun removeTask(key: String, includeSource: Boolean) {
         val entry = items.value[key] ?: return
         if (entry.inUse) return
         val task = jobs[key]
@@ -483,10 +555,10 @@ internal class RifeTasks internal constructor(
                     metaLocks.remove(key)
                 }
             }
-            syncSource(entry.sourceKey)
+            deleteRifeOriginalIfUnused(entry.sourceKey)
             if (includeSource && items.value.values.none { it.sourceKey == entry.sourceKey }) {
                 videos.remove(entry.sourceKey)
-            } else if (cancelDownload) videos.remove(entry.sourceKey, onlyAutomatic = true)
+            }
         }
     }
 
@@ -507,12 +579,14 @@ internal class RifeTasks internal constructor(
         finalizingPaused.forEach { (_, job) ->
             job.cancel()
         }
+        synchronized(originalDownloadsLock) { originalDownloads.values.toList() }.forEach { it.cancel() }
         videos.stopAll(RIFE_FGS_TIMEOUT_ERROR)
     }
 
     internal fun stopAll() {
         timedOutKeys.clear()
         jobs.values.toList().forEach { it.cancel() }
+        synchronized(originalDownloadsLock) { originalDownloads.values.toList() }.forEach { it.cancel() }
         videos.stopAll()
     }
 
@@ -554,7 +628,6 @@ internal class RifeTasks internal constructor(
         val ordered = if (entry.queueOrder > 0L) entry else entry.copy(queueOrder = nextQueueOrder.incrementAndGet())
         jobs[key] = currentCoroutineContext().job
         items.update { it + (key to ordered) }
-        syncSource(ordered.sourceKey)
         var failure = "补帧中断"
         var failedStage: String? = null
         var timedOut = false
@@ -562,10 +635,16 @@ internal class RifeTasks internal constructor(
             saveLatestEntryMeta(key)
             preRegistered?.complete(Unit)
             if (!alreadyEnsuredForeground && !ensureForeground()) throw IOException(RIFE_FGS_BLOCKED_ERROR)
-            obtain()
+            val needsDownload = ordered.original.length() == 0L
+            if (needsDownload) change(key) { it.copy(downloading = true) }
+            try {
+                obtain()
+            } finally {
+                if (needsDownload) change(key) { it.copy(downloading = false) }
+            }
             items.value[key]?.error?.let { throw IOException(it) }
-            if (cachedFile(ordered.sourceKey) == null) {
-                throw IOException(sources.value[ordered.sourceKey]?.error ?: "原片已移除")
+            if (ordered.original.length() == 0L) {
+                throw IOException("原片已移除")
             }
             saveLatestEntryMeta(key)
             withContext(ioDispatcher) {
@@ -667,9 +746,10 @@ internal class RifeTasks internal constructor(
                                 }
                             }
                             val saved = restoreRifeEntry(folder, latest.error ?: failure)
-                            val hasSource = cachedFile(ordered.sourceKey) != null
+                            val hasSource = ordered.original.length() > 0L
                             change(key) {
                                 (saved ?: latest.copy(error = latest.error ?: failure, failedStage = failedStage)).copy(
+                                    downloading = false,
                                     computing = false,
                                     queued = false,
                                     recovering = false,
@@ -685,7 +765,6 @@ internal class RifeTasks internal constructor(
                 }
                 if (key !in items.value) metaLocks.remove(key)
                 jobs.remove(key, currentCoroutineContext().job)
-                syncSource(ordered.sourceKey)
             }
         }
     }
@@ -886,7 +965,7 @@ internal class RifeTasks internal constructor(
         @Synchronized
         fun get(context: Context): RifeTasks {
             val app = context.applicationContext
-            return instance ?: RifeTasks(
+            return instance?.takeIf { it.app === app } ?: RifeTasks(
                 app, app.videoDirectory().resolve("RIFE"),
                 legacyRoot = app.cacheDir.resolve("rife"),
             ).also { instance = it }

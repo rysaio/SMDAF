@@ -1648,13 +1648,34 @@ class VideoViewModelTest {
     }
 
     @Test
-    fun `downloaded playback loads immediately offline and enriches detail online without resolving stream`() = runTest {
-        val localDetail = DETAIL.copy(cid = 99L, title = "离线缓存标题")
+    fun `downloaded playback loads immediately offline enriches online without changing page or writing history and switches to online page on tap`() = runTest {
+        val downloadKey = "BV1TEST:40:1280x720"
+        val localDetail = DETAIL.copy(
+            cid = 40L,
+            title = "离线缓存标题 · P4",
+            pages = listOf(VideoPage(cid = 40L, page = 4, part = "P4", durationSeconds = 60)),
+        )
+        val multiPageOnlineDetail = DETAIL.copy(
+            cid = 10L,
+            title = "在线补全标题",
+            pages = listOf(
+                VideoPage(cid = 10L, page = 1, part = "第一P", durationSeconds = 60),
+                VideoPage(cid = 20L, page = 2, part = "第二P", durationSeconds = 60),
+                VideoPage(cid = 40L, page = 4, part = "第四P", durationSeconds = 60),
+            ),
+        )
         val localSource = PlaybackSource.Progressive(
             parts = listOf(PlaybackPart(listOf("file:///storage/emulated/0/Download/SMDAF/v.mp4"), 60_000)),
             qualityLabel = "1080P",
         )
+        val onlinePage2Source = PlaybackSource.Progressive(
+            parts = listOf(PlaybackPart(listOf("https://video.invalid/p2.m4s"), 60_000)),
+            qualityLabel = "1080P",
+        )
         var resolveCalls = 0
+        var cidResolveCalls = 0
+        var historyWrites = 0
+        var playlistMetadataUpdates = 0
 
         val offlineVm = VideoViewModel(
             bvid = DETAIL.bvid,
@@ -1668,20 +1689,28 @@ class VideoViewModelTest {
             followStates = MutableStateFlow(emptyMap()),
             loadFollowState = { false },
             setFollowing = { _, f -> f },
+            recordHistory = { historyWrites += 1 },
+            updatePlaylistMetadata = { playlistMetadataUpdates += 1 },
             loadDownloadedPlayback = { localDetail to localSource },
+            downloadKey = downloadKey,
         )
         advanceUntilIdle()
 
         assertFalse(offlineVm.state.value.loading)
         assertNull(offlineVm.state.value.error)
-        assertEquals("离线缓存标题", offlineVm.state.value.detail?.title)
-        assertEquals(99L, offlineVm.state.value.playbackCid)
+        assertEquals("离线缓存标题 · P4", offlineVm.state.value.detail?.title)
+        assertEquals(40L, offlineVm.state.value.selectedCid)
+        assertEquals(40L, offlineVm.state.value.playbackCid)
+        assertEquals(downloadKey, offlineVm.state.value.downloadKey)
         assertEquals(localSource, offlineVm.state.value.playback)
         assertEquals(0, resolveCalls)
+        assertEquals(0, historyWrites)
+        assertEquals(0, playlistMetadataUpdates)
 
+        val detailGate = CompletableDeferred<VideoDetail>()
         val onlineVm = VideoViewModel(
             bvid = DETAIL.bvid,
-            loadVideoDetail = { DETAIL.copy(title = "在线补全标题") },
+            loadVideoDetail = { detailGate.await() },
             loadPlayback = {
                 resolveCalls += 1
                 SOURCE
@@ -1691,14 +1720,86 @@ class VideoViewModelTest {
             followStates = MutableStateFlow(emptyMap()),
             loadFollowState = { false },
             setFollowing = { _, f -> f },
+            recordHistory = { historyWrites += 1 },
+            updatePlaylistMetadata = { playlistMetadataUpdates += 1 },
+            loadPlaybackForCid = { _, cid, _ ->
+                cidResolveCalls += 1
+                assertEquals(20L, cid)
+                onlinePage2Source
+            },
             loadDownloadedPlayback = { localDetail to localSource },
+            downloadKey = downloadKey,
         )
+        runCurrent()
+
+        // 详情尚未返回前，本地第 4 P 已经立即可播
+        assertFalse(onlineVm.state.value.loading)
+        assertEquals(40L, onlineVm.state.value.selectedCid)
+        assertEquals(downloadKey, onlineVm.state.value.downloadKey)
+        assertEquals(localSource, onlineVm.state.value.playback)
+
+        // 有网补全在线详情后：保留第 4 P 与本地源，绝不重置到第 1 P、不拉在线流、不写在线历史
+        detailGate.complete(multiPageOnlineDetail)
         advanceUntilIdle()
 
         assertEquals("在线补全标题", onlineVm.state.value.detail?.title)
-        assertEquals(99L, onlineVm.state.value.selectedCid)
+        assertEquals(3, onlineVm.state.value.detail?.pages?.size)
+        assertEquals(40L, onlineVm.state.value.selectedCid)
+        assertEquals(40L, onlineVm.state.value.playbackCid)
+        assertEquals(downloadKey, onlineVm.state.value.downloadKey)
         assertEquals(localSource, onlineVm.state.value.playback)
         assertEquals(0, resolveCalls)
+        assertEquals(0, cidResolveCalls)
+        assertEquals(0, historyWrites)
+        assertEquals(0, playlistMetadataUpdates)
+
+        // 用户手动点其他分 P（第 2 P）：切到在线流并清空 downloadKey
+        onlineVm.selectPage(20L)
+        advanceUntilIdle()
+
+        assertEquals(1, cidResolveCalls)
+        assertEquals(20L, onlineVm.state.value.selectedCid)
+        assertEquals(20L, onlineVm.state.value.playbackCid)
+        assertNull(onlineVm.state.value.downloadKey)
+        assertEquals(onlinePage2Source, onlineVm.state.value.playback)
+
+        // 再点回本地已下载的第 4 P：复用本地源且恢复 downloadKey，不再发在线拉流请求
+        onlineVm.selectPage(40L)
+        advanceUntilIdle()
+
+        assertEquals(1, cidResolveCalls)
+        assertEquals(40L, onlineVm.state.value.selectedCid)
+        assertEquals(downloadKey, onlineVm.state.value.downloadKey)
+        assertEquals(localSource, onlineVm.state.value.playback)
+
+        // m1: 本地下载分 P 点击重试（forceRefresh = true）仍重新走本地源，绝不发在线流请求
+        onlineVm.retryPlayback()
+        advanceUntilIdle()
+
+        assertEquals(0, resolveCalls)
+        assertEquals(1, cidResolveCalls)
+        assertEquals(downloadKey, onlineVm.state.value.downloadKey)
+        assertEquals(localSource, onlineVm.state.value.playback)
+
+        // M1: 外部同步切至在线第 2 P -> downloadKey 清空；若外部以在线态同步回第 4 P（externalDownloadKey = null）不误恢复本地键
+        onlineVm.syncExternalCid(20L, externalDownloadKey = null)
+        assertEquals(20L, onlineVm.state.value.selectedCid)
+        assertNull(onlineVm.state.value.downloadKey)
+        onlineVm.syncExternalCid(40L, externalDownloadKey = null)
+        assertEquals(40L, onlineVm.state.value.selectedCid)
+        assertNull("宿主播放的是在线第 4 P 时不得误把 downloadKey 改回本地键", onlineVm.state.value.downloadKey)
+        // 外部明确同步回本地第 4 P 时才保留本地 downloadKey
+        onlineVm.syncExternalCid(20L, externalDownloadKey = null)
+        onlineVm.syncExternalCid(40L, externalDownloadKey = downloadKey)
+        assertEquals(downloadKey, onlineVm.state.value.downloadKey)
+
+        // 其他本地分 P 的 externalDownloadKey 不得劫持当前 VideoViewModel 的分 P 或清空已有流
+        onlineVm.retryPlayback()
+        advanceUntilIdle()
+        onlineVm.syncExternalCid(20L, externalDownloadKey = "BV1MULTI:20:1280x720")
+        assertEquals(40L, onlineVm.state.value.selectedCid)
+        assertEquals(downloadKey, onlineVm.state.value.downloadKey)
+        assertEquals(localSource, onlineVm.state.value.playback)
     }
 
     private fun comment(id: Long) = DiscussionComment(

@@ -118,6 +118,70 @@ class PreferenceProfileStore(
         }
     }
 
+    suspend fun togglePreset(presetId: String) {
+        val clean = presetId.trim()
+        if (clean.isEmpty()) return
+        updateConfig { current ->
+            val exists = current.selectedPresets.any { it.equals(clean, ignoreCase = true) }
+            val next = if (exists) {
+                current.selectedPresets.filterNot { it.equals(clean, ignoreCase = true) }
+            } else {
+                (current.selectedPresets + clean).distinctBy { it.lowercase() }
+            }
+            current.copy(selectedPresets = next)
+        }
+    }
+
+    suspend fun addCustomKeyword(keyword: String) {
+        val cleaned = normalizeKeywordInput(keyword)
+        if (cleaned.isEmpty()) return
+        updateConfig { current ->
+            val next = (cleaned + current.customKeywords)
+                .distinctBy { it.lowercase() }
+                .take(MAX_CUSTOM_KEYWORDS)
+            val cleanedExcluded = current.excludedKeywords.filterNot { ex ->
+                cleaned.any { it.equals(ex, ignoreCase = true) }
+            }
+            current.copy(customKeywords = next, excludedKeywords = cleanedExcluded)
+        }
+    }
+
+    suspend fun removeCustomKeyword(keyword: String) {
+        val clean = keyword.trim()
+        if (clean.isEmpty()) return
+        updateConfig { current ->
+            current.copy(customKeywords = current.customKeywords.filterNot { it.equals(clean, ignoreCase = true) })
+        }
+    }
+
+    suspend fun addExcludedKeyword(keyword: String) {
+        val cleaned = normalizeKeywordInput(keyword)
+        if (cleaned.isEmpty()) return
+        updateConfig { current ->
+            val next = (cleaned + current.excludedKeywords)
+                .distinctBy { it.lowercase() }
+                .take(MAX_EXCLUDED_KEYWORDS)
+            val cleanedCustom = current.customKeywords.filterNot { kw ->
+                cleaned.any { it.equals(kw, ignoreCase = true) }
+            }
+            current.copy(excludedKeywords = next, customKeywords = cleanedCustom)
+        }
+    }
+
+    suspend fun removeExcludedKeyword(keyword: String) {
+        val clean = keyword.trim()
+        if (clean.isEmpty()) return
+        updateConfig { current ->
+            current.copy(excludedKeywords = current.excludedKeywords.filterNot { it.equals(clean, ignoreCase = true) })
+        }
+    }
+
+    private fun normalizeKeywordInput(raw: String): List<String> =
+        raw.split(',', '，', ';', '；', '\n', '、')
+            .map { it.trim().trim('#').trim() }
+            .filter { it.length >= 2 }
+            .distinctBy { it.lowercase() }
+
     private suspend fun updateConfig(transform: (UserPreferenceConfig) -> UserPreferenceConfig) {
         context.recommendPrefsDataStore.edit { prefs ->
             val current = prefs[CONFIG_V1]?.let { raw ->
@@ -131,6 +195,8 @@ class PreferenceProfileStore(
     private companion object {
         const val MAX_SEEDS = 12
         const val MAX_FAVORITE_CREATORS = 30
+        const val MAX_CUSTOM_KEYWORDS = 24
+        const val MAX_EXCLUDED_KEYWORDS = 32
         val CONFIG_V1 = stringPreferencesKey("recommend_config_v1")
         val DefaultJson = Json {
             ignoreUnknownKeys = true
