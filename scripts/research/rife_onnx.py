@@ -1,4 +1,4 @@
-"""Export SMDAF's pinned RIFE 4.25 Lite graph and weights for ONNX Runtime and SM8850."""
+"""Export the pinned RIFE 4.25 and Lite graphs for ONNX Runtime and SM8850."""
 
 import argparse
 from pathlib import Path
@@ -10,8 +10,8 @@ from onnx import TensorProto, helper, numpy_helper
 from prepare_rife import K4Y, WORK, upstream
 
 
-def export(width, height, motion):
-    base = 'models/rife-v4.25-lite/flownet'
+def export(width, height, motion, version='4.25-lite'):
+    base = f'models/rife-v{version}/flownet'
     layers = upstream(K4Y, base + '.param').read_text().splitlines()[2:]
     nodes, weights = [], []
 
@@ -30,15 +30,23 @@ def export(width, height, motion):
     grid = constant('grid', np.stack((horizontal, vertical), axis=-1)[None])
     norm = constant('norm', [2 / (width - 1), 2 / (height - 1)])
     axis = constant('channel', [1], np.int64)
+    aliases = {}
     with upstream(K4Y, base + '.bin').open('rb') as binary:
         for line in layers:
-            kind, name, count, _, *fields = line.split()
-            if kind in ('Input', 'Split'):
+            kind, name, count, size, *fields = line.split()
+            if kind == 'Input':
                 continue
-            inputs = [field.partition('_splitncnn_')[0] for field in fields[:int(count)]]
-            output, *options = fields[int(count):]
-            params = dict(option.split('=') for option in options)
-            if kind == 'MemoryData':
+            inputs = [aliases.get(x, x) for x in fields[:int(count)]]
+            end = int(count) + int(size)
+            outputs = fields[int(count):end]
+            output = outputs[0]
+            params = dict(option.split('=') for option in fields[end:])
+            if kind == 'Split':
+                aliases.update(dict.fromkeys(outputs, inputs[0]))
+            elif kind == 'Slice':
+                parts = constant(name + '.sizes', [4, 1, 8], np.int64)
+                nodes.append(helper.make_node('Split', [inputs[0], parts], outputs, name=name, axis=1))
+            elif kind == 'MemoryData':
                 constant(output, np.fromfile(binary, '<f4', int(params['2'])).reshape(1, -1, 1, 1))
             elif kind in ('Convolution', 'Deconvolution'):
                 channels, kernel = int(params['0']), int(params['1'])
@@ -89,26 +97,29 @@ def export(width, height, motion):
                 raise ValueError(line)
 
     inputs = [tensor('in0', 3), tensor('in1', 3), tensor('in2', 1)]
-    graph = helper.make_graph(nodes, 'rife-v4.25-lite', inputs, [tensor('out0', 3)], weights)
+    graph = helper.make_graph(nodes, f'rife-v{version}', inputs, [tensor('out0', 3)], weights)
     model = helper.make_model(graph, ir_version=9, opset_imports=[helper.make_opsetid('', 17)])
     model = onnx.shape_inference.infer_shapes(model, strict_mode=True)
     if motion:
-        model = onnx.utils.Extractor(model).extract_model(['in0', 'in1', 'in2'], ['714', '727'])
+        outputs = ['460', '464'] if version == '4.25' else ['714', '727']
+        model = onnx.utils.Extractor(model).extract_model(['in0', 'in1', 'in2'], outputs)
     onnx.checker.check_model(model)
     return model
 
 
-def compile_htp(path):
+def compile_htp(path, shared=False):
     import onnxruntime as ort
     import onnxruntime_qnn as qnn
 
-    ort.register_execution_provider_library(qnn.EP_NAME, qnn.get_library_path())
+    if not any(device.ep_name == qnn.EP_NAME for device in ort.get_ep_devices()):
+        ort.register_execution_provider_library(qnn.EP_NAME, qnn.get_library_path())
     devices = [device for device in ort.get_ep_devices() if device.ep_name == qnn.EP_NAME]
     options = ort.SessionOptions()
     options.add_session_config_entry('session.disable_cpu_ep_fallback', '1')
     options.add_provider_for_devices(devices, {
         'backend_path': qnn.get_qnn_htp_path(), 'soc_model': '87', 'htp_arch': '81', 'vtcm_mb': '8',
         'enable_htp_fp16_precision': '1', 'offload_graph_io_quantization': '0',
+        'enable_htp_shared_memory_allocator': '1' if shared else '0',
     })
     compiler = ort.ModelCompiler(options, path, embed_compiled_data_into_model=True,
                                  graph_optimization_level=ort.GraphOptimizationLevel.ORT_ENABLE_BASIC)
@@ -116,6 +127,8 @@ def compile_htp(path):
     ops = [node.op_type for node in compiled.graph.node]
     if ops != ['EPContext']:
         raise ValueError(f'Expected a single QNN partition, got {ops}')
+    if shared:
+        return next(attr.s for attr in compiled.graph.node[0].attribute if attr.name == 'ep_cache_context')
     target = path.with_suffix('.sm8850.onnx')
     onnx.save(compiled, target)
     print(target)
