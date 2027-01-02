@@ -29,18 +29,18 @@ internal fun RifeTasks.downloads() = combine(
 ) { originals, prepared ->
     originals.mapNotNull { source ->
         if (source.file?.isFile != true) return@mapNotNull null
+        val key = source.sourceKey ?: return@mapNotNull null
         val video = LibraryVideo(
-            bvid = source.bvid, title = source.title, creatorName = source.creatorName,
+            bvid = key.bvid, title = source.title, creatorName = source.creatorName,
             creatorId = 0L, coverUrl = source.coverUrl,
             durationText = if (source.durationMs > 0) formatClockTimeMs(source.durationMs) else "",
         )
-        val partKey = extractPartKey(source.key)
         DownloadedVideo(
             key = source.key,
             video = video,
-            partId = source.partId,
+            partId = key.partId,
             quality = source.quality,
-            frameLabel = prepared[partKey],
+            frameLabel = prepared[key.partKey],
             pageNumber = source.pageNumber,
             pageTitle = source.pageTitle,
             bytes = source.bytes,
@@ -105,13 +105,12 @@ private fun File.frameLabel(): String? {
 /** 本地 MP4 已重新封装，不沿用原 DASH 的分段偏移。 */
 internal fun VideoCacheState.localPlayback(): PlaybackSource.Dash? {
     val video = file?.takeIf { it.isFile && hasAudio } ?: return null
-    val fields = key.substringAfter("${extractPartKey(key)}:").split(':')
-    val (width, height) = fields.first().split('x')
+    val source = sourceKey ?: return null
     val track = PlaybackTrack(
         urls = listOf(video.toUri().toString()), qualityLabel = quality,
-        codec = fields.getOrNull(1) ?: "avc1", bandwidth = fields.getOrNull(3)?.toIntOrNull() ?: 0,
-        width = width.toInt(), height = height.toInt(), frameRate = frameRate, index = null,
-        qualityId = fields.getOrNull(2)?.toIntOrNull() ?: 0,
+        codec = source.codec, bandwidth = source.bandwidth, qualityId = source.qualityId,
+        width = source.width, height = source.height, frameRate = frameRate, index = null,
+        dynamicRange = dynamicRange,
     )
-    return PlaybackSource.Dash(listOf(track), emptyList(), durationMs, partId = partId)
+    return PlaybackSource.Dash(listOf(track), emptyList(), durationMs, partId = source.partId)
 }

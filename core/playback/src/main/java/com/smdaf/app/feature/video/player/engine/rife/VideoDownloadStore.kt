@@ -27,8 +27,8 @@ internal fun Context.videoDirectory(): File {
     return media.resolve("SMDAF")
 }
 
-internal fun videoName(title: String, key: String, quality: String): String {
-    val id = extractPartKey(key).replace(':', '-')
+internal fun videoName(title: String, key: SourceKey, quality: String): String {
+    val id = key.partKey.replace(':', '-')
     return "${title.trim().take(44)} - ${quality.take(16)} [$id]"
         .filterNot { it.isSurrogate() }
         .replace(Regex("""[\p{Cntrl}\\/:*?"<>|]"""), "_").trimStart('.', ' ')
@@ -41,7 +41,7 @@ internal class VideoDownloadStore(private val context: Context, private val dire
 
     private val legacyFolder get() = directory ?: context.videoDirectory().resolve("Downloads")
 
-    suspend fun publish(title: String, key: String, quality: String, video: File, audio: File?): File {
+    suspend fun publish(title: String, key: SourceKey, quality: String, video: File, audio: File?): File {
         val name = videoName(title, key, quality)
         if (directory == null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) return publishShared(name, video, audio)
 

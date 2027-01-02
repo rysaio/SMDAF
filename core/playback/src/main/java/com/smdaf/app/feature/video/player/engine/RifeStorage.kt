@@ -1,6 +1,8 @@
 package com.smdaf.app.feature.video.player.engine
 
+import com.smdaf.app.data.bilibili.VideoDynamicRange
 import com.smdaf.app.domain.RifeModel
+import com.smdaf.app.feature.video.player.engine.rife.SourceKey
 import java.io.File
 import kotlinx.coroutines.flow.StateFlow
 
@@ -21,9 +23,11 @@ data class VideoCacheState(
     val completedAt: Long = 0,
     val pageNumber: Int = 0,
     val pageTitle: String = "",
+    val dynamicRange: VideoDynamicRange = VideoDynamicRange.SDR,
 ) {
-    val bvid get() = key.substringBefore(':')
-    val partId get() = key.substringAfter(':').substringBefore(':').toLongOrNull() ?: 0L
+    internal val sourceKey by lazy { SourceKey.parse(key) }
+    val bvid get() = sourceKey?.bvid.orEmpty()
+    val partId get() = sourceKey?.partId ?: 0L
 }
 
 interface RifeTaskState {
