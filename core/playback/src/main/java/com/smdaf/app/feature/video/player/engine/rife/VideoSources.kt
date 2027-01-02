@@ -112,6 +112,7 @@ internal class VideoSources(
                     key, title, video.qualityLabel, durationMs = durationMs, frameRate = video.frameRate,
                     coverUrl = factory.metadata.coverUrl, creatorName = factory.metadata.creatorName,
                     pageNumber = factory.metadata.pageNumber,
+                    pageTitle = factory.metadata.pageTitle,
                 )
                 items.update { it + (key to source) }
                 scope.launch {

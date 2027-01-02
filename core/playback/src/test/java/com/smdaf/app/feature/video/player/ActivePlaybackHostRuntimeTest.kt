@@ -823,6 +823,8 @@ class ActivePlaybackHostRuntimeTest {
             val itemP1 = PlaylistItem("BV1LOCALQ", "多P教程 · P1", "UP", 1L, "", downloadKey = keyP1)
             val itemP4 = PlaylistItem("BV1LOCALQ", "多P教程 · P4", "UP", 1L, "", downloadKey = keyP4)
             host.syncPlaybackQueue(listOf(itemP1, itemP4))
+            host.setPlayerVolume(0.35f)
+            host.setVolumeEqualizerEnabled(false)
 
             // 预存一份 Room 在线进度，验证本地切集绝不读取它
             kotlinx.coroutines.runBlocking {
@@ -839,6 +841,10 @@ class ActivePlaybackHostRuntimeTest {
             assertEquals(0L, fakeEngine.lastOpenStartPositionMs)
             assertEquals(listOf(keyP1, keyP4), fakeEngine.syncedQueueKeys)
             assertTrue("活跃播放中的本地下载应标记为使用中", tasks.sources.value.getValue(keyP1).inUse)
+            assertEquals(0.35f, fakeEngine.appliedVolume)
+            assertFalse(fakeEngine.equalizerOn)
+            host.setPlayerVolume(0.6f)
+            host.setVolumeEqualizerEnabled(true)
 
             // 同 BV 切至第 4 P：零在线请求、从 0L 起播、释放旧文件使用锁并锁定新文件
             host.switchToQueueItem(itemP4, autoPlay = true)
@@ -854,6 +860,22 @@ class ActivePlaybackHostRuntimeTest {
             assertEquals(0L, fakeEngine.lastOpenStartPositionMs)
             assertFalse(tasks.sources.value.getValue(keyP1).inUse)
             assertTrue(tasks.sources.value.getValue(keyP4).inUse)
+            assertEquals(0.6f, fakeEngine.appliedVolume)
+            assertTrue(fakeEngine.equalizerOn)
+
+            fakeEngine.selectPlaybackSpeed(1.25f)
+            fakeEngine.seekTo(18_000L)
+            fakeEngine.pause()
+            val media3 = FakePlaybackEngine(PlayerEngineType.MEDIA3)
+            host.testEngineFactory = { media3 }
+            host.setPlayerEngine(PlayerEngineType.MEDIA3)
+            assertEquals(keyP4, media3.currentMediaId)
+            assertEquals(18_000L, media3.lastOpenStartPositionMs)
+            assertEquals(1.25f, media3.state.value.playbackSpeed)
+            assertFalse(media3.state.value.playWhenReady)
+            assertEquals(0.6f, media3.appliedVolume)
+            assertTrue(media3.equalizerOn)
+            assertEquals(0, onlineRequests)
 
             host.stopAndClear()
             assertFalse(tasks.sources.value.getValue(keyP4).inUse)
@@ -1171,8 +1193,10 @@ class ActivePlaybackHostRuntimeTest {
             this.listLoop = listLoop
         }
 
-        override fun setPlayerVolume(volume: Float) = Unit
-        override fun setVolumeEqualizerEnabled(enabled: Boolean) = Unit
+        var appliedVolume = 1f
+        var equalizerOn = false
+        override fun setPlayerVolume(volume: Float) { appliedVolume = volume }
+        override fun setVolumeEqualizerEnabled(enabled: Boolean) { equalizerOn = enabled }
         override fun background() {
             if (!allowBackgroundPlayback) pause()
         }

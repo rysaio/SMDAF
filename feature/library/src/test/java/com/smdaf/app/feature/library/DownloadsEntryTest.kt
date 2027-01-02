@@ -1,5 +1,6 @@
 package com.smdaf.app.feature.library
 
+import com.smdaf.app.data.playlist.PlaybackQueueStore
 import com.smdaf.app.domain.DownloadedVideo
 import com.smdaf.app.domain.LibraryVideo
 import com.smdaf.app.domain.PlaylistSourceType
@@ -10,7 +11,7 @@ import org.junit.Test
 
 class DownloadsEntryTest {
     @Test
-    fun `buildLocalDownloadsPlaylist preserves order downloadKeys and multi-part labels`() {
+    fun `downloads group by video and selecting the last downloaded part advances to the next video`() {
         val downloads = listOf(
             DownloadedVideo(
                 key = "BV1SINGLE:10:1920x1080",
@@ -62,23 +63,32 @@ class DownloadsEntryTest {
             ),
         )
 
-        val playlist = buildLocalDownloadsPlaylist(downloads)
+        val last = downloads.first().copy(
+            key = "BVEND:8:1280x720", partId = 8L,
+            video = downloads.first().video.copy(bvid = "BVEND", title = "下一个视频"),
+        )
+        val playlist = buildLocalDownloadsPlaylist(listOf(downloads[0], downloads[1], last, downloads[2]))
         assertEquals("local-downloads", playlist.id)
         assertEquals("本地下载", playlist.title)
         assertEquals(PlaylistSourceType.LOCAL_DOWNLOADS, playlist.sourceType)
         assertFalse(playlist.reverseOrder)
         assertTrue(playlist.canWrapAround)
         assertEquals(
-            listOf("BV1SINGLE:10:1920x1080", "BV1MULTI:40:1280x720", "BV1MULTI:10:1280x720"),
+            listOf(downloads[0].key, downloads[2].key, last.key),
             playlist.items.map { it.downloadKey },
         )
-        assertEquals(
-            listOf("BV1SINGLE:10:1920x1080", "BV1MULTI:40:1280x720", "BV1MULTI:10:1280x720"),
-            playlist.items.map { it.itemKey },
-        )
-        assertEquals(
-            listOf("单P视频", "系列合集 · P4", "系列合集 · P1"),
-            playlist.items.map { it.title },
-        )
+        assertEquals(listOf("单P视频", "系列合集", "下一个视频"), playlist.items.map { it.title })
+        val queue = PlaybackQueueStore()
+        val chosen = playlist.jumpTo(downloads[1].key)
+        assertEquals(downloads[1].key, queue.startPlaylist(chosen)?.itemKey)
+        assertEquals(1, queue.activePlaylist.value?.currentIndex)
+        assertEquals(last.key, queue.advanceNext()?.itemKey)
+        assertEquals(downloads[1].key, queue.movePrevious()?.itemKey)
+        assertEquals(downloads[2].key, queue.movePrevious()?.itemKey)
+        assertEquals(downloads[0].key, queue.movePrevious()?.itemKey)
+        assertEquals(downloads[2].key, queue.advanceNext()?.itemKey)
+        assertEquals(downloads[1].key, queue.advanceNext()?.itemKey)
+        assertEquals(1, queue.activePlaylist.value?.currentIndex)
+        assertEquals(3, queue.activePlaylist.value?.items?.size)
     }
 }

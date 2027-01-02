@@ -57,6 +57,8 @@ import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
 import com.smdaf.app.domain.PlaylistSourceType
 import com.smdaf.app.feature.video.player.ui.PlayerOverlaySidebar
+import com.smdaf.app.ui.components.DownloadPartCountBadge
+import com.smdaf.app.ui.components.DownloadPartsGrid
 import com.smdaf.app.ui.components.FadingTitle
 import com.smdaf.app.ui.components.SizedAsyncImage
 import com.smdaf.app.ui.components.SmdafBottomSheet
@@ -276,7 +278,7 @@ internal fun VideoPlaylistCard(
                             mutedText = colors.onSurfaceVariant,
                             thumbPlaceholderBg = colors.surfaceVariant,
                             thumbWidth = 100.dp,
-                            onClick = { onSelectItem(item) },
+                            onSelect = onSelectItem,
                         )
                     }
                 }
@@ -373,7 +375,7 @@ private fun PlaybackQueueContent(
         0
     } else {
         currentItemKey?.takeIf { it.isNotBlank() }?.let { key ->
-            ordered.indexOfFirst { it.itemKey == key }.takeIf { it >= 0 }
+            playlist.indexOfItem(key).takeIf { it >= 0 }
         } ?: playlist.currentIndex.coerceIn(0, ordered.lastIndex)
     }
     val canEdit = ordered.isNotEmpty() && onRemoveItem != null
@@ -464,7 +466,7 @@ private fun PlaybackQueueContent(
             if (editing) reorderState.endDrag()
         }
         val itemKeys = remember(ordered) { uniqueQueueKeys(ordered) }
-        LaunchedEffect(playlist.id) {
+        LaunchedEffect(playlist.id, activeIndex) {
             if (!reorderState.isDragging && activeIndex in ordered.indices) {
                 listState.scrollToItem((activeIndex - 1).coerceAtLeast(0))
             }
@@ -540,7 +542,8 @@ private fun PlaybackQueueContent(
                         },
                         dragging = dragging,
                         draggedBg = draggedRowBg,
-                        onClick = { onSelectItem(item) },
+                        onSelect = onSelectItem,
+                        darkSurface = darkSurface,
                         modifier = itemModifier,
                     )
                 }
@@ -559,7 +562,8 @@ private fun PlaylistEpisodeRow(
     mutedText: Color,
     thumbPlaceholderBg: Color,
     thumbWidth: Dp,
-    onClick: () -> Unit,
+    onSelect: (PlaylistItem) -> Unit,
+    darkSurface: Boolean = false,
     modifier: Modifier = Modifier,
     showDragHandle: Boolean = false,
     editing: Boolean = false,
@@ -573,109 +577,128 @@ private fun PlaylistEpisodeRow(
         active -> activeBg
         else -> Color.Transparent
     }
-    val hasTrailingAction = showDragHandle || (editing && onRemove != null)
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .background(rowBg)
-            .clickable(enabled = !dragging && !editing, onClick = onClick)
-            .padding(
-                start = 6.dp,
-                end = if (hasTrailingAction) 4.dp else 12.dp,
-                top = 7.dp,
-                bottom = 7.dp,
-            ),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(
-            modifier = Modifier.width(24.dp),
-            contentAlignment = Alignment.Center,
-        ) {
-            if (active) {
-                Icon(
-                    imageVector = SmdafIcons.Play,
-                    contentDescription = "当前播放",
-                    tint = primaryText,
-                    modifier = Modifier.size(14.dp),
-                )
-            } else {
-                Text(
-                    text = "${index + 1}",
-                    fontSize = 12.sp,
-                    color = mutedText,
-                )
-            }
-        }
-        Spacer(Modifier.width(4.dp))
-        Box(
+    var expanded by remember(item.bvid, active) { mutableStateOf(active) }
+    Column(modifier.fillMaxWidth().background(rowBg)) {
+        val hasTrailingAction = showDragHandle || (editing && onRemove != null)
+        Row(
             modifier = Modifier
-                .width(thumbWidth)
-                .aspectRatio(16f / 9f)
-                .clip(RoundedCornerShape(5.dp))
-                .background(thumbPlaceholderBg),
+                .fillMaxWidth()
+                .clickable(enabled = !dragging && !editing) {
+                    if (item.hasDownloadParts) expanded = !expanded else onSelect(item)
+                }
+                .padding(
+                    start = 6.dp,
+                    end = if (hasTrailingAction) 4.dp else 12.dp,
+                    top = 7.dp,
+                    bottom = 7.dp,
+                ),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            SizedAsyncImage(
-                url = item.coverUrl,
-                widthDp = thumbWidth,
-                heightDp = thumbWidth * 9f / 16f,
-                modifier = Modifier.fillMaxSize(),
-            )
-            VideoDurationBadge(
-                text = item.durationText,
-                compact = true,
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(3.dp),
-            )
-        }
-        Spacer(Modifier.width(10.dp))
-        Column(modifier = Modifier.weight(1f)) {
-            FadingTitle(
-                text = item.title.ifBlank { item.bvid },
-                fontSize = 13.5.sp,
-                lineHeight = 18.sp,
-                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
-                color = primaryText,
-                maxLines = 2,
-            )
-            if (item.creatorName.isNotBlank()) {
-                Text(
-                    text = item.creatorName,
-                    fontSize = 11.5.sp,
-                    lineHeight = 15.sp,
-                    color = mutedText,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.padding(top = 3.dp),
-                )
-            }
-        }
-        if (editing && onRemove != null) {
-            Spacer(Modifier.width(4.dp))
-            IconButton(
-                onClick = onRemove,
-                modifier = Modifier.size(width = 40.dp, height = 44.dp),
-            ) {
-                Icon(
-                    imageVector = SmdafIcons.Trash,
-                    contentDescription = "从播放队列删除",
-                    tint = dangerTint,
-                    modifier = Modifier.size(18.dp),
-                )
-            }
-        } else if (showDragHandle) {
-            Spacer(Modifier.width(4.dp))
             Box(
-                modifier = Modifier.size(width = 40.dp, height = 44.dp),
+                modifier = Modifier.width(24.dp),
                 contentAlignment = Alignment.Center,
             ) {
+                if (active) {
+                    Icon(
+                        imageVector = SmdafIcons.Play,
+                        contentDescription = "当前播放",
+                        tint = primaryText,
+                        modifier = Modifier.size(14.dp),
+                    )
+                } else {
+                    Text(
+                        text = "${index + 1}",
+                        fontSize = 12.sp,
+                        color = mutedText,
+                    )
+                }
+            }
+            Spacer(Modifier.width(4.dp))
+            Box(
+                modifier = Modifier
+                    .width(thumbWidth)
+                    .aspectRatio(16f / 9f)
+                    .clip(RoundedCornerShape(5.dp))
+                    .background(thumbPlaceholderBg),
+            ) {
+                SizedAsyncImage(
+                    url = item.coverUrl,
+                    widthDp = thumbWidth,
+                    heightDp = thumbWidth * 9f / 16f,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                val badge = Modifier.align(Alignment.BottomEnd).padding(3.dp)
+                if (item.downloadParts.size > 1) {
+                    DownloadPartCountBadge(item.downloadParts.size, badge)
+                } else {
+                    VideoDurationBadge(text = item.durationText, compact = true, modifier = badge)
+                }
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                FadingTitle(
+                    text = item.title.ifBlank { item.bvid },
+                    fontSize = 13.5.sp,
+                    lineHeight = 18.sp,
+                    fontWeight = if (active) FontWeight.SemiBold else FontWeight.Medium,
+                    color = primaryText,
+                    maxLines = 2,
+                )
+                if (item.creatorName.isNotBlank()) {
+                    Text(
+                        text = item.creatorName,
+                        fontSize = 11.5.sp,
+                        lineHeight = 15.sp,
+                        color = mutedText,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 3.dp),
+                    )
+                }
+            }
+            if (item.hasDownloadParts && !editing) {
                 Icon(
-                    imageVector = SmdafIcons.DragHandle,
-                    contentDescription = "拖动调整播放顺序",
-                    tint = if (dragging) primaryText else mutedText.copy(alpha = 0.78f),
-                    modifier = Modifier.size(18.dp),
+                    if (expanded) SmdafIcons.ChevronUp else SmdafIcons.ChevronDown,
+                    if (expanded) "收起分 P" else "展开分 P",
+                    Modifier.size(16.dp), mutedText,
                 )
             }
+            if (editing && onRemove != null) {
+                Spacer(Modifier.width(4.dp))
+                IconButton(
+                    onClick = onRemove,
+                    modifier = Modifier.size(width = 40.dp, height = 44.dp),
+                ) {
+                    Icon(
+                        imageVector = SmdafIcons.Trash,
+                        contentDescription = "从播放队列删除",
+                        tint = dangerTint,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            } else if (showDragHandle) {
+                Spacer(Modifier.width(4.dp))
+                Box(
+                    modifier = Modifier.size(width = 40.dp, height = 44.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        imageVector = SmdafIcons.DragHandle,
+                        contentDescription = "拖动调整播放顺序",
+                        tint = if (dragging) primaryText else mutedText.copy(alpha = 0.78f),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+        if (item.hasDownloadParts && expanded && !editing) {
+            DownloadPartsGrid(
+                parts = item.downloadParts,
+                currentDownloadKey = item.downloadKey.takeIf { active },
+                onSelect = { onSelect(item.selectPart(it)) },
+                darkSurface = darkSurface,
+                modifier = Modifier.padding(start = 34.dp, end = 12.dp, bottom = 8.dp),
+            )
         }
     }
 }

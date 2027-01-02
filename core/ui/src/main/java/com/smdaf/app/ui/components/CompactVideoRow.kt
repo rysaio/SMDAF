@@ -74,6 +74,7 @@ fun CompactVideoRow(
     onRemove: (() -> Unit)? = null,
     showFavoriteAction: Boolean = removeActionLabel == null,
     showMoreButton: Boolean = true,
+    titleColor: Color = MaterialTheme.colorScheme.onSurface,
     coverOverlay: (@Composable BoxScope.() -> Unit)? = null,
     leadingContent: (@Composable RowScope.() -> Unit)? = null,
     trailingContent: (@Composable RowScope.() -> Unit)? = null,
@@ -142,7 +143,7 @@ fun CompactVideoRow(
                 fontSize = 14.sp,
                 lineHeight = 19.sp,
                 fontWeight = FontWeight.Medium,
-                color = colors.onSurface,
+                color = titleColor,
                 modifier = Modifier.padding(end = if (trailingContent == null) 8.dp else 4.dp),
             )
             Column(Modifier.padding(top = 4.dp)) {

@@ -53,11 +53,15 @@ class PlaybackQueueStore {
 
     fun beginPlayback(item: PlaylistItem, collection: PlaybackPlaylist? = null) {
         if (item.bvid.isBlank()) return
-        if (base != null && activePlaylist.value?.currentItem()?.itemKey == item.itemKey) {
+        val current = activePlaylist.value?.currentItem()
+        if (base != null && current != null &&
+            (current.itemKey == item.itemKey || current.downloadParts.any { it.key == item.itemKey })
+        ) {
+            if (current.itemKey != item.itemKey) jumpTo(item.itemKey)
             updateItemMetadata(item)
             return
         }
-        val selected = collection?.takeIf { list -> list.items.any { it.itemKey == item.itemKey } }
+        val selected = collection?.takeIf { it.indexOfItem(item.itemKey) >= 0 }
         val merged = cacheMetadata(item)
         activate(selected?.updateItem(merged)?.jumpTo(item.itemKey) ?: sessionQueue(listOf(merged)))
         PlaybackDebugTrace.record("Queue") { "beginPlayback(${item.itemKey}, col=${selected?.id}) -> ${debugSummary()}" }
@@ -148,12 +152,12 @@ class PlaybackQueueStore {
 
     fun jumpTo(key: String): PlaylistItem? {
         val current = activePlaylist.value ?: return null
-        val picked = current.orderedItems().getOrNull(current.indexOfItem(key)) ?: return null
+        val selected = current.jumpTo(key)
+        val picked = selected.currentItem()?.takeIf { it.itemKey == key || it.bvid == key } ?: return null
         val targetKey = picked.itemKey
         if (base == null) {
             activate(sessionQueue(listOf(picked)))
         } else if (current.currentItem()?.itemKey != targetKey) {
-            val selected = current.jumpTo(targetKey)
             val leavingExtra = playingExtra
             playingExtra = false
             base = base?.jumpTo(targetKey)
@@ -168,13 +172,13 @@ class PlaybackQueueStore {
     }
 
     fun advanceNext(wrapAround: Boolean = false): PlaylistItem? {
-        val current = activePlaylist.value ?: return null
+        val current = activePlaylist.value?.playbackOrder() ?: return null
         val next = current.nextIndex(wrapAround) ?: return null
         return jumpTo(current.orderedItems()[next].itemKey)
     }
 
     fun movePrevious(): PlaylistItem? {
-        val current = activePlaylist.value ?: return null
+        val current = activePlaylist.value?.playbackOrder() ?: return null
         val previous = current.previousIndex() ?: return null
         return jumpTo(current.orderedItems()[previous].itemKey)
     }

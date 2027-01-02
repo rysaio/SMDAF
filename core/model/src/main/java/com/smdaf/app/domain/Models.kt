@@ -56,6 +56,8 @@ data class DownloadedVideo(
     val quality: String,
     val frameLabel: String?,
     val pageNumber: Int = 0,
+    val pageTitle: String = "",
+    val bytes: Long = 0L,
 )
 
 data class VideoPage(

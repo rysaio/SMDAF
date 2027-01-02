@@ -1549,6 +1549,12 @@ class ActivePlaybackHost(
     fun switchPage(targetCid: Long, autoPlay: Boolean = true): Boolean {
         val targetBvid = loadedBvid.ifBlank { mutableSnapshot.value.bvid }.trim()
         if (targetBvid.isBlank() || targetCid <= 0L) return false
+        if (loadedDownloadKey != null && targetCid != loadedCid) {
+            latestQueueItems.firstOrNull { it.bvid == targetBvid && it.downloadParts.singleOrNull()?.partId == targetCid }?.let {
+                switchToQueueItem(it, autoPlay)
+                return true
+            }
+        }
         val targetIndex = activePages.indexOfFirst { it.cid == targetCid }
         if (activePages.isNotEmpty() && targetIndex < 0) return false
         if (ownsSource(targetBvid, targetCid) &&
@@ -2480,6 +2486,7 @@ private fun ActivePlaybackSnapshot.toEngineMetadata(): EngineMediaMetadata =
         } else {
             0
         },
+        pageTitle = if (pages.size > 1) pages.getOrNull(pageIndex)?.part.orEmpty() else "",
     )
 
 /**

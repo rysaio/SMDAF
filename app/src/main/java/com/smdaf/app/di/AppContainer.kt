@@ -370,7 +370,7 @@ class AppContainer(
         playbackScope.launch {
             playbackQueue.activePlaylist.collect { playlist ->
                 syncLoopMode()
-                activePlayback.syncPlaybackQueue(playlist?.orderedItems().orEmpty())
+                activePlayback.syncPlaybackQueue(playlist?.playbackOrder()?.orderedItems().orEmpty())
             }
         }
     }

@@ -429,7 +429,11 @@ fun VideoScreen(
     }
     val handleSelectPage: (VideoPage) -> Unit = { page ->
         val pageMediaKey = state.downloadKey?.takeIf { it.isNotBlank() } ?: viewModel.videoBvid
-        if (page.cid == activeCid && activePlayback?.ownsSource(viewModel.videoBvid, page.cid, state.downloadKey) == true) {
+        val local = state.activePlaylist?.currentItem()?.takeIf { it.bvid == viewModel.videoBvid }
+        val part = local?.downloadParts?.firstOrNull { it.partId == page.cid }
+        if (local != null && part != null && part.key != pageMediaKey && onSelectQueueItem != null) {
+            onSelectQueueItem(local.selectPart(part), true)
+        } else if (page.cid == activeCid && activePlayback?.ownsSource(viewModel.videoBvid, page.cid, state.downloadKey) == true) {
             if (activePlayback.isAtEnd(pageMediaKey)) {
                 activePlayback.replayCurrent(pageMediaKey)
             }
@@ -540,6 +544,9 @@ fun VideoScreen(
         viewModel.resolveDisplayedCollection(collectionReverseOverride)
     }
     val isLocalDownloadsQueue = displayedCollection?.sourceType == PlaylistSourceType.LOCAL_DOWNLOADS
+    LaunchedEffect(displayedCollection?.currentItem()?.downloadKey) {
+        if (displayedCollection?.currentItem()?.hasDownloadParts == true) playlistExpanded = true
+    }
 
     val settingsAnchorTopPx = if (fullscreen) {
         null
@@ -804,14 +811,18 @@ fun VideoScreen(
                 activePlayback = activePlayback,
                 resetPositionKey = viewModel.videoBvid,
                 onPlaybackEnded = if (activePlayback == null) ({
-                    val playlist = state.activePlaylist
+                    val queue = state.activePlaylist
+                    val playlist = queue?.playbackOrder()
                     val next = playlist?.nextIndex(wrapAround = state.playerListLoop)
                     if (!state.playerSingleLoop && playlist != null && next != null) {
                         val autoPlayNext = state.playerListLoop ||
+                            playlist.sourceType == PlaylistSourceType.LOCAL_DOWNLOADS ||
                             playlist.sourceType.isNativeCollectionOrSeries ||
                             state.autoPlayOnOpen
                         if (onOpenPlaylist != null) {
-                            onOpenPlaylist(playlist, next, autoPlayNext)
+                            val target = playlist.orderedItems()[next]
+                            val selected = queue.jumpTo(target.itemKey)
+                            onOpenPlaylist(selected, selected.currentIndex, autoPlayNext)
                         } else {
                             val item = playlist.orderedItems()[next]
                             onSwitchVideo(item.bvid, item.coverUrl, autoPlayNext)
