@@ -303,6 +303,8 @@ class PlaybackQueueStoreTest {
 
         val started = store.startPlaylist(localPlaylist, startIndex = 1)
         assertEquals(part4, started)
+        store.beginPlayback(part4.copy(title = "多P视频"))
+        assertEquals("多P视频 · P4", store.activePlaylist.value?.currentItem()?.title)
         assertEquals(listOf(part1.itemKey, part4.itemKey, otherLocal.itemKey), store.activePlaylist.value?.orderedItems()?.map { it.itemKey })
         assertEquals(listOf(part1.itemKey, part4.itemKey, otherLocal.itemKey), uniqueQueueKeys(store.activePlaylist.value!!.orderedItems()))
 

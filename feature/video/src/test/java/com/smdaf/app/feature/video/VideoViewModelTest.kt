@@ -27,6 +27,7 @@ import com.smdaf.app.domain.VideoInteractionState
 import com.smdaf.app.domain.VideoPage
 import com.smdaf.app.domain.VideoSeasonInfo
 import com.smdaf.app.domain.VideoStaffMember
+import com.smdaf.app.domain.VideoTag
 import com.smdaf.app.testing.MainDispatcherRule
 import java.io.IOException
 import kotlinx.coroutines.CompletableDeferred
@@ -46,6 +47,22 @@ import org.junit.Test
 class VideoViewModelTest {
     @get:Rule
     val mainDispatcherRule = MainDispatcherRule()
+
+    @Test
+    fun `missing detail tags can load without delaying playback`() = runTest {
+        val tags = CompletableDeferred<List<VideoTag>>()
+        val vm = VideoViewModel(
+            bvid = DETAIL.bvid, loadVideoDetail = { DETAIL }, loadPlayback = { SOURCE },
+            loadFilteredComments = { emptyComments() }, summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
+            followStates = MutableStateFlow(emptyMap()), loadFollowState = { false }, setFollowing = { _, f -> f },
+            loadVideoTags = { _, _ -> tags.await() },
+        )
+        runCurrent()
+        assertEquals(SOURCE, vm.state.value.playback)
+        tags.complete(listOf(VideoTag(9L, "物理")))
+        advanceUntilIdle()
+        assertEquals(listOf("物理"), vm.state.value.detail?.tagNames)
+    }
 
     @Test
     fun `opening video loads detail and playback without comments`() = runTest {
@@ -637,6 +654,10 @@ class VideoViewModelTest {
 
     @Test
     fun `videoViewModel loads recommendations and builds season or mix playlists`() = runTest {
+        val previousDownloads = PlaybackPlaylist(
+            "downloads", "本地下载", sourceType = PlaylistSourceType.LOCAL_DOWNLOADS,
+            items = listOf(PlaylistItem("BVOTHER", "其他视频", "UP", 1L, "", downloadKey = "BVOTHER:2:720p")),
+        )
         val seasonDetail = DETAIL.copy(
             ugcSeason = VideoSeasonInfo(
                 seasonId = 10L,
@@ -658,6 +679,7 @@ class VideoViewModelTest {
             bvid = "BV1TEST",
             loadVideoDetail = { seasonDetail },
             loadPlayback = { SOURCE },
+            activePlaylistFlow = MutableStateFlow(previousDownloads),
             loadFilteredComments = { emptyComments() },
             summarizeDiscussion = { CommentSummary("摘要", 1, "fake") },
             followStates = MutableStateFlow(emptyMap()),
@@ -684,6 +706,7 @@ class VideoViewModelTest {
         assertEquals(listOf("BV1REC1"), viewModel.state.value.recommendations?.items?.map { it.candidate.bvid })
         val seasonQueue = viewModel.buildSeasonPlaylist()
         assertEquals(PlaylistSourceType.AUTHOR_COLLECTION, seasonQueue?.sourceType)
+        assertEquals(seasonQueue, viewModel.resolveDisplayedCollection())
         assertEquals(listOf("BV1TEST", "BV1EP2"), seasonQueue?.items?.map { it.bvid })
 
         val mixQueue = viewModel.buildRecommendedMixPlaylist()

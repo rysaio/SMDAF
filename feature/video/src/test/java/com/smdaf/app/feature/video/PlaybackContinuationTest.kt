@@ -654,6 +654,16 @@ class PlaybackContinuationTest {
     }
 
     @Test
+    fun `switching online from last downloaded part keeps the last queue position`() {
+        val parts = listOf("1", "4").map { items.first().copy(downloadKey = "A:$it:720p") }
+        queue.startPlaylist(PlaybackPlaylist("downloads", "", sourceType = PlaylistSourceType.LOCAL_DOWNLOADS,
+            items = parts, reverseOrder = false), startIndex = 1)
+        val active = checkNotNull(queue.activePlaylist.value)
+        assertFalse(canSkipToNextInPlaybackQueue("A", active, wrapAround = false))
+        assertEquals(parts.last(), queue.jumpTo("A"))
+    }
+
+    @Test
     fun `B1 B4 m4 local downloads preserve queue on online page switch use mediaKey for mini pin and allow same-bvid next`() {
         val p1 = PlaylistItem("BV1MULTI", "多P · P1", "UP", 1L, "", downloadKey = "BV1MULTI:10:720p")
         val p4 = PlaylistItem("BV1MULTI", "多P · P4", "UP", 1L, "", downloadKey = "BV1MULTI:40:720p")

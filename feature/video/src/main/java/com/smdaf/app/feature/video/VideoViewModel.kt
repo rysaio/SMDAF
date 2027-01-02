@@ -25,6 +25,7 @@ import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.VideoCodecPreference
 import com.smdaf.app.domain.VideoDetail
 import com.smdaf.app.domain.VideoInteractionState
+import com.smdaf.app.domain.VideoTag
 import com.smdaf.app.feature.video.player.ui.playerTime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -177,6 +178,7 @@ class VideoViewModel(
     private val setLocalRecommendFeedback: (suspend (VideoDetail, LocalDiscoverFeedback) -> Unit)? = null,
     private val loadDownloadedPlayback: (suspend () -> Pair<VideoDetail, PlaybackSource>?)? = null,
     private val downloadKey: String? = null,
+    private val loadVideoTags: (suspend (String, Long) -> List<VideoTag>)? = null,
 ) : ViewModel() {
     constructor(
         bvid: String,
@@ -471,8 +473,13 @@ class VideoViewModel(
                     }
                 }
             }
-            if (autoLoadRecommendations && (loadRecommendationsProgressive != null || loadRecommendations != null)) {
-                fetchRecommendations(detail, forceRefresh = false)
+            launch {
+                val tagged = if (detail.tags.isEmpty() && loadVideoTags != null) {
+                    detail.copy(tags = loadVideoTags(bvid, detail.cid)).also { updated ->
+                        mutableState.update { it.copy(detail = updated) }
+                    }
+                } else detail
+                if (autoLoadRecommendations) fetchRecommendations(tagged, forceRefresh = false)
             }
             if (detail.creatorId > 0L) {
                 launch {
@@ -1640,6 +1647,12 @@ class VideoViewModel(
 
     fun togglePlaylistReverse() {
         toggleReverseOrderAction()
+    }
+
+    internal fun resolveDisplayedCollection(reverseOrderOverride: Boolean? = null): PlaybackPlaylist? {
+        return state.value.activePlaylist?.takeIf {
+            it.sourceType == PlaylistSourceType.LOCAL_DOWNLOADS && it.currentItem()?.bvid == bvid
+        } ?: resolveNativeCollection(reverseOrderOverride)
     }
 
     fun activateSeasonPlaylist(reverseOrder: Boolean? = null): PlaybackPlaylist? {
