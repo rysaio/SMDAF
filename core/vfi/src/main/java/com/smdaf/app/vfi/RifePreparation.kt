@@ -274,7 +274,7 @@ class RifePreparation(context: Context) {
     }
 
     private suspend fun installModel(modelAsset: String, qnn: Boolean): File = modelLock.withLock {
-        val revision = if (qnn) "htp81-2.53.0" else "f1de3a9"
+        val revision = if (qnn) "htp81-2.53.0-blocks2" else "f1de3a9"
         val directory = File(app.noBackupFilesDir, "$modelAsset-$revision")
         if (!directory.isDirectory && !directory.mkdirs()) {
             throw IOException("无法创建 RIFE 模型目录")
@@ -282,6 +282,7 @@ class RifePreparation(context: Context) {
         for (name in if (qnn) QnnRife.files else modelFiles) {
             val target = File(directory, name)
             if (target.isFile) continue
+            target.parentFile?.mkdirs()
             val pending = File(directory, "$name.pending")
             try {
                 app.assets.open("$modelAsset/$name").use { input ->

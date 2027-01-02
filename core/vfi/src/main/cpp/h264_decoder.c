@@ -28,6 +28,8 @@ int h264_open(H264Decoder **out, const uint8_t *config, int size, bool export_mv
     if (!ctx || !d->packet) goto fail;
 
     ctx->pkt_timebase = AV_TIME_BASE_Q;
+    ctx->thread_count = 3;
+    ctx->thread_type = FF_THREAD_FRAME;
     if (export_mvs) ctx->export_side_data |= AV_CODEC_EXPORT_DATA_MVS;
     if (size > 0) {
         ctx->extradata = av_mallocz((size_t)size + AV_INPUT_BUFFER_PADDING_SIZE);

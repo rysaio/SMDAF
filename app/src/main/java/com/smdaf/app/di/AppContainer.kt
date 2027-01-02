@@ -47,6 +47,7 @@ import com.smdaf.app.data.recommend.RoomVideoMetadataStore
 import com.smdaf.app.data.sponsorblock.SponsorBlockClient
 import com.smdaf.app.domain.PlaybackPlaylist
 import com.smdaf.app.domain.PlaylistItem
+import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.domain.SmdafSettings
 import com.smdaf.app.domain.VideoSeasonInfo
 import com.smdaf.app.feature.video.asPlaybackPlaylist
@@ -97,7 +98,9 @@ class AppContainer(
     val playbackProgressDao = database.playbackProgressDao()
     val pageStateSnapshotDao = database.pageStateSnapshotDao()
     val watchTelemetryDao = database.watchTelemetryDao()
-    val settings = SettingsStore(context)
+    val settings: SettingsStore by lazy {
+        SettingsStore(context, playbackRuntime.rifeStorage.supportedModels.firstOrNull() ?: RifeModel.V4_25_LITE)
+    }
     val library = LibraryStore(
         local = RoomLibraryLocalDataSource(database),
         legacyMigrator = LegacyLibraryMigrator(context, json),

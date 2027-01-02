@@ -70,14 +70,15 @@ class RifeSessionTest {
         val src720 = "video:7:1280x720"
         val key46 = "$src1080:4.6"
         val key425 = "$src1080:${RifeModel.V4_25_LITE.version}"
-        val keyQnn = "$src720:${RifeModel.V4_25_LITE_QNN.version}"
+        val oldQnn = RifeModel.fromStorage("4.25-lite-qnn")!!
+        val keyQnn = "$src720:${oldQnn.version}"
         val otherPartKey = "video:70:1920x1080:${RifeModel.V4_25_LITE.version}"
 
         writeSource(root, src1080, "1080P")
         writeSource(root, src720, "720P")
         writeReadyEntry(root, "v46", key46, "1080P", RifeModel.fromStorage("V4_6")!!)
         writeReadyEntry(root, "v425", key425, "1080P", RifeModel.V4_25_LITE)
-        writeReadyEntry(root, "vqnn", keyQnn, "720P", RifeModel.V4_25_LITE_QNN)
+        writeReadyEntry(root, "vqnn", keyQnn, "720P", oldQnn)
         writeReadyEntry(root, "otherPart", otherPartKey, "1080P", RifeModel.V4_25_LITE)
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
@@ -104,12 +105,12 @@ class RifeSessionTest {
             assertFalse(state1.generateOptions.any { it.key == key46 })
             assertEquals(key425, state1.defaultGenerate?.key)
 
-            // 切换默认模型到 QNN 且仅提供 1080P 轨（无合格 QNN 生成轨）：全部已有版本仍可选播
-            tasks.configure(enabled = true, selected = RifeModel.V4_25_LITE_QNN)
+            assertFalse(state1.generateOptions.any { it.key == keyQnn })
+            tasks.configure(enabled = true, selected = RifeModel.V4_25_QNN)
             session.bind(PlaybackSource.Dash(listOf(track1080), emptyList(), 60_000L, partId = 7L), "video", "1080P")
             val state2 = session.rifeSession.value!!
             assertEquals(setOf(key46, key425, keyQnn), state2.versions.map { it.key }.toSet())
-            assertNull(state2.defaultGenerate)
+            assertEquals("$src1080:${RifeModel.V4_25_QNN.version}", state2.defaultGenerate?.key)
 
             // 仅有 60fps 轨（无任何合格生成轨）：隐藏生成入口但保留已有成片
             session.bind(PlaybackSource.Dash(listOf(track60fps), emptyList(), 60_000L, partId = 7L), "video", "1080P60")
@@ -141,12 +142,12 @@ class RifeSessionTest {
         val src1080 = "video:7:1920x1080"
         val src720 = "video:7:1280x720"
         val keyVulkan = "$src1080:${RifeModel.V4_25_LITE.version}"
-        val keyQnn = "$src720:${RifeModel.V4_25_LITE_QNN.version}"
+        val keyQnn = "$src720:${RifeModel.V4_25_QNN.version}"
 
         // 仅保留 720P 原片，1080P 原片已被清理
         writeSource(root, src720, "720P")
         writeReadyEntry(root, "vulkan", keyVulkan, "1080P", RifeModel.V4_25_LITE)
-        writeReadyEntry(root, "vqnn", keyQnn, "720P", RifeModel.V4_25_LITE_QNN)
+        writeReadyEntry(root, "vqnn", keyQnn, "720P", RifeModel.V4_25_QNN)
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val tasks = RifeTasks(
@@ -189,10 +190,10 @@ class RifeSessionTest {
     fun changingDefaultModelDoesNotRedirectQueuedTaskWhilePlayingReadyVersion() = runBlocking {
         val root = temp.newFolder("rife-session-queued")
         val src720 = "video:7:1280x720"
-        val keyQnn = "$src720:${RifeModel.V4_25_LITE_QNN.version}"
+        val keyQnn = "$src720:${RifeModel.V4_25_QNN.version}"
         val key425 = "$src720:${RifeModel.V4_25_LITE.version}"
         writeSource(root, src720, "720P")
-        writeReadyEntry(root, "vqnn", keyQnn, "720P", RifeModel.V4_25_LITE_QNN)
+        writeReadyEntry(root, "vqnn", keyQnn, "720P", RifeModel.V4_25_QNN)
 
         val releaseJob = CompletableDeferred<Unit>()
         val started = CompletableDeferred<RifeModel>()
@@ -227,7 +228,7 @@ class RifeSessionTest {
             assertEquals(RifeModel.V4_25_LITE, runningModel)
 
             // 排队/运行期间修改默认模型为 QNN，不重定向已排队任务，且可同时播放已有 QNN 版本
-            tasks.configure(enabled = true, selected = RifeModel.V4_25_LITE_QNN)
+            tasks.configure(enabled = true, selected = RifeModel.V4_25_QNN)
             assertEquals(RifeModel.V4_25_LITE, tasks.entries.value[key425]!!.model)
 
             session.selectRifeVersion(keyQnn)
@@ -258,13 +259,13 @@ class RifeSessionTest {
         val downloads = temp.newFolder("downloads-local")
         val src720 = "video:7:1280x720"
         val readyKey = "$src720:${RifeModel.V4_25_LITE.version}"
-        val incompleteKey = "$src720:${RifeModel.V4_25_LITE_QNN.version}"
+        val incompleteKey = "$src720:${RifeModel.V4_25_QNN.version}"
         val file = downloads.resolve("video-720.mp4").apply { writeText("muxed-720") }
         root.sourceFolder(src720).saveSource(
             VideoCacheState(src720, "测试视频", "720P", bytes = file.length(), ready = true, file = file, hasAudio = true),
         )
         writeReadyEntry(root, "ready", readyKey, "720P", RifeModel.V4_25_LITE)
-        File(root, "pending").saveInfo(incompleteKey, "测试视频", "720P", RifeModel.V4_25_LITE_QNN, 60_000L, intent = RifeTaskIntent.PAUSED)
+        File(root, "pending").saveInfo(incompleteKey, "测试视频", "720P", RifeModel.V4_25_QNN, 60_000L, intent = RifeTaskIntent.PAUSED)
 
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.Unconfined)
         val tasks = RifeTasks(
@@ -300,7 +301,7 @@ class RifeSessionTest {
             assertEquals("prepared-ready", session.prepared?.readText())
 
             // 本地播放下调用 generateRife 不会触发任务创建
-            session.generateRife(RifeModel.V4_25_LITE_QNN, "720P")
+            session.generateRife(RifeModel.V4_25_QNN, "720P")
             assertFalse(tasks.entries.value[incompleteKey]?.ready == true)
         } finally {
             session.release()

@@ -6,6 +6,7 @@ import shutil
 import tarfile
 import urllib.request
 
+import numpy as np
 import onnx
 from onnx import TensorProto, helper, numpy_helper
 
@@ -13,6 +14,51 @@ from rife_onnx import WORK, compile_htp, export
 
 BUNDLE = WORK / 'htp81'
 QAIRT = '2a0fe5238f8d4ed46dba30668e9bdbc6e808c1d8'
+
+
+def fuse_refinement(graph):
+    """Fold each scaled residual into its 3x3 convolution and unpack all 16 phases at once."""
+    tensors = {v.name: v for v in graph.initializer}
+
+    def array(name):
+        return numpy_helper.to_array(tensors[name])
+
+    def replace(name, data):
+        tensors[name].CopyFrom(numpy_helper.from_array(data, name))
+
+    nodes = list(graph.node)
+    for i, mul in enumerate(nodes):
+        if mul.op_type != 'Mul':
+            continue
+        conv, add = nodes[i - 1], nodes[i + 1]
+        assert conv.op_type == 'Conv' and add.op_type == 'Add' and conv.input[0] == add.input[1]
+        gain = array(mul.input[1]).reshape(-1)
+        weights = array(conv.input[1]) * gain[:, None, None, None]
+        channels = np.arange(len(gain))
+        weights[channels, channels, 1, 1] += 1
+        replace(conv.input[1], weights)
+        replace(conv.input[2], array(conv.input[2]) * gain)
+        conv.output[0] = add.output[0]
+        graph.node.remove(mul)
+        graph.node.remove(add)
+        graph.initializer.remove(tensors[mul.input[1]])
+
+    deconv, shuffle = nodes[-2:]
+    assert deconv.op_type == 'ConvTranspose' and shuffle.op_type == 'DepthToSpace'
+    _, weight, bias = deconv.input
+    kernel = array(weight)
+    inputs, outputs = kernel.shape[:2]
+    phases = np.zeros((2, 2, outputs, inputs, 3, 3), np.float32)
+    for y in range(4):
+        for x in range(4):
+            phases[(y-1) % 2, (x-1) % 2, :, :, 1-(y-1)//2, 1-(x-1)//2] = kernel[:, :, y, x].T
+    order = phases.reshape(2, 2, -1, 2, 2, inputs, 3, 3).transpose(0, 3, 1, 4, 2, 5, 6, 7)
+    replace(weight, order.reshape(-1, inputs, 3, 3))
+    replace(bias, np.tile(array(bias), (2, 2, 1)).reshape(2, 2, -1, 2, 2).transpose(0, 3, 1, 4, 2).flatten())
+    deconv.CopyFrom(helper.make_node('Conv', deconv.input, deconv.output, name='phases', pads=[1]*4))
+    shuffle.CopyFrom(helper.make_node('DepthToSpace', shuffle.input, shuffle.output, name='unpack',
+                                      mode='DCR', blocksize=4))
+    del graph.value_info[:]
 
 
 def headers(repo, ref, folder, target):
@@ -49,7 +95,8 @@ def block(extractor, start, end, name):
                 data = data[:, :20] if data.ndim == 4 else data[:20]
                 weight.CopyFrom(numpy_helper.from_array(data, weight.name))
         graph.output[0].type.tensor_type.shape.dim[1].dim_value = 5
-        del graph.value_info[:]
+    if name != 'head':
+        fuse_refinement(graph)
 
     def boundary(info, key):
         n, c, h, w = (d.dim_value for d in info.type.tensor_type.shape.dim)

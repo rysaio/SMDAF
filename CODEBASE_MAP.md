@@ -8,7 +8,7 @@ core/data/ | bilibili,home,library,discussion,settings | Web/App 协议、业务
 core/memc/ | memc,video | 独立 GPU 实时 60fps 补帧（MEMC）、GLES 3.1 双向光流和性能回退 [map]
 core/mpv/ | video | mpv-android 播放内核、Kotlin/JNI 接口与补帧共用的 FFmpeg 原生库
 core/vfi/ | video | RIFE 预处理，RifePreparation → RifeWorker（独立进程）→ JNI → H.264 软解、ncnn Vulkan 或 QNN 插帧、MediaCodec 编码。实验入口 scripts/research/{h264,rife}.ps1
-core/vfi-qnn/ | video | SM8850 / Hexagon V81 的 RIFE 4.25 Lite 完整图，ONNX Runtime + QNN EP。转换入口 scripts/research/rife_onnx.py
+core/vfi-qnn/ | video | SM8850 的 RIFE 4.25，Hexagon V81 原生 QNN 卷积与 Adreno OpenCL 采样、文字保护、合成。转换入口 scripts/research/rife_blocks.py
 core/playback/ | video | 硬解选流、双内核播放、响度均衡、播控/小窗 UI、媒体服务 [map]
 core/ui/ | ui | `com.smdaf.app.ui.*` 共享组件、主题、导航容器、高刷、`ShaderPrewarmer`
 feature/ | - | 业务页面层 [map]

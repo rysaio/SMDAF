@@ -418,7 +418,7 @@ class SettingsViewModelTest {
         advanceUntilIdle()
         viewModel.setPlayerEngine(PlayerEngineType.LIBMPV)
         viewModel.setRifeEnabled(true)
-        viewModel.setRifeModel(RifeModel.V4_25_LITE_QNN)
+        viewModel.setRifeModel(RifeModel.V4_25_QNN)
         advanceUntilIdle()
         assertTrue(viewModel.state.value.settings.rifeEnabled)
         assertEquals(PlayerEngineType.LIBMPV, gateway.settings.value.playerEngine)
@@ -427,7 +427,7 @@ class SettingsViewModelTest {
         assertTrue(gateway.settings.value.rifeEnabled)
         viewModel.setRifeEnabled(false)
         advanceUntilIdle()
-        assertEquals(RifeModel.V4_25_LITE_QNN, gateway.settings.value.rifeModel)
+        assertEquals(RifeModel.V4_25_QNN, gateway.settings.value.rifeModel)
         assertFalse(gateway.settings.value.frameInterpolationEnabled)
     }
 

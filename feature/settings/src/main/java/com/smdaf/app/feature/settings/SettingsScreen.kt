@@ -1026,7 +1026,7 @@ private fun PlaybackSettingsSection(
                 subtitle = rifeReason ?: when {
                     settings.rifeEnabled && settings.rifeModel !in rifeModels -> "${settings.rifeModel.label} 不可用，请选择其他模型"
                     settings.rifeEnabled && settings.rifeModel.backend == RifeBackend.QNN ->
-                        "优先使用 720P，仅支持 1280×768 以内的横屏或方形 H.264 SDR 片源"
+                        "Hexagon 与 Adreno 协同补帧，支持最高 1080P 的 H.264 SDR 片源"
                     else -> "使用 H.264 SDR 片源生成补帧版，可用当前内核播放"
                 },
                 enabled = rifeReason == null,

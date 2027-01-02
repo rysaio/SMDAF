@@ -4,7 +4,6 @@ import android.content.Context
 import com.smdaf.app.data.bilibili.PlaybackSource
 import com.smdaf.app.data.bilibili.PlaybackTrack
 import com.smdaf.app.data.bilibili.VideoDynamicRange
-import com.smdaf.app.domain.RifeBackend
 import com.smdaf.app.domain.RifeModel
 import com.smdaf.app.feature.video.player.PlaybackRuntime
 import com.smdaf.app.feature.video.player.engine.EngineMediaMetadata
@@ -45,14 +44,12 @@ internal fun PlaybackSource.Dash.rifeTrack(
     quality: String? = null,
     model: RifeModel = RifeModel.V4_25_LITE,
 ): PlaybackTrack? {
-    val qnn = model.backend == RifeBackend.QNN
-    val preferred = model.preferredGenerationQuality ?: quality
-    val hd = !qnn && quality?.startsWith("720", ignoreCase = true) == true
+    val hd = quality?.startsWith("720", ignoreCase = true) == true
     return video.filter {
         it.isRifeEligible(model) &&
             (!hd || (minOf(it.width, it.height) in 1..720 && maxOf(it.width, it.height) <= 1280))
     }.maxWithOrNull(
-        compareBy<PlaybackTrack> { it.qualityLabel.equals(preferred, ignoreCase = qnn) }
+        compareBy<PlaybackTrack> { it.qualityLabel.equals(quality, ignoreCase = true) }
             .thenBy { it.width * it.height }
             .thenBy { it.bandwidth },
     )

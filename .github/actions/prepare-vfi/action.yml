@@ -24,13 +24,13 @@ runs:
         print(f'ncnn={NCNN}')
         PY
 
-    - name: Cache RIFE 4.25 Lite SM8850 context
+    - name: Cache RIFE 4.25 SM8850 contexts and build headers
       id: model
       uses: actions/cache@v5
       with:
         lookup-only: ${{ inputs.cache-only == 'true' }}
-        path: tmp/vfi/onnx/rife-4.25-lite-full-1280x768.sm8850.onnx
-        key: vfi-sm8850-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.model }}-${{ hashFiles('scripts/research/rife_onnx.py', 'scripts/research/prepare_rife.py', '.github/actions/prepare-vfi/action.yml') }}
+        path: tmp/vfi/htp81
+        key: vfi-sm8850-${{ runner.os }}-${{ runner.arch }}-${{ steps.versions.outputs.model }}-${{ hashFiles('scripts/research/rife_blocks.py', 'scripts/research/rife_onnx.py', 'scripts/research/prepare_rife.py', '.github/actions/prepare-vfi/action.yml') }}
 
     - name: Cache VFI upstream sources and prebuilts
       id: upstream
@@ -59,4 +59,4 @@ runs:
       run: |
         python -m venv tmp/vfi/qnn-env
         tmp/vfi/qnn-env/bin/python -m pip install --no-cache-dir ${{ steps.versions.outputs.packages }}
-        tmp/vfi/qnn-env/bin/python -B scripts/research/rife_onnx.py 1280 720 --qnn
+        tmp/vfi/qnn-env/bin/python -B scripts/research/rife_blocks.py

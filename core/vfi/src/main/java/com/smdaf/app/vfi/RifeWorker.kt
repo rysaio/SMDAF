@@ -41,15 +41,8 @@ class RifeWorker : Service() {
                             val softwareEncoder = args.getBoolean("softwareEncoder", false)
                             val predictor = if (qnn) {
                                 client.send(Message.obtain(null, STAGE, NATIVE_STAGE_MODEL_INIT, 0))
-                                val initStart = SystemClock.elapsedRealtime()
-                                val handle = QnnRife.open(directory, applicationInfo.nativeLibraryDir)
-                                val elapsed = SystemClock.elapsedRealtime() - initStart
-                                if (handle == 0L) {
-                                    Log.e("RifeWorker", "QNN 模型初始化失败 (${elapsed}ms)")
-                                    return@withContext QNN_INIT_FAILED
-                                }
-                                Log.i("RifeWorker", "QNN 模型初始化完成 (${elapsed}ms)")
-                                client.send(Message.obtain(null, STAGE, NATIVE_STAGE_INFERENCING, 0))
+                                val handle = QnnRife.open(directory)
+                                if (handle == 0L) return@withContext QNN_INIT_FAILED
                                 handle
                             } else 0L
                             NativeRife.prepare(
